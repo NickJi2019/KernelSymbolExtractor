@@ -1,0 +1,45 @@
+package io.github.nickji2019.kernelsymbolextractor.internal.symbol
+
+import io.github.nickji2019.kernelsymbolextractor.api.*
+
+internal data class SymbolEntry(
+    val name: String,
+    val address: Long,
+    val type: Char,
+    val location: EvidenceLocation,
+    val supports: List<SupportObservation> = emptyList(),
+    val absolute: Boolean = false,
+    val category: SymbolCategory = textCategory(type),
+    val binding: String? = null,
+    val section: String? = null,
+    val size: Long? = null,
+    val rawType: String? = type.toString(),
+    val elfType: Int? = null,
+    val elfSectionIndex: Int? = null,
+) {
+    fun record(space: AddressSpace): SymbolRecord = SymbolRecord(name,
+        UInt64.fromBits(address), space, category, java.util.Optional.ofNullable(rawType),
+        java.util.Optional.ofNullable(binding), java.util.Optional.ofNullable(section),
+        java.util.Optional.ofNullable(size?.let(UInt64::fromBits)), location,
+        java.util.Optional.ofNullable(elfType), java.util.Optional.ofNullable(elfSectionIndex))
+}
+
+internal fun textCategory(type: Char): SymbolCategory = when (type) {
+    'T', 't' -> SymbolCategory.FUNCTION
+    'D', 'd', 'B', 'b', 'R', 'r' -> SymbolCategory.DATA
+    'A', 'a' -> SymbolCategory.ABSOLUTE
+    else -> SymbolCategory.OTHER
+}
+
+internal data class SymbolSourceData(
+    val state: SourceState,
+    val reason: String,
+    val format: DetectedFormat,
+    val sourceSize: Long?,
+    val sourceKind: SourceKind,
+    val addressSpace: AddressSpace,
+    val entries: List<SymbolEntry> = emptyList(),
+    val steps: List<ArtifactConversionStep> = emptyList(),
+)
+
+internal class SymbolProblem(val state: SourceState, val reason: String) : RuntimeException()

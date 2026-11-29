@@ -1,0 +1,105 @@
+package io.github.nickji2019.kernelsymbolextractor.internal
+
+import io.github.nickji2019.kernelsymbolextractor.api.*
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicInteger
+
+internal object TestFixtures {
+    val producer = ExtractorBuildIdentity(
+        DistributionKind.LOCAL, "io.github.nickji2019:kernel-symbol-extractor",
+        "0.1.0-SNAPSHOT", null, SourceTreeState.DIRTY)
+
+    fun limits(
+        maxProviderObservations: Int = 1_024,
+        maxFacts: Int = 64,
+        maxProbesPerFact: Int = 16,
+        maxRootArtifacts: Int = 8,
+        maxArtifactBytes: Long = 1_048_576,
+        maxTotalArtifactBytes: Long = 4_194_304,
+        maxBtfNestingDepth: Int = 32,
+        maxExpressionNodes: Int = 1_024,
+        maxExpressionDepth: Int = 32,
+        maxEvidenceDependencies: Int = 64,
+        maxCandidatesPerFact: Int = 64,
+        maxProviders: Int = 64,
+        maxDiagnostics: Int = 256,
+    ) = ExtractionLimits(
+        maxFacts, maxProbesPerFact, maxRootArtifacts,
+        UInt64.fromBits(maxArtifactBytes), UInt64.fromBits(maxTotalArtifactBytes),
+        128, UInt64.fromBits(1_048_576), UInt64.fromBits(4_194_304),
+        4_096, maxBtfNestingDepth, UInt64.fromBits(1_048_576),
+        10_000, UInt64.fromBits(4_096), UInt64.fromBits(1_048_576),
+        256, maxExpressionNodes, maxExpressionDepth, maxEvidenceDependencies,
+        maxCandidatesPerFact, maxProviderObservations, maxProviders, maxDiagnostics,
+        64, UInt64.fromBits(4_194_304))
+
+    fun fact(key: String, type: FactValueType, probe: ProbeSpec,
+        policy: VerificationPolicy = VerificationPolicy.RequireIndependentFamilies(1)) =
+        FactRequirement(key, type, true, listOf(probe), emptyList(), policy)
+
+    fun memberRequest() = ExtractionRequestSet(listOf(
+        fact("task_struct.cred", FactValueType.OffsetType(OffsetBase.STRUCT_MEMBER),
+            ProbeSpec.BtfMemberOffset("foo", listOf("bar")))))
+
+    fun source(bytes: ByteArray, opens: AtomicInteger = AtomicInteger(),
+        closes: AtomicInteger = AtomicInteger(),
+        reads: AtomicInteger = AtomicInteger()): ArtifactSource = ArtifactSource {
+        opens.incrementAndGet()
+        object : ArtifactSource.ReadLease {
+            override fun size() = bytes.size.toLong()
+            override fun readFully(offset: Long, length: Int): ByteChunk {
+                reads.incrementAndGet()
+                return ByteChunk.copyOf(ByteBuffer.wrap(
+                    bytes.copyOfRange(offset.toInt(), offset.toInt() + length)).asReadOnlyBuffer())
+            }
+            override fun close() { closes.incrementAndGet() }
+        }
+    }
+
+    fun boot(raw: ByteArray): ByteArray = ByteArray(4096 + raw.size).also {
+        "ANDROID!".toByteArray().copyInto(it, 0)
+        ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(8, raw.size).putInt(20, 1580).putInt(40, 4)
+        raw.copyInto(it, 4096)
+    }
+
+    fun image(btf: ByteArray?): ByteArray {
+        val raw = ByteArray(128 + (btf?.size ?: 0))
+        "ARMd".toByteArray().copyInto(raw, 56)
+        btf?.copyInto(raw, 128)
+        return raw
+    }
+
+    fun btf(bitfield: Boolean = false, duplicate: Boolean = false): ByteArray {
+        val types = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
+        types.putInt(1).putInt(1 shl 24).putInt(4).putInt(0)
+        types.putInt(5).putInt((4 shl 24) or (if (bitfield) Int.MIN_VALUE else 0) or 1)
+            .putInt(16)
+        types.putInt(9).putInt(1).putInt(if (bitfield) (3 shl 24) or 32 else 32)
+        types.putInt(13).putInt((6 shl 24) or 1).putInt(4)
+        types.putInt(19).putInt(7)
+        if (duplicate) {
+            types.putInt(5).putInt((4 shl 24) or 1).putInt(16)
+            types.putInt(9).putInt(1).putInt(64)
+        }
+        val typeBytes = types.array().copyOf(types.position())
+        val strings = byteArrayOf(0) + "int\u0000foo\u0000bar\u0000enumx\u0000value\u0000".toByteArray()
+        val header = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+        header.putShort(0xeb9f.toShort()).put(1).put(0)
+        header.putInt(24).putInt(0).putInt(typeBytes.size).putInt(typeBytes.size).putInt(strings.size)
+        return header.array() + typeBytes + strings
+    }
+
+    fun enum64Btf(raw: Long, signed: Boolean,
+        order: ByteOrder = ByteOrder.LITTLE_ENDIAN): ByteArray {
+        val types = ByteBuffer.allocate(24).order(order)
+        types.putInt(1).putInt((19 shl 24) or 1 or (if (signed) Int.MIN_VALUE else 0)).putInt(8)
+        types.putInt(7).putInt(raw.toInt()).putInt((raw ushr 32).toInt())
+        val strings = byteArrayOf(0) + "enumx\u0000value\u0000".toByteArray()
+        val header = ByteBuffer.allocate(24).order(order)
+        header.putShort(0xeb9f.toShort()).put(1).put(0)
+        header.putInt(24).putInt(0).putInt(24).putInt(24).putInt(strings.size)
+        return header.array() + types.array() + strings
+    }
+}

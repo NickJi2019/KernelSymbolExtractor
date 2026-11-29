@@ -1,0 +1,65 @@
+package io.github.nickji2019.kernelsymbolextractor.internal.btf
+
+import io.github.nickji2019.kernelsymbolextractor.api.ByteChunk
+import io.github.nickji2019.kernelsymbolextractor.api.Endianness
+import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
+import java.nio.ByteBuffer
+
+/** Two input owners with one BTF decoding interface. */
+internal sealed class BtfByteReader(val size: Long, private val little: Boolean) {
+    protected abstract fun readByte(offset: Long): Byte
+
+    fun byte(offset: Long): Byte {
+        if (offset < 0 || offset >= size) throw BtfProblem("btf.malformed")
+        return readByte(offset)
+    }
+
+    fun u32(offset: Long): Long {
+        if (offset < 0 || offset > size - 4) throw BtfProblem("btf.malformed")
+        var value = 0L
+        for (i in 0..3) {
+            val part = byte(offset + i).toLong() and 255L
+            value = value or (part shl (if (little) i * 8 else (3 - i) * 8))
+        }
+        return value
+    }
+
+    class Memory(private val bytes: ByteBuffer, endianness: Endianness) :
+        BtfByteReader(bytes.remaining().toLong(), endianness == Endianness.LITTLE) {
+        private val view = bytes.asReadOnlyBuffer()
+        override fun readByte(offset: Long): Byte = view.get(offset.toInt())
+    }
+
+    class Source(private val source: BoundedReader, endianness: Endianness,
+        private val metrics: BtfScanMetrics? = null) :
+        BtfByteReader(source.size, endianness == Endianness.LITTLE) {
+        private data class Window(val start: Long, val block: ByteBuffer, var lastUse: Long)
+        private var first: Window? = null
+        private var second: Window? = null
+        private var clock = 0L
+
+        override fun readByte(offset: Long): Byte {
+            clock++
+            val one = first
+            if (one != null && offset >= one.start && offset - one.start < one.block.remaining()) {
+                one.lastUse = clock
+                return one.block.get((offset - one.start).toInt())
+            }
+            val two = second
+            if (two != null && offset >= two.start && offset - two.start < two.block.remaining()) {
+                two.lastUse = clock
+                return two.block.get((offset - two.start).toInt())
+            }
+            val slotBytes = ByteChunk.MAX_BYTES / 2
+            val start = (offset / slotBytes) * slotBytes
+            val length = minOf(slotBytes.toLong(), size - start).toInt()
+            val loaded = Window(start, source.readFully(start, length).asReadOnlyBuffer(), clock)
+            if (one == null) first = loaded
+            else if (two == null) second = loaded
+            else if (one.lastUse <= two.lastUse) first = loaded else second = loaded
+            metrics?.read(length)
+            metrics?.cached((first?.block?.remaining() ?: 0) + (second?.block?.remaining() ?: 0))
+            return loaded.block.get((offset - start).toInt())
+        }
+    }
+}

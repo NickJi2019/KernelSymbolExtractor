@@ -1,0 +1,527 @@
+package io.github.nickji2019.kernelsymbolextractor;
+
+import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.internal.btf.LayoutTokenStore;
+import java.util.ArrayDeque;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+/** Checks final source and fact terminals without retaining emitted fact values. */
+final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
+    private final Thread owner = Thread.currentThread();
+    private final AnalysisRequest request;
+    private final boolean rawBtf;
+    private final SourceKind directBtfKind;
+    private final RawFactState[] rawFacts;
+    private final LayoutTokenStore layouts;
+    private final ArrayDeque<LayoutFrame> layoutStack = new ArrayDeque<>();
+    private KernelRecord.CandidateRef activeLayout;
+    private KernelRecord.CandidateRef abortedLayout;
+    private boolean layoutRootSeen;
+    private final CodeRange codeRange;
+    private final UInt64 textImageOffset;
+    private final KernelRecordSink downstream;
+    private final Map<KernelRecord.SourceRef, SourceState> sources = new HashMap<>();
+    private final Set<Integer> factsEnded = new HashSet<>();
+    private final EnumMap<SourceState, Long> counts = new EnumMap<>(SourceState.class);
+    private boolean providerBegun;
+    private boolean providerEnded;
+    private ProviderKind providerKind;
+    private KernelRecord.ProviderEnd providerEnd;
+    private boolean failed;
+    private LayoutTokenStore.Problem layoutProblem;
+    private long count;
+    private long codeWords;
+    private long recognizedWords;
+    private long otherWords;
+    private long undecodedWords;
+
+    RecordProtocolSink(AnalysisRequest request, KernelRecordSink downstream) {
+        this(request, downstream, false);
+    }
+
+    RecordProtocolSink(AnalysisRequest request, KernelRecordSink downstream, boolean rawBtf) {
+        this(request, downstream, rawBtf ? SourceKind.RAW_BTF : null);
+    }
+
+    RecordProtocolSink(AnalysisRequest request, KernelRecordSink downstream, SourceKind directBtfKind) {
+        this(request, downstream, directBtfKind, LayoutTokenStore.Faults.NONE);
+    }
+
+    RecordProtocolSink(AnalysisRequest request, KernelRecordSink downstream, SourceKind directBtfKind,
+            LayoutTokenStore.Faults layoutFaults) {
+        this.request = request;
+        this.directBtfKind = directBtfKind;
+        this.rawBtf = directBtfKind != null;
+        this.rawFacts = rawBtf ? java.util.stream.IntStream.range(0, request.queries().size())
+                .mapToObj(ignored -> new RawFactState()).toArray(RawFactState[]::new) : null;
+        this.layouts = rawBtf ? new LayoutTokenStore(request.queries().size(), layoutFaults) : null;
+        this.codeRange = null;
+        this.textImageOffset = null;
+        this.downstream = downstream;
+    }
+
+    RecordProtocolSink(KernelRecordSink downstream) {
+        this.request = null;
+        this.rawBtf = false;
+        this.directBtfKind = null;
+        this.rawFacts = null;
+        this.layouts = null;
+        this.codeRange = null;
+        this.textImageOffset = null;
+        this.downstream = downstream;
+    }
+
+    RecordProtocolSink(CodeRange range, UInt64 textImageOffset, KernelRecordSink downstream) {
+        this.request = null;
+        this.rawBtf = false;
+        this.directBtfKind = null;
+        this.rawFacts = null;
+        this.layouts = null;
+        this.codeRange = range;
+        this.textImageOffset = textImageOffset;
+        this.downstream = downstream;
+    }
+
+    @Override public void accept(KernelRecord record) throws Exception {
+        if (failed || Thread.currentThread() != owner || Thread.currentThread().isInterrupted())
+            throw bad();
+        try {
+            check(record);
+            downstream.accept(record);
+            count = Math.addExact(count, 1);
+        } catch (Exception error) {
+            if (error instanceof LayoutTokenStore.Problem problem) layoutProblem = problem;
+            failed = true;
+            throw error;
+        }
+    }
+
+    private void check(KernelRecord record) {
+        if (abortedLayout != null && !(record instanceof KernelRecord.SourceProbeState)
+                && !(record instanceof KernelRecord.SourceEnd)) throw bad();
+        if (activeLayout != null && !(record instanceof KernelRecord.LayoutTypeBegin)
+                && !(record instanceof KernelRecord.LayoutMember)
+                && !(record instanceof KernelRecord.LayoutTypeEnd)
+                && !(record instanceof KernelRecord.LayoutCandidateEnd)
+                && !(record instanceof KernelRecord.LayoutCandidateAbort)) throw bad();
+        if (record instanceof KernelRecord.ProviderBegin begin) {
+            if (providerBegun || begin.providerOrdinal() != 0) throw bad();
+            providerBegun = true;
+            providerKind = begin.kind();
+            return;
+        }
+        if (!providerBegun) throw bad();
+        if (record instanceof KernelRecord.SymbolMatch match) {
+            if (request != null || codeRange != null || providerKind != ProviderKind.SYMBOL || providerEnded
+                    || !open(match.source())) throw bad();
+            return;
+        }
+        if (record instanceof KernelRecord.CodeWord word) {
+            if (codeRange == null || providerKind != ProviderKind.ARM64_DISASSEMBLY
+                    || providerEnded || !open(word.source()) || word.source().sourceOrdinal() != 0
+                    || codeWords >= codeRange.wordCount()) throw bad();
+            long expectedPc = codeRange.start().toBits() + codeWords * 4;
+            long expectedOffset = textImageOffset.toBits() + expectedPc;
+            if (Long.compareUnsigned(expectedPc, codeRange.start().toBits()) < 0
+                    || Long.compareUnsigned(expectedOffset, textImageOffset.toBits()) < 0
+                    || word.record().textRelativePc().toBits() != expectedPc
+                    || word.record().imageOffset().toBits() != expectedOffset) throw bad();
+            codeWords++;
+            if (word.record().decode() instanceof CodeWordRecord.Decode.Recognized) recognizedWords++;
+            else if (word.record().decode() instanceof CodeWordRecord.Decode.Other) otherWords++;
+            else undecodedWords++;
+            return;
+        }
+        if (record instanceof KernelRecord.SourceBegin begin) {
+            if (providerEnded || begin.source().providerOrdinal() != 0
+                    || sources.containsKey(begin.source()) || (codeRange != null
+                    && (begin.source().sourceOrdinal() != 0 || !sources.isEmpty()))
+                    || (rawBtf && (providerKind != ProviderKind.BTF
+                    || begin.kind() != directBtfKind
+                    || begin.source().sourceOrdinal() != 0 || !sources.isEmpty()))) throw bad();
+            sources.put(begin.source(), null);
+            return;
+        }
+        if (record instanceof KernelRecord.FactCandidate candidate) {
+            if (rawBtf || request == null || providerEnded || !open(candidate.candidate().source())
+                    || !fact(candidate.candidate().factOrdinal(), candidate.factKey())) throw bad();
+            return;
+        }
+        if (record instanceof KernelRecord.ScalarCandidate candidate) {
+            if (request == null || providerEnded || !open(candidate.candidate().source())
+                    || !fact(candidate.candidate().factOrdinal(), candidate.factKey())) throw bad();
+            if (rawBtf) acceptRawCandidate(candidate);
+            return;
+        }
+        if (record instanceof KernelRecord.LayoutCandidateBegin begin) {
+            int ordinal = begin.candidate().factOrdinal();
+            if (!rawBtf || providerEnded || activeLayout != null || abortedLayout != null
+                    || !open(begin.candidate().source()) || !fact(ordinal, begin.factKey())
+                    || !(request.queries().get(ordinal) instanceof FactQuery.StructLayout query)
+                    || !begin.probe().equals(new ProbeSpec.BtfStructLayout(query.typeName()))
+                    || begin.candidate().source().sourceOrdinal() != 0
+                    || begin.candidate().probeOrdinal() != 0
+                    || begin.candidate().candidateOrdinal() != rawFacts[ordinal].nextCandidate
+                    || rawFacts[ordinal].probeState != null) throw bad();
+            layouts.begin(ordinal);
+            activeLayout = begin.candidate();
+            layoutRootSeen = false;
+            return;
+        }
+        if (record instanceof KernelRecord.LayoutTypeBegin begin) {
+            layoutToken(begin.candidate(), begin);
+            if (layoutStack.isEmpty()) {
+                if (layoutRootSeen || !(begin.shape() instanceof LayoutShape.Struct)) throw bad();
+                layoutRootSeen = true;
+            } else {
+                LayoutFrame parent = layoutStack.peek();
+                if (parent.shape instanceof LayoutShape.Struct) {
+                    if (!parent.memberPending) throw bad();
+                    parent.memberPending = false;
+                    parent.children++;
+                } else if (parent.shape instanceof LayoutShape.Array) {
+                    if (parent.children != 0) throw bad();
+                    parent.children = 1;
+                } else throw bad();
+            }
+            layoutStack.push(new LayoutFrame(begin.shape()));
+            return;
+        }
+        if (record instanceof KernelRecord.LayoutMember member) {
+            layoutToken(member.candidate(), member);
+            if (layoutStack.isEmpty()) throw bad();
+            LayoutFrame parent = layoutStack.peek();
+            if (!(parent.shape instanceof LayoutShape.Struct struct)
+                    || parent.memberPending || parent.children >= struct.memberCount()) throw bad();
+            parent.memberPending = true;
+            return;
+        }
+        if (record instanceof KernelRecord.LayoutTypeEnd end) {
+            layoutToken(end.candidate(), end);
+            if (layoutStack.isEmpty()) throw bad();
+            LayoutFrame frame = layoutStack.peek();
+            if (frame.memberPending || frame.shape instanceof LayoutShape.Struct struct
+                    && frame.children != struct.memberCount() ||
+                    frame.shape instanceof LayoutShape.Array && frame.children != 1) throw bad();
+            layoutStack.pop();
+            return;
+        }
+        if (record instanceof KernelRecord.LayoutCandidateEnd end) {
+            if (!end.candidate().equals(activeLayout) || !layoutRootSeen || !layoutStack.isEmpty())
+                throw bad();
+            RawFactState state = rawFacts[end.candidate().factOrdinal()];
+            boolean same = layouts.end();
+            if (state.winner == null) state.winner = end.candidate();
+            if (!same) state.layoutConflict = true;
+            state.layoutCandidates++;
+            state.nextCandidate++;
+            activeLayout = null;
+            return;
+        }
+        if (record instanceof KernelRecord.LayoutCandidateAbort abort) {
+            if (!abort.candidate().equals(activeLayout)) throw bad();
+            layouts.abort();
+            layoutStack.clear();
+            rawFacts[abort.candidate().factOrdinal()].nextCandidate++;
+            activeLayout = null;
+            abortedLayout = abort.candidate();
+            return;
+        }
+        if (record instanceof KernelRecord.SourceProbeState state) {
+            if (request == null || providerEnded || !open(state.source())
+                    || !fact(state.factOrdinal(), state.factKey())) throw bad();
+            if (rawBtf) acceptRawProbeState(state);
+            if (abortedLayout != null) {
+                if (state.state() != KernelRecord.SourceProbeState.State.FAILED
+                        || state.factOrdinal() != abortedLayout.factOrdinal()
+                        || state.probeOrdinal() != abortedLayout.probeOrdinal()
+                        || !state.source().equals(abortedLayout.source())) throw bad();
+                abortedLayout = null;
+            }
+            return;
+        }
+        if (record instanceof KernelRecord.SourceEnd end) {
+            if (providerEnded || !open(end.source())) throw bad();
+            if (abortedLayout != null) {
+                if (end.state() == SourceState.READY || !end.source().equals(abortedLayout.source()))
+                    throw bad();
+                abortedLayout = null;
+            }
+            if (rawBtf && (end.source().sourceOrdinal() != 0 ||
+                    (end.state() == SourceState.READY && !formatMatchesDirectBtf(end.format()))
+                    || !rawSourceState(end.state()))) throw bad();
+            if (codeRange != null && end.state() == SourceState.READY
+                    && codeWords != codeRange.wordCount()) throw bad();
+            sources.put(end.source(), end.state());
+            counts.merge(end.state(), 1L, Long::sum);
+            return;
+        }
+        if (record instanceof KernelRecord.ProviderEnd end) {
+            if (providerEnded || end.providerOrdinal() != 0 || sources.containsValue(null)) throw bad();
+            if (rawBtf && end.terminal() != rawTerminal()) throw bad();
+            providerEnded = true;
+            providerEnd = end;
+            return;
+        }
+        if (!providerEnded) throw bad();
+        if (record instanceof KernelRecord.FactInvalidReason reason) {
+            if (request == null || !fact(reason.factOrdinal(), reason.factKey())
+                    || factsEnded.contains(reason.factOrdinal())) throw bad();
+            if (rawBtf) {
+                if (sources.get(new KernelRecord.SourceRef(0, 0)) != SourceState.READY
+                        || rawFacts[reason.factOrdinal()].failed
+                        || !reason.reason().equals(new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode(
+                                "fact.type_mismatch"))) throw bad();
+                rawFacts[reason.factOrdinal()].invalidCount = Math.addExact(
+                        rawFacts[reason.factOrdinal()].invalidCount, 1);
+            }
+            return;
+        }
+        if (record instanceof KernelRecord.FactEnd end) {
+            if (request == null || !fact(end.factOrdinal(), end.factKey())
+                    || !factsEnded.add(end.factOrdinal())) throw bad();
+            if (rawBtf) checkRawFactEnd(end);
+            if (end instanceof KernelRecord.FactEnd.Value value
+                    && sources.get(value.winner().source()) != SourceState.READY) throw bad();
+            return;
+        }
+        throw bad();
+    }
+
+    private boolean open(KernelRecord.SourceRef source) {
+        return sources.containsKey(source) && sources.get(source) == null;
+    }
+
+    private boolean fact(int ordinal, String key) {
+        return ordinal >= 0 && ordinal < request.queries().size()
+                && request.queries().get(ordinal).key().equals(key);
+    }
+
+    boolean valid(AnalysisSummary summary) {
+        return codeRange == null && !failed && providerEnded && (!rawBtf || sources.size() == 1)
+                && factsEnded.size() == (request == null ? 0 : request.queries().size())
+                && count == summary.emittedRecordCount() && counts.equals(summary.sourceCounts())
+                && summary.providers().equals(java.util.List.of(new ProviderSummary(
+                        providerKind, providerEnd.terminal(), providerEnd.reason())));
+    }
+
+    boolean valid(CodeScanSummary summary) {
+        if (codeRange == null || failed || !providerEnded || sources.size() != 1
+                || providerKind != ProviderKind.ARM64_DISASSEMBLY
+                || !summary.range().equals(codeRange)
+                || summary.emittedWords() != codeWords
+                || summary.recognizedWords() != recognizedWords
+                || summary.otherWords() != otherWords
+                || summary.undecodedWords() != undecodedWords
+                || summary.rawCoverageComplete() != (sources.get(new KernelRecord.SourceRef(0, 0))
+                        == SourceState.READY && codeWords == codeRange.wordCount())) return false;
+        AnalysisSummary analysis = summary.analysis();
+        return count == analysis.emittedRecordCount() && counts.equals(analysis.sourceCounts())
+                && analysis.providers().equals(java.util.List.of(new ProviderSummary(
+                        providerKind, providerEnd.terminal(), providerEnd.reason())));
+    }
+
+    long count() { return count; }
+    LayoutTokenStore.Problem layoutProblem() { return layoutProblem; }
+
+    private static final class RawFactState {
+        FactValue first;
+        FactValue second;
+        KernelRecord.CandidateRef winner;
+        long nextCandidate;
+        long invalidCount;
+        long expectedInvalidCount;
+        KernelRecord.SourceProbeState.State probeState;
+        boolean failed;
+        long layoutCandidates;
+        boolean layoutConflict;
+    }
+
+    private static final class LayoutFrame {
+        final LayoutShape shape;
+        int children;
+        boolean memberPending;
+        LayoutFrame(LayoutShape shape) { this.shape = shape; }
+    }
+
+    private void layoutToken(KernelRecord.CandidateRef ref, KernelRecord record) {
+        if (!ref.equals(activeLayout)) throw bad();
+        layouts.token(record);
+    }
+
+    private ProbeSpec rawProbe(int ordinal) {
+        FactQuery<?> query = request.queries().get(ordinal);
+        if (query instanceof FactQuery.MemberOffset member)
+            return new ProbeSpec.MemberOffset(member.typeName(), member.memberPath());
+        if (query instanceof FactQuery.TypeSize size) return new ProbeSpec.BtfTypeSize(size.typeName());
+        if (query instanceof FactQuery.EnumValue value)
+            return new ProbeSpec.BtfEnumValue(value.typeName(), value.memberName());
+        if (query instanceof FactQuery.StructLayout layout)
+            return new ProbeSpec.BtfStructLayout(layout.typeName());
+        throw bad();
+    }
+
+    private void acceptRawCandidate(KernelRecord.ScalarCandidate candidate) {
+        int ordinal = candidate.candidate().factOrdinal();
+        if (request.queries().get(ordinal) instanceof FactQuery.StructLayout) throw bad();
+        RawFactState state = rawFacts[ordinal];
+        if (!candidate.candidate().source().equals(new KernelRecord.SourceRef(0, 0))
+                || candidate.candidate().probeOrdinal() != 0
+                || candidate.candidate().candidateOrdinal() != state.nextCandidate
+                || !candidate.probe().equals(rawProbe(ordinal)) || state.probeState != null)
+            throw bad();
+        FactQuery<?> query = request.queries().get(ordinal);
+        boolean valueMatches = query instanceof FactQuery.MemberOffset
+                ? candidate.value() instanceof FactValue.OffsetValue offset
+                    && offset.offsetBase() == OffsetBase.STRUCT_MEMBER
+                : query instanceof FactQuery.TypeSize
+                    ? candidate.value() instanceof FactValue.OffsetValue offset
+                        && offset.offsetBase() == OffsetBase.TYPE_SIZE
+                    : candidate.value() instanceof FactValue.SignedValue;
+        if (!valueMatches) {
+            state.expectedInvalidCount = Math.addExact(state.expectedInvalidCount, 1);
+            state.nextCandidate = Math.addExact(state.nextCandidate, 1);
+            return;
+        }
+        if (state.first == null) state.first = candidate.value();
+        else if (!state.first.equals(candidate.value()) && state.second == null)
+            state.second = candidate.value();
+        if (state.winner == null || compare(candidate.candidate(), state.winner) < 0)
+            state.winner = candidate.candidate();
+        state.nextCandidate = Math.addExact(state.nextCandidate, 1);
+    }
+
+    private void acceptRawProbeState(KernelRecord.SourceProbeState probe) {
+        RawFactState state = rawFacts[probe.factOrdinal()];
+        if (!probe.source().equals(new KernelRecord.SourceRef(0, 0)) || probe.probeOrdinal() != 0
+                || !probe.probe().equals(rawProbe(probe.factOrdinal())) || state.probeState != null
+                || (probe.state() != KernelRecord.SourceProbeState.State.FAILED
+                    && state.nextCandidate != 0)) throw bad();
+        state.probeState = probe.state();
+        state.failed = probe.state() == KernelRecord.SourceProbeState.State.FAILED;
+    }
+
+    private ProviderTerminalState rawTerminal() {
+        SourceState source = sources.get(new KernelRecord.SourceRef(0, 0));
+        if (source == null) throw bad();
+        if (source == SourceState.READY)
+            return java.util.Arrays.stream(rawFacts).anyMatch(state -> state.failed)
+                    ? ProviderTerminalState.FAILED : ProviderTerminalState.COMPLETED;
+        if (source == SourceState.BTF_CORRUPT || source == SourceState.BTF_AMBIGUOUS
+                || source == SourceState.SOURCE_CORRUPT || source == SourceState.TARGET_MISMATCH
+                || source == SourceState.LIMIT_EXCEEDED) return ProviderTerminalState.FAILED;
+        return ProviderTerminalState.NOT_APPLICABLE;
+    }
+
+    private boolean rawSourceState(SourceState state) {
+        return state == SourceState.READY || state == SourceState.BTF_CORRUPT
+                || state == SourceState.BTF_AMBIGUOUS || state == SourceState.SOURCE_CORRUPT
+                || state == SourceState.TARGET_MISMATCH || state == SourceState.LIMIT_EXCEEDED
+                || state == SourceState.BTF_ABSENT || state == SourceState.FORMAT_UNSUPPORTED
+                || state == SourceState.EMPTY || state == SourceState.READ_FAILED
+                || state == SourceState.DENIED || state == SourceState.NOT_OPENED;
+    }
+
+    private boolean formatMatchesDirectBtf(DetectedFormat format) {
+        return switch (directBtfKind) {
+            case RAW_BTF, SYSFS_BTF_VMLINUX -> format == DetectedFormat.RAW_BTF;
+            case ANDROID_BOOT -> format == DetectedFormat.ANDROID_BOOT;
+            case ARM64_IMAGE -> format == DetectedFormat.ARM64_IMAGE
+                    || format == DetectedFormat.GZIP || format == DetectedFormat.LZ4_LEGACY;
+            case ELF_VMLINUX -> format == DetectedFormat.ELF;
+            default -> false;
+        };
+    }
+
+    private void checkRawFactEnd(KernelRecord.FactEnd end) {
+        RawFactState state = rawFacts[end.factOrdinal()];
+        SourceState source = sources.get(new KernelRecord.SourceRef(0, 0));
+        if (request.queries().get(end.factOrdinal()) instanceof FactQuery.StructLayout) {
+            checkLayoutFactEnd(end, state, source);
+            return;
+        }
+        if (source == SourceState.READY && !state.failed
+                && state.invalidCount != state.expectedInvalidCount) throw bad();
+        if (source == SourceState.READY && state.first == null && state.probeState == null)
+            throw bad();
+        if (source == SourceState.READY && state.probeState == KernelRecord.SourceProbeState.State.UNAVAILABLE)
+            throw bad();
+        if (source != SourceState.READY && state.probeState == KernelRecord.SourceProbeState.State.MISS)
+            throw bad();
+        if (source == SourceState.READY && state.failed) {
+            if (!(end instanceof KernelRecord.FactEnd.Failed)) throw bad();
+            return;
+        }
+        if (rawTerminal() == ProviderTerminalState.FAILED && source != SourceState.READY) {
+            if (!(end instanceof KernelRecord.FactEnd.Failed)) throw bad();
+            return;
+        }
+        if (source != SourceState.READY) {
+            if (!(end instanceof KernelRecord.FactEnd.Unavailable)) throw bad();
+            return;
+        }
+        if (state.invalidCount > 0) {
+            if (!(end instanceof KernelRecord.FactEnd.Invalid invalid)
+                    || invalid.reasonCount() != state.invalidCount) throw bad();
+        } else if (state.second != null) {
+            if (!(end instanceof KernelRecord.FactEnd.Conflict)) throw bad();
+        } else if (state.first != null) {
+            if (!(end instanceof KernelRecord.FactEnd.Value value)
+                    || !value.winner().equals(state.winner)
+                    || value.level() != VerificationLevel.SINGLE_SOURCE
+                    || value.policySatisfied() != rawPolicy(end.factOrdinal())) throw bad();
+        } else if (!(end instanceof KernelRecord.FactEnd.Missing)
+                || state.probeState != KernelRecord.SourceProbeState.State.MISS) throw bad();
+    }
+
+    private void checkLayoutFactEnd(KernelRecord.FactEnd end, RawFactState state,
+            SourceState source) {
+        if (source == SourceState.READY && state.layoutCandidates == 0 && state.probeState == null)
+            throw bad();
+        if (source == SourceState.READY && state.failed) {
+            if (!(end instanceof KernelRecord.FactEnd.Failed)) throw bad();
+        } else if (rawTerminal() == ProviderTerminalState.FAILED && source != SourceState.READY) {
+            if (!(end instanceof KernelRecord.FactEnd.Failed)) throw bad();
+        } else if (source != SourceState.READY) {
+            if (!(end instanceof KernelRecord.FactEnd.Unavailable)) throw bad();
+        } else if (state.layoutConflict) {
+            if (!(end instanceof KernelRecord.FactEnd.Conflict)) throw bad();
+        } else if (state.layoutCandidates > 0) {
+            if (!(end instanceof KernelRecord.FactEnd.Value value)
+                    || !value.winner().equals(state.winner)
+                    || value.level() != VerificationLevel.SINGLE_SOURCE
+                    || value.policySatisfied() != rawPolicy(end.factOrdinal())) throw bad();
+        } else if (!(end instanceof KernelRecord.FactEnd.Missing)
+                || state.probeState != KernelRecord.SourceProbeState.State.MISS) throw bad();
+    }
+
+    private boolean rawPolicy(int ordinal) {
+        FactQuery<?> query = request.queries().get(ordinal);
+        VerificationPolicy policy = query instanceof FactQuery.MemberOffset member ? member.verification()
+                : query instanceof FactQuery.TypeSize size ? size.verification()
+                : query instanceof FactQuery.EnumValue value ? value.verification()
+                : ((FactQuery.StructLayout) query).verification();
+        return policy instanceof VerificationPolicy.RequireIndependentFamilies family
+                && family.minimum() <= 1;
+    }
+
+    private int compare(KernelRecord.CandidateRef a, KernelRecord.CandidateRef b) {
+        int source = Integer.compare(a.source().sourceOrdinal(), b.source().sourceOrdinal());
+        if (source != 0) return source;
+        int probe = Integer.compare(a.probeOrdinal(), b.probeOrdinal());
+        return probe != 0 ? probe : Long.compare(a.candidateOrdinal(), b.candidateOrdinal());
+    }
+
+    private IllegalStateException bad() {
+        failed = true;
+        return new IllegalStateException("Invalid kernel record sequence");
+    }
+
+    @Override public void close() {
+        if (layouts != null) layouts.close();
+    }
+}

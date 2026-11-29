@@ -1,0 +1,12 @@
+Kernel Symbol Extractor
+Copyright 2026 Kernel Symbol Extractor contributors
+
+This product is licensed under the Apache License, Version 2.0.
+
+Third-party license and attribution notices are included with each source or
+binary distribution that contains the corresponding third-party component.
+
+Capstone Disassembly Engine 5.0.9 is linked into the Android arm64 native
+library. Capstone is distributed under the BSD 3-Clause License; its original
+LICENSE.TXT is included in the Android AAR at
+assets/third-party/capstone/LICENSE.TXT and in the vendored source archive.

@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(kernel_symbol_extractor_decoder LANGUAGES C CXX)
+
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)
+set(CAPSTONE_ARCHITECTURE_DEFAULT OFF CACHE BOOL "" FORCE)
+set(CAPSTONE_ARM64_SUPPORT ON CACHE BOOL "" FORCE)
+set(CAPSTONE_BUILD_DIET OFF CACHE BOOL "" FORCE)
+set(CAPSTONE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(CAPSTONE_BUILD_CSTOOL OFF CACHE BOOL "" FORCE)
+set(CAPSTONE_BUILD_CSTEST OFF CACHE BOOL "" FORCE)
+set(CAPSTONE_INSTALL OFF CACHE BOOL "" FORCE)
+
+if(NOT EXISTS "${CAPSTONE_SOURCE_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "Locked Capstone source is missing; run Gradle unpackCapstone")
+endif()
+add_subdirectory("${CAPSTONE_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/capstone" EXCLUDE_FROM_ALL)
+
+add_library(kernel_symbol_extractor_decoder SHARED decoder.cpp)
+target_compile_features(kernel_symbol_extractor_decoder PRIVATE cxx_std_17)
+target_link_libraries(kernel_symbol_extractor_decoder PRIVATE capstone_static)
