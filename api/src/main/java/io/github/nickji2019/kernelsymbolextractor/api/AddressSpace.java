@@ -5,5 +5,6 @@ public enum AddressSpace {
     STATIC_VIRTUAL,
     IMAGE_RELATIVE,
     TEXT_RELATIVE,
-    PHYSICAL
+    PHYSICAL,
+    SECTION_RELATIVE
 }

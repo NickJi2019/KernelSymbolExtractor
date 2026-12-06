@@ -33,12 +33,12 @@ internal object CodeImageAccess {
             if (version !in 3..4)
                 throw CodeImageProblem(SourceState.FORMAT_UNSUPPORTED, "code.boot_version", format)
             val headerSize = prefix.getInt(20)
-            val kernelSize = prefix.getInt(8)
+            val kernelSize = Integer.toUnsignedLong(prefix.getInt(8))
             if (headerSize !in 1580..4096 || kernelSize < 1 ||
-                kernelSize.toLong() > source.size - 4096L)
+                kernelSize > source.size - 4096L)
                 throw CodeImageProblem(SourceState.SOURCE_CORRUPT, "code.boot_corrupt", format)
             payloadOffset = 4096L
-            payloadSize = kernelSize.toLong()
+            payloadSize = kernelSize
         }
         if (payloadSize < 64L)
             throw CodeImageProblem(SourceState.FORMAT_UNSUPPORTED, "code.not_raw_image", format)

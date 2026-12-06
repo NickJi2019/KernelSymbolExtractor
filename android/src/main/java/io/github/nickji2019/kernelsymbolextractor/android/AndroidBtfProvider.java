@@ -1,16 +1,23 @@
 package io.github.nickji2019.kernelsymbolextractor.android;
 
-import io.github.nickji2019.kernelsymbolextractor.api.BtfMaterial;
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.api.BtfInput;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.BtfReport;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionRequestSet;
-import io.github.nickji2019.kernelsymbolextractor.api.LegacyKernelEvidenceProvider;
-import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
-import java.util.List;
+import io.github.nickji2019.kernelsymbolextractor.api.AnalysisRequest;
+import io.github.nickji2019.kernelsymbolextractor.api.KernelEvidenceProvider;
+import io.github.nickji2019.kernelsymbolextractor.api.ProviderFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.ProviderKind;
+import io.github.nickji2019.kernelsymbolextractor.api.FactQuery;
 
 /** Queries only caller supplied BTF tables. */
-public final class AndroidBtfProvider implements LegacyKernelEvidenceProvider<List<BtfMaterial>, BtfReport> {
-    @Override public ExtractionOutcome<BtfReport> extract(ExtractionRequestSet request, List<BtfMaterial> input) {
-        return EngineBridge.extractBtf(request, input);
+public final class AndroidBtfProvider implements KernelEvidenceProvider<BtfInput> {
+    private final KernelEvidenceProvider<BtfInput> delegate = KernelExtractors.btf();
+
+    @Override public ProviderKind kind() { return delegate.kind(); }
+    @Override public boolean supports(FactQuery<?> query, BtfInput input) {
+        return delegate.supports(query, input);
+    }
+    @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, BtfInput input) {
+        return delegate.extract(request, input);
     }
 }

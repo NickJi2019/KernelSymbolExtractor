@@ -1,6 +1,6 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
-/** The single built-in probe ownership and evidence-family table. */
+/** Built-in provider-to-probe capability relation and evidence-family metadata. */
 public final class ProviderProbeCatalog {
     private ProviderProbeCatalog() {}
 
@@ -18,21 +18,6 @@ public final class ProviderProbeCatalog {
             case ARM64_DISASSEMBLY -> false;
             case STATIC_DATA -> probe instanceof ProbeSpec.InitializedObject;
         };
-    }
-
-    public static boolean recognizerSupports(ProbeSpec probe) {
-        return probe instanceof ProbeSpec.BtfMemberOffset
-                || probe instanceof ProbeSpec.MemberOffset
-                || probe instanceof ProbeSpec.BtfTypeSize
-                || probe instanceof ProbeSpec.BtfEnumValue
-                || probe instanceof ProbeSpec.SymbolAddress
-                || probe instanceof ProbeSpec.SymbolNeighbor;
-    }
-
-    public static ProviderKind owner(ProbeSpec probe) {
-        ModelSupport.require(probe, "probe");
-        for (ProviderKind kind : ProviderKind.values()) if (accepts(kind, probe)) return kind;
-        throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "probe");
     }
 
     public static EvidenceFamily family(ProviderKind kind) {

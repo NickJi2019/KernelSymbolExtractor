@@ -29,6 +29,8 @@ public sealed interface FactValue permits FactValue.UnsignedValue, FactValue.Sig
 
     record StructLayoutValue(LayoutType.StructType layout) implements FactValue {
         public StructLayoutValue { ModelSupport.require(layout, "layout"); }
+        @Override public boolean equals(Object other) { return SupportStructure.graphEquals(this, other); }
+        @Override public int hashCode() { return SupportStructure.graphHash(this, () -> {}); }
     }
     record InitializedObjectValue(String symbolName, String typeName, UInt64 textRelativeOffset,
             InitializedValue.StructValue value) implements FactValue {
@@ -40,6 +42,8 @@ public sealed interface FactValue permits FactValue.UnsignedValue, FactValue.Sig
             if (!value.typeName().equals(typeName)) throw new ModelConstructionException(
                     ModelConstructionException.Reason.INVALID_VALUE, "value");
         }
+        @Override public boolean equals(Object other) { return SupportStructure.graphEquals(this, other); }
+        @Override public int hashCode() { return SupportStructure.graphHash(this, () -> {}); }
     }
 
     final class UnsignedValue implements FactValue {
@@ -84,16 +88,33 @@ public sealed interface FactValue permits FactValue.UnsignedValue, FactValue.Sig
     final class AddressValue implements FactValue {
         private final UInt64 value;
         private final AddressSpace addressSpace;
+        private final java.util.Optional<String> sectionName;
 
         public AddressValue(UInt64 value, AddressSpace addressSpace) {
+            this(value, addressSpace, java.util.Optional.empty());
+        }
+
+        public AddressValue(SectionRelativeAddress address) {
+            this(ModelSupport.require(address, "address").offset(), AddressSpace.SECTION_RELATIVE,
+                    java.util.Optional.of(address.sectionName()));
+        }
+
+        private AddressValue(UInt64 value, AddressSpace addressSpace, java.util.Optional<String> sectionName) {
             this.value = ModelSupport.require(value, "value");
             this.addressSpace = ModelSupport.require(addressSpace, "addressSpace");
+            this.sectionName = ModelSupport.require(sectionName, "sectionName");
+            if ((addressSpace == AddressSpace.SECTION_RELATIVE) != sectionName.isPresent())
+                throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "sectionName");
         }
 
         public UInt64 value() { return value; }
         public AddressSpace addressSpace() { return addressSpace; }
-        @Override public boolean equals(Object other) { return this == other || other instanceof AddressValue that && value.equals(that.value) && addressSpace == that.addressSpace; }
-        @Override public int hashCode() { return Objects.hash(value, addressSpace); }
+        public java.util.Optional<String> sectionName() { return sectionName; }
+        public java.util.Optional<SectionRelativeAddress> sectionRelativeAddress() {
+            return sectionName.map(name -> new SectionRelativeAddress(name, value));
+        }
+        @Override public boolean equals(Object other) { return this == other || other instanceof AddressValue that && value.equals(that.value) && addressSpace == that.addressSpace && sectionName.equals(that.sectionName); }
+        @Override public int hashCode() { return Objects.hash(value, addressSpace, sectionName); }
     }
 
     final class OffsetValue implements FactValue {

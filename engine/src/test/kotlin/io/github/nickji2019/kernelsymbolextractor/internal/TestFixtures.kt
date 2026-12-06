@@ -11,7 +11,7 @@ internal object TestFixtures {
         "0.1.0-SNAPSHOT", null, SourceTreeState.DIRTY)
 
     fun limits(
-        maxProviderObservations: Int = 1_024,
+        maxProviderObservations: Long = 1_024L,
         maxFacts: Int = 64,
         maxProbesPerFact: Int = 16,
         maxRootArtifacts: Int = 8,

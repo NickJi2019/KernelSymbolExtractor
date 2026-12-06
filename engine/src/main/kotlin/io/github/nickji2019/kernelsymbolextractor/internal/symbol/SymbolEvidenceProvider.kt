@@ -75,10 +75,11 @@ internal object SymbolEvidenceProvider {
                                     !it.absolute && it.address == anchors.single()
                                 }
                                 entry.supports + SupportObservation(
-                                    ProbeSpec.SymbolAddress("_text", data.addressSpace),
-                                    FactValue.AddressValue(UInt64.fromBits(anchor.address),
-                                        data.addressSpace), anchor.location, EvidenceFamily.SYMBOL_TABLE,
-                                    emptyList())
+                                    FactQuery.symbol("_text", data.addressSpace),
+                                    FactValue.AddressValue(UInt64.fromBits(anchor.address), data.addressSpace),
+                                    EvidenceMethod.forQuery(ProviderKind.SYMBOL,
+                                        FactQuery.symbol("_text", data.addressSpace)),
+                                    anchor.location, emptyList())
                             } else entry.supports
                             observations += ProviderObservation.Candidate(key, probe,
                                 FactValue.AddressValue(UInt64.fromBits(address),
@@ -89,7 +90,7 @@ internal object SymbolEvidenceProvider {
                         if (emitted == 0) observations += unavailable("symbol.text_anchor_unavailable")
                     }
                 }
-                if (observations.size > limits.maxProviderObservations())
+                if (observations.size.toLong() > limits.maxProviderObservations())
                     throw EvidenceReconciler.LimitExceeded()
             }
         } catch (_: EvidenceReconciler.LimitExceeded) {

@@ -2,15 +2,35 @@ package io.github.nickji2019.kernelsymbolextractor.api;
 
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 
-/** Provenance for one source in one completed provider call. */
-public record SourceAttempt(int callOrdinal, int sourceOrdinal, SourceKind sourceKind,
-        DetectedFormat detectedFormat, SourceState state, StableCode reason) {
-    public SourceAttempt {
-        if (callOrdinal < 0 || sourceOrdinal < 0) throw new ModelConstructionException(
-                ModelConstructionException.Reason.INVALID_VALUE, "ordinal");
-        ModelSupport.require(sourceKind, "sourceKind");
-        ModelSupport.require(detectedFormat, "detectedFormat");
-        ModelSupport.require(state, "state");
-        ModelSupport.require(reason, "reason");
+/** Immutable identity node for one source handled by a provider invocation. */
+public final class SourceAttempt {
+    private final FactScope scope;
+    private final SourceKind sourceKind;
+    private final DetectedFormat detectedFormat;
+    private final SourceState state;
+    private final StableCode reason;
+    private final UInt64 sourceByteCount;
+    private final ProviderAttempt providerAttempt;
+
+    public SourceAttempt(FactScope scope, SourceKind sourceKind, DetectedFormat detectedFormat,
+            SourceState state, StableCode reason, UInt64 sourceByteCount,
+            ProviderAttempt providerAttempt) {
+        this.scope = ModelSupport.require(scope, "scope");
+        this.sourceKind = ModelSupport.require(sourceKind, "sourceKind");
+        this.detectedFormat = ModelSupport.require(detectedFormat, "detectedFormat");
+        this.state = ModelSupport.require(state, "state");
+        this.reason = ModelSupport.require(reason, "reason");
+        this.sourceByteCount = sourceByteCount;
+        this.providerAttempt = ModelSupport.require(providerAttempt, "providerAttempt");
+        if (state == SourceState.READY && sourceByteCount == null)
+            throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "sourceByteCount");
     }
+
+    public FactScope scope() { return scope; }
+    public SourceKind sourceKind() { return sourceKind; }
+    public DetectedFormat detectedFormat() { return detectedFormat; }
+    public SourceState state() { return state; }
+    public StableCode reason() { return reason; }
+    public UInt64 sourceByteCount() { return sourceByteCount; }
+    public ProviderAttempt providerAttempt() { return providerAttempt; }
 }

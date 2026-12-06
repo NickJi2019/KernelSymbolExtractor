@@ -16,11 +16,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class LayoutRecordProtocolTest {
     private static final KernelRecord.SourceRef SOURCE = new KernelRecord.SourceRef(0, 0);
-    private static final ProbeSpec.BtfStructLayout PROBE = new ProbeSpec.BtfStructLayout("foo");
+    private static final FactQuery.StructLayout QUERY = FactQuery.structLayout("foo",
+            new VerificationPolicy.RequireIndependentFamilies(1));
+    private static final EvidenceMethod METHOD = new EvidenceMethod(ProviderKind.BTF,
+            EvidenceFamily.TYPE_INFO, new StableCode("btf.struct_layout"),
+            java.util.Set.of(FactKind.STRUCT_LAYOUT));
     private static final StableCode REASON = new StableCode("source.test");
-    private static final AnalysisRequest REQUEST = new AnalysisRequest(List.of(
-            new FactQuery.StructLayout("layout", "foo",
-                    new VerificationPolicy.RequireIndependentFamilies(1))));
+    private static final AnalysisRequest REQUEST = AnalysisRequest.of(QUERY);
 
     private static RecordProtocolSink sink() throws Exception {
         RecordProtocolSink sink = new RecordProtocolSink(REQUEST, record -> {}, true);
@@ -34,7 +36,7 @@ final class LayoutRecordProtocolTest {
     }
 
     private static void begin(RecordProtocolSink sink, long ordinal) throws Exception {
-        sink.accept(new KernelRecord.LayoutCandidateBegin("layout", PROBE, ref(ordinal),
+        sink.accept(new KernelRecord.LayoutCandidateBegin(QUERY, METHOD, ref(ordinal),
                 new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(24), UInt64.fromBits(24))));
     }
 
@@ -64,26 +66,26 @@ final class LayoutRecordProtocolTest {
         try (RecordProtocolSink equal = sink()) {
             tree(equal, 0, 1);
             tree(equal, 1, 1);
-            terminal(equal, new KernelRecord.FactEnd.Value(0, "layout", ref(0),
+            terminal(equal, new KernelRecord.FactEnd.Value(0, QUERY, ref(0),
                     VerificationLevel.SINGLE_SOURCE, true));
         }
         try (RecordProtocolSink forgedConflict = sink()) {
             tree(forgedConflict, 0, 1);
             tree(forgedConflict, 1, 1);
             assertThrows(IllegalStateException.class, () -> terminal(forgedConflict,
-                    new KernelRecord.FactEnd.Conflict(0, "layout")));
+                    new KernelRecord.FactEnd.Conflict(0, QUERY)));
         }
         try (RecordProtocolSink forgedWinner = sink()) {
             tree(forgedWinner, 0, 1);
             assertThrows(IllegalStateException.class, () -> terminal(forgedWinner,
-                    new KernelRecord.FactEnd.Value(0, "layout", ref(1),
+                    new KernelRecord.FactEnd.Value(0, QUERY, ref(1),
                             VerificationLevel.SINGLE_SOURCE, true)));
         }
         try (RecordProtocolSink different = sink()) {
             tree(different, 0, 1);
             tree(different, 1, 8);
             tree(different, 2, 7);
-            terminal(different, new KernelRecord.FactEnd.Conflict(0, "layout"));
+            terminal(different, new KernelRecord.FactEnd.Conflict(0, QUERY));
         }
     }
 
@@ -112,14 +114,14 @@ final class LayoutRecordProtocolTest {
                     new LayoutShape.Struct("foo", UInt64.fromBits(16), 1)));
             aborted.accept(new KernelRecord.LayoutCandidateAbort(ref(0),
                     new StableCode("btf.malformed")));
-            aborted.accept(new KernelRecord.SourceProbeState("layout", PROBE, SOURCE, 0, 0,
+            aborted.accept(new KernelRecord.SourceProbeState(QUERY, METHOD, SOURCE, 0, 0,
                     KernelRecord.SourceProbeState.State.FAILED,
                     new StableCode("btf.malformed")));
             aborted.accept(new KernelRecord.SourceEnd(SOURCE, DetectedFormat.RAW_BTF,
                     SourceState.READY, UInt64.fromBits(64), List.of(), REASON));
             aborted.accept(new KernelRecord.ProviderEnd(0, ProviderTerminalState.FAILED, REASON));
             assertThrows(IllegalStateException.class, () -> aborted.accept(
-                    new KernelRecord.FactEnd.Value(0, "layout", ref(0),
+                    new KernelRecord.FactEnd.Value(0, QUERY, ref(0),
                             VerificationLevel.SINGLE_SOURCE, true)));
         }
         try (RecordProtocolSink dangling = sink()) {

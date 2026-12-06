@@ -4,15 +4,23 @@ import io.github.nickji2019.kernelsymbolextractor.api.*
 
 /** Keeps requested exact names and nearest address groups during one source pass. */
 internal class SymbolQueryCollector(private val probes: List<ProbeSpec>,
-    private val sourceSpace: AddressSpace, private val textAnchor: Long?) {
+    private val sourceSpace: AddressSpace, textAnchor: Long?) {
+    private var textAnchor: Long? = textAnchor
     private val exact = probes.filterIsInstance<ProbeSpec.SymbolAddress>()
         .map { it.symbolName() }.toSet()
     private val nearest = probes.filterIsInstance<ProbeSpec.SymbolNeighbor>()
         .associateWith { Nearest(it) }
     private val named = ArrayList<SymbolEntry>()
+    private var retainedTextAnchor = false
 
     fun accept(entry: SymbolEntry) {
-        if (entry.name in exact || entry.name == "_text") named += entry
+        if (entry.name in exact) {
+            named += entry
+        } else if (entry.name == "_text" && !retainedTextAnchor &&
+            !entry.absolute && entry.address != 0L && entry.address == textAnchor) {
+            named += entry
+            retainedTextAnchor = true
+        }
         if (entry.absolute || entry.address == 0L) return
         for (selection in nearest.values) selection.accept(entry, sourceSpace, textAnchor)
     }
@@ -21,6 +29,8 @@ internal class SymbolQueryCollector(private val probes: List<ProbeSpec>,
         addAll(named)
         for (group in nearest.values) for (entry in group.entries) if (entry !in this) add(entry)
     }
+
+    fun setTextAnchor(anchor: Long) { textAnchor = anchor }
 
     private class Nearest(private val probe: ProbeSpec.SymbolNeighbor) {
         var address: Long? = null

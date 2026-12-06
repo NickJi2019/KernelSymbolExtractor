@@ -35,18 +35,15 @@ public final class AndroidFactAnalyzerTest {
         String text = System.getenv("KSE_TEST_BOOT_IMAGE");
         assumeTrue(text != null && Files.isRegularFile(Path.of(text)));
         ArtifactSource boot = fileSource(Path.of(text));
-        var material = ((BtfConversionOutcome.Completed) AndroidBtfConversions.fromAndroidBoot(
-                boot, BtfTarget.AARCH64_LE)).material();
         var policy = new VerificationPolicy.RequireIndependentFamilies(1);
-        var pid = new FactQuery.MemberOffset("task.pid", "task_struct", List.of("pid"), policy);
-        var size = new FactQuery.TypeSize("cred.size", "cred", policy);
-        var object = new FactQuery.InitializedObject("cred.initialized", "init_cred", "cred", policy);
-        AnalysisRequest request = AnalysisRequest.withObjectDependencies(List.of(pid, size, object));
-        var outcome = AndroidKernelExtractors.analyzer().analyze(request, List.of(
-                new ProviderCall<>(KernelExtractors.btf(), new BtfInput.Materials(List.of(material))),
-                new ProviderCall<>(KernelExtractors.symbols(), new SymbolInput.AndroidBoot(boot)),
-                new ProviderCall<>(new AndroidStaticDataProvider(),
-                        new StaticDataInput.AndroidBootForAnalysis(boot, UInt64.fromBits(0)))));
+        var pid = FactQuery.memberOffset("task_struct", List.of("pid"), policy);
+        var size = FactQuery.typeSize("cred", policy);
+        var layout = FactQuery.structLayout("cred", policy);
+        var symbol = FactQuery.symbol("init_cred", AddressSpace.TEXT_RELATIVE, policy);
+        var object = FactQuery.initializedObject("init_cred", "cred", policy);
+        AnalysisRequest request = AnalysisRequest.of(pid, size, layout, symbol, object);
+        var outcome = AndroidKernelExtractors.analyzer().analyze(request,
+                List.of(KernelInput.androidBoot(boot, BtfTarget.AARCH64_LE, UInt64.fromBits(0))), List.of());
         assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
         var report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
         assertEquals(1496L, report.result(pid).candidates().get(0).value().value().toBits());
@@ -60,49 +57,30 @@ public final class AndroidFactAnalyzerTest {
         String text = System.getenv("KSE_TEST_BOOT_IMAGE");
         assumeTrue(text != null && Files.isRegularFile(Path.of(text)));
         ArtifactSource boot = fileSource(Path.of(text));
-        var material = ((BtfConversionOutcome.Completed) AndroidBtfConversions.fromAndroidBoot(
-                boot, BtfTarget.AARCH64_LE)).material();
-        var object = new FactQuery.InitializedObject("missing", "init_cred", "kse_absent_type",
-                new VerificationPolicy.RequireIndependentFamilies(1));
-        AnalysisRequest request = AnalysisRequest.withObjectDependencies(List.of(object));
-        AtomicInteger opens = new AtomicInteger();
-        ArtifactSource image = () -> { opens.incrementAndGet(); throw new AssertionError(); };
-        var outcome = AndroidKernelExtractors.analyzer().analyze(request, List.of(
-                new ProviderCall<>(KernelExtractors.btf(), new BtfInput.Materials(List.of(material))),
-                new ProviderCall<>(KernelExtractors.symbols(), new SymbolInput.AndroidBoot(boot)),
-                new ProviderCall<>(new AndroidStaticDataProvider(),
-                        new StaticDataInput.AndroidBootForAnalysis(image, UInt64.fromBits(0)))));
+        var policy = new VerificationPolicy.RequireIndependentFamilies(1);
+        var object = FactQuery.initializedObject("init_cred", "kse_absent_type", policy);
+        var layout = FactQuery.structLayout("kse_absent_type", policy);
+        var symbol = FactQuery.symbol("init_cred", AddressSpace.TEXT_RELATIVE, policy);
+        AnalysisRequest request = AnalysisRequest.of(object, layout, symbol);
+        var outcome = AndroidKernelExtractors.analyzer().analyze(request,
+                List.of(KernelInput.androidBoot(boot, BtfTarget.AARCH64_LE, UInt64.fromBits(0))), List.of());
         assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
         var report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
         assertEquals(FactState.NO_CANDIDATE, report.result(object).state());
-        assertEquals(FactState.VALUE, report.fact("missing.symbol").state());
-        assertEquals(0, opens.get());
-        assertEquals(SourceState.NOT_OPENED, report.sources().get(report.sources().size() - 1).state());
-    }
-
-    @Test public void analysisOnlyInputIsRejectedBeforeOpen() {
-        AtomicInteger opens = new AtomicInteger();
-        ArtifactSource image = () -> { opens.incrementAndGet(); throw new AssertionError(); };
-        var object = new FactQuery.InitializedObject("object", "init_cred", "cred",
-                new VerificationPolicy.RequireIndependentFamilies(1));
-        AnalysisRequest request = AnalysisRequest.withObjectDependencies(List.of(object));
-        var outcome = new AndroidStaticDataProvider().extract(request,
-                new StaticDataInput.AndroidBootForAnalysis(image, UInt64.fromBits(0)));
-        assertTrue(outcome instanceof ExtractionOutcome.Rejected<?>);
-        assertEquals(0, opens.get());
+        assertEquals(FactState.VALUE, report.result(symbol).state());
+        assertEquals(request, report.request());
     }
 
     @Test public void preInterruptedCallDoesNotOpenSource() {
         AtomicInteger opens = new AtomicInteger();
         ArtifactSource source = () -> { opens.incrementAndGet(); throw new AssertionError(); };
-        AnalysisRequest request = new AnalysisRequest(List.of(new FactQuery.SymbolLookup(
-                "init_cred", "init_cred", AddressSpace.TEXT_RELATIVE,
-                new VerificationPolicy.RequireIndependentFamilies(1))));
+        AnalysisRequest request = AnalysisRequest.of(FactQuery.symbol("init_cred",
+                AddressSpace.TEXT_RELATIVE, new VerificationPolicy.RequireIndependentFamilies(1)));
         Thread.currentThread().interrupt();
         try {
-            assertTrue(AndroidKernelExtractors.analyzer().analyze(request, List.of(
-                    new ProviderCall<>(KernelExtractors.symbols(),
-                            new SymbolInput.AndroidBoot(source)))) instanceof ExtractionOutcome.Cancelled<?>);
+            assertTrue(AndroidKernelExtractors.analyzer().analyze(request,
+                    List.of(KernelInput.androidBoot(source, BtfTarget.AARCH64_LE, UInt64.fromBits(0))),
+                    List.of()) instanceof ExtractionOutcome.Cancelled<?>);
             assertEquals(0, opens.get());
         } finally {
             Thread.interrupted();

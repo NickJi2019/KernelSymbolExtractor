@@ -2,18 +2,107 @@ package io.github.nickji2019.kernelsymbolextractor.api;
 
 import java.util.List;
 
-/** A caller-named fact independent of the source used to establish it. */
+/** A typed fact request whose identity is its immutable query semantics. */
 public sealed interface FactQuery<T extends FactValue> permits FactQuery.MemberOffset,
         FactQuery.TypeSize, FactQuery.StructLayout, FactQuery.EnumValue, FactQuery.SymbolLookup,
         FactQuery.SymbolNeighbor, FactQuery.InitializedObject {
-    String key();
+    FactScope scope();
     Class<T> valueClass();
+    default FactKind factKind() {
+        if (this instanceof MemberOffset) return FactKind.MEMBER_OFFSET;
+        if (this instanceof TypeSize) return FactKind.TYPE_SIZE;
+        if (this instanceof StructLayout) return FactKind.STRUCT_LAYOUT;
+        if (this instanceof EnumValue) return FactKind.ENUM_VALUE;
+        if (this instanceof SymbolLookup) return FactKind.SYMBOL_LOOKUP;
+        if (this instanceof SymbolNeighbor) return FactKind.SYMBOL_NEIGHBOR;
+        return FactKind.INITIALIZED_OBJECT;
+    }
 
-    record MemberOffset(String key, String typeName, List<String> memberPath,
+    static MemberOffset memberOffset(String typeName, String memberName) {
+        return memberOffset(FactScope.kernelImage(), typeName, List.of(memberName), defaults());
+    }
+    static MemberOffset memberOffset(String typeName, String memberName, VerificationPolicy policy) {
+        return memberOffset(FactScope.kernelImage(), typeName, List.of(memberName), policy);
+    }
+    static MemberOffset memberOffset(String typeName, List<String> memberPath, VerificationPolicy policy) {
+        return memberOffset(FactScope.kernelImage(), typeName, memberPath, policy);
+    }
+    static MemberOffset memberOffset(FactScope scope, String typeName, String memberName) {
+        return memberOffset(scope, typeName, List.of(memberName), defaults());
+    }
+    static MemberOffset memberOffset(FactScope scope, String typeName, List<String> memberPath,
+            VerificationPolicy policy) {
+        return new MemberOffset(scope, typeName, memberPath, policy);
+    }
+    static TypeSize typeSize(String typeName) { return typeSize(FactScope.kernelImage(), typeName, defaults()); }
+    static TypeSize typeSize(String typeName, VerificationPolicy policy) { return typeSize(FactScope.kernelImage(), typeName, policy); }
+    static TypeSize typeSize(FactScope scope, String typeName) { return typeSize(scope, typeName, defaults()); }
+    static TypeSize typeSize(FactScope scope, String typeName, VerificationPolicy policy) {
+        return new TypeSize(scope, typeName, policy);
+    }
+    static StructLayout structLayout(String typeName) {
+        return structLayout(FactScope.kernelImage(), typeName, defaults());
+    }
+    static StructLayout structLayout(String typeName, VerificationPolicy policy) {
+        return structLayout(FactScope.kernelImage(), typeName, policy);
+    }
+    static StructLayout structLayout(FactScope scope, String typeName, VerificationPolicy policy) {
+        return new StructLayout(scope, typeName, policy);
+    }
+    static EnumValue enumValue(String typeName, String memberName) {
+        return enumValue(FactScope.kernelImage(), typeName, memberName, defaults());
+    }
+    static EnumValue enumValue(String typeName, String memberName, VerificationPolicy policy) {
+        return enumValue(FactScope.kernelImage(), typeName, memberName, policy);
+    }
+    static EnumValue enumValue(FactScope scope, String typeName, String memberName,
+            VerificationPolicy policy) { return new EnumValue(scope, typeName, memberName, policy); }
+    static SymbolLookup symbol(String symbolName, AddressSpace addressSpace) {
+        return symbol(FactScope.kernelImage(), symbolName, addressSpace, SymbolFilter.any(), defaults());
+    }
+    static SymbolLookup symbol(String symbolName, AddressSpace addressSpace, VerificationPolicy policy) {
+        return symbol(FactScope.kernelImage(), symbolName, addressSpace, SymbolFilter.any(), policy);
+    }
+    static SymbolLookup symbol(String symbolName, AddressSpace addressSpace, SymbolFilter filter,
+            VerificationPolicy policy) {
+        return symbol(FactScope.kernelImage(), symbolName, addressSpace, filter, policy);
+    }
+    static SymbolLookup symbol(FactScope scope, String symbolName, AddressSpace addressSpace) {
+        return symbol(scope, symbolName, addressSpace, SymbolFilter.any(), defaults());
+    }
+    static SymbolLookup symbol(FactScope scope, String symbolName, AddressSpace addressSpace,
+            VerificationPolicy policy) {
+        return symbol(scope, symbolName, addressSpace, SymbolFilter.any(), policy);
+    }
+    static SymbolLookup symbol(FactScope scope, String symbolName, AddressSpace addressSpace,
+            SymbolFilter filter, VerificationPolicy policy) {
+        return new SymbolLookup(scope, symbolName, addressSpace, filter, policy);
+    }
+    static SymbolLookup sectionSymbol(FactScope.KernelModule scope, String symbolName,
+            String sectionName, SymbolFilter filter, VerificationPolicy policy) {
+        return new SymbolLookup(scope, symbolName, AddressSpace.SECTION_RELATIVE,
+                java.util.Optional.of(sectionName), filter, policy);
+    }
+    static SymbolNeighbor symbolNeighbor(UInt64 target, AddressSpace addressSpace,
+            SymbolNeighborDirection direction) {
+        return new SymbolNeighbor(FactScope.kernelImage(), target, addressSpace, direction,
+                SymbolFilter.any(), defaults());
+    }
+    static InitializedObject initializedObject(String symbolName, String typeName) {
+        return initializedObject(FactScope.kernelImage(), symbolName, typeName, defaults());
+    }
+    static InitializedObject initializedObject(String symbolName, String typeName, VerificationPolicy policy) {
+        return initializedObject(FactScope.kernelImage(), symbolName, typeName, policy);
+    }
+    static InitializedObject initializedObject(FactScope scope, String symbolName, String typeName,
+            VerificationPolicy policy) { return new InitializedObject(scope, symbolName, typeName, policy); }
+
+    private static VerificationPolicy defaults() { return new VerificationPolicy.RequireIndependentFamilies(1); }
+
+    record MemberOffset(FactScope scope, String typeName, List<String> memberPath,
             VerificationPolicy verification) implements FactQuery<FactValue.OffsetValue> {
         public MemberOffset {
-            ModelSupport.requireFactKey(key, "key");
-            ModelSupport.requireString(typeName, "typeName");
+            ModelSupport.require(scope, "scope"); ModelSupport.requireString(typeName, "typeName");
             memberPath = ModelSupport.copyList(memberPath, "memberPath");
             if (memberPath.isEmpty()) throw new ModelConstructionException(
                     ModelConstructionException.Reason.INVALID_VALUE, "memberPath");
@@ -23,82 +112,58 @@ public sealed interface FactQuery<T extends FactValue> permits FactQuery.MemberO
         @Override public Class<FactValue.OffsetValue> valueClass() { return FactValue.OffsetValue.class; }
     }
 
-    record TypeSize(String key, String typeName,
-            VerificationPolicy verification) implements FactQuery<FactValue.OffsetValue> {
-        public TypeSize {
-            ModelSupport.requireFactKey(key, "key");
-            ModelSupport.requireString(typeName, "typeName");
-            ModelSupport.require(verification, "verification");
-        }
+    record TypeSize(FactScope scope, String typeName, VerificationPolicy verification)
+            implements FactQuery<FactValue.OffsetValue> {
+        public TypeSize { ModelSupport.require(scope, "scope"); ModelSupport.requireString(typeName, "typeName"); ModelSupport.require(verification, "verification"); }
         @Override public Class<FactValue.OffsetValue> valueClass() { return FactValue.OffsetValue.class; }
     }
 
-    record StructLayout(String key, String typeName,
-            VerificationPolicy verification) implements FactQuery<FactValue.StructLayoutValue> {
-        public StructLayout {
-            ModelSupport.requireFactKey(key, "key");
-            ModelSupport.requireString(typeName, "typeName");
-            ModelSupport.require(verification, "verification");
-        }
-        @Override public Class<FactValue.StructLayoutValue> valueClass() {
-            return FactValue.StructLayoutValue.class;
-        }
+    record StructLayout(FactScope scope, String typeName, VerificationPolicy verification)
+            implements FactQuery<FactValue.StructLayoutValue> {
+        public StructLayout { ModelSupport.require(scope, "scope"); ModelSupport.requireString(typeName, "typeName"); ModelSupport.require(verification, "verification"); }
+        @Override public Class<FactValue.StructLayoutValue> valueClass() { return FactValue.StructLayoutValue.class; }
     }
 
-    record EnumValue(String key, String typeName, String memberName,
-            VerificationPolicy verification) implements FactQuery<FactValue.SignedValue> {
-        public EnumValue {
-            ModelSupport.requireFactKey(key, "key");
-            ModelSupport.requireString(typeName, "typeName");
-            ModelSupport.requireString(memberName, "memberName");
-            ModelSupport.require(verification, "verification");
-        }
+    record EnumValue(FactScope scope, String typeName, String memberName, VerificationPolicy verification)
+            implements FactQuery<FactValue.SignedValue> {
+        public EnumValue { ModelSupport.require(scope, "scope"); ModelSupport.requireString(typeName, "typeName"); ModelSupport.requireString(memberName, "memberName"); ModelSupport.require(verification, "verification"); }
         @Override public Class<FactValue.SignedValue> valueClass() { return FactValue.SignedValue.class; }
     }
 
-    record SymbolLookup(String key, String symbolName, AddressSpace addressSpace,
-            SymbolFilter filter,
-            VerificationPolicy verification) implements FactQuery<FactValue.AddressValue> {
-        public SymbolLookup(String key, String symbolName, AddressSpace addressSpace,
+    record SymbolLookup(FactScope scope, String symbolName, AddressSpace addressSpace,
+            java.util.Optional<String> sectionName, SymbolFilter filter, VerificationPolicy verification)
+            implements FactQuery<FactValue.AddressValue> {
+        public SymbolLookup(FactScope scope, String symbolName, AddressSpace addressSpace,
+                SymbolFilter filter, VerificationPolicy verification) {
+            this(scope, symbolName, addressSpace, java.util.Optional.empty(), filter, verification);
+        }
+        public SymbolLookup(FactScope scope, String symbolName, AddressSpace addressSpace,
                 VerificationPolicy verification) {
-            this(key, symbolName, addressSpace, SymbolFilter.any(), verification);
+            this(scope, symbolName, addressSpace, java.util.Optional.empty(), SymbolFilter.any(), verification);
         }
         public SymbolLookup {
-            ModelSupport.requireFactKey(key, "key");
-            ModelSupport.requireSymbolText(symbolName, "symbolName");
-            ModelSupport.require(addressSpace, "addressSpace");
+            ModelSupport.require(scope, "scope"); ModelSupport.requireSymbolText(symbolName, "symbolName");
+            ModelSupport.require(addressSpace, "addressSpace"); ModelSupport.require(sectionName, "sectionName");
+            sectionName.ifPresent(value -> ModelSupport.requireSymbolText(value, "sectionName"));
             ModelSupport.require(filter, "filter");
             ModelSupport.require(verification, "verification");
+            if ((addressSpace == AddressSpace.SECTION_RELATIVE) != sectionName.isPresent()
+                    || (addressSpace == AddressSpace.SECTION_RELATIVE && !(scope instanceof FactScope.KernelModule)))
+                throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "scope");
         }
         @Override public Class<FactValue.AddressValue> valueClass() { return FactValue.AddressValue.class; }
     }
 
-    record SymbolNeighbor(String key, UInt64 target, AddressSpace addressSpace,
-            SymbolNeighborDirection direction, SymbolFilter filter,
-            VerificationPolicy verification) implements FactQuery<FactValue.SymbolNeighborValue> {
-        public SymbolNeighbor {
-            ModelSupport.requireFactKey(key, "key");
-            ModelSupport.require(target, "target");
-            ModelSupport.require(addressSpace, "addressSpace");
-            ModelSupport.require(direction, "direction");
-            ModelSupport.require(filter, "filter");
-            ModelSupport.require(verification, "verification");
-        }
-        @Override public Class<FactValue.SymbolNeighborValue> valueClass() {
-            return FactValue.SymbolNeighborValue.class;
-        }
+    record SymbolNeighbor(FactScope scope, UInt64 target, AddressSpace addressSpace,
+            SymbolNeighborDirection direction, SymbolFilter filter, VerificationPolicy verification)
+            implements FactQuery<FactValue.SymbolNeighborValue> {
+        public SymbolNeighbor { ModelSupport.require(scope, "scope"); ModelSupport.require(target, "target"); ModelSupport.require(addressSpace, "addressSpace"); ModelSupport.require(direction, "direction"); ModelSupport.require(filter, "filter"); ModelSupport.require(verification, "verification"); if (scope instanceof FactScope.KernelModule && addressSpace == AddressSpace.SECTION_RELATIVE) throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "addressSpace"); }
+        @Override public Class<FactValue.SymbolNeighborValue> valueClass() { return FactValue.SymbolNeighborValue.class; }
     }
 
-    record InitializedObject(String key, String symbolName, String typeName,
+    record InitializedObject(FactScope scope, String symbolName, String typeName,
             VerificationPolicy verification) implements FactQuery<FactValue.InitializedObjectValue> {
-        public InitializedObject {
-            ModelSupport.requireFactKey(key, "key");
-            ModelSupport.requireString(symbolName, "symbolName");
-            ModelSupport.requireString(typeName, "typeName");
-            ModelSupport.require(verification, "verification");
-        }
-        @Override public Class<FactValue.InitializedObjectValue> valueClass() {
-            return FactValue.InitializedObjectValue.class;
-        }
+        public InitializedObject { ModelSupport.require(scope, "scope"); ModelSupport.requireString(symbolName, "symbolName"); ModelSupport.requireString(typeName, "typeName"); ModelSupport.require(verification, "verification"); }
+        @Override public Class<FactValue.InitializedObjectValue> valueClass() { return FactValue.InitializedObjectValue.class; }
     }
 }

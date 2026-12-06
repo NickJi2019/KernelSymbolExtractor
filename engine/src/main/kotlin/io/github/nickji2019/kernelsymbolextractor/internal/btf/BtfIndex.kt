@@ -313,61 +313,135 @@ internal class BtfIndex private constructor(
         val matches = allRecords().filter { it.kind == 4 && name(it.nameOffset) == typeName }
         if (matches.size > 1) throw BtfProblem("btf.ambiguous")
         val record = matches.singleOrNull() ?: return null
-        val layout = layoutOf(record.id, 0, hashSetOf()) as? LayoutType.StructType
+        val layout = layoutOf(record.id, checkpoint) as? LayoutType.StructType
             ?: throw BtfProblem("btf.malformed")
         return LayoutFound(layout, record.offset, 12 + 12 * record.vlen)
     }
 
-    private fun layoutOf(typeId: Int, depth: Int, seen: MutableSet<Int>): LayoutType {
-        if (depth > 16) return LayoutType.UnsupportedType("btf.depth_limit")
-        if (!seen.add(typeId)) return LayoutType.UnsupportedType("btf.type_cycle")
-        try {
-            val r = record(typeId)
-            return when (r.kind) {
-                8, 9, 10, 11, 18 -> layoutOf(r.sizeOrType.toInt(), depth + 1, seen)
-                1 -> {
-                    val encoding = reader.u32(r.extraOffset)
-                    val bits = (encoding and 255L).toInt()
-                    val offset = (encoding ushr 16) and 255L
-                    if (offset != 0L || bits != r.sizeOrType.toInt() * 8 || bits !in setOf(8, 16, 32, 64))
-                        LayoutType.UnsupportedType("btf.int_unsupported")
-                    else LayoutType.IntegerType(bits, encoding and 0x01000000L != 0L)
-                }
-                2 -> LayoutType.PointerType()
-                3 -> {
-                    val count = reader.u32(r.extraOffset + 8)
-                    if (count > 64) LayoutType.UnsupportedType("btf.array_limit")
-                    else {
-                        val element = layoutOf(reader.u32(r.extraOffset).toInt(), depth + 1, seen)
-                        if (element is LayoutType.IntegerType || element is LayoutType.PointerType)
-                            LayoutType.ArrayType(element, count.toInt())
-                        else LayoutType.UnsupportedType("btf.array_element_unsupported")
-                    }
-                }
-                4 -> {
-                    val members = ArrayList<LayoutMember>(r.vlen)
-                    val names = HashSet<String>()
-                    for (i in 0 until r.vlen) {
-                        val at = r.extraOffset + i.toLong() * 12L
-                        val memberName = name(reader.u32(at))
-                        val encoded = reader.u32(at + 8)
-                        val bitOffset = if (r.flag) encoded and 0x00ff_ffffL else encoded
-                        val bitSize = if (r.flag) encoded ushr 24 else 0L
-                        val kind = when {
-                            memberName.isEmpty() -> LayoutType.UnsupportedType("btf.anonymous_member")
-                            !names.add(memberName) -> LayoutType.UnsupportedType("btf.duplicate_member")
-                            bitSize != 0L || bitOffset % 8L != 0L ->
-                                LayoutType.UnsupportedType("btf.bitfield_unsupported")
-                            else -> layoutOf(reader.u32(at + 4).toInt(), depth + 1, seen)
+    private data class LayoutMemberShape(val name: String, val byteOffset: Long,
+        val bitWidth: Int, val typeId: Int?, val fixed: LayoutType?)
+    private data class LayoutBuildFrame(val record: Record, val childIds: List<Int?>,
+        val values: MutableList<LayoutType?>, val members: List<LayoutMemberShape>?) {
+        var nextChild = 0
+    }
+
+    private fun layoutOf(typeId: Int, checkpoint: OperationCheckpoint): LayoutType {
+        val stack = java.util.ArrayDeque<LayoutBuildFrame>()
+        val active = HashSet<Int>()
+        var requested: Int? = typeId
+        var result: LayoutType? = null
+        while (true) {
+            checkpoint.check()
+            if (requested != null) {
+                val id = requested
+                requested = null
+                if (!active.add(id)) result = LayoutType.UnsupportedType("btf.type_cycle")
+                else {
+                    val current = record(id)
+                    when (current.kind) {
+                        1 -> {
+                            val encoding = reader.u32(current.extraOffset)
+                            val bits = (encoding and 255L).toInt()
+                            val offset = (encoding ushr 16) and 255L
+                            active.remove(id)
+                            result = if (offset != 0L || bits != current.sizeOrType.toInt() * 8 ||
+                                bits !in setOf(8, 16, 32, 64)) LayoutType.UnsupportedType("btf.int_unsupported")
+                                else LayoutType.IntegerType(bits, encoding and 0x01000000L != 0L)
                         }
-                        members += LayoutMember(memberName, UInt64.fromBits(bitOffset / 8L),
-                            bitSize.toInt(), kind)
+                        2 -> { active.remove(id); result = LayoutType.PointerType() }
+                        8, 9, 10, 11, 18 -> {
+                            val frame = LayoutBuildFrame(current, listOf(current.sizeOrType.toInt()),
+                                mutableListOf(null), null)
+                            stack.addLast(frame)
+                            requested = current.sizeOrType.toInt()
+                        }
+                        3 -> {
+                            val count = reader.u32(current.extraOffset + 8)
+                            if (count > Int.MAX_VALUE.toLong()) {
+                                active.remove(id)
+                                result = LayoutType.UnsupportedType("btf.array_unrepresentable")
+                            } else {
+                                val frame = LayoutBuildFrame(current,
+                                    listOf(reader.u32(current.extraOffset).toInt()), mutableListOf(null), null)
+                                stack.addLast(frame)
+                                requested = reader.u32(current.extraOffset).toInt()
+                            }
+                        }
+                        4 -> {
+                            val shapes = ArrayList<LayoutMemberShape>(current.vlen)
+                            val names = HashSet<String>()
+                            val childIds = ArrayList<Int?>(current.vlen)
+                            val values = ArrayList<LayoutType?>(current.vlen)
+                            for (index in 0 until current.vlen) {
+                                checkpoint.check()
+                                val at = current.extraOffset + index.toLong() * 12L
+                                val memberName = name(reader.u32(at))
+                                val encoded = reader.u32(at + 8)
+                                val bitOffset = if (current.flag) encoded and 0x00ff_ffffL else encoded
+                                val bitSize = if (current.flag) encoded ushr 24 else 0L
+                                val memberType = reader.u32(at + 4).toInt()
+                                val fixed = when {
+                                    memberName.isEmpty() -> LayoutType.UnsupportedType("btf.anonymous_member")
+                                    !names.add(memberName) -> LayoutType.UnsupportedType("btf.duplicate_member")
+                                    bitSize != 0L || bitOffset % 8L != 0L ->
+                                        LayoutType.UnsupportedType("btf.bitfield_unsupported")
+                                    else -> null
+                                }
+                                shapes += LayoutMemberShape(memberName, bitOffset / 8L,
+                                    bitSize.toInt(), if (fixed == null) memberType else null, fixed)
+                                childIds += if (fixed == null) memberType else null
+                                values += fixed
+                            }
+                            val frame = LayoutBuildFrame(current, childIds, values, shapes)
+                            stack.addLast(frame)
+                            val next = nextLayoutChild(frame)
+                            if (next == null) {
+                                stack.removeLast(); active.remove(id)
+                                result = buildLayout(frame)
+                            } else {
+                                frame.nextChild = next
+                                requested = childIds[next]
+                            }
+                        }
+                        else -> { active.remove(id); result = LayoutType.UnsupportedType("btf.kind_unsupported") }
                     }
-                    LayoutType.StructType(name(r.nameOffset), UInt64.fromBits(r.sizeOrType), members)
                 }
-                else -> LayoutType.UnsupportedType("btf.kind_unsupported")
             }
-        } finally { seen.remove(typeId) }
+            val value = result ?: continue
+            if (stack.isEmpty()) return value
+            val parent = stack.last()
+            parent.values[parent.nextChild] = value
+            val next = nextLayoutChild(parent)
+            if (next == null) {
+                stack.removeLast()
+                active.remove(parent.record.id)
+                result = buildLayout(parent)
+            } else {
+                parent.nextChild = next
+                requested = parent.childIds[next]
+                result = null
+            }
+        }
+    }
+
+    private fun nextLayoutChild(frame: LayoutBuildFrame): Int? =
+        frame.values.indices.firstOrNull { frame.childIds[it] != null && frame.values[it] == null }
+
+    private fun buildLayout(frame: LayoutBuildFrame): LayoutType = when (frame.record.kind) {
+        8, 9, 10, 11, 18 -> frame.values.single()!!
+        3 -> {
+            val count = reader.u32(frame.record.extraOffset + 8).toInt()
+            val element = frame.values.single()!!
+            if (element is LayoutType.IntegerType || element is LayoutType.PointerType)
+                LayoutType.ArrayType(element, count)
+            else LayoutType.UnsupportedType("btf.array_element_unsupported")
+        }
+        4 -> LayoutType.StructType(name(frame.record.nameOffset),
+            UInt64.fromBits(frame.record.sizeOrType), frame.members!!.mapIndexed { index, member ->
+                LayoutMember(member.name, UInt64.fromBits(member.byteOffset), member.bitWidth,
+                    member.fixed ?: frame.values[index]!!)
+            })
+        else -> throw IllegalStateException("not a compound BTF layout node")
     }
 
     private data class Record(val id: Int, val offset: Long, val nameOffset: Long,

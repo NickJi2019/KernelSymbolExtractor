@@ -3,15 +3,33 @@ package io.github.nickji2019.kernelsymbolextractor.api.internal;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 
 /** Temporary conversion into the current provider request during migration. */
 public final class AnalysisRequestAdapter {
     private AnalysisRequestAdapter() {}
 
     public static ExtractionRequestSet toLegacy(AnalysisRequest request) {
+        return convert(request, false, null);
+    }
+
+    public static ExtractionRequestSet toLegacyInterruptibly(AnalysisRequest request) {
+        return convert(request, true, null);
+    }
+
+    static ExtractionRequestSet toLegacyInterruptibly(AnalysisRequest request, Runnable checkpoint) {
+        return convert(request, true, checkpoint);
+    }
+
+    private static ExtractionRequestSet convert(AnalysisRequest request, boolean interruptibly,
+            Runnable checkpoint) {
         if (request == null) return null;
+        checkInterrupted(interruptibly);
         ArrayList<FactRequirement> facts = new ArrayList<>();
-        for (FactQuery<?> query : request.queries()) {
+        for (int queryIndex = 0; queryIndex < request.queries().size(); queryIndex++) {
+            checkInterrupted(interruptibly);
+            if (checkpoint != null) checkpoint.run();
+            FactQuery<?> query = request.queries().get(queryIndex);
             FactValueType type;
             ProbeSpec probe;
             VerificationPolicy verification;
@@ -33,8 +51,7 @@ public final class AnalysisRequestAdapter {
                 verification = value.verification();
             } else if (query instanceof FactQuery.SymbolLookup symbol) {
                 type = new FactValueType.AddressType(symbol.addressSpace());
-                probe = new ProbeSpec.SymbolAddress(symbol.symbolName(), symbol.addressSpace(),
-                        symbol.filter());
+                probe = new ProbeSpec.SymbolAddress(symbol.symbolName(), symbol.addressSpace(), symbol.filter());
                 verification = symbol.verification();
             } else if (query instanceof FactQuery.SymbolNeighbor neighbor) {
                 type = new FactValueType.SymbolNeighborType();
@@ -46,8 +63,27 @@ public final class AnalysisRequestAdapter {
                 probe = new ProbeSpec.InitializedObject(object.symbolName(), object.typeName());
                 verification = object.verification();
             } else throw new IllegalStateException("Unknown fact query");
-            facts.add(new FactRequirement(query.key(), type, true, List.of(probe), List.of(), verification));
+            facts.add(new FactRequirement(legacyHandle(queryIndex), type, true, List.of(probe), List.of(), verification));
         }
-        return new ExtractionRequestSet(facts);
+        ExtractionRequestSet converted = new ExtractionRequestSet(facts);
+        checkInterrupted(interruptibly);
+        return converted;
+    }
+
+    /** Ephemeral bridge key. It is scoped to this conversion and never exposed in the target report. */
+    public static String legacyHandle(int queryIndex) {
+        if (queryIndex < 0) throw new IllegalArgumentException("queryIndex");
+        return "kse.internal.query." + queryIndex;
+    }
+
+    public static String legacyHandle(AnalysisRequest request, FactQuery<?> query) {
+        for (int index = 0; index < request.queries().size(); index++)
+            if (request.queries().get(index).equals(query)) return legacyHandle(index);
+        throw new IllegalArgumentException("query is not part of request");
+    }
+
+    private static void checkInterrupted(boolean interruptibly) {
+        if (interruptibly && Thread.currentThread().isInterrupted())
+            throw new CancellationException("request conversion cancelled");
     }
 }

@@ -1,6 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.symbol
 
 import io.github.nickji2019.kernelsymbolextractor.api.*
+import io.github.nickji2019.kernelsymbolextractor.api.internal.MergeValidationBridge
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
 import io.github.nickji2019.kernelsymbolextractor.internal.ExtractionLimits
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider
@@ -8,19 +9,22 @@ import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactResolve
 import io.github.nickji2019.kernelsymbolextractor.internal.input.PreparedSymbolImage
 import io.github.nickji2019.kernelsymbolextractor.internal.input.PreparedSymbolAccess
 import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolImageAccess
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchImageFaults
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchResourceFailed
 import io.github.nickji2019.kernelsymbolextractor.internal.reconcile.EvidenceReconciler
-import io.github.nickji2019.kernelsymbolextractor.internal.reconcile.ReportMerger
 import io.github.nickji2019.kernelsymbolextractor.internal.session.*
 
 internal object SymbolExtractionCoordinator {
     fun extract(request: ExtractionRequestSet?, input: SymbolInput?, limits: ExtractionLimits,
+        scratchFaults: ScratchImageFaults = ScratchImageFaults.NONE,
         producer: () -> ExtractorBuildIdentity = { BuildIdentityProvider.current() },
-    ): ExtractionOutcome<SymbolReport> {
+    ): ExtractionOutcome<ProviderReport> {
         if (request == null || input == null) return rejected("object.null")
         val checkpoint = OperationCheckpoint()
         return try {
             checkpoint.check()
-            RequestValidator.validate(request, limits)?.let { return rejected(it.value()) }
+            val effectiveLimits = limitsFor(limits)
+            RequestValidator.validate(request, effectiveLimits)?.let { return rejected(it.value()) }
             val probes = RequestValidator.expected(request, ProviderKind.SYMBOL)
             if (probes.isEmpty()) return rejected("provider.no_requested_probes")
             val kind = when (input) {
@@ -40,37 +44,50 @@ internal object SymbolExtractionCoordinator {
             var detected = DetectedFormat.UNKNOWN
             var steps: List<ArtifactConversionStep> = emptyList()
             val data = try {
-                SourceReader.use(input.source(), checkpoint, classifyAccessDenial = true) { source ->
+                SourceReader.use(input.source(), checkpoint, classifyAccessDenial = true,
+                    cleanupFailureDominates = true) { source ->
                     knownSize = source.size
                     if (source.size == 0L) return@use SymbolSourceData(SourceState.EMPTY,
                         "input.empty", DetectedFormat.UNKNOWN, 0, kind, space)
-                    if (source.size > limits.maxArtifactBytes().toBits())
-                        return@use SymbolSourceData(SourceState.LIMIT_EXCEEDED, "input.limit",
-                            DetectedFormat.UNKNOWN, source.size, kind, space)
                     when (input) {
                         is SymbolInput.SystemMap, is SymbolInput.KallsymsText,
                             is SymbolInput.ProcKallsyms -> {
-                            val anchor = textAnchorIfNeeded(probes, source, checkpoint) {
-                                accept -> TextSymbolParser.walk(source, kind, space, checkpoint, accept)
+                            val anchorScan = textAnchorIfNeeded(probes, source, checkpoint) {
+                                accept -> TextSymbolParser.walkStreaming(source, kind, space,
+                                    checkpoint, accept)
                             }
-                            val collector = SymbolQueryCollector(probes.map { it.probe }, space, anchor)
-                            val parsed = TextSymbolParser.walk(source, kind, space, checkpoint,
-                                collector::accept).copy(entries = collector.entries())
-                            detected = parsed.format
-                            parsed
+                            if (anchorScan.terminal != null) {
+                                detected = anchorScan.terminal.format
+                                anchorScan.terminal
+                            } else {
+                                val collector = SymbolQueryCollector(probes.map { it.probe },
+                                    space, anchorScan.anchor)
+                                val parsed = TextSymbolParser.walkStreaming(source, kind, space,
+                                    checkpoint, collector::accept)
+                                    .copy(entries = collector.entries())
+                                detected = parsed.format
+                                parsed
+                            }
                         }
                         is SymbolInput.Vmlinux -> {
-                            val anchor = textAnchorIfNeeded(probes, source, checkpoint) {
-                                accept -> ElfSymbolParser.walk(source, checkpoint, accept)
+                            val anchorScan = textAnchorIfNeeded(probes, source, checkpoint) {
+                                accept -> ElfSymbolParser.walkStreaming(source, checkpoint, accept)
                             }
-                            val collector = SymbolQueryCollector(probes.map { it.probe }, space, anchor)
-                            val parsed = ElfSymbolParser.walk(source, checkpoint,
-                                collector::accept).copy(entries = collector.entries())
-                            detected = parsed.format
-                            parsed
+                            if (anchorScan.terminal != null) {
+                                detected = anchorScan.terminal.format
+                                anchorScan.terminal
+                            } else {
+                                val collector = SymbolQueryCollector(probes.map { it.probe },
+                                    space, anchorScan.anchor)
+                                val parsed = ElfSymbolParser.walkStreaming(source, checkpoint,
+                                    collector::accept).copy(entries = collector.entries())
+                                detected = parsed.format
+                                parsed
+                            }
                         }
                         is SymbolInput.AndroidBoot, is SymbolInput.Arm64Image -> {
-                            SymbolImageAccess.use(source, kind, checkpoint) { prepared ->
+                            SymbolImageAccess.useStreaming(source, kind, checkpoint, scratchFaults,
+                                classifyScratchFailures = true) { prepared ->
                                 when (prepared) {
                                     is PreparedSymbolAccess.Invalid -> SymbolSourceData(prepared.state,
                                         prepared.reason, prepared.format, source.size, kind, space,
@@ -81,14 +98,12 @@ internal object SymbolExtractionCoordinator {
                                         val image = EmbeddedImage(prepared.reader,
                                             prepared.size, prepared.declaredSize, prepared.endianness,
                                             prepared.format, prepared.steps)
-                                        val anchor = textAnchorIfNeeded(probes, source, checkpoint) {
-                                            accept -> EmbeddedKallsymsParser.walk(image, kind,
-                                                checkpoint, accept)
-                                        }
                                         val collector = SymbolQueryCollector(probes.map { it.probe },
-                                            space, anchor)
-                                        EmbeddedKallsymsParser.walk(image, kind, checkpoint,
-                                            collector::accept).copy(sourceSize = source.size,
+                                            space, null)
+                                        EmbeddedKallsymsParser.walkTokenStreaming(image, kind,
+                                            checkpoint, collector::accept,
+                                            onValidatedTextAnchor = collector::setTextAnchor)
+                                            .copy(sourceSize = source.size,
                                                 entries = collector.entries())
                                     }
                                 }
@@ -113,42 +128,203 @@ internal object SymbolExtractionCoordinator {
             }
             checkpoint.check()
             val built = producer()
-            val provider = SymbolEvidenceProvider.collect(data, probes, limits, checkpoint, built)
-            ReportMerger.finish(request, SymbolReport(request, built, provider), limits) { built }
+            val provider = SymbolEvidenceProvider.collect(data, probes, effectiveLimits, checkpoint, built)
+            if (!MergeValidationBridge.validateProvider(request, provider)) rejected("provider.contract_violation")
+            else ExtractionOutcome.Completed(provider)
         } catch (stopped: OperationStop) {
-            ExtractionOutcome.Cancelled<SymbolReport>(stopped.reason)
+            ExtractionOutcome.Cancelled<ProviderReport>(stopped.reason)
         } catch (_: InputCleanupFailed) {
             failed(FailureStage.CLEANUP, "resource.cleanup_failed")
+        } catch (_: ScratchResourceFailed) {
+            failed(FailureStage.RESOURCE, "resource.scratch_failed")
         } catch (failure: InputFailed) {
             failed(FailureStage.COORDINATION, failure.detail.value())
+        } catch (_: SymbolAllocationFailure) {
+            ExtractionOutcome.Failed(FailureStage.RESOURCE,
+                ExtractionFailure(StableCode("resource.failed"), StableCode("resource.allocation_failed")))
+        } catch (_: OutOfMemoryError) {
+            ExtractionOutcome.Failed(FailureStage.RESOURCE,
+                ExtractionFailure(StableCode("resource.failed"), StableCode("resource.allocation_failed")))
         } catch (_: EvidenceReconciler.LimitExceeded) {
             rejected("object.limit")
         } catch (_: Exception) {
             try { checkpoint.check() } catch (stopped: OperationStop) {
-                return ExtractionOutcome.Cancelled<SymbolReport>(stopped.reason)
+                return ExtractionOutcome.Cancelled<ProviderReport>(stopped.reason)
             }
             failed(FailureStage.INTERNAL_INVARIANT, "symbol.exception")
         }
     }
 
-    private fun textAnchorIfNeeded(probes: List<RequestedProbe>, source: SourceReader,
-        checkpoint: OperationCheckpoint,
-        walk: ((SymbolEntry) -> Unit) -> SymbolSourceData): Long? {
-        if (probes.none { it.probe is ProbeSpec.SymbolNeighbor &&
-                (it.probe as ProbeSpec.SymbolNeighbor).space() == AddressSpace.TEXT_RELATIVE })
-            return null
-        val anchors = HashSet<Long>()
-        walk { entry ->
-            if (entry.name == "_text" && !entry.absolute && entry.address != 0L)
-                anchors += entry.address
+    /** Analyzer-only synchronous borrow of an Image material owned by AnalysisScope. */
+    fun extractBorrowed(request: ExtractionRequestSet?, input: SymbolInput?, reader: SourceReader?,
+        view: MaterialView?,
+        limits: ExtractionLimits,
+        operationCheckpoint: OperationCheckpoint = OperationCheckpoint(),
+        producer: () -> ExtractorBuildIdentity = { BuildIdentityProvider.current() },
+    ): ExtractionOutcome<ProviderReport> {
+        if (request == null || input == null) return rejected("object.null")
+        val checkpoint = operationCheckpoint
+        return try {
+            checkpoint.check()
+            val effectiveLimits = limitsFor(limits)
+            RequestValidator.validate(request, effectiveLimits)?.let { return rejected(it.value()) }
+            val probes = RequestValidator.expected(request, ProviderKind.SYMBOL)
+            if (probes.isEmpty()) return rejected("provider.no_requested_probes")
+            val kind = when (input) {
+                is SymbolInput.SystemMap -> SourceKind.SYSTEM_MAP
+                is SymbolInput.KallsymsText -> SourceKind.KALLSYMS_TEXT
+                is SymbolInput.ProcKallsyms -> SourceKind.PROC_KALLSYMS
+                is SymbolInput.AndroidBoot -> SourceKind.ANDROID_BOOT
+                is SymbolInput.Arm64Image -> SourceKind.ARM64_IMAGE
+                is SymbolInput.Vmlinux -> SourceKind.ELF_VMLINUX
+            }
+            val space = when (input) {
+                is SymbolInput.ProcKallsyms -> AddressSpace.RUNTIME_VIRTUAL
+                is SymbolInput.KallsymsText -> input.declaredSpace()
+                else -> AddressSpace.STATIC_VIRTUAL
+            }
+            val imageInput = input is SymbolInput.AndroidBoot || input is SymbolInput.Arm64Image
+            if (imageInput && (view == null || view.sourceKind != kind))
+                return rejected("input.borrowed_view_invalid")
+            if (!imageInput && reader == null) return rejected("input.borrowed_reader_invalid")
+            var detected = view?.rootFormat ?: DetectedFormat.UNKNOWN
+            var steps = view?.steps ?: emptyList()
+            var knownSize = view?.sourceSize
+            val data = when {
+                imageInput && view!!.terminal != SourceState.READY -> SymbolSourceData(view.terminal,
+                    view.reason, view.rootFormat, view.sourceSize, kind, space, steps = view.steps)
+                imageInput && view!!.reader == null -> return rejected("input.borrowed_view_invalid")
+                imageInput -> try {
+                    val imageReader = view!!.reader!!
+                    val image = EmbeddedImage(imageReader, imageReader.size,
+                        view.declaredImageSize ?: imageReader.size,
+                        view.endianness ?: Endianness.LITTLE, view.rootFormat, view.steps)
+                    val collector = SymbolQueryCollector(probes.map { it.probe }, space, null)
+                    EmbeddedKallsymsParser.walkTokenStreaming(image, kind, checkpoint,
+                        collector::accept, onValidatedTextAnchor = collector::setTextAnchor)
+                        .copy(sourceSize = view.sourceSize, entries = collector.entries())
+                } catch (problem: SymbolProblem) {
+                    SymbolSourceData(problem.state, problem.reason, detected, knownSize,
+                        kind, space, steps = steps)
+                } catch (_: OptionalReadFailed) {
+                    checkpoint.check()
+                    SymbolSourceData(SourceState.READ_FAILED, "input.read_failed", detected,
+                        knownSize, kind, space, steps = steps)
+                }
+                else -> {
+                    val source = reader!!
+                    knownSize = source.size
+                    if (source.size == 0L) SymbolSourceData(SourceState.EMPTY, "input.empty",
+                        DetectedFormat.UNKNOWN, 0, kind, space)
+                    else try {
+                        when (input) {
+                            is SymbolInput.SystemMap, is SymbolInput.KallsymsText,
+                                is SymbolInput.ProcKallsyms -> {
+                                val anchorScan = textAnchorIfNeeded(probes, source, checkpoint) { accept ->
+                                    TextSymbolParser.walkStreaming(source, kind, space, checkpoint, accept)
+                                }
+                                if (anchorScan.terminal != null) {
+                                    detected = anchorScan.terminal.format
+                                    anchorScan.terminal
+                                } else {
+                                    val collector = SymbolQueryCollector(probes.map { it.probe },
+                                        space, anchorScan.anchor)
+                                    val parsed = TextSymbolParser.walkStreaming(source, kind, space,
+                                        checkpoint, collector::accept).copy(entries = collector.entries())
+                                    detected = parsed.format
+                                    parsed
+                                }
+                            }
+                            is SymbolInput.Vmlinux -> {
+                                val anchorScan = textAnchorIfNeeded(probes, source, checkpoint) { accept ->
+                                    ElfSymbolParser.walkStreaming(source, checkpoint, accept)
+                                }
+                                if (anchorScan.terminal != null) {
+                                    detected = anchorScan.terminal.format
+                                    anchorScan.terminal
+                                } else {
+                                    val collector = SymbolQueryCollector(probes.map { it.probe },
+                                        space, anchorScan.anchor)
+                                    val parsed = ElfSymbolParser.walkStreaming(source, checkpoint,
+                                        collector::accept).copy(entries = collector.entries())
+                                    detected = parsed.format
+                                    parsed
+                                }
+                            }
+                        }
+                    } catch (problem: SymbolProblem) {
+                        SymbolSourceData(problem.state, problem.reason, detected,
+                            knownSize, kind, space, steps = steps)
+                    } catch (_: OptionalReadFailed) {
+                        checkpoint.check()
+                        SymbolSourceData(SourceState.READ_FAILED, "input.read_failed", detected,
+                            knownSize, kind, space, steps = steps)
+                    }
+                }
+            }
+            checkpoint.check()
+            val provider = SymbolEvidenceProvider.collect(data, probes, effectiveLimits,
+                checkpoint, producer())
+            if (!MergeValidationBridge.validateProvider(request, provider)) rejected("provider.contract_violation")
+            else ExtractionOutcome.Completed(provider)
+        } catch (stopped: OperationStop) {
+            ExtractionOutcome.Cancelled<ProviderReport>(stopped.reason)
+        } catch (_: ScratchResourceFailed) {
+            failed(FailureStage.RESOURCE, "resource.scratch_failed")
+        } catch (failure: InputFailed) {
+            failed(FailureStage.COORDINATION, failure.detail.value())
+        } catch (_: SymbolAllocationFailure) {
+            ExtractionOutcome.Failed(FailureStage.RESOURCE,
+                ExtractionFailure(StableCode("resource.failed"), StableCode("resource.allocation_failed")))
+        } catch (_: OutOfMemoryError) {
+            ExtractionOutcome.Failed(FailureStage.RESOURCE,
+                ExtractionFailure(StableCode("resource.failed"), StableCode("resource.allocation_failed")))
+        } catch (_: EvidenceReconciler.LimitExceeded) {
+            rejected("object.limit")
+        } catch (_: Exception) {
+            try { checkpoint.check() } catch (stopped: OperationStop) {
+                return ExtractionOutcome.Cancelled<ProviderReport>(stopped.reason)
+            }
+            failed(FailureStage.INTERNAL_INVARIANT, "symbol.exception")
         }
-        checkpoint.check()
-        return anchors.singleOrNull()
     }
 
-    private fun rejected(detail: String) = ExtractionOutcome.Rejected<SymbolReport>(RejectionStage.REQUEST_VALIDATION,
+    private data class AnchorScan(val anchor: Long?, val terminal: SymbolSourceData? = null)
+
+    private fun textAnchorIfNeeded(probes: List<RequestedProbe>, source: SourceReader,
+        checkpoint: OperationCheckpoint,
+        walk: ((SymbolEntry) -> Unit) -> SymbolSourceData): AnchorScan {
+        if (probes.none { requested -> when (val probe = requested.probe) {
+                is ProbeSpec.SymbolNeighbor -> probe.space() == AddressSpace.TEXT_RELATIVE
+                is ProbeSpec.SymbolAddress -> probe.requestedSpace() == AddressSpace.TEXT_RELATIVE
+            else -> false
+            } })
+            return AnchorScan(null)
+        var anchor: Long? = null
+        var conflicting = false
+        val first = walk { entry ->
+            if (entry.name == "_text" && !entry.absolute && entry.address != 0L) {
+                if (anchor == null) anchor = entry.address
+                else if (anchor != entry.address) conflicting = true
+            }
+        }
+        checkpoint.check()
+        if (first.state != SourceState.READY) return AnchorScan(null, first)
+        return AnchorScan(if (conflicting) null else anchor)
+    }
+
+    private fun limitsFor(limits: ExtractionLimits): ExtractionLimits =
+        limits.copy(
+            maxFactsValue = Int.MAX_VALUE,
+            maxProbesPerFactValue = Int.MAX_VALUE,
+            maxEvidenceDependenciesValue = Int.MAX_VALUE,
+            maxCandidatesPerFactValue = Int.MAX_VALUE,
+            maxProviderObservationsValue = Long.MAX_VALUE,
+        )
+
+    private fun rejected(detail: String) = ExtractionOutcome.Rejected<ProviderReport>(RejectionStage.REQUEST_VALIDATION,
         ExtractionFailure(StableCode("request.invalid"), StableCode(detail)))
 
-    private fun failed(stage: FailureStage, detail: String) = ExtractionOutcome.Failed<SymbolReport>(stage,
+    private fun failed(stage: FailureStage, detail: String) = ExtractionOutcome.Failed<ProviderReport>(stage,
         ExtractionFailure(StableCode("input.failed"), StableCode(detail)))
 }

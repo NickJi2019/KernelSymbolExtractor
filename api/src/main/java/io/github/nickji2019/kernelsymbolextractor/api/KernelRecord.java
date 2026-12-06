@@ -48,11 +48,11 @@ public interface KernelRecord {
         }
     }
 
-    record ScalarCandidate(String factKey, ProbeSpec probe, CandidateRef candidate,
+    record ScalarCandidate(FactQuery<?> query, EvidenceMethod method, CandidateRef candidate,
             FactValue value, EvidenceLocation location) implements KernelRecord {
         public ScalarCandidate {
-            ModelSupport.requireFactKey(factKey, "factKey");
-            ModelSupport.require(probe, "probe");
+            ModelSupport.require(query, "query");
+            ModelSupport.require(method, "method");
             ModelSupport.require(value, "value");
             ModelSupport.require(location, "location");
             ModelSupport.require(candidate, "candidate");
@@ -62,11 +62,11 @@ public interface KernelRecord {
     }
 
     /** A streamed layout candidate is tentative until every terminal and the outer outcome succeed. */
-    record LayoutCandidateBegin(String factKey, ProbeSpec.BtfStructLayout probe,
+    record LayoutCandidateBegin(FactQuery.StructLayout query, EvidenceMethod method,
             CandidateRef candidate, EvidenceLocation location) implements KernelRecord {
         public LayoutCandidateBegin {
-            ModelSupport.requireFactKey(factKey, "factKey");
-            ModelSupport.require(probe, "probe");
+            ModelSupport.require(query, "query");
+            ModelSupport.require(method, "method");
             ModelSupport.require(candidate, "candidate");
             ModelSupport.require(location, "location");
         }
@@ -104,23 +104,23 @@ public interface KernelRecord {
         }
     }
 
-    record FactCandidate(String factKey, ProbeSpec probe, CandidateRef candidate,
+    record FactCandidate(FactQuery<?> query, EvidenceMethod method, CandidateRef candidate,
             FactValue value, EvidenceLocation location) implements KernelRecord {
         public FactCandidate {
-            ModelSupport.requireFactKey(factKey, "factKey");
-            ModelSupport.require(probe, "probe");
+            ModelSupport.require(query, "query");
+            ModelSupport.require(method, "method");
             ModelSupport.require(candidate, "candidate");
             ModelSupport.require(value, "value");
             ModelSupport.require(location, "location");
         }
     }
 
-    record SourceProbeState(String factKey, ProbeSpec probe, SourceRef source,
+    record SourceProbeState(FactQuery<?> query, EvidenceMethod method, SourceRef source,
             int factOrdinal, int probeOrdinal, State state, StableCode reason) implements KernelRecord {
         public enum State { MISS, UNAVAILABLE, FAILED }
         public SourceProbeState {
-            ModelSupport.requireFactKey(factKey, "factKey");
-            ModelSupport.require(probe, "probe");
+            ModelSupport.require(query, "query");
+            ModelSupport.require(method, "method");
             ModelSupport.require(source, "source");
             ModelSupport.require(state, "state");
             ModelSupport.require(reason, "reason");
@@ -152,10 +152,10 @@ public interface KernelRecord {
         }
     }
 
-    record FactInvalidReason(int factOrdinal, String factKey, StableCode reason) implements KernelRecord {
+    record FactInvalidReason(int factOrdinal, FactQuery<?> query, StableCode reason) implements KernelRecord {
         public FactInvalidReason {
             if (factOrdinal < 0) invalid("factOrdinal");
-            ModelSupport.requireFactKey(factKey, "factKey");
+            ModelSupport.require(query, "query");
             ModelSupport.require(reason, "reason");
         }
     }
@@ -163,39 +163,39 @@ public interface KernelRecord {
     sealed interface FactEnd extends KernelRecord permits FactEnd.Value, FactEnd.Missing,
             FactEnd.Unavailable, FactEnd.Failed, FactEnd.Conflict, FactEnd.Invalid {
         int factOrdinal();
-        String factKey();
+        FactQuery<?> query();
 
-        record Value(int factOrdinal, String factKey, CandidateRef winner,
+        record Value(int factOrdinal, FactQuery<?> query, CandidateRef winner,
                 VerificationLevel level, boolean policySatisfied) implements FactEnd {
             public Value {
-                checkFact(factOrdinal, factKey);
+                checkFact(factOrdinal, query);
                 ModelSupport.require(winner, "winner");
                 ModelSupport.require(level, "level");
             }
         }
-        record Missing(int factOrdinal, String factKey) implements FactEnd {
-            public Missing { checkFact(factOrdinal, factKey); }
+        record Missing(int factOrdinal, FactQuery<?> query) implements FactEnd {
+            public Missing { checkFact(factOrdinal, query); }
         }
-        record Unavailable(int factOrdinal, String factKey) implements FactEnd {
-            public Unavailable { checkFact(factOrdinal, factKey); }
+        record Unavailable(int factOrdinal, FactQuery<?> query) implements FactEnd {
+            public Unavailable { checkFact(factOrdinal, query); }
         }
-        record Failed(int factOrdinal, String factKey) implements FactEnd {
-            public Failed { checkFact(factOrdinal, factKey); }
+        record Failed(int factOrdinal, FactQuery<?> query) implements FactEnd {
+            public Failed { checkFact(factOrdinal, query); }
         }
-        record Conflict(int factOrdinal, String factKey) implements FactEnd {
-            public Conflict { checkFact(factOrdinal, factKey); }
+        record Conflict(int factOrdinal, FactQuery<?> query) implements FactEnd {
+            public Conflict { checkFact(factOrdinal, query); }
         }
-        record Invalid(int factOrdinal, String factKey, long reasonCount) implements FactEnd {
+        record Invalid(int factOrdinal, FactQuery<?> query, long reasonCount) implements FactEnd {
             public Invalid {
-                checkFact(factOrdinal, factKey);
+                checkFact(factOrdinal, query);
                 if (reasonCount < 1) invalid("reasonCount");
             }
         }
     }
 
-    private static void checkFact(int ordinal, String key) {
+    private static void checkFact(int ordinal, FactQuery<?> query) {
         if (ordinal < 0) invalid("factOrdinal");
-        ModelSupport.requireFactKey(key, "factKey");
+        ModelSupport.require(query, "query");
     }
 
     private static void invalid(String field) {

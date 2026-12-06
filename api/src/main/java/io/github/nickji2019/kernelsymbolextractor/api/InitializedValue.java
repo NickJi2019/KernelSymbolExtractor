@@ -25,8 +25,6 @@ public sealed interface InitializedValue permits InitializedValue.IntegerValue,
         public ArrayValue {
             ModelSupport.require(elementType, "elementType");
             elements = ModelSupport.copyList(elements, "elements");
-            if (elements.size() > 64) throw new ModelConstructionException(
-                    ModelConstructionException.Reason.COLLECTION_HARD_LIMIT, "elements");
             for (InitializedValue element : elements) {
                 if (elementType instanceof LayoutType.IntegerType integer &&
                         (!(element instanceof IntegerValue value) || value.widthBits() != integer.widthBits()
@@ -36,14 +34,16 @@ public sealed interface InitializedValue permits InitializedValue.IntegerValue,
                     throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "elements");
             }
         }
+        @Override public boolean equals(Object other) { return SupportStructure.graphEquals(this, other); }
+        @Override public int hashCode() { return SupportStructure.graphHash(this, () -> {}); }
     }
     record StructValue(String typeName, UInt64 byteSize, List<MemberResult> members) implements InitializedValue {
         public StructValue {
             ModelSupport.requireString(typeName, "typeName");
             ModelSupport.require(byteSize, "byteSize");
             members = ModelSupport.copyList(members, "members");
-            if (members.size() > 4096 || Long.compareUnsigned(byteSize.toBits(), 1_048_576L) > 0)
-                throw new ModelConstructionException(ModelConstructionException.Reason.COLLECTION_HARD_LIMIT, "members");
         }
+        @Override public boolean equals(Object other) { return SupportStructure.graphEquals(this, other); }
+        @Override public int hashCode() { return SupportStructure.graphHash(this, () -> {}); }
     }
 }

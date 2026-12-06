@@ -35,3 +35,20 @@ tasks.register("verifyResolvedKseArtifacts") {
         check(actual == expected) { "Resolved KSE artifacts are $actual, expected $expected" }
     }
 }
+
+tasks.register("printTestRuntimeClasspath") {
+    group = "verification"
+    description = "Prints the test runtime classpath for direct process measurements."
+    dependsOn(tasks.named("testClasses"))
+    doLast {
+        println(sourceSets["test"].runtimeClasspath.asPath)
+    }
+}
+
+tasks.register<JavaExec>("verifyExternalProviderAnalyzerContract") {
+    group = "verification"
+    description = "Exercises declared and undeclared external provider results through the analyzer."
+    dependsOn(tasks.named("classes"))
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("io.github.nickji2019.kernelsymbolextractor.sample.JavaConsumerSmoke")
+}

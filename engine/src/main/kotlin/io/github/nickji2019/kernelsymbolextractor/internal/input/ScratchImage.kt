@@ -6,6 +6,7 @@ import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.InputCleanupFailed
 import io.github.nickji2019.kernelsymbolextractor.internal.session.InputFailed
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
+import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationStop
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -15,7 +16,7 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
 
 /** Per-call fault seam used by resource lifecycle tests; production uses NONE. */
-internal interface ScratchImageFaults {
+interface ScratchImageFaults {
     fun beforeCreate() {}
     fun beforeAppend() {}
     fun beforeRead() {}
@@ -49,7 +50,8 @@ internal class ScratchImage private constructor(private val directory: Path,
                 position += written
             }
             size = position
-        } catch (failure: InputFailed) { throw failure }
+        } catch (stopped: OperationStop) { throw stopped }
+        catch (failure: InputFailed) { throw failure }
         catch (_: Exception) { throw InputFailed(StableCode("scratch.write_failed")) }
     }
 
@@ -69,7 +71,8 @@ internal class ScratchImage private constructor(private val directory: Path,
                 val read = channel.read(buffer, offset + buffer.position())
                 if (read <= 0) throw InputFailed(StableCode("scratch.read_failed"))
             }
-        } catch (failure: InputFailed) { throw failure }
+        } catch (stopped: OperationStop) { throw stopped }
+        catch (failure: InputFailed) { throw failure }
         catch (_: Exception) { throw InputFailed(StableCode("scratch.read_failed")) }
         return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
     }
@@ -107,7 +110,7 @@ internal class ScratchImage private constructor(private val directory: Path,
             }
         }
 
-        private fun create(checkpoint: OperationCheckpoint,
+        fun create(checkpoint: OperationCheckpoint,
             faults: ScratchImageFaults): ScratchImage {
             checkpoint.check()
             faults.beforeCreate()

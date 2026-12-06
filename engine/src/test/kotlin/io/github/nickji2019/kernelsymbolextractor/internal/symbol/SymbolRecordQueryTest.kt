@@ -4,17 +4,32 @@ import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.internal.TestFixtures
 import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import java.util.Optional
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.lang.management.ManagementFactory
 import java.lang.management.MemoryType
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 
 internal class SymbolRecordQueryTest {
     private val policy = VerificationPolicy.RequireIndependentFamilies(1)
+
+    private fun SymbolInput.asKernelInput(): KernelInput = when (this) {
+        is SymbolInput.SystemMap -> KernelInput.systemMap(source())
+        is SymbolInput.KallsymsText -> KernelInput.kallsymsText(source(), declaredSpace())
+        is SymbolInput.ProcKallsyms -> KernelInput.procKallsyms(source())
+        is SymbolInput.AndroidBoot -> KernelInput.androidBoot(source(), BtfTarget.AARCH64_LE,
+            UInt64.fromBits(0))
+        is SymbolInput.Arm64Image -> KernelInput.arm64Image(source(), BtfTarget.AARCH64_LE)
+        is SymbolInput.Vmlinux -> KernelInput.vmlinux(source(), BtfTarget.AARCH64_LE)
+    }
 
     private fun <T> measured(label: String, action: () -> T): T {
         val pools = ManagementFactory.getMemoryPoolMXBeans().filter { it.type == MemoryType.HEAP }
@@ -25,14 +40,47 @@ internal class SymbolRecordQueryTest {
         return result
     }
 
+    private fun fileSource(path: Path): ArtifactSource = ArtifactSource {
+        val file = RandomAccessFile(path.toFile(), "r")
+        val size = file.length()
+        object : ArtifactSource.ReadLease {
+            override fun size() = size
+            override fun readFully(offset: Long, length: Int): ByteChunk {
+                val bytes = ByteArray(length)
+                file.seek(offset)
+                file.readFully(bytes)
+                return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+            }
+            override fun close() { file.close() }
+        }
+    }
+
+    private fun rawTextAddress(path: Path, name: String): Long =
+        Files.newBufferedReader(path).useLines { rows ->
+            rows.first { it.endsWith(" $name") }.substringBefore(' ').toULong(16).toLong()
+        }
+
+    private fun sha256(path: Path): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        Files.newInputStream(path).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     @Test fun exactFilterAndNeighborPreserveDistinctProbeIdentity() {
         val rows = "1000 T _text\n1200 T foo\n1200 D bar\n1300 D target\n".toByteArray()
         val input = SymbolInput.SystemMap(TestFixtures.source(rows))
-        val function = FactQuery.SymbolLookup("function", "foo", AddressSpace.STATIC_VIRTUAL,
+        val function = FactQuery.symbol("foo", AddressSpace.STATIC_VIRTUAL,
             SymbolFilter(Optional.of(SymbolCategory.FUNCTION), Optional.empty()), policy)
-        val data = FactQuery.SymbolLookup("data", "foo", AddressSpace.STATIC_VIRTUAL,
+        val data = FactQuery.symbol("foo", AddressSpace.STATIC_VIRTUAL,
             SymbolFilter(Optional.of(SymbolCategory.DATA), Optional.empty()), policy)
-        val neighbor = FactQuery.SymbolNeighbor("neighbor", UInt64.fromBits(0x1300),
+        val neighbor = FactQuery.SymbolNeighbor(FactScope.kernelImage(), UInt64.fromBits(0x1300),
             AddressSpace.STATIC_VIRTUAL, SymbolNeighborDirection.BEFORE,
             SymbolFilter.any(), policy)
         val request = AnalysisRequest(listOf(function, data, neighbor))
@@ -353,13 +401,13 @@ internal class SymbolRecordQueryTest {
     @Test fun unorderedAliasesAndMultipleTargetsKeepIndependentNeighborResults() {
         val rows = ("300 D data\n200 T beta\n100 T _text\n" +
             "200 T alpha\n0 T redacted\n").toByteArray()
-        val before = FactQuery.SymbolNeighbor("before", UInt64.fromBits(0x250),
+        val before = FactQuery.SymbolNeighbor(FactScope.kernelImage(), UInt64.fromBits(0x250),
             AddressSpace.STATIC_VIRTUAL, SymbolNeighborDirection.BEFORE,
             SymbolFilter.any(), policy)
-        val after = FactQuery.SymbolNeighbor("after", UInt64.fromBits(0x250),
+        val after = FactQuery.SymbolNeighbor(FactScope.kernelImage(), UInt64.fromBits(0x250),
             AddressSpace.STATIC_VIRTUAL, SymbolNeighborDirection.AFTER,
             SymbolFilter.any(), policy)
-        val filtered = FactQuery.SymbolNeighbor("filtered", UInt64.fromBits(0x200),
+        val filtered = FactQuery.SymbolNeighbor(FactScope.kernelImage(), UInt64.fromBits(0x200),
             AddressSpace.STATIC_VIRTUAL, SymbolNeighborDirection.BEFORE,
             SymbolFilter(Optional.of(SymbolCategory.DATA), Optional.empty()), policy)
         val report = assertInstanceOf(ExtractionOutcome.Completed::class.java,
@@ -410,4 +458,816 @@ internal class SymbolRecordQueryTest {
         assertInstanceOf(ExtractionOutcome.Failed::class.java, outcome)
         assertEquals(1, closes.get())
     }
+
+    private fun directAndAnalyzer(request: AnalysisRequest, input: SymbolInput):
+        Pair<ProviderFactReport, CombinedFactReport> {
+        val directOutcome = KernelExtractors.symbols().extract(request, input)
+        val direct = assertInstanceOf(ExtractionOutcome.Completed::class.java,
+            directOutcome).report() as ProviderFactReport
+        val analyzerOutcome = KernelExtractors.analyzer().analyze(request,
+            listOf(input.asKernelInput()), emptyList())
+        val analyzed = assertInstanceOf(ExtractionOutcome.Completed::class.java,
+            analyzerOutcome).report() as CombinedFactReport
+        return direct to analyzed
+    }
+
+    /** Compare fact meaning across independently assembled reports, then verify each graph's own edges. */
+    private fun <T : FactValue> assertSemanticParity(query: FactQuery<T>, direct: FactReport,
+        analyzed: FactReport, message: String = "") {
+        val left = direct.result(query)
+        val right = analyzed.result(query)
+        assertEquals(left.state(), right.state(), message)
+        assertEquals(left.complete(), right.complete(), message)
+        assertEquals(left.candidates().map { Triple(it.value(), it.evidenceLevel(), it.policySatisfied()) },
+            right.candidates().map { Triple(it.value(), it.evidenceLevel(), it.policySatisfied()) }, message)
+        assertEquals(left.attempts().map { it.state() to it.reason() },
+            right.attempts().map { it.state() to it.reason() }, message)
+        assertEquals(left.diagnostics(), right.diagnostics(), message)
+
+        fun verifyGraph(report: FactReport, result: FactResult<*>) {
+            val sources = report.sources()
+            val providerAttempts = report.attempts()
+            result.attempts().forEach { attempt ->
+                if (attempt is FactAttempt.FromSource)
+                    assertTrue(sources.any { it === attempt.source() }, message)
+                if (attempt is FactAttempt.FromProvider)
+                    assertTrue(providerAttempts.any { it === attempt.provider() }, message)
+            }
+            result.candidates().flatMap { it.evidence() }.forEach { evidence ->
+                assertTrue(sources.any { it === evidence.source() }, message)
+                evidence.supports().forEach { support ->
+                    assertTrue(support.source().isEmpty() ||
+                        sources.any { it === support.source().get() } ||
+                        result.supportingFacts().any { fact ->
+                            fact.result().candidates().flatMap { it.evidence() }
+                                .any { nested -> nested.source() === support.source().get() }
+                        }, message)
+                }
+            }
+        }
+        verifyGraph(direct, left)
+        verifyGraph(analyzed, right)
+    }
+
+    private fun elfSymbols(entries: List<Pair<String, Long>>): ByteArray {
+        val symbolOffset = 64 + 4 * 64
+        val stringBytes = buildString {
+            append('\u0000')
+            entries.forEach { append(it.first).append('\u0000') }
+        }.toByteArray()
+        val stringOffset = symbolOffset + (entries.size + 1) * 24
+        val bytes = ByteArray(stringOffset + stringBytes.size)
+        val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        bytes[0] = 0x7f
+        "ELF".toByteArray().copyInto(bytes, 1)
+        bytes[4] = 2
+        bytes[5] = 1
+        bytes[6] = 1
+        header.putShort(16, 2).putShort(18, 183).putInt(20, 1)
+            .putLong(40, 64).putShort(52, 64).putShort(58, 64).putShort(60, 4)
+        val symtab = 64 + 64
+        header.putInt(symtab + 4, 2).putLong(symtab + 24, symbolOffset.toLong())
+            .putLong(symtab + 32, ((entries.size + 1) * 24).toLong())
+            .putInt(symtab + 40, 2).putLong(symtab + 56, 24)
+        val strings = 64 + 2 * 64
+        header.putInt(strings + 4, 3).putLong(strings + 24, stringOffset.toLong())
+            .putLong(strings + 32, stringBytes.size.toLong())
+        val alloc = 64 + 3 * 64
+        header.putInt(alloc + 4, 1).putLong(alloc + 8, 2)
+        var nameOffset = 1
+        entries.forEachIndexed { index, (name, address) ->
+            val at = symbolOffset + (index + 1) * 24
+            header.putInt(at, nameOffset).put(at + 4, 2).putShort(at + 6, 3)
+                .putLong(at + 8, address)
+            nameOffset += name.toByteArray().size + 1
+        }
+        stringBytes.copyInto(bytes, stringOffset)
+        return bytes
+    }
+
+    private fun elfWithExtendedSymbolIndex(): ByteArray {
+        val sectionOffset = 64
+        val symbolOffset = sectionOffset + 5 * 64
+        val stringOffset = symbolOffset + 2 * 24
+        val indexOffset = stringOffset + 8
+        val bytes = ByteArray(indexOffset + 8)
+        val data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        bytes[0] = 0x7f
+        "ELF".toByteArray().copyInto(bytes, 1)
+        bytes[4] = 2
+        bytes[5] = 1
+        bytes[6] = 1
+        data.putShort(16, 2).putShort(18, 183).putInt(20, 1)
+            .putLong(40, sectionOffset.toLong()).putShort(52, 64).putShort(58, 64)
+            .putShort(60, 5)
+        val symtab = sectionOffset + 64
+        data.putInt(symtab + 4, 2).putLong(symtab + 24, symbolOffset.toLong())
+            .putLong(symtab + 32, 48).putInt(symtab + 40, 2).putLong(symtab + 56, 24)
+        val strtab = sectionOffset + 128
+        data.putInt(strtab + 4, 3).putLong(strtab + 24, stringOffset.toLong())
+            .putLong(strtab + 32, 8)
+        val targetSection = sectionOffset + 3 * 64
+        data.putInt(targetSection + 4, 8).putLong(targetSection + 8, 2)
+        val extendedIndex = sectionOffset + 4 * 64
+        data.putInt(extendedIndex + 4, 18).putLong(extendedIndex + 24, indexOffset.toLong())
+            .putLong(extendedIndex + 32, 8).putInt(extendedIndex + 40, 1)
+            .putLong(extendedIndex + 56, 4)
+        val symbol = symbolOffset + 24
+        data.putInt(symbol, 1).put(symbol + 4, 2).putShort(symbol + 6, 0xffff.toShort())
+            .putLong(symbol + 8, 0x1234)
+        "\u0000target\u0000".toByteArray().copyInto(bytes, stringOffset)
+        data.putInt(indexOffset, 0).putInt(indexOffset + 4, 3)
+        return bytes
+    }
+
+    @Test fun textRelativeExactLookupKeepsAnchorSupportForDirectAndAnalyzer() {
+        val query = FactQuery.symbol("target", AddressSpace.TEXT_RELATIVE, SymbolFilter.any(), policy)
+        val request = AnalysisRequest(listOf(query))
+        val cases = listOf<Pair<String, SymbolInput>>(
+            "text" to SymbolInput.SystemMap(TestFixtures.source(
+                "1000 T _text\n1200 T target\n".toByteArray())),
+            "elf" to SymbolInput.Vmlinux(TestFixtures.source(elfSymbols(
+                listOf("_text" to 0x1000L, "target" to 0x1200L)))),
+        )
+        for ((label, input) in cases) {
+            val (direct, analyzed) = directAndAnalyzer(request, input)
+            val result = direct.result(query)
+            assertTrue(result.usable(), label)
+            val candidate = result.candidates().single()
+            val address = candidate.value() as FactValue.AddressValue
+            assertEquals(0x200L, address.value().toBits(), label)
+            val anchorSupport = candidate.evidence().single().supports().single()
+            assertEquals(FactValue.AddressValue(UInt64.fromBits(0x1000),
+                AddressSpace.STATIC_VIRTUAL), anchorSupport.value(), label)
+            assertEquals(EvidenceFamily.SYMBOL_TABLE, anchorSupport.family(), label)
+            assertSemanticParity(query, direct, analyzed, label)
+        }
+    }
+
+    @Test fun textRelativeExactLookupMissingOrConflictingAnchorIsUnavailable() {
+        val query = FactQuery.symbol("target", AddressSpace.TEXT_RELATIVE, SymbolFilter.any(), policy)
+        val request = AnalysisRequest(listOf(query))
+        val textInputs = listOf<SymbolInput>(
+            SymbolInput.SystemMap(TestFixtures.source("1200 T target\n".toByteArray())),
+            SymbolInput.SystemMap(TestFixtures.source(
+                "1000 T _text\n1100 T _text\n1200 T target\n".toByteArray())),
+        )
+        val elfInputs = listOf<SymbolInput>(
+            SymbolInput.Vmlinux(TestFixtures.source(elfSymbols(listOf("target" to 0x1200L)))),
+            SymbolInput.Vmlinux(TestFixtures.source(elfSymbols(listOf("_text" to 0x1000L,
+                "_text" to 0x1100L, "target" to 0x1200L)))),
+        )
+        for (input in textInputs + elfInputs) {
+            val (direct, analyzed) = directAndAnalyzer(request, input)
+            assertEquals(FactState.NO_CANDIDATE, direct.result(query).state())
+            assertTrue(direct.result(query).candidates().isEmpty())
+            val provider = direct.attempts().single()
+            assertEquals(ProviderTerminalState.COMPLETED, provider.terminal())
+            val source = direct.sources().single()
+            assertEquals(SourceState.READY, source.state())
+            assertEquals("symbol.text_anchor_unavailable", direct.result(query).attempts().single().reason().value())
+            assertSemanticParity(query, direct, analyzed)
+            assertEquals(FactState.NO_CANDIDATE, analyzed.result(query).state())
+            assertEquals(direct.sources().single().state(), analyzed.sources().single().state())
+        }
+    }
+
+    @Test fun publicDirectAndAnalyzerKeepExtendedSymbolIndexUnsupported() {
+        val bytes = elfWithExtendedSymbolIndex()
+        val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val sectionOffset = header.getLong(40).toInt()
+        val symtab = ByteBuffer.wrap(bytes, sectionOffset + 64, 64)
+            .slice().order(ByteOrder.LITTLE_ENDIAN)
+        val symbolOffset = symtab.getLong(24).toInt()
+        val target = ByteBuffer.wrap(bytes, symbolOffset + 24, 24).slice()
+        assertEquals(0xffff, target.getShort(6).toInt() and 0xffff)
+        val indexSection = ByteBuffer.wrap(bytes, sectionOffset + 4 * 64, 64)
+            .slice().order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(18, indexSection.getInt(4))
+        assertEquals(1, indexSection.getInt(40))
+        assertEquals(2 * 4L, indexSection.getLong(32))
+        assertEquals(4L, indexSection.getLong(56))
+
+        val query = FactQuery.symbol("target", AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+        val (direct, analyzed) = directAndAnalyzer(AnalysisRequest(listOf(query)),
+            SymbolInput.Vmlinux(TestFixtures.source(bytes)))
+        val provider = direct.attempts().single()
+        val source = direct.sources().single()
+        assertEquals(SourceState.FORMAT_UNSUPPORTED, source.state())
+        assertEquals("symbol.elf_extended_index_unsupported", source.reason().value())
+        assertEquals(ProviderTerminalState.NOT_APPLICABLE, provider.terminal())
+        assertTrue(direct.result(query).candidates().isEmpty())
+        assertSemanticParity(query, direct, analyzed)
+        assertEquals(SourceState.FORMAT_UNSUPPORTED, analyzed.sources().single().state())
+    }
+
+    @Test fun publicTextExtractAndAnalyzerPassOldByteRecordAndLineLimits() {
+        val filler = "1000 T filler_" + "f".repeat(64) + "\n"
+        for (recordCount in listOf(1_000_000L, 1_000_001L)) {
+            val nameLength = if (recordCount == 1_000_000L) 4_089 else 4_090
+            val longName = "t".repeat(nameLength)
+            val target = "2000 T $longName\n".toByteArray()
+            val repetitions = recordCount - 1
+            val fillerBytes = repetitions * filler.toByteArray().size
+            val totalSize = fillerBytes + target.size
+            assertTrue(totalSize > 64L * 1024 * 1024)
+            val opens = AtomicInteger()
+            val closes = AtomicInteger()
+            val source = ArtifactSource {
+                opens.incrementAndGet()
+                object : ArtifactSource.ReadLease {
+                    override fun size() = totalSize
+                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                        val bytes = ByteArray(length)
+                        for (index in bytes.indices) {
+                            val at = offset + index
+                            bytes[index] = if (at < fillerBytes) {
+                                filler[(at % filler.length).toInt()].code.toByte()
+                            } else target[(at - fillerBytes).toInt()]
+                        }
+                        return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                    }
+                    override fun close() { closes.incrementAndGet() }
+                }
+            }
+            val query = FactQuery.symbol(longName,
+                AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+            val request = AnalysisRequest(listOf(query))
+            val (direct, analyzed) = directAndAnalyzer(request, SymbolInput.SystemMap(source))
+            val result = direct.result(query)
+            assertTrue(result.usable(), "records=$recordCount")
+            assertEquals(FactValue.AddressValue(UInt64.fromBits(0x2000),
+                AddressSpace.STATIC_VIRTUAL), result.candidates().single().value(),
+                "records=$recordCount")
+            assertEquals(EvidenceLocation.ArtifactByteRange(UInt64.fromBits(fillerBytes),
+                UInt64.fromBits(target.size.toLong())),
+                result.candidates().single().evidence().single().location(),
+                "records=$recordCount")
+            assertSemanticParity(query, direct, analyzed, "records=$recordCount")
+            assertEquals(UInt64.fromBits(totalSize),
+                direct.sources().single().sourceByteCount(),
+                "records=$recordCount")
+            assertEquals(2, opens.get(), "records=$recordCount")
+            assertEquals(2, closes.get(), "records=$recordCount")
+        }
+    }
+
+    @Test fun publicTextExtractAndAnalyzerPassOldSourceByteLimit() {
+        val oldSourceLimit = 512L * 1024 * 1024
+        val rowSize = 4096
+        val repetitions = oldSourceLimit / rowSize
+        val filler = ("1000 T " + "f".repeat(rowSize - 8) + "\n").toByteArray()
+        val targetName = "target_" + "t".repeat(rowSize - 8 - 7)
+        val target = ("2000 T $targetName\n").toByteArray()
+        assertEquals(rowSize, filler.size)
+        assertEquals(rowSize, target.size)
+        for (extraByte in 0L..1L) {
+            val totalSize = oldSourceLimit + extraByte
+            val targetOffset = (repetitions - 1) * rowSize
+            val source = ArtifactSource {
+                object : ArtifactSource.ReadLease {
+                    override fun size() = totalSize
+                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                        val bytes = ByteArray(length)
+                        for (index in bytes.indices) {
+                            val at = offset + index
+                            bytes[index] = if (at < oldSourceLimit) {
+                                val row = if (at / rowSize == repetitions - 1) target else filler
+                                row[(at % rowSize).toInt()]
+                            } else '\n'.code.toByte()
+                        }
+                        return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                    }
+                    override fun close() {}
+                }
+            }
+            val query = FactQuery.symbol(targetName,
+                AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+            val request = AnalysisRequest(listOf(query))
+            val (direct, analyzed) = directAndAnalyzer(request, SymbolInput.SystemMap(source))
+            assertTrue(direct.result(query).usable(), "sourceBytes=$totalSize")
+            assertEquals(FactValue.AddressValue(UInt64.fromBits(0x2000),
+                AddressSpace.STATIC_VIRTUAL), direct.result(query).candidates().single().value(),
+                "sourceBytes=$totalSize")
+            assertEquals(EvidenceLocation.ArtifactByteRange(UInt64.fromBits(targetOffset),
+                UInt64.fromBits(target.size.toLong())),
+                direct.result(query).candidates().single().evidence().single().location(),
+                "sourceBytes=$totalSize")
+            assertSemanticParity(query, direct, analyzed, "sourceBytes=$totalSize")
+            assertEquals(UInt64.fromBits(totalSize),
+                direct.sources().single().sourceByteCount(),
+                "sourceBytes=$totalSize")
+        }
+    }
+
+    @Test fun publicTextExtractAndAnalyzerPassOldTextByteBoundaryAndPlusOne() {
+        val oldTextLimit = 64L * 1024 * 1024
+        val rowSize = 128
+        val repetitions = oldTextLimit / rowSize
+        val filler = ("1000 T " + "f".repeat(rowSize - 8) + "\n").toByteArray()
+        val targetName = "target_" + "t".repeat(rowSize - 8 - 7)
+        val target = ("2000 T $targetName\n").toByteArray()
+        assertEquals(rowSize, filler.size)
+        assertEquals(rowSize, target.size)
+        for (extraByte in 0L..1L) {
+            val totalSize = oldTextLimit + extraByte
+            val targetOffset = (repetitions - 1) * rowSize
+            val source = ArtifactSource {
+                object : ArtifactSource.ReadLease {
+                    override fun size() = totalSize
+                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                        val bytes = ByteArray(length)
+                        for (index in bytes.indices) {
+                            val at = offset + index
+                            bytes[index] = if (at < oldTextLimit) {
+                                val row = if (at / rowSize == repetitions - 1) target else filler
+                                row[(at % rowSize).toInt()]
+                            } else '\n'.code.toByte()
+                        }
+                        return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                    }
+                    override fun close() {}
+                }
+            }
+            val query = FactQuery.symbol(targetName,
+                AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+            val request = AnalysisRequest(listOf(query))
+            val (direct, analyzed) = directAndAnalyzer(request, SymbolInput.SystemMap(source))
+            assertTrue(direct.result(query).usable(), "sourceBytes=$totalSize")
+            assertEquals(FactValue.AddressValue(UInt64.fromBits(0x2000),
+                AddressSpace.STATIC_VIRTUAL), direct.result(query).candidates().single().value(),
+                "sourceBytes=$totalSize")
+            assertEquals(EvidenceLocation.ArtifactByteRange(UInt64.fromBits(targetOffset),
+                UInt64.fromBits(target.size.toLong())),
+                direct.result(query).candidates().single().evidence().single().location(),
+                "sourceBytes=$totalSize")
+            assertSemanticParity(query, direct, analyzed, "sourceBytes=$totalSize")
+            assertEquals(UInt64.fromBits(totalSize),
+                direct.sources().single().sourceByteCount(),
+                "sourceBytes=$totalSize")
+        }
+    }
+
+    @Test fun publicElfExtractAndAnalyzerPassOldCountStringAndSourceLimits() {
+        data class Geometry(val sectionCount: Int, val symbolCount: Long,
+            val nameLength: Int, val stringSize: Long)
+        val oldStringLimit = 64L * 1024 * 1024
+        val sourceSize = 512L * 1024 * 1024 + 1L
+        val cases = listOf(
+            Geometry(65_536, 1_000_000, 4_096, oldStringLimit),
+            Geometry(65_537, 1_000_000, 4_097, oldStringLimit + 1),
+            Geometry(65_536, 1_000_001, 4_097, oldStringLimit + 1),
+        )
+        for (geometry in cases) {
+            val sections = geometry.sectionCount
+            val symbolCount = geometry.symbolCount
+            val longName = "e".repeat(geometry.nameLength)
+            val sectionOffset = 64L
+            val symbolOffset = sectionOffset + sections * 64L
+            val stringOffset = symbolOffset + symbolCount * 24L
+            val stringBytes = longName.toByteArray() + byteArrayOf(0)
+            val sectionHeaders = ByteArray(sections * 64)
+            val sh = ByteBuffer.wrap(sectionHeaders).order(ByteOrder.LITTLE_ENDIAN)
+            sh.putLong(32, sections.toLong())
+            sh.putInt(64 + 4, 2).putLong(64 + 24, symbolOffset)
+                .putLong(64 + 32, symbolCount * 24L).putInt(64 + 40, 2)
+                .putLong(64 + 56, 24)
+            sh.putInt(128 + 4, 3).putLong(128 + 24, stringOffset)
+                .putLong(128 + 32, geometry.stringSize)
+            sh.putInt(192 + 4, 8).putLong(192 + 8, 2)
+            val headerBytes = ByteArray(64)
+            val header = ByteBuffer.wrap(headerBytes).order(ByteOrder.LITTLE_ENDIAN)
+            headerBytes[0] = 0x7f
+            "ELF".toByteArray().copyInto(headerBytes, 1)
+            headerBytes[4] = 2
+            headerBytes[5] = 1
+            headerBytes[6] = 1
+            header.putShort(16, 2).putShort(18, 183).putInt(20, 1)
+                .putLong(40, sectionOffset).putShort(52, 64).putShort(58, 64)
+                .putShort(60, 0)
+            val targetSymbol = ByteArray(24)
+            ByteBuffer.wrap(targetSymbol).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(0, 1).put(4, 2).putShort(6, 3).putLong(8, 0x1234)
+            val segments = listOf(0L to headerBytes, sectionOffset to sectionHeaders,
+                symbolOffset + 24L to targetSymbol, stringOffset + 1L to stringBytes)
+            fun rawBytes(offset: Long, length: Int): ByteArray {
+                val bytes = ByteArray(length)
+                for ((start, segment) in segments) {
+                    val from = maxOf(start, offset)
+                    val until = minOf(start + segment.size, offset + length)
+                    if (from < until) System.arraycopy(segment, (from - start).toInt(),
+                        bytes, (from - offset).toInt(), (until - from).toInt())
+                }
+                return bytes
+            }
+            val rawHeader = ByteBuffer.wrap(rawBytes(0, 64)).order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(0x7f, rawHeader.get(0).toInt() and 0xff)
+            assertEquals('E'.code, rawHeader.get(1).toInt())
+            assertEquals(2, rawHeader.get(4).toInt())
+            assertEquals(1, rawHeader.get(5).toInt())
+            assertEquals(183, rawHeader.getShort(18).toInt() and 0xffff)
+            assertEquals(sectionOffset, rawHeader.getLong(40))
+            assertEquals(64, rawHeader.getShort(58).toInt() and 0xffff)
+            assertEquals(0, rawHeader.getShort(60).toInt() and 0xffff)
+            val rawSectionZero = ByteBuffer.wrap(rawBytes(sectionOffset, 64))
+                .order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(sections.toLong(), rawSectionZero.getLong(32))
+            val rawSymtab = ByteBuffer.wrap(rawBytes(sectionOffset + 64, 64))
+                .order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(2, rawSymtab.getInt(4))
+            assertEquals(symbolOffset, rawSymtab.getLong(24))
+            assertEquals(symbolCount * 24L, rawSymtab.getLong(32))
+            assertEquals(2, rawSymtab.getInt(40))
+            assertEquals(24L, rawSymtab.getLong(56))
+            val rawStringSection = ByteBuffer.wrap(rawBytes(sectionOffset + 128, 64))
+                .order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(3, rawStringSection.getInt(4))
+            assertEquals(stringOffset, rawStringSection.getLong(24))
+            assertEquals(geometry.stringSize, rawStringSection.getLong(32))
+            val rawTargetSection = ByteBuffer.wrap(rawBytes(sectionOffset + 3 * 64, 64))
+                .order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(8, rawTargetSection.getInt(4))
+            assertEquals(2L, rawTargetSection.getLong(8))
+            val rawSymbolOffset = rawSymtab.getLong(24) + 24L
+            val rawSymbol = ByteBuffer.wrap(rawBytes(rawSymbolOffset, 24))
+                .order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(1, rawSymbol.getInt(0))
+            assertEquals(2, rawSymbol.get(4).toInt() and 0xff)
+            assertEquals(3, rawSymbol.getShort(6).toInt() and 0xffff)
+            assertEquals(0x1234L, rawSymbol.getLong(8))
+            val rawName = rawBytes(rawStringSection.getLong(24), longName.length + 2)
+            assertEquals(0, rawName[0].toInt())
+            assertArrayEquals(longName.toByteArray(),
+                rawName.copyOfRange(1, 1 + longName.length))
+            assertEquals(0, rawName.last().toInt())
+            assertTrue(stringOffset + geometry.stringSize <= sourceSize)
+
+            val source = ArtifactSource {
+                object : ArtifactSource.ReadLease {
+                    override fun size() = sourceSize
+                    override fun readFully(offset: Long, length: Int): ByteChunk =
+                        ByteChunk.copyOf(ByteBuffer.wrap(rawBytes(offset, length)).asReadOnlyBuffer())
+                    override fun close() {}
+                }
+            }
+            val query = FactQuery.symbol(longName,
+                AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+            val request = AnalysisRequest(listOf(query))
+            val (direct, analyzed) = directAndAnalyzer(request, SymbolInput.Vmlinux(source))
+            val result = direct.result(query)
+            assertTrue(result.usable(), geometry.toString())
+            assertEquals(FactValue.AddressValue(UInt64.fromBits(rawSymbol.getLong(8)),
+                AddressSpace.STATIC_VIRTUAL), result.candidates().single().value(),
+                geometry.toString())
+            assertEquals(EvidenceLocation.ArtifactByteRange(UInt64.fromBits(rawSymbolOffset),
+                UInt64.fromBits(24)), result.candidates().single().evidence().single().location(),
+                geometry.toString())
+            assertSemanticParity(query, direct, analyzed, geometry.toString())
+            val sourceReport = direct.sources().single()
+            assertEquals(DetectedFormat.ELF, sourceReport.detectedFormat())
+            assertEquals(UInt64.fromBits(sourceSize), sourceReport.sourceByteCount())
+        }
+    }
+
+    @Test fun publicDirectAndAnalyzerFaultsKeepTerminalAndCleanupPrecedence() {
+        val query = FactQuery.symbol("target", AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+        val request = AnalysisRequest(listOf(query))
+        val faults = listOf("open", "read", "contract", "oom", "cleanup", "oom_cleanup",
+            "interrupt")
+        for (inputKind in listOf("text", "elf")) {
+            val content = if (inputKind == "text") "1000 T target\n".toByteArray()
+                else elfSymbols(listOf("target" to 0x1000L))
+            val inputFactory: (ArtifactSource) -> SymbolInput = if (inputKind == "text")
+                ({ SymbolInput.SystemMap(it) }) else ({ SymbolInput.Vmlinux(it) })
+            for (fault in faults) {
+                val label = "$inputKind/$fault"
+                val opens = AtomicInteger()
+                val closes = AtomicInteger()
+                val source = ArtifactSource {
+                    opens.incrementAndGet()
+                    if (fault == "open") throw IOException("synthetic open failure")
+                    object : ArtifactSource.ReadLease {
+                        override fun size() = content.size.toLong()
+                        override fun readFully(offset: Long, length: Int): ByteChunk {
+                            when (fault) {
+                                "read" -> throw IOException("synthetic read failure")
+                                "oom", "oom_cleanup" -> throw OutOfMemoryError("synthetic read OOM")
+                            }
+                            if (fault == "interrupt") Thread.currentThread().interrupt()
+                            val bytes = if (fault == "contract") content.copyOf(length - 1)
+                                else content.copyOfRange(offset.toInt(), offset.toInt() + length)
+                            return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                        }
+                        override fun close() {
+                            closes.incrementAndGet()
+                            if (fault == "cleanup" || fault == "oom_cleanup")
+                                throw IOException("synthetic close failure")
+                        }
+                    }
+                }
+                val input = inputFactory(source)
+                val direct = KernelExtractors.symbols().extract(request, input)
+                val directInterruptPreserved = fault == "interrupt" &&
+                    Thread.currentThread().isInterrupted
+                if (fault == "interrupt") Thread.interrupted()
+                val analyzed = KernelExtractors.analyzer().analyze(request,
+                    listOf(input.asKernelInput()), emptyList())
+                val analyzerCallerInterrupted = Thread.currentThread().isInterrupted
+                if (fault == "interrupt") Thread.interrupted()
+                assertEquals(2, opens.get(), label)
+                assertEquals(if (fault == "open") 0 else 2, closes.get(), label)
+                if (fault == "interrupt") {
+                    assertInstanceOf(ExtractionOutcome.Cancelled::class.java, direct)
+                    assertTrue(directInterruptPreserved, "$label direct interrupt flag")
+                    assertInstanceOf(ExtractionOutcome.Cancelled::class.java, analyzed)
+                    assertTrue(analyzerCallerInterrupted, "$label analyzer caller-thread interrupt restored")
+                } else if (fault == "contract") {
+                    val analyzerFailure = assertInstanceOf(ExtractionOutcome.Failed::class.java, analyzed)
+                    assertEquals(FailureStage.COORDINATION, analyzerFailure.stage(), label)
+                    assertEquals("input.source_contract", analyzerFailure.failure().detailCode().value(), label)
+                } else if (fault == "open" || fault == "read") {
+                    val report = assertInstanceOf(ExtractionOutcome.Completed::class.java,
+                        direct).report() as ProviderFactReport
+                    assertEquals(SourceState.READ_FAILED, report.sources().single().state(), label)
+                    val combined = assertInstanceOf(ExtractionOutcome.Completed::class.java,
+                        analyzed).report() as CombinedFactReport
+                    assertEquals(SourceState.READ_FAILED, combined.sources().single().state(), label)
+                    assertTrue(combined.result(query).candidates().isEmpty(), label)
+                } else {
+                    val directFailure = assertInstanceOf(ExtractionOutcome.Failed::class.java, direct)
+                    assertEquals(if (fault == "cleanup" || fault == "oom_cleanup")
+                        FailureStage.CLEANUP else if (fault == "oom") FailureStage.RESOURCE
+                        else FailureStage.COORDINATION, directFailure.stage(), label)
+                    if (fault == "cleanup" || fault == "oom_cleanup") {
+                        val analyzerFailure = assertInstanceOf(ExtractionOutcome.Failed::class.java,
+                            analyzed)
+                        assertEquals(FailureStage.CLEANUP, analyzerFailure.stage(), label)
+                    } else {
+                        val combined = assertInstanceOf(ExtractionOutcome.Completed::class.java,
+                            analyzed).report() as CombinedFactReport
+                        assertTrue(combined.result(query).candidates().isEmpty(), label)
+                        val attempt = combined.attempts().single()
+                        assertEquals(ProviderTerminalState.FAILED, attempt.terminal(), label)
+                        val expectedReason = if (fault == "oom")
+                            "resource.allocation_failed" else "input.source_contract"
+                        assertEquals(expectedReason, attempt.reason().value(), label)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun publicDirectAndAnalyzerDiscardCandidatesFoundBeforeLateReadFailure() {
+        val query = FactQuery.symbol("target", AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+        val request = AnalysisRequest(listOf(query))
+
+        val textPrefix = "1000 T target\n".toByteArray()
+        assertEquals("1000 T target\n", textPrefix.toString(Charsets.UTF_8))
+        val textSize = 65_537L
+        val textOpens = AtomicInteger()
+        val textCloses = AtomicInteger()
+        val textSource = ArtifactSource {
+            textOpens.incrementAndGet()
+            object : ArtifactSource.ReadLease {
+                override fun size() = textSize
+                override fun readFully(offset: Long, length: Int): ByteChunk {
+                    if (offset > 0) throw IOException("late text read")
+                    val bytes = ByteArray(length) { '\n'.code.toByte() }
+                    textPrefix.copyInto(bytes)
+                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                }
+                override fun close() { textCloses.incrementAndGet() }
+            }
+        }
+
+        val sectionOffset = 64L
+        val symbolOffset = 328L
+        val symbolCount = 2_731L
+        val stringOffset = 320L
+        val elfBytes = ByteArray((symbolOffset + symbolCount * 24L).toInt())
+        val eh = ByteBuffer.wrap(elfBytes).order(ByteOrder.LITTLE_ENDIAN)
+        elfBytes[0] = 0x7f
+        "ELF".toByteArray().copyInto(elfBytes, 1)
+        elfBytes[4] = 2
+        elfBytes[5] = 1
+        elfBytes[6] = 1
+        eh.putShort(16, 2).putShort(18, 183).putInt(20, 1).putLong(40, sectionOffset)
+            .putShort(52, 64).putShort(58, 64).putShort(60, 4)
+        val symtab = 128
+        eh.putInt(symtab + 4, 2).putLong(symtab + 24, symbolOffset)
+            .putLong(symtab + 32, symbolCount * 24L).putInt(symtab + 40, 2)
+            .putLong(symtab + 56, 24)
+        val strtab = 192
+        eh.putInt(strtab + 4, 3).putLong(strtab + 24, stringOffset).putLong(strtab + 32, 8)
+        eh.putInt(256 + 4, 8).putLong(256 + 8, 2)
+        "\u0000target\u0000".toByteArray().copyInto(elfBytes, stringOffset.toInt())
+        eh.putInt((symbolOffset + 24).toInt(), 1)
+            .put((symbolOffset + 28).toInt(), 2).putShort((symbolOffset + 30).toInt(), 3)
+            .putLong((symbolOffset + 32).toInt(), 0x1000)
+        assertEquals(0x1000L, ByteBuffer.wrap(elfBytes).order(ByteOrder.LITTLE_ENDIAN)
+            .getLong((symbolOffset + 32).toInt()))
+        val lateElfReadAt = symbolOffset + 2_730L * 24L
+        val elfOpens = AtomicInteger()
+        val elfCloses = AtomicInteger()
+        val elfSource = ArtifactSource {
+            elfOpens.incrementAndGet()
+            object : ArtifactSource.ReadLease {
+                override fun size() = elfBytes.size.toLong()
+                override fun readFully(offset: Long, length: Int): ByteChunk {
+                    if (offset >= lateElfReadAt) throw IOException("late ELF symbol block")
+                    return ByteChunk.copyOf(ByteBuffer.wrap(
+                        elfBytes.copyOfRange(offset.toInt(), offset.toInt() + length))
+                        .asReadOnlyBuffer())
+                }
+                override fun close() { elfCloses.incrementAndGet() }
+            }
+        }
+
+        data class InputCase(val label: String, val input: SymbolInput,
+            val opens: AtomicInteger, val closes: AtomicInteger)
+        val inputs = listOf(InputCase("text", SymbolInput.SystemMap(textSource),
+            textOpens, textCloses), InputCase("elf", SymbolInput.Vmlinux(elfSource),
+            elfOpens, elfCloses))
+        for ((name, input, opens, closes) in inputs) {
+            val (direct, analyzed) = directAndAnalyzer(request, input)
+            assertEquals(FactState.NO_CANDIDATE, direct.result(query).state(), name)
+            assertTrue(direct.result(query).candidates().isEmpty(), name)
+            val provider = direct.attempts().single()
+            assertEquals(ProviderTerminalState.NOT_APPLICABLE, provider.terminal(), name)
+            assertEquals(SourceState.READ_FAILED, direct.sources().single().state(), name)
+            assertEquals("input.read_failed", direct.sources().single().reason().value(), name)
+            assertSemanticParity(query, direct, analyzed, name)
+            assertEquals(SourceState.READ_FAILED, analyzed.sources().single().state(), name)
+            assertTrue(analyzed.result(query).candidates().isEmpty(), name)
+            assertEquals(2, opens.get(), name)
+            assertEquals(2, closes.get(), name)
+        }
+    }
+
+    @Test fun publicDirectAndAnalyzerPassOldFactCountAndPlusOne() {
+        for (factCount in listOf(1_024, 1_025)) {
+            val queries = (0 until factCount).map { index ->
+                FactQuery.symbol("symbol_$index",
+                    AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+            }
+            val rawRows = queries.mapIndexed { index, query ->
+                "%08x T %s\n".format(0x1000L + index * 8L, query.symbolName())
+            }.joinToString("").toByteArray()
+            val request = AnalysisRequest(queries)
+            val (direct, analyzed) = directAndAnalyzer(request,
+                SymbolInput.SystemMap(TestFixtures.source(rawRows)))
+            assertEquals(factCount, queries.sumOf { direct.result(it).candidates().size })
+            for (query in queries) {
+                assertTrue(direct.result(query).usable(), query.symbolName())
+                assertSemanticParity(query, direct, analyzed, query.symbolName())
+            }
+            assertEquals(1, analyzed.attempts().size)
+        }
+    }
+
+    @Test fun publicDirectAndAnalyzerPassOldCandidateCount() {
+        val query = FactQuery.symbol("duplicate",
+            AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+        val request = AnalysisRequest(listOf(query))
+        for (candidateCount in listOf(256, 257)) {
+            val expected = (0 until candidateCount).map { 0x1000L + it * 8L }
+            val rawRows = expected.joinToString("") { address ->
+                "%08x T duplicate\n".format(address)
+            }.toByteArray()
+            val (direct, analyzed) = directAndAnalyzer(request,
+                SymbolInput.SystemMap(TestFixtures.source(rawRows)))
+            val candidates = direct.result(query).candidates()
+            assertEquals(expected, candidates.map {
+                (it.value() as FactValue.AddressValue).value().toBits()
+            })
+            assertSemanticParity(query, direct, analyzed)
+        }
+    }
+
+    @Test fun publicDirectAndAnalyzerKeepOnlyUniqueTextAnchorState() {
+        val rowTemplate = "00001000 T _text\n".toByteArray()
+        val rowSize = rowTemplate.size
+        val anchors = 1_000_001L
+        val anchorBytes = anchors * rowSize
+        val target = "00100000 T target\n".toByteArray()
+        val totalSize = anchorBytes + target.size
+        val digits = "0123456789abcdef"
+        val source = ArtifactSource {
+            object : ArtifactSource.ReadLease {
+                override fun size() = totalSize
+                override fun readFully(offset: Long, length: Int): ByteChunk {
+                    val bytes = ByteArray(length)
+                    for (index in bytes.indices) {
+                        val at = offset + index
+                        if (at >= anchorBytes) {
+                            bytes[index] = target[(at - anchorBytes).toInt()]
+                        } else {
+                            val row = at / rowSize
+                            val column = (at % rowSize).toInt()
+                            if (column < 8) {
+                                val shift = (7 - column) * 4
+                                val digit = ((0x1000L + row) ushr shift and 0xf).toInt()
+                                bytes[index] = digits[digit].code.toByte()
+                            } else {
+                                bytes[index] = rowTemplate[column]
+                            }
+                        }
+                    }
+                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                }
+                override fun close() {}
+            }
+        }
+        assertEquals(17, rowSize)
+        assertTrue(anchors > 1_000_000)
+        assertTrue(0x1000L + anchors - 1 > 0x1000L)
+        val query = FactQuery.symbol("target", AddressSpace.TEXT_RELATIVE, SymbolFilter.any(), policy)
+        val (direct, analyzed) = directAndAnalyzer(AnalysisRequest(listOf(query)),
+            SymbolInput.SystemMap(source))
+        val result = direct.result(query)
+        assertEquals(FactState.NO_CANDIDATE, result.state())
+        assertTrue(result.candidates().isEmpty())
+        val provider = direct.attempts().single()
+        assertEquals(ProviderTerminalState.COMPLETED, provider.terminal())
+        val sourceReport = direct.sources().single()
+        assertEquals(SourceState.READY, sourceReport.state())
+        assertEquals(UInt64.fromBits(totalSize), sourceReport.sourceByteCount())
+        assertEquals("symbol.text_anchor_unavailable", result.attempts().single().reason().value())
+        assertSemanticParity(query, direct, analyzed)
+    }
+
+    @Test fun publicDirectAndAnalyzerPassOldObservationCountAndPlusOne() {
+        val query = FactQuery.symbol("duplicate",
+            AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+        val request = AnalysisRequest(listOf(query))
+        for (observationCount in listOf(65_536, 65_537)) {
+            val rowSize = "%08x T duplicate\n".format(0x1000L).toByteArray().size
+            val rawRows = ByteArray(observationCount * rowSize)
+            var cursor = 0
+            for (index in 0 until observationCount) {
+                val row = "%08x T duplicate\n".format(0x1000L + index * 8L)
+                    .toByteArray()
+                System.arraycopy(row, 0, rawRows, cursor, row.size)
+                cursor += row.size
+            }
+            val (direct, analyzed) = directAndAnalyzer(request,
+                SymbolInput.SystemMap(TestFixtures.source(rawRows)))
+            assertEquals(observationCount, direct.result(query).candidates().size)
+            assertSemanticParity(query, direct, analyzed)
+        }
+    }
+
+    private fun verifyRealSymbolInput(label: String, pathText: String?,
+        space: AddressSpace, input: (ArtifactSource) -> SymbolInput,
+        rawExpected: Map<String, Long>? = null) {
+        assumeTrue(pathText != null && Files.isRegularFile(Path.of(pathText)))
+        val path = Path.of(pathText!!)
+        val names = listOf("_text", "init_task", "init_cred")
+        val expected = rawExpected ?: names.associateWith { rawTextAddress(path, it) }
+        val queries = names.map { name -> FactQuery.symbol(name,
+            space, SymbolFilter.any(), policy) }
+        val request = AnalysisRequest(queries)
+        val (direct, analyzed) = directAndAnalyzer(request, input(fileSource(path)))
+        val sourceReport = direct.sources().single()
+        val redacted = space == AddressSpace.RUNTIME_VIRTUAL && expected.values.all { it == 0L }
+        assertEquals(if (redacted) SourceState.REDACTED else SourceState.READY,
+            sourceReport.state(), label)
+        for (query in queries) {
+            val result = direct.result(query)
+            assertSemanticParity(query, direct, analyzed, "$label ${query.symbolName()}")
+            if (redacted) assertTrue(result.candidates().isEmpty(), "$label ${query.symbolName()}")
+            else {
+                assertTrue(result.usable(), "$label ${query.symbolName()}")
+                val address = result.candidates().single().value() as FactValue.AddressValue
+                assertEquals(expected.getValue(query.symbolName()),
+                    address.value().toBits(), "$label ${query.symbolName()}")
+            }
+        }
+        println("e4d1-golden label=$label path=${path.toAbsolutePath()} sha256=${sha256(path)} " +
+            "version=${direct.producer().version()} request=${queries.map { it.symbolName() }} " +
+            "state=${sourceReport.state()}")
+    }
+
+    @Test fun realGkiSystemMapMatchesDirectAnalyzerAndRawLines() = verifyRealSymbolInput(
+        "aosp_gki_system_map", System.getenv("KSE_TEST_GKI_SYSTEM_MAP"),
+        AddressSpace.STATIC_VIRTUAL, { SymbolInput.SystemMap(it) })
+
+    @Test fun realGkiElfMatchesDirectAnalyzerAndNmOracle() = verifyRealSymbolInput(
+        "aosp_gki_elf", System.getenv("KSE_TEST_ELF_VMLINUX"), AddressSpace.STATIC_VIRTUAL,
+        { SymbolInput.Vmlinux(it) }, mapOf("_text" to 0xffffffc080000000uL.toLong(),
+            "init_task" to 0xffffffc08202cac0uL.toLong(),
+            "init_cred" to 0xffffffc08203ed30uL.toLong()))
+
+    @Test fun realIssue301SavedKallsymsMatchesDirectAnalyzerAndRawLines() =
+        verifyRealSymbolInput("issue301_saved_kallsyms", System.getenv("KSE_TEST_510_KALLSYMS"),
+            AddressSpace.RUNTIME_VIRTUAL,
+            { SymbolInput.KallsymsText(it, AddressSpace.RUNTIME_VIRTUAL) })
+
+    @Test fun realPixel5ProcMatchesDirectAnalyzerAndRawLines() = verifyRealSymbolInput(
+        "pixel5_proc", System.getenv("KSE_TEST_PROC_KALLSYMS"), AddressSpace.RUNTIME_VIRTUAL,
+        { SymbolInput.ProcKallsyms(it) })
+
+    @Test fun realMondrianProcMatchesDirectAnalyzerAndRawLines() = verifyRealSymbolInput(
+        "mondrian_proc", System.getenv("KSE_TEST_MONDRIAN_KALLSYMS"),
+        AddressSpace.RUNTIME_VIRTUAL, { SymbolInput.ProcKallsyms(it) })
 }

@@ -5,8 +5,6 @@ import java.util.List;
 import java.nio.charset.StandardCharsets;
 
 final class ModelSupport {
-    static final int PUBLIC_LIST_HARD_MAX = 1_048_576;
-
     private ModelSupport() {}
 
     static <T> T require(T value, String fieldName) {
@@ -57,14 +55,15 @@ final class ModelSupport {
     }
 
     static <T> List<T> copyList(List<? extends T> value, String fieldName) {
+        return copyList(value, fieldName, null);
+    }
+
+    static <T> List<T> copyList(List<? extends T> value, String fieldName, MergeCheckpoint checkpoint) {
         require(value, fieldName);
         int size = value.size();
-        if (size > PUBLIC_LIST_HARD_MAX) {
-            throw new ModelConstructionException(
-                    ModelConstructionException.Reason.COLLECTION_HARD_LIMIT, fieldName);
-        }
         ArrayList<T> copy = new ArrayList<>(size);
         for (int index = 0; index < size; index++) {
+            if (checkpoint != null) checkpoint.check();
             T element = value.get(index);
             if (element == null) {
                 throw new ModelConstructionException(

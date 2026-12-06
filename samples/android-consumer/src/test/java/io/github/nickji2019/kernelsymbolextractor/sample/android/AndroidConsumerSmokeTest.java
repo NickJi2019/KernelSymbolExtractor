@@ -4,10 +4,7 @@ import static org.junit.Assert.*;
 
 import io.github.nickji2019.kernelsymbolextractor.android.AndroidBtfConversions;
 import io.github.nickji2019.kernelsymbolextractor.android.AndroidBtfProvider;
-import io.github.nickji2019.kernelsymbolextractor.android.AndroidKernelReports;
 import io.github.nickji2019.kernelsymbolextractor.android.AndroidKernelExtractors;
-import io.github.nickji2019.kernelsymbolextractor.android.AndroidKernelRecognizer;
-import io.github.nickji2019.kernelsymbolextractor.android.AndroidSymbolProvider;
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import java.io.ByteArrayOutputStream;
@@ -20,29 +17,41 @@ import org.junit.Test;
 
 public final class AndroidConsumerSmokeTest {
     @Test public void stagedAnalyzerFacadeIsLinked() {
-        var object = new FactQuery.InitializedObject("object", "init_cred", "cred",
+        var object = FactQuery.initializedObject("init_cred", "cred",
                 new VerificationPolicy.RequireIndependentFamilies(1));
-        AnalysisRequest request = AnalysisRequest.withObjectDependencies(List.of(object));
+        AnalysisRequest request = AnalysisRequest.of(object);
         AtomicInteger opens = new AtomicInteger();
-        ArtifactSource source = () -> { opens.incrementAndGet(); throw new AssertionError(); };
+        byte[] invalidBoot = new byte[16];
+        ArtifactSource source = () -> {
+            opens.incrementAndGet();
+            return new ArtifactSource.ReadLease() {
+                @Override public long size() { return invalidBoot.length; }
+                @Override public ByteChunk readFully(long offset, int length) {
+                    return ByteChunk.copyOf(ByteBuffer.wrap(java.util.Arrays.copyOfRange(
+                            invalidBoot, Math.toIntExact(offset), Math.toIntExact(offset) + length))
+                            .asReadOnlyBuffer());
+                }
+                @Override public void close() { }
+            };
+        };
         ExtractionOutcome<CombinedFactReport> outcome = AndroidKernelExtractors.analyzer().analyze(
-                request, List.of(new ProviderCall<>(KernelExtractors.staticData(),
-                        new StaticDataInput.AndroidBootForAnalysis(source, UInt64.fromBits(0)))));
+                request, List.of(KernelInput.androidBoot(source, BtfTarget.AARCH64_LE,
+                        UInt64.fromBits(0))), List.of());
         assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
         CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
         assertEquals(FactState.NO_CANDIDATE, report.result(object).state());
-        assertEquals(0, opens.get());
+        assertEquals(1, opens.get());
     }
 
     @Test public void stagedNewFactFacadeUsesSharedAnalyzer() {
-        AnalysisRequest request = new AnalysisRequest(List.of(new FactQuery.MemberOffset(
-                "cred.usage", "cred", List.of("usage"),
-                new VerificationPolicy.RequireIndependentFamilies(1))));
+        FactQuery.MemberOffset query = FactQuery.memberOffset("cred", List.of("usage"),
+                new VerificationPolicy.RequireIndependentFamilies(1));
+        AnalysisRequest request = AnalysisRequest.of(query);
         ExtractionOutcome<CombinedFactReport> outcome = AndroidKernelExtractors.analyzer()
-                .analyze(request, List.of());
+                .analyze(request, List.of(), List.of());
         assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
         CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
-        assertEquals(FactAttempt.State.NO_INPUT, report.fact("cred.usage").attempts().get(0).state());
+        assertEquals(FactAttempt.State.NO_INPUT, report.result(query).attempts().get(0).state());
     }
 
     @Test public void stagedSymbolScanUsesMainArtifact() {
@@ -157,33 +166,23 @@ public final class AndroidConsumerSmokeTest {
                 @Override public void close() { closes.incrementAndGet(); }
             };
         };
-        FactRequirement fact = new FactRequirement("task_struct.cred",
-                new FactValueType.OffsetType(OffsetBase.STRUCT_MEMBER), true,
-                List.of(new ProbeSpec.BtfMemberOffset("foo", List.of("bar"))),
-                List.of(), new VerificationPolicy.RequireIndependentFamilies(1));
-        ExtractionRequestSet request = new ExtractionRequestSet(List.of(fact));
-        LegacyKernelEvidenceProvider<List<BtfMaterial>, BtfReport> extractor = new AndroidBtfProvider();
+        FactQuery.MemberOffset query = FactQuery.memberOffset("foo", List.of("bar"),
+                new VerificationPolicy.RequireIndependentFamilies(1));
+        AnalysisRequest request = AnalysisRequest.of(query);
         BtfConversionOutcome converted = AndroidBtfConversions.fromRaw(source, BtfTarget.AARCH64_LE);
         assertTrue(converted instanceof BtfConversionOutcome.Completed);
         BtfMaterial table = ((BtfConversionOutcome.Completed) converted).material();
         assertEquals(SourceState.READY, table.state());
-        ExtractionOutcome extracted = extractor.extract(request, List.of(table));
-        assertTrue(extracted instanceof ExtractionOutcome.Completed);
-        BtfReport direct = (BtfReport) ((ExtractionOutcome.Completed<?>) extracted).report();
-        MemberOffsetResults memberOffsets = direct;
-        assertTrue(memberOffsets.memberOffset("foo", List.of("bar")).candidateResolution()
-                instanceof ProbeLookup.Value);
-        ExtractionOutcome merged = AndroidKernelReports.merge(request, List.of(direct));
-        assertTrue(merged instanceof ExtractionOutcome.Completed);
-        MergedReport report = (MergedReport) ((ExtractionOutcome.Completed<?>) merged).report();
-        FactResolution resolution = report.facts().get(fact.key()).resolution();
-        assertTrue(resolution instanceof FactResolution.Value);
-        assertEquals(UInt64.fromBits(4),
-                ((FactValue.OffsetValue) ((FactResolution.Value) resolution).value()).value());
-        assertTrue(((FactResolution.Value) resolution).policySatisfied());
+        ExtractionOutcome<ProviderFactReport> extracted = new AndroidBtfProvider().extract(
+                request, new BtfInput.Materials(List.of(table)));
+        assertTrue(extracted instanceof ExtractionOutcome.Completed<?>);
+        ProviderFactReport report = ((ExtractionOutcome.Completed<ProviderFactReport>) extracted).report();
+        FactResult<FactValue.OffsetValue> result = report.result(query);
+        assertTrue(result.usable());
+        assertEquals(UInt64.fromBits(4), result.candidates().get(0).value().value());
         assertEquals(1, opens.get());
         assertEquals(1, closes.get());
-        assertEquals(1, report.providers().size());
+        assertEquals(1, report.attempts().size());
     }
 
     @Test public void stagedFacadeConvertsElfVmlinux() {
@@ -253,15 +252,11 @@ public final class AndroidConsumerSmokeTest {
             }
             @Override public void close() { closes.incrementAndGet(); }
         };
-        FactRequirement btfFact = new FactRequirement("task_struct.cred",
-                new FactValueType.OffsetType(OffsetBase.STRUCT_MEMBER), true,
-                List.of(new ProbeSpec.BtfMemberOffset("foo", List.of("bar"))),
-                List.of(), new VerificationPolicy.RequireIndependentFamilies(1));
-        FactRequirement symbolFact = new FactRequirement("init_task",
-                new FactValueType.AddressType(AddressSpace.STATIC_VIRTUAL), true,
-                List.of(new ProbeSpec.SymbolAddress("init_task", AddressSpace.STATIC_VIRTUAL)),
-                List.of(), new VerificationPolicy.RequireIndependentFamilies(1));
-        ExtractionRequestSet request = new ExtractionRequestSet(List.of(btfFact, symbolFact));
+        FactQuery.MemberOffset btfQuery = FactQuery.memberOffset("foo", List.of("bar"),
+                new VerificationPolicy.RequireIndependentFamilies(1));
+        FactQuery.SymbolLookup symbolQuery = FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL,
+                new VerificationPolicy.RequireIndependentFamilies(1));
+        AnalysisRequest request = AnalysisRequest.of(btfQuery, symbolQuery);
         ArtifactSource btfSource = () -> new ArtifactSource.ReadLease() {
             @Override public long size() { return tinyBtf().length; }
             @Override public ByteChunk readFully(long offset, int length) {
@@ -273,19 +268,16 @@ public final class AndroidConsumerSmokeTest {
         };
         BtfMaterial material = ((BtfConversionOutcome.Completed) AndroidBtfConversions
                 .fromRaw(btfSource, BtfTarget.AARCH64_LE)).material();
-        LegacyKernelEvidenceProvider<List<BtfMaterial>, BtfReport> btf = new AndroidBtfProvider();
-        LegacyKernelEvidenceProvider<SymbolInput, SymbolReport> symbols = new AndroidSymbolProvider();
-        BtfReport btfReport = (BtfReport) ((ExtractionOutcome.Completed<?>) btf
-                .extract(request, List.of(material))).report();
-        SymbolReport symbolReport = (SymbolReport) ((ExtractionOutcome.Completed<?>) symbols
-                .extract(request, new SymbolInput.SystemMap(textSource))).report();
-        MergedReport merged = (MergedReport) ((ExtractionOutcome.Completed<?>) AndroidKernelReports
-                .merge(request, List.of(btfReport, symbolReport))).report();
-        assertEquals(2, merged.providers().size());
-        assertEquals(UInt64.fromBits(4), ((FactValue.OffsetValue) ((FactResolution.Value)
-                merged.facts().get("task_struct.cred").resolution()).value()).value());
-        assertEquals(UInt64.fromBits(0x1200), ((FactValue.AddressValue) ((FactResolution.Value)
-                merged.facts().get("init_task").resolution()).value()).value());
+        ExtractionOutcome<CombinedFactReport> outcome = AndroidKernelExtractors.analyzer().analyze(
+                request, List.of(), List.of(
+                        new ProviderCall<>(KernelExtractors.btf(), new BtfInput.Materials(List.of(material))),
+                        new ProviderCall<>(KernelExtractors.symbols(), new SymbolInput.SystemMap(textSource))));
+        assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
+        CombinedFactReport merged = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
+        assertEquals(UInt64.fromBits(4), merged.result(btfQuery).candidates().get(0).value().value());
+        assertEquals(UInt64.fromBits(0x1200),
+                merged.result(symbolQuery).candidates().get(0).value().value());
+        assertSame(merged.attempts().get(0), merged.sources().get(0).providerAttempt());
         assertEquals(1, closes.get());
     }
 

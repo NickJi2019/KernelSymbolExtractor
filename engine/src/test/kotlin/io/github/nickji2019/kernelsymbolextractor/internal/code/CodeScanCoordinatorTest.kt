@@ -47,6 +47,100 @@ class CodeScanCoordinatorTest {
         return KernelScan.scanCodeInternal(input, range, KernelRecordSink(records::add), factory)
     }
 
+    private fun sparseBoot(kernelSize: Long, sourceSize: Long,
+        version: Int = 4, reads: MutableList<Pair<Long, Int>> = mutableListOf()): ArtifactSource =
+        ArtifactSource {
+            object : ArtifactSource.ReadLease {
+                override fun size() = sourceSize
+                override fun readFully(offset: Long, length: Int): ByteChunk {
+                    reads += offset to length
+                    require(offset >= 0 && length >= 0 && offset + length <= sourceSize)
+                    val bytes = ByteArray(length)
+                    fun put(at: Long, data: ByteArray) {
+                        val from = maxOf(offset, at)
+                        val until = minOf(offset + length, at + data.size)
+                        if (from < until) data.copyInto(bytes, (from - offset).toInt(),
+                            (from - at).toInt(), (until - at).toInt())
+                    }
+                    val bootHeader = ByteArray(64).also {
+                        "ANDROID!".toByteArray().copyInto(it)
+                        ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN)
+                            .putInt(8, kernelSize.toInt()).putInt(20, 1580).putInt(40, version)
+                    }
+                    val imageHeader = ByteArray(64).also {
+                        "ARMd".toByteArray().copyInto(it, 56)
+                    }
+                    val word = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+                        .putInt(0xd503201f.toInt()).array()
+                    put(0, bootHeader)
+                    put(4096, imageHeader)
+                    put(4096 + kernelSize - kernelSize % 4 - 4, word)
+                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                }
+                override fun close() {}
+            }
+        }
+
+    private fun bootScanFactory(decoded: MutableList<Pair<Int, Long>> = mutableListOf()) =
+        Aarch64Decoder.Factory {
+            Aarch64Decoder.OpenResult.Ready(object : Aarch64Decoder {
+                override fun decodeOne(encodedWordLe: Int, pcBits: Long): Aarch64Decoder.Step {
+                    decoded += encodedWordLe to pcBits
+                    return Aarch64Decoder.Step.Decoded(Aarch64Decoder.Instruction(pcBits,
+                        Aarch64Decoder.Mnemonic.OTHER, emptyList()))
+                }
+                override fun close() = Aarch64Decoder.CloseResult.Closed()
+            })
+        }
+
+    @Test fun bootUnsignedKernelSizeReadsSmallRangesFromSparseSources() {
+        for ((kernelSize, version) in listOf(0x7fff_ffffL to 3, 0x8000_0000L to 4,
+            0xffff_ffffL to 4)) {
+            val reads = mutableListOf<Pair<Long, Int>>()
+            val decoded = mutableListOf<Pair<Int, Long>>()
+            val source = sparseBoot(kernelSize, 4096L + kernelSize, version, reads)
+            val start = kernelSize - kernelSize % 4 - 4
+            val range = CodeRange(UInt64.fromBits(start), UInt64.fromBits(start + 4))
+            val records = mutableListOf<KernelRecord>()
+            val outcome = KernelScan.scanCodeInternal(CodeInput.AndroidBoot(source,
+                UInt64.fromBits(0)), range, KernelRecordSink(records::add),
+                bootScanFactory(decoded))
+            val summary = (outcome as ExtractionOutcome.Completed).report()
+            assertTrue(summary.rawCoverageComplete(), "kernel_size=$kernelSize")
+            assertEquals(1, summary.emittedWords())
+            assertEquals(listOf(0xd503201f.toInt() to start), decoded)
+            assertTrue(reads.any { it == (4096L + start to 4) }, "reads=$reads")
+            assertFalse(reads.any { it.first >= 4096L + kernelSize - 3 })
+            val sourceEnd = records.filterIsInstance<KernelRecord.SourceEnd>().single()
+            assertEquals(SourceState.READY, sourceEnd.state())
+            assertEquals(UInt64.fromBits(kernelSize), sourceEnd.conversionSteps().single().inputLength())
+            assertEquals(listOf(ArtifactConversionOperation.BOOT_KERNEL_SLICE),
+                sourceEnd.conversionSteps().map { it.operation() })
+            assertTrue(records.first() is KernelRecord.ProviderBegin)
+            assertTrue(records[1] is KernelRecord.SourceBegin)
+            assertTrue(records[2] is KernelRecord.CodeWord)
+            assertEquals(ProviderTerminalState.COMPLETED,
+                (records.last() as KernelRecord.ProviderEnd).terminal())
+        }
+    }
+
+    @Test fun zeroAndOutOfSourceUnsignedKernelSizesRemainCorrupt() {
+        for ((kernelSize, sourceSize) in listOf(0L to 8192L,
+            0x8000_0000L to 8192L, 0xffff_ffffL to 4096L + 0xffff_fffeL)) {
+            val records = mutableListOf<KernelRecord>()
+            val result = KernelScan.scanCodeInternal(CodeInput.AndroidBoot(
+                sparseBoot(kernelSize, sourceSize), UInt64.fromBits(0)),
+                CodeRange(UInt64.fromBits(64), UInt64.fromBits(68)),
+                KernelRecordSink(records::add), bootScanFactory())
+            assertInstanceOf(ExtractionOutcome.Completed::class.java, result)
+            val sourceEnd = records.filterIsInstance<KernelRecord.SourceEnd>().single()
+            assertEquals(SourceState.SOURCE_CORRUPT, sourceEnd.state())
+            assertEquals(ProviderTerminalState.FAILED,
+                (records.last() as KernelRecord.ProviderEnd).terminal())
+            assertFalse(records.any { it is KernelRecord.CodeWord })
+        }
+    }
+
     @Test fun singleWordAndBootSourceHaveExactCoverage() {
         val bytes = raw(intArrayOf(0xd5384100.toInt()))
         val range = CodeRange(UInt64.fromBits(64), UInt64.fromBits(68))
@@ -74,11 +168,23 @@ class CodeScanCoordinatorTest {
     @Test fun rangeBeyondLegacyWindowStreamsAcrossChunks() {
         val words = IntArray(4097) { 0xd503201f.toInt() }
         val bytes = raw(words)
+        val readSizes = mutableListOf<Int>()
+        val source = ArtifactSource {
+            object : ArtifactSource.ReadLease {
+                override fun size() = bytes.size.toLong()
+                override fun readFully(offset: Long, length: Int): ByteChunk {
+                    readSizes += length
+                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes.copyOfRange(offset.toInt(),
+                        offset.toInt() + length)).asReadOnlyBuffer())
+                }
+                override fun close() {}
+            }
+        }
         val range = CodeRange(UInt64.fromBits(64), UInt64.fromBits(bytes.size.toLong()))
         var observed = 0
         var lastPc = -1L
         val outcome = KernelScan.scanCodeInternal(
-            CodeInput.Arm64Image(TestFixtures.source(bytes), UInt64.fromBits(0)), range,
+            CodeInput.Arm64Image(source, UInt64.fromBits(0)), range,
             KernelRecordSink { record -> if (record is KernelRecord.CodeWord) {
                 observed++; lastPc = record.record().textRelativePc().toBits()
             } }, factory())
@@ -87,6 +193,7 @@ class CodeScanCoordinatorTest {
         assertEquals(4097, observed)
         assertEquals(bytes.size.toLong() - 4, lastPc)
         assertEquals(4097, summary.otherWords())
+        assertTrue(readSizes.max() <= 16_384, "maxRead=${readSizes.max()}")
     }
 
     @Test fun undecodedWordRetainsRawCoverageButNotSemanticDecode() {

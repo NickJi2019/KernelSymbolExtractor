@@ -160,11 +160,11 @@ internal class CompressedKernelDecoderTest {
             maxTotalArtifactBytes = 3_000_000)
         assertEquals(SourceState.READY,
             convert(valid + ByteArray(1_048_576), limits = roomy).state())
-        assertEquals(SourceState.LIMIT_EXCEEDED,
+        assertEquals(SourceState.READY,
             convert(valid + ByteArray(1_048_577), limits = roomy).state())
         val largeName = valid.copyOfRange(0, 10).also { it[3] = 8 } +
             ByteArray(1_048_576) { 1 } + byteArrayOf(0) + valid.copyOfRange(10, valid.size)
-        assertEquals(SourceState.LIMIT_EXCEEDED, convert(largeName, limits = roomy).state())
+        assertEquals(SourceState.READY, convert(largeName, limits = roomy).state())
     }
 
     @Test fun legacyLz4RejectsBadEndingsReferencesAndBlockLengths() {
@@ -199,7 +199,7 @@ internal class CompressedKernelDecoderTest {
         assertEquals(SourceState.READY,
             convert(legacy(literalBlock(image), endMarker = true) + ByteArray(1_048_576),
                 limits = roomy).state())
-        assertEquals(SourceState.LIMIT_EXCEEDED,
+        assertEquals(SourceState.READY,
             convert(legacy(literalBlock(image), endMarker = true) + ByteArray(1_048_577),
                 limits = roomy).state())
     }

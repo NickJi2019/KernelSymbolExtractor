@@ -2,18 +2,21 @@ package io.github.nickji2019.kernelsymbolextractor.api;
 
 import java.util.List;
 
-/** One raw observation, identified by its original call, source and observation order. */
-public record CandidateEvidence(int callOrdinal, int sourceOrdinal, int observationOrdinal,
-        ProviderKind providerKind, SourceKind sourceKind, DetectedFormat detectedFormat,
-        ProbeSpec probe, EvidenceLocation location, List<SupportObservation> supports) {
+/** One observation with direct references to its source and supporting observations. */
+public record CandidateEvidence(FactKind factKind, EvidenceMethod method, SourceAttempt source,
+        EvidenceLocation location, List<SupportObservation> supports) {
     public CandidateEvidence {
-        if (callOrdinal < 0 || sourceOrdinal < 0 || observationOrdinal < 0)
-            throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "ordinal");
-        ModelSupport.require(providerKind, "providerKind");
-        ModelSupport.require(sourceKind, "sourceKind");
-        ModelSupport.require(detectedFormat, "detectedFormat");
-        ModelSupport.require(probe, "probe");
+        ModelSupport.require(factKind, "factKind");
+        ModelSupport.require(method, "method");
+        ModelSupport.require(source, "source");
         ModelSupport.require(location, "location");
         supports = ModelSupport.copyList(supports, "supports");
+        if (!method.supports(factKind) || source.state() != SourceState.READY)
+            throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "evidence");
     }
+
+    public ProviderKind providerKind() { return method.providerKind(); }
+    public EvidenceFamily family() { return method.family(); }
+    public SourceKind sourceKind() { return source.sourceKind(); }
+    public DetectedFormat detectedFormat() { return source.detectedFormat(); }
 }

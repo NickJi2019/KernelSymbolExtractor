@@ -13,6 +13,7 @@ public final class ProviderCall<I> {
     public ProviderKind kind() { return provider.kind(); }
     public KernelEvidenceProvider<I> provider() { return provider; }
     public I input() { return input; }
+    public boolean supports(FactQuery<?> query) { return provider.supports(query, input); }
     public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request) {
         return provider.extract(request, input);
     }

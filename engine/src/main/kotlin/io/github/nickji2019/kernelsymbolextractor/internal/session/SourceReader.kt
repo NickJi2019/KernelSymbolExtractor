@@ -24,6 +24,19 @@ internal interface BoundedReader {
     fun readFully(offset: Long, length: Int): ByteChunk
 }
 
+/** Read-only, synchronous borrow of a prepared material node; it has no close or retain operation. */
+internal class MaterialView(
+    val reader: BoundedReader?,
+    val sourceKind: SourceKind,
+    val rootFormat: DetectedFormat,
+    val sourceSize: Long,
+    val steps: List<ArtifactConversionStep>,
+    val declaredImageSize: Long? = null,
+    val endianness: Endianness? = null,
+    val terminal: SourceState = SourceState.READY,
+    val reason: String = "provider.completed",
+)
+
 /** Acquires one source lease and closes it before conversion returns. */
 internal class SourceReader private constructor(
     private val lease: ArtifactSource.ReadLease,
@@ -61,6 +74,7 @@ internal class SourceReader private constructor(
     companion object {
         fun <T> use(source: ArtifactSource, checkpoint: OperationCheckpoint,
             classifyAccessDenial: Boolean = false,
+            cleanupFailureDominates: Boolean = false,
             operation: (SourceReader) -> T): T {
             checkpoint.check()
             val lease = try {
@@ -101,6 +115,11 @@ internal class SourceReader private constructor(
                 try {
                     lease.close()
                 } catch (failure: Throwable) {
+                    if (cleanupFailureDominates) {
+                        val cleanup = InputCleanupFailed(failure)
+                        if (primary != null) cleanup.addSuppressed(primary)
+                        throw cleanup
+                    }
                     if (failure is Error) {
                         if (primary != null) failure.addSuppressed(primary)
                         throw failure

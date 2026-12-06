@@ -11,13 +11,20 @@ public interface ArtifactSource {
      * preserve the calling thread's interrupt flag when interrupted.
      *
      * @return the read lease for this call
-     * @throws IOException if read access cannot be opened
+     * @throws IOException if read access or a stable lease cannot be opened
      */
     ReadLease openRead() throws IOException;
 
     /**
-     * A fixed-length, repeatably readable view while the lease is open.
-     * Every operation must preserve the calling thread's interrupt flag.
+     * A fixed-length view of one fixed logical byte sequence for the entire
+     * lease lifetime. Re-reading any range must return the same bytes, and
+     * overlapping reads must agree byte for byte with that sequence. A source
+     * backed by mutable data must pin a version or otherwise prevent changes
+     * from becoming visible through this lease; if it cannot, {@link
+     * ArtifactSource#openRead()} must fail rather than return an unstable view.
+     * Each fresh lease is stable independently; separate leases need not expose
+     * the same version. Every operation must preserve the calling thread's
+     * interrupt flag.
      */
     interface ReadLease extends AutoCloseable {
         /** @return the fixed number of readable bytes */

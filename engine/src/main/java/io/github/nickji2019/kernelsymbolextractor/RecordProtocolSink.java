@@ -1,6 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
 import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.internal.btf.LayoutTokenStore;
 import java.util.ArrayDeque;
 import java.util.EnumMap;
@@ -148,21 +149,23 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         }
         if (record instanceof KernelRecord.FactCandidate candidate) {
             if (rawBtf || request == null || providerEnded || !open(candidate.candidate().source())
-                    || !fact(candidate.candidate().factOrdinal(), candidate.factKey())) throw bad();
+                    || !fact(candidate.candidate().factOrdinal(), candidate.query())
+                    || !candidate.method().equals(evidenceMethod(candidate.query(), providerKind))) throw bad();
             return;
         }
         if (record instanceof KernelRecord.ScalarCandidate candidate) {
             if (request == null || providerEnded || !open(candidate.candidate().source())
-                    || !fact(candidate.candidate().factOrdinal(), candidate.factKey())) throw bad();
+                    || !fact(candidate.candidate().factOrdinal(), candidate.query())
+                    || !candidate.method().equals(evidenceMethod(candidate.query(), providerKind))) throw bad();
             if (rawBtf) acceptRawCandidate(candidate);
             return;
         }
         if (record instanceof KernelRecord.LayoutCandidateBegin begin) {
             int ordinal = begin.candidate().factOrdinal();
             if (!rawBtf || providerEnded || activeLayout != null || abortedLayout != null
-                    || !open(begin.candidate().source()) || !fact(ordinal, begin.factKey())
+                    || !open(begin.candidate().source()) || !fact(ordinal, begin.query())
                     || !(request.queries().get(ordinal) instanceof FactQuery.StructLayout query)
-                    || !begin.probe().equals(new ProbeSpec.BtfStructLayout(query.typeName()))
+                    || !begin.method().equals(evidenceMethod(query, ProviderKind.BTF))
                     || begin.candidate().source().sourceOrdinal() != 0
                     || begin.candidate().probeOrdinal() != 0
                     || begin.candidate().candidateOrdinal() != rawFacts[ordinal].nextCandidate
@@ -233,7 +236,8 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         }
         if (record instanceof KernelRecord.SourceProbeState state) {
             if (request == null || providerEnded || !open(state.source())
-                    || !fact(state.factOrdinal(), state.factKey())) throw bad();
+                    || !fact(state.factOrdinal(), state.query())
+                    || !state.method().equals(evidenceMethod(state.query(), providerKind))) throw bad();
             if (rawBtf) acceptRawProbeState(state);
             if (abortedLayout != null) {
                 if (state.state() != KernelRecord.SourceProbeState.State.FAILED
@@ -269,7 +273,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         }
         if (!providerEnded) throw bad();
         if (record instanceof KernelRecord.FactInvalidReason reason) {
-            if (request == null || !fact(reason.factOrdinal(), reason.factKey())
+            if (request == null || !fact(reason.factOrdinal(), reason.query())
                     || factsEnded.contains(reason.factOrdinal())) throw bad();
             if (rawBtf) {
                 if (sources.get(new KernelRecord.SourceRef(0, 0)) != SourceState.READY
@@ -282,7 +286,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
             return;
         }
         if (record instanceof KernelRecord.FactEnd end) {
-            if (request == null || !fact(end.factOrdinal(), end.factKey())
+            if (request == null || !fact(end.factOrdinal(), end.query())
                     || !factsEnded.add(end.factOrdinal())) throw bad();
             if (rawBtf) checkRawFactEnd(end);
             if (end instanceof KernelRecord.FactEnd.Value value
@@ -296,9 +300,9 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         return sources.containsKey(source) && sources.get(source) == null;
     }
 
-    private boolean fact(int ordinal, String key) {
+    private boolean fact(int ordinal, FactQuery<?> query) {
         return ordinal >= 0 && ordinal < request.queries().size()
-                && request.queries().get(ordinal).key().equals(key);
+                && request.queries().get(ordinal).equals(query);
     }
 
     boolean valid(AnalysisSummary summary) {
@@ -353,16 +357,18 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         layouts.token(record);
     }
 
-    private ProbeSpec rawProbe(int ordinal) {
-        FactQuery<?> query = request.queries().get(ordinal);
-        if (query instanceof FactQuery.MemberOffset member)
-            return new ProbeSpec.MemberOffset(member.typeName(), member.memberPath());
-        if (query instanceof FactQuery.TypeSize size) return new ProbeSpec.BtfTypeSize(size.typeName());
-        if (query instanceof FactQuery.EnumValue value)
-            return new ProbeSpec.BtfEnumValue(value.typeName(), value.memberName());
-        if (query instanceof FactQuery.StructLayout layout)
-            return new ProbeSpec.BtfStructLayout(layout.typeName());
-        throw bad();
+    private EvidenceMethod evidenceMethod(FactQuery<?> query, ProviderKind kind) {
+        String recipe;
+        if (query instanceof FactQuery.MemberOffset) recipe = "btf.member_offset";
+        else if (query instanceof FactQuery.TypeSize) recipe = "btf.type_size";
+        else if (query instanceof FactQuery.StructLayout) recipe = "btf.struct_layout";
+        else if (query instanceof FactQuery.EnumValue) recipe = "btf.enum_value";
+        else if (query instanceof FactQuery.SymbolLookup) recipe = "symbol.lookup";
+        else if (query instanceof FactQuery.SymbolNeighbor) recipe = "symbol.neighbor";
+        else if (query instanceof FactQuery.InitializedObject) recipe = "static.initialized_object";
+        else throw bad();
+        return new EvidenceMethod(kind, ProviderProbeCatalog.family(kind), new StableCode(recipe),
+                java.util.Set.of(query.factKind()));
     }
 
     private void acceptRawCandidate(KernelRecord.ScalarCandidate candidate) {
@@ -372,7 +378,8 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         if (!candidate.candidate().source().equals(new KernelRecord.SourceRef(0, 0))
                 || candidate.candidate().probeOrdinal() != 0
                 || candidate.candidate().candidateOrdinal() != state.nextCandidate
-                || !candidate.probe().equals(rawProbe(ordinal)) || state.probeState != null)
+                || !candidate.method().equals(evidenceMethod(request.queries().get(ordinal), ProviderKind.BTF))
+                || state.probeState != null)
             throw bad();
         FactQuery<?> query = request.queries().get(ordinal);
         boolean valueMatches = query instanceof FactQuery.MemberOffset
@@ -398,7 +405,8 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     private void acceptRawProbeState(KernelRecord.SourceProbeState probe) {
         RawFactState state = rawFacts[probe.factOrdinal()];
         if (!probe.source().equals(new KernelRecord.SourceRef(0, 0)) || probe.probeOrdinal() != 0
-                || !probe.probe().equals(rawProbe(probe.factOrdinal())) || state.probeState != null
+                || !probe.method().equals(evidenceMethod(request.queries().get(probe.factOrdinal()), ProviderKind.BTF))
+                || state.probeState != null
                 || (probe.state() != KernelRecord.SourceProbeState.State.FAILED
                     && state.nextCandidate != 0)) throw bad();
         state.probeState = probe.state();

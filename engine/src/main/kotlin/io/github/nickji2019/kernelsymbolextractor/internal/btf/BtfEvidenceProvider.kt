@@ -7,6 +7,8 @@ import io.github.nickji2019.kernelsymbolextractor.internal.reconcile.EvidenceRec
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import io.github.nickji2019.kernelsymbolextractor.internal.session.RequestedProbe
 
+internal class UnrepresentableBtfCount : RuntimeException()
+
 /** Parses the submitted BTF bytes inside this call and emits one provider report. */
 internal object BtfEvidenceProvider {
     private data class Parsed(val material: BtfMaterial, val state: SourceState,
@@ -15,6 +17,10 @@ internal object BtfEvidenceProvider {
     fun collect(materials: List<BtfMaterial>, probes: List<RequestedProbe>,
         limits: ExtractionLimits, checkpoint: OperationCheckpoint,
         producer: ExtractorBuildIdentity): ProviderReport {
+        val minimumObservations = try {
+            Math.multiplyExact(materials.size.toLong(), probes.size.toLong())
+        } catch (_: ArithmeticException) { throw UnrepresentableBtfCount() }
+        checkedObservationTotal(0L, minimumObservations, limits.maxProviderObservations())
         val parsed = materials.map { material ->
             checkpoint.check()
             if (material.state() != SourceState.READY)
@@ -25,7 +31,7 @@ internal object BtfEvidenceProvider {
                     Endianness.LITTLE else Endianness.BIG
                 Parsed(material, SourceState.READY, material.reasonCode(),
                     BtfIndex.parse(BtfByteReader.Memory(buffer, endianness), endianness,
-                        limits, checkpoint, false))
+                        limits, checkpoint, true))
             } catch (problem: BtfProblem) {
                 Parsed(material, if (problem.code == "btf.limit_exceeded") SourceState.LIMIT_EXCEEDED
                     else SourceState.BTF_CORRUPT, StableCode(problem.code), null)
@@ -54,8 +60,8 @@ internal object BtfEvidenceProvider {
                 StableCode("btf.no_table"), producer, emptyList(), sources)
         }
 
-        var observationTotal = 0
-        val candidateCounts = HashMap<String, Int>()
+        var observationTotal = 0L
+        val candidateCounts = HashMap<String, Long>()
         var failed = false
         val sources = parsed.map { item ->
             checkpoint.check()
@@ -106,8 +112,9 @@ internal object BtfEvidenceProvider {
                 if (found.isEmpty()) observations += ProviderObservation.Miss(requested.key,
                     requested.probe, StableCode("btf.not_found"))
                 else {
-                    val total = candidateCounts.merge(requested.key, found.size, Int::plus)!!
-                    if (total > limits.maxCandidatesPerFact()) throw EvidenceReconciler.LimitExceeded()
+                    val total = checkedCandidateTotal(candidateCounts[requested.key] ?: 0L,
+                        found.size.toLong(), limits.maxCandidatesPerFact())
+                    candidateCounts[requested.key] = total
                     for (value in found) {
                         val factValue: FactValue = when (requested.probe) {
                             is ProbeSpec.MemberOffset, is ProbeSpec.BtfMemberOffset -> FactValue.OffsetValue(
@@ -125,9 +132,8 @@ internal object BtfEvidenceProvider {
             }
             val sourceObservations = if (sourceProblem == null) observations else
                 probes.map { ProviderObservation.Failed(it.key, it.probe, StableCode(sourceProblem)) }
-            observationTotal += sourceObservations.size
-            if (observationTotal > limits.maxProviderObservations())
-                throw EvidenceReconciler.LimitExceeded()
+            observationTotal = checkedObservationTotal(observationTotal, sourceObservations.size.toLong(),
+                limits.maxProviderObservations())
             if (sourceProblem == null) source(item, sourceObservations)
             else source(item.copy(state = if (sourceProblem == "btf.ambiguous")
                 SourceState.BTF_AMBIGUOUS else SourceState.BTF_CORRUPT,
@@ -143,4 +149,19 @@ internal object BtfEvidenceProvider {
         SourceReport(item.material.sourceKind(), item.material.detectedFormat(), item.state,
             item.material.sourceByteCount(), item.reason,
             item.material.conversionSteps(), observations)
+
+    internal fun checkedObservationTotal(current: Long, increment: Long, limit: Long): Long {
+        val total = try { Math.addExact(current, increment) }
+            catch (_: ArithmeticException) { throw UnrepresentableBtfCount() }
+        if (total > limit) throw EvidenceReconciler.LimitExceeded()
+        return total
+    }
+
+    internal fun checkedCandidateTotal(current: Long, increment: Long, limit: Int): Long {
+        val total = try { Math.addExact(current, increment) }
+            catch (_: ArithmeticException) { throw UnrepresentableBtfCount() }
+        if (total > Int.MAX_VALUE.toLong()) throw UnrepresentableBtfCount()
+        if (total > limit.toLong()) throw EvidenceReconciler.LimitExceeded()
+        return total
+    }
 }

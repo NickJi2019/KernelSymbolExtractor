@@ -8,9 +8,13 @@ public record MemberResult(LayoutMember layout, ReadResult read) {
         ModelSupport.require(layout, "layout");
         ModelSupport.require(read, "read");
     }
+    @Override public boolean equals(Object other) { return SupportStructure.graphEquals(this, other); }
+    @Override public int hashCode() { return SupportStructure.graphHash(this, () -> {}); }
     public sealed interface ReadResult permits Value, Unsupported, Unavailable, Invalid {}
     public record Value(InitializedValue value) implements ReadResult {
         public Value { ModelSupport.require(value, "value"); }
+        @Override public boolean equals(Object other) { return SupportStructure.graphEquals(this, other); }
+        @Override public int hashCode() { return SupportStructure.graphHash(this, () -> {}); }
     }
     public record Unsupported(StableCode reason) implements ReadResult {
         public Unsupported { ModelSupport.require(reason, "reason"); }

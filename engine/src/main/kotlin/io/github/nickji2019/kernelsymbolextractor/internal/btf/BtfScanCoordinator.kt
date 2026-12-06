@@ -77,16 +77,21 @@ internal object BtfScanCoordinator {
             }
             count = Math.addExact(count, 1)
         }
-        fun probe(ordinal: Int): ProbeSpec = when (val query = request.queries()[ordinal]) {
-            is FactQuery.MemberOffset -> ProbeSpec.MemberOffset(query.typeName(), query.memberPath())
-            is FactQuery.TypeSize -> ProbeSpec.BtfTypeSize(query.typeName())
-            is FactQuery.EnumValue -> ProbeSpec.BtfEnumValue(query.typeName(), query.memberName())
-            is FactQuery.StructLayout -> ProbeSpec.BtfStructLayout(query.typeName())
-            else -> throw IllegalStateException("Validated query changed")
+        fun method(ordinal: Int): EvidenceMethod {
+            val query = request.queries()[ordinal]
+            val recipe = when (query) {
+                is FactQuery.MemberOffset -> "btf.member_offset"
+                is FactQuery.TypeSize -> "btf.type_size"
+                is FactQuery.EnumValue -> "btf.enum_value"
+                is FactQuery.StructLayout -> "btf.struct_layout"
+                else -> throw IllegalStateException("Validated query changed")
+            }
+            return EvidenceMethod(ProviderKind.BTF, EvidenceFamily.TYPE_INFO, StableCode(recipe),
+                setOf(query.factKind()))
         }
         fun probeState(ordinal: Int, state: KernelRecord.SourceProbeState.State, reason: String) {
             val query = request.queries()[ordinal]
-            emit(KernelRecord.SourceProbeState(query.key(), probe(ordinal), ref,
+            emit(KernelRecord.SourceProbeState(query, method(ordinal), ref,
                 ordinal, 0, state, StableCode(reason)))
         }
         val outcome = try {
@@ -117,7 +122,7 @@ internal object BtfScanCoordinator {
                             }
                             val state = states[ordinal]
                             val candidate = KernelRecord.CandidateRef(ref, ordinal, 0, state.nextOrdinal)
-                            emit(KernelRecord.ScalarCandidate(query.key(), probe(ordinal), candidate,
+                            emit(KernelRecord.ScalarCandidate(query, method(ordinal), candidate,
                                 value, EvidenceLocation.ArtifactByteRange(
                                     UInt64.fromBits(found.recordOffset),
                                     UInt64.fromBits(found.recordLength.toLong()))))
@@ -126,8 +131,8 @@ internal object BtfScanCoordinator {
                             val query = request.queries()[ordinal] as FactQuery.StructLayout
                             val state = states[ordinal]
                             val candidate = KernelRecord.CandidateRef(ref, ordinal, 0, state.nextOrdinal)
-                            emit(KernelRecord.LayoutCandidateBegin(query.key(),
-                                ProbeSpec.BtfStructLayout(query.typeName()), candidate,
+                            emit(KernelRecord.LayoutCandidateBegin(query,
+                                method(ordinal), candidate,
                                 EvidenceLocation.ArtifactByteRange(UInt64.fromBits(found.recordOffset),
                                     UInt64.fromBits(found.recordLength.toLong()))))
                             layouts.begin(ordinal)
@@ -215,11 +220,11 @@ internal object BtfScanCoordinator {
             for ((ordinal, query) in request.queries().withIndex()) {
                 val state = states[ordinal]
                 val end: KernelRecord.FactEnd = when {
-                    hard -> KernelRecord.FactEnd.Failed(ordinal, query.key())
-                    sourceState != SourceState.READY -> KernelRecord.FactEnd.Unavailable(ordinal, query.key())
-                    state.failed -> KernelRecord.FactEnd.Failed(ordinal, query.key())
+                    hard -> KernelRecord.FactEnd.Failed(ordinal, query)
+                    sourceState != SourceState.READY -> KernelRecord.FactEnd.Unavailable(ordinal, query)
+                    state.failed -> KernelRecord.FactEnd.Failed(ordinal, query)
                     state.second != null || state.layoutConflict ->
-                        KernelRecord.FactEnd.Conflict(ordinal, query.key())
+                        KernelRecord.FactEnd.Conflict(ordinal, query)
                     state.first != null || state.layoutCandidates > 0 -> {
                         val policy = when (val verification = when (query) {
                             is FactQuery.MemberOffset -> query.verification()
@@ -231,10 +236,10 @@ internal object BtfScanCoordinator {
                             is VerificationPolicy.RequireIndependentFamilies -> verification.minimum() <= 1
                             is VerificationPolicy.AllowIndependentRecipes -> false
                         }
-                        KernelRecord.FactEnd.Value(ordinal, query.key(), state.winner!!,
+                        KernelRecord.FactEnd.Value(ordinal, query, state.winner!!,
                             VerificationLevel.SINGLE_SOURCE, policy)
                     }
-                    else -> KernelRecord.FactEnd.Missing(ordinal, query.key())
+                    else -> KernelRecord.FactEnd.Missing(ordinal, query)
                 }
                 emit(end)
             }

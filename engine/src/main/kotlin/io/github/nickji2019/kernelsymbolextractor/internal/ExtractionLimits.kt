@@ -23,7 +23,7 @@ internal data class ExtractionLimits(
     private val maxExpressionDepthValue: Int,
     private val maxEvidenceDependenciesValue: Int,
     private val maxCandidatesPerFactValue: Int,
-    private val maxProviderObservationsValue: Int,
+    private val maxProviderObservationsValue: Long,
     private val maxProvidersValue: Int,
     private val maxDiagnosticsValue: Int,
     private val maxVerificationIssuesValue: Int,
@@ -48,7 +48,7 @@ internal data class ExtractionLimits(
     fun maxExpressionDepth(): Int = maxExpressionDepthValue
     fun maxEvidenceDependencies(): Int = maxEvidenceDependenciesValue
     fun maxCandidatesPerFact(): Int = maxCandidatesPerFactValue
-    fun maxProviderObservations(): Int = maxProviderObservationsValue
+    fun maxProviderObservations(): Long = maxProviderObservationsValue
     fun maxProviders(): Int = maxProvidersValue
     fun maxDiagnostics(): Int = maxDiagnosticsValue
     fun maxVerificationIssues(): Int = maxVerificationIssuesValue

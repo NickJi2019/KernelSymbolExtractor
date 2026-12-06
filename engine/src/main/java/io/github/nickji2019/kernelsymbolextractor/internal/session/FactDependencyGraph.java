@@ -1,0 +1,270 @@
+package io.github.nickji2019.kernelsymbolextractor.internal.session;
+
+import io.github.nickji2019.kernelsymbolextractor.api.CombinedFactReportProjectionBridge;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
+import io.github.nickji2019.kernelsymbolextractor.KernelAnalyzer;
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.ObservationBatch;
+import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
+import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+
+/** Per-invocation fact nodes, owner edges, validated observations, and final ledger. */
+public final class FactDependencyGraph {
+    private final AnalysisRequest callerRequest;
+    private final AnalysisRequest plannedRequest;
+    private final List<FactQuery<?>> callerQueries;
+    private final List<FactQuery<?>> hiddenQueries;
+    private final List<ObjectDependencyEdge> edges;
+    private final List<ObservationBatch> observations = new ArrayList<>();
+    private final List<FactReport> externalReports = new ArrayList<>();
+    private final LinkedHashMap<FactQuery<?>, FactResult<? extends FactValue>> completedNodes =
+            new LinkedHashMap<>();
+    private ExtractorBuildIdentity producer;
+
+    public FactDependencyGraph(AnalysisRequest callerRequest, AnalysisRequest plannedRequest,
+            List<FactQuery<?>> callerQueries, List<FactQuery<?>> hiddenQueries,
+            List<ObjectDependencyEdge> edges) {
+        this.callerRequest = java.util.Objects.requireNonNull(callerRequest);
+        this.plannedRequest = java.util.Objects.requireNonNull(plannedRequest);
+        this.callerQueries = List.copyOf(callerQueries);
+        this.hiddenQueries = List.copyOf(hiddenQueries);
+        this.edges = List.copyOf(edges);
+        if (!this.callerQueries.equals(callerRequest.queries()))
+            throw new IllegalArgumentException("caller query plan mismatch");
+        for (FactQuery<?> hidden : this.hiddenQueries)
+            if (!plannedRequest.queries().contains(hidden)) throw new IllegalArgumentException("hidden query missing");
+        for (ObjectDependencyEdge edge : this.edges)
+            if (!callerRequest.queries().contains(edge.key().owner())
+                    || !plannedRequest.queries().contains(edge.nodeKey().query()))
+                throw new IllegalArgumentException("dependency edge outside plan");
+    }
+
+    public AnalysisRequest getCallerRequest() { return callerRequest; }
+    public AnalysisRequest getPlannedRequest() { return plannedRequest; }
+    public List<FactQuery<?>> getCallerQueries() { return callerQueries; }
+    public List<FactQuery<?>> getHiddenQueries() { return hiddenQueries; }
+    public List<ObjectDependencyEdge> getEdges() { return edges; }
+
+    public void record(ObservationBatch batch) {
+        java.util.Objects.requireNonNull(batch);
+        for (FactQuery<?> query : batch.request().queries()) {
+            boolean retained = false;
+            for (FactQuery<?> planned : plannedRequest.queries())
+                if (planned == query) { retained = true; break; }
+            if (!retained) throw new IllegalArgumentException("observation outside exact planned request");
+        }
+        selectProducer(batch.producer());
+        observations.add(batch);
+    }
+
+    public void recordExternal(FactReport report) {
+        java.util.Objects.requireNonNull(report);
+        if (!plannedRequest.equals(report.request()))
+            throw new IllegalArgumentException("external projection request mismatch");
+        selectProducer(report.producer());
+        externalReports.add(report);
+    }
+
+    private void selectProducer(ExtractorBuildIdentity candidate) {
+        if (producer == null) producer = candidate;
+        else if (!producer.equals(candidate)) throw new IllegalArgumentException("producer mismatch");
+    }
+
+    public CombinedFactReport merge() { return project(true); }
+
+    public CombinedFactReport mergePlanned() { return project(false); }
+
+    private CombinedFactReport project(boolean callerOnly) {
+        ExtractorBuildIdentity selectedProducer = producer == null
+                ? BuildIdentityProvider.INSTANCE.current(KernelAnalyzer.class.getClassLoader()) : producer;
+        ArrayList<ProviderAttempt> attempts = new ArrayList<>();
+        ArrayList<SourceAttempt> sources = new ArrayList<>();
+        for (ObservationBatch batch : observations) {
+            attempts.addAll(batch.attempts());
+            sources.addAll(batch.sources());
+        }
+        for (FactReport report : externalReports) {
+            attempts.addAll(report.attempts());
+            sources.addAll(report.sources());
+        }
+
+        ArrayList<FactQuery<?>> evaluationOrder = new ArrayList<>();
+        for (FactQuery<?> query : plannedRequest.queries())
+            if (!(query instanceof FactQuery.InitializedObject)) evaluationOrder.add(query);
+        for (FactQuery<?> query : plannedRequest.queries())
+            if (query instanceof FactQuery.InitializedObject) evaluationOrder.add(query);
+        completedNodes.clear();
+        for (FactQuery<?> query : evaluationOrder) {
+            ArrayList<FactResult<?>> queryObservations = new ArrayList<>();
+            for (ObservationBatch batch : observations) {
+                FactResult<?> value = batch.resultOrNull(query);
+                if (value != null) queryObservations.add(value);
+            }
+            for (FactReport report : externalReports) queryObservations.add(report.result(castQuery(query)));
+            completedNodes.put(query, mergeNode(query, queryObservations));
+        }
+
+        AnalysisRequest outputRequest = callerOnly ? callerRequest : plannedRequest;
+        List<FactQuery<?>> outputQueries = callerOnly ? callerQueries : plannedRequest.queries();
+        LinkedHashMap<FactQuery<?>, FactResult<? extends FactValue>> projection = new LinkedHashMap<>();
+        for (FactQuery<?> query : outputQueries) projection.put(query, completedNodes.get(query));
+        return CombinedFactReportProjectionBridge.project(outputRequest, selectedProducer,
+                projection, attempts, sources);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private FactResult<? extends FactValue> mergeNode(FactQuery<?> query,
+            List<FactResult<?>> inputs) {
+        LinkedHashMap<FactValue, ArrayList<CandidateEvidence>> groups = new LinkedHashMap<>();
+        ArrayList<FactAttempt> attempts = new ArrayList<>();
+        LinkedHashSet<StableCode> diagnostics = new LinkedHashSet<>();
+        LinkedHashMap<FactQuery<?>, SupportingFact<?>> supports = new LinkedHashMap<>();
+        ArrayList<FactResult<?>> participating = new ArrayList<>();
+        boolean complete = true;
+        for (FactResult<?> input : inputs) {
+            if (!applies(input)) continue;
+            participating.add(input);
+            complete &= input.complete();
+            attempts.addAll(input.attempts());
+            diagnostics.addAll(input.diagnostics());
+            for (ValueCandidate<?> candidate : input.candidates())
+                groups.computeIfAbsent(candidate.value(), ignored -> new ArrayList<>())
+                        .addAll(candidate.evidence());
+            for (SupportingFact<?> support : input.supportingFacts())
+                supports.putIfAbsent(support.query(), support);
+        }
+        if (participating.isEmpty()) {
+            complete = false;
+            attempts.add(new FactAttempt.NoInput((FactQuery) query, new StableCode("analysis.no_input")));
+        }
+        ArrayList<ValueCandidate<?>> candidates = new ArrayList<>();
+        for (Map.Entry<FactValue, ArrayList<CandidateEvidence>> group : groups.entrySet()) {
+            List<CandidateEvidence> evidence = List.copyOf(group.getValue());
+            candidates.add(new ValueCandidate<>(group.getKey(), evidenceLevel(evidence),
+                    candidatePolicySatisfied(query, evidence), evidence));
+        }
+        FactState state = finalState(participating, candidates, diagnostics);
+        if (query instanceof FactQuery.InitializedObject object) {
+            FactResult<?> layout = dependencyResult(object, FactKind.STRUCT_LAYOUT);
+            FactResult<?> symbol = dependencyResult(object, FactKind.SYMBOL_LOOKUP);
+            if (layout != null && symbol != null) {
+                supports.clear();
+                FactQuery<?> layoutQuery = dependencyQuery(object, FactKind.STRUCT_LAYOUT);
+                FactQuery<?> symbolQuery = dependencyQuery(object, FactKind.SYMBOL_LOOKUP);
+                supports.put(layoutQuery, supporting(layoutQuery, layout));
+                supports.put(symbolQuery, supporting(symbolQuery, symbol));
+                complete &= layout.complete() && symbol.complete();
+                if (layout.state() == FactState.INVALID || symbol.state() == FactState.INVALID)
+                    state = FactState.INVALID;
+                else if (layout.state() == FactState.FAILED || symbol.state() == FactState.FAILED)
+                    state = FactState.FAILED;
+                else if (layout.state() == FactState.CONFLICT || symbol.state() == FactState.CONFLICT) {
+                    state = FactState.CONFLICT;
+                    candidates.clear();
+                }
+                if (state == FactState.INVALID || state == FactState.FAILED || state == FactState.CONFLICT)
+                    complete = false;
+            }
+        }
+        return new FactResult(state, complete && state != FactState.INVALID && state != FactState.FAILED,
+                candidates, attempts, List.copyOf(diagnostics), List.copyOf(supports.values()));
+    }
+
+    private FactResult<?> dependencyResult(FactQuery.InitializedObject owner, FactKind kind) {
+        for (ObjectDependencyEdge edge : edges)
+            if (edge.key().owner().equals(owner) && edge.key().kind() == kind)
+                return completedNodes.get(edge.nodeKey().query());
+        return null;
+    }
+
+    private FactQuery<?> dependencyQuery(FactQuery.InitializedObject owner, FactKind kind) {
+        for (ObjectDependencyEdge edge : edges)
+            if (edge.key().owner().equals(owner) && edge.key().kind() == kind)
+                return edge.nodeKey().query();
+        throw new IllegalStateException("planned object dependency edge missing");
+    }
+
+    private static boolean applies(FactResult<?> result) {
+        if (!result.candidates().isEmpty()) return true;
+        if (result.state() != FactState.UNSUPPORTED && result.attempts().isEmpty()) return true;
+        return result.attempts().stream().anyMatch(attempt -> attempt.state() != FactAttempt.State.NO_INPUT
+                && attempt.state() != FactAttempt.State.SKIPPED);
+    }
+
+    private static FactState finalState(List<FactResult<?>> results,
+            List<ValueCandidate<?>> candidates, LinkedHashSet<StableCode> diagnostics) {
+        if (!diagnostics.isEmpty() || results.stream().anyMatch(result -> result.state() == FactState.INVALID))
+            return FactState.INVALID;
+        if (results.stream().anyMatch(result -> result.state() == FactState.FAILED)) return FactState.FAILED;
+        if (candidates.size() > 1 || results.stream().anyMatch(result ->
+                result.state() == FactState.CONFLICT && result.candidates().isEmpty())) return FactState.CONFLICT;
+        if (candidates.size() == 1) return FactState.VALUE;
+        if (!results.isEmpty() && results.stream().allMatch(result -> result.state() == FactState.UNSUPPORTED))
+            return FactState.UNSUPPORTED;
+        return FactState.NO_CANDIDATE;
+    }
+
+    private static VerificationLevel evidenceLevel(List<CandidateEvidence> evidence) {
+        LinkedHashSet<EvidenceFamily> families = new LinkedHashSet<>();
+        LinkedHashSet<EvidenceRecipe> recipes = new LinkedHashSet<>();
+        for (CandidateEvidence item : evidence) {
+            families.add(item.method().family());
+            recipes.add(new EvidenceRecipe(item.method().family(), item.method().recipeCode()));
+        }
+        return families.size() > 1 ? VerificationLevel.CROSS_METHOD
+                : recipes.size() > 1 ? VerificationLevel.SAME_METHOD : VerificationLevel.SINGLE_SOURCE;
+    }
+
+    private static boolean candidatePolicySatisfied(FactQuery<?> query, List<CandidateEvidence> evidence) {
+        VerificationPolicy policy = verification(query);
+        if (policy instanceof VerificationPolicy.RequireIndependentFamilies required)
+            return evidence.stream().map(item -> item.method().family()).distinct().count() >= required.minimum();
+        VerificationPolicy.AllowIndependentRecipes recipes = (VerificationPolicy.AllowIndependentRecipes) policy;
+        return recipes.family() != EvidenceFamily.DERIVED
+                && evidence.stream().filter(item -> item.method().family() == recipes.family())
+                        .map(item -> item.method().recipeCode()).distinct().count() >= recipes.minimum();
+    }
+
+    private static VerificationPolicy verification(FactQuery<?> query) {
+        if (query instanceof FactQuery.MemberOffset value) return value.verification();
+        if (query instanceof FactQuery.TypeSize value) return value.verification();
+        if (query instanceof FactQuery.StructLayout value) return value.verification();
+        if (query instanceof FactQuery.EnumValue value) return value.verification();
+        if (query instanceof FactQuery.SymbolLookup value) return value.verification();
+        if (query instanceof FactQuery.SymbolNeighbor value) return value.verification();
+        return ((FactQuery.InitializedObject) query).verification();
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static SupportingFact<?> supporting(FactQuery<?> query, FactResult<?> result) {
+        return new SupportingFact((FactQuery) query, (FactResult) result);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends FactValue> FactQuery<T> castQuery(FactQuery<?> query) {
+        return (FactQuery<T>) query;
+    }
+
+    public record DependencyNodeKey(FactQuery<?> query) {
+        public DependencyNodeKey { java.util.Objects.requireNonNull(query); }
+    }
+    public record ObjectDependencyEdgeKey(FactQuery.InitializedObject owner, FactKind kind) {
+        public ObjectDependencyEdgeKey {
+            java.util.Objects.requireNonNull(owner);
+            java.util.Objects.requireNonNull(kind);
+        }
+    }
+    public record ObjectDependencyEdge(ObjectDependencyEdgeKey key, DependencyNodeKey nodeKey) {
+        public ObjectDependencyEdge {
+            java.util.Objects.requireNonNull(key);
+            java.util.Objects.requireNonNull(nodeKey);
+        }
+    }
+    private record EvidenceRecipe(EvidenceFamily family, StableCode recipe) {}
+}

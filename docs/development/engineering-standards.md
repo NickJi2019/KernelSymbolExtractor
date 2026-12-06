@@ -8,9 +8,9 @@
 
 | 级别 | 判定 | 最小设计产物 | 验证 |
 |---|---|---|---|
-| S | 拼写、注释、纯格式且不改变含义 | 无 | diff/link/check |
+| S | 拼写、注释、纯格式且不改变含义、普通构建系统改动 | 无 | diff/link/check；构建系统改动执行受影响构建任务并核对相关任务图 |
 | M | 私有实现、普通缺陷、非公共测试或文档结构 | 动机、影响文件、行为差异、验证计划 | 受影响 unit/integration/build |
-| L | 公共 API／Java object model、Maven 坐标／版本／发布、caller serialization边界、JNI/native、构建系统、artifact identity、跨 repository 集成或真实支持判据 | 唯一计划中的基线、目标／非目标、逐文件范围、数据／控制流、兼容与失败、验证矩阵、明确保留 | 作者自检、独立 critic、用户批准后实施；实现后跑全部适用门 |
+| L | 公共 API／Java object model、Maven 坐标／版本／发布、caller serialization边界、JNI/native、artifact identity、跨 repository 集成或真实支持判据 | 唯一计划中的基线、目标／非目标、逐文件范围、数据／控制流、兼容与失败、验证矩阵、明确保留 | 作者自检、独立 critic、用户批准后实施；实现后跑全部适用门 |
 
 收到新裁定时，用一句话写明“取代什么、保留什么、影响哪一批”，停止旧动作并更新直接入口。只有受影响的设计差异需要重审；不因小修重做未变化内容。
 

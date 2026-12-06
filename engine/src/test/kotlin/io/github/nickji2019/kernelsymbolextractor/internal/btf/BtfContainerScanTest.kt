@@ -21,13 +21,13 @@ import org.junit.jupiter.api.Test
 
 internal class BtfContainerScanTest {
     private val request = AnalysisRequest(listOf(
-        FactQuery.MemberOffset("offset", "foo", listOf("bar"),
+        FactQuery.memberOffset("foo", listOf("bar"),
             VerificationPolicy.RequireIndependentFamilies(1)),
-        FactQuery.TypeSize("size", "foo", VerificationPolicy.RequireIndependentFamilies(1))))
+        FactQuery.typeSize("foo", VerificationPolicy.RequireIndependentFamilies(1))))
 
     @Test fun explicitSourceRoutesShareScalarResultsAndOneLease() {
-        val mixed = AnalysisRequest(request.queries() + FactQuery.StructLayout(
-            "layout", "foo", VerificationPolicy.RequireIndependentFamilies(1)))
+        val mixed = AnalysisRequest(request.queries() + FactQuery.structLayout(
+            "foo", VerificationPolicy.RequireIndependentFamilies(1)))
         val btf = TestFixtures.btf()
         val image = TestFixtures.image(btf)
         val gzip = ByteArrayOutputStream().also { GZIPOutputStream(it).use { zip -> zip.write(image) } }
@@ -247,7 +247,7 @@ internal class BtfContainerScanTest {
     @Test fun unsupportedQueryIsRejectedBeforeOpeningContainer() {
         val opens = AtomicInteger()
         val source = TestFixtures.source(TestFixtures.boot(TestFixtures.image(TestFixtures.btf())), opens)
-        val unsupported = AnalysisRequest(listOf(FactQuery.InitializedObject("object", "symbol", "foo",
+        val unsupported = AnalysisRequest(listOf(FactQuery.initializedObject("symbol", "foo",
             VerificationPolicy.RequireIndependentFamilies(1))))
         val result = KernelBtfConversions.scanFromAndroidBoot(unsupported, source,
             BtfTarget.AARCH64_LE) { throw AssertionError("No event") }
@@ -262,11 +262,11 @@ internal class BtfContainerScanTest {
         val source = fileSource(path)
         val records = ArrayList<KernelRecord>()
         val realRequest = AnalysisRequest(listOf(
-            FactQuery.MemberOffset("mm", "task_struct", listOf("mm"),
+            FactQuery.memberOffset("task_struct", listOf("mm"),
                 VerificationPolicy.RequireIndependentFamilies(1)),
-            FactQuery.TypeSize("size", "task_struct",
+            FactQuery.typeSize("task_struct",
                 VerificationPolicy.RequireIndependentFamilies(1)),
-            FactQuery.StructLayout("layout", "task_struct",
+            FactQuery.structLayout("task_struct",
                 VerificationPolicy.RequireIndependentFamilies(1))))
         val result = KernelBtfConversions.scanFromAndroidBoot(realRequest, source,
             BtfTarget.AARCH64_LE, records::add)
@@ -286,9 +286,9 @@ internal class BtfContainerScanTest {
         val btfPath = inputs.resolve("pixel5-live-vmlinux.btf")
         assumeTrue(Files.isRegularFile(elfPath) && Files.isRegularFile(btfPath))
         val query = AnalysisRequest(listOf(
-            FactQuery.TypeSize("task_size", "task_struct",
+            FactQuery.typeSize("task_struct",
                 VerificationPolicy.RequireIndependentFamilies(1)),
-            FactQuery.StructLayout("layout", "task_struct",
+            FactQuery.structLayout("task_struct",
                 VerificationPolicy.RequireIndependentFamilies(1))))
         val elfRecords = ArrayList<KernelRecord>()
         val elf = KernelBtfConversions.scanFromVmlinux(query, fileSource(elfPath),

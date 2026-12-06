@@ -9,4 +9,6 @@ public record LayoutMember(String name, UInt64 byteOffset, int bitWidth, LayoutT
         if (bitWidth < 0 || bitWidth > 255) throw new ModelConstructionException(
                 ModelConstructionException.Reason.INVALID_VALUE, "bitWidth");
     }
+    @Override public boolean equals(Object other) { return SupportStructure.graphEquals(this, other); }
+    @Override public int hashCode() { return SupportStructure.graphHash(this, () -> {}); }
 }

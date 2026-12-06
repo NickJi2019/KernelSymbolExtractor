@@ -15,18 +15,20 @@ public sealed interface LayoutType permits LayoutType.IntegerType, LayoutType.Po
     record ArrayType(LayoutType elementType, int count) implements LayoutType {
         public ArrayType {
             ModelSupport.require(elementType, "elementType");
-            if (count < 0 || count > 64) throw new ModelConstructionException(
+            if (count < 0) throw new ModelConstructionException(
                     ModelConstructionException.Reason.INVALID_VALUE, "count");
         }
+        @Override public boolean equals(Object other) { return SupportStructure.graphEquals(this, other); }
+        @Override public int hashCode() { return SupportStructure.graphHash(this, () -> {}); }
     }
     record StructType(String name, UInt64 byteSize, List<LayoutMember> members) implements LayoutType {
         public StructType {
             ModelSupport.requireString(name, "name");
             ModelSupport.require(byteSize, "byteSize");
             members = ModelSupport.copyList(members, "members");
-            if (members.size() > 4096 || Long.compareUnsigned(byteSize.toBits(), 1_048_576L) > 0)
-                throw new ModelConstructionException(ModelConstructionException.Reason.COLLECTION_HARD_LIMIT, "members");
         }
+        @Override public boolean equals(Object other) { return SupportStructure.graphEquals(this, other); }
+        @Override public int hashCode() { return SupportStructure.graphHash(this, () -> {}); }
     }
     record UnsupportedType(String reason) implements LayoutType {
         public UnsupportedType { ModelSupport.requireString(reason, "reason"); }

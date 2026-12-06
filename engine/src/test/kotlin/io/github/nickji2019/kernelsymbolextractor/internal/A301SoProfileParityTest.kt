@@ -26,35 +26,33 @@ internal class A301SoProfileParityTest {
         val source = fileSource(image)
         val fields = listOf("cap_inheritable", "cap_permitted", "cap_effective", "cap_bset",
             "user", "user_ns", "group_info", "ucounts")
-        val btfRequest = ExtractionRequestSet(buildList {
-            add(TestFixtures.fact("cred.layout", FactValueType.StructLayoutType(),
-                ProbeSpec.BtfStructLayout("cred")))
-            add(TestFixtures.fact("cred.size", FactValueType.OffsetType(OffsetBase.TYPE_SIZE),
-                ProbeSpec.BtfTypeSize("cred")))
-            for (field in fields) add(TestFixtures.fact("cred.$field",
-                FactValueType.OffsetType(OffsetBase.STRUCT_MEMBER),
-                ProbeSpec.BtfMemberOffset("cred", listOf(field))))
-        })
+        val policy = VerificationPolicy.RequireIndependentFamilies(1)
+        val btfQueries = buildList<FactQuery<*>> {
+            add(FactQuery.structLayout("cred", policy))
+            add(FactQuery.typeSize("cred", policy))
+            for (field in fields) add(FactQuery.memberOffset("cred", listOf(field), policy))
+        }
         val material = (ExtractionCoordinator.convert(source, SourceKind.ANDROID_BOOT,
             BtfTarget.AARCH64_LE, StandardLimits.btf) as BtfConversionOutcome.Completed).material()
-        val btf = (ExtractionCoordinator.extractBtf(btfRequest, listOf(material), StandardLimits.btf)
+        val btf = (KernelExtractors.btf().extract(AnalysisRequest(btfQueries), BtfInput.Materials(listOf(material)))
             as ExtractionOutcome.Completed).report()
-        val symbolRequest = ExtractionRequestSet(listOf(TestFixtures.fact("init_cred",
-            FactValueType.AddressType(AddressSpace.TEXT_RELATIVE),
-            ProbeSpec.SymbolAddress("init_cred", AddressSpace.TEXT_RELATIVE))))
-        val symbols = (SymbolExtractionCoordinator.extract(symbolRequest,
-            SymbolInput.AndroidBoot(source), StandardLimits.btf) as ExtractionOutcome.Completed).report()
-        val base = ((symbols.addressOf("init_cred", AddressSpace.TEXT_RELATIVE)
-            .candidateResolution() as ProbeLookup.Value).value() as FactValue.AddressValue).value().toBits()
-        val size = ((btf.typeSize("cred").candidateResolution() as ProbeLookup.Value).value()
-            as FactValue.OffsetValue).value().toBits()
+        val symbolAddressQuery = FactQuery.symbol("init_cred", AddressSpace.TEXT_RELATIVE, policy)
+        val symbols = (KernelExtractors.symbols().extract(AnalysisRequest.of(symbolAddressQuery),
+            SymbolInput.AndroidBoot(source)) as ExtractionOutcome.Completed).report()
+        val base = (symbols.result(symbolAddressQuery).candidates().single().value() as FactValue.AddressValue)
+            .value().toBits()
+        val sizeQuery = btfQueries.filterIsInstance<FactQuery.TypeSize>().single()
+        val size = (btf.result(sizeQuery).candidates().single().value() as FactValue.OffsetValue)
+            .value().toBits()
         val offsets = fields.associateWith { field ->
-            ((btf.memberOffset("cred", listOf(field)).candidateResolution() as ProbeLookup.Value)
-                .value() as FactValue.OffsetValue).value().toBits()
+            val query = btfQueries.filterIsInstance<FactQuery.MemberOffset>()
+                .single { it.memberPath() == listOf(field) }
+            (btf.result(query).candidates().single().value() as FactValue.OffsetValue).value().toBits()
         }
-        val objectQuery = FactQuery.InitializedObject("cred.initialized", "init_cred", "cred",
-            VerificationPolicy.RequireIndependentFamilies(1))
-        val request = AnalysisRequest.withObjectDependencies(listOf(objectQuery))
+        val objectQuery = FactQuery.initializedObject("init_cred", "cred", policy)
+        val layoutQuery = FactQuery.structLayout("cred", policy)
+        val symbolQuery = FactQuery.symbol("init_cred", AddressSpace.TEXT_RELATIVE, policy)
+        val request = AnalysisRequest.of(objectQuery, layoutQuery, symbolQuery)
         val btfFacts = (KernelExtractors.btf().extract(request, BtfInput.Materials(listOf(material)))
             as ExtractionOutcome.Completed).report()
         val symbolFacts = (KernelExtractors.symbols().extract(request, SymbolInput.AndroidBoot(source))
@@ -72,7 +70,7 @@ internal class A301SoProfileParityTest {
         val objectValue = candidate.candidates().single().value()
         assertTrue(candidate.usable())
         assertTrue(candidate.candidates().single().value() == objectValue)
-        assertTrue(candidate.candidates().single().confidence() == VerificationLevel.SINGLE_SOURCE)
+        assertTrue(candidate.candidates().single().evidenceLevel() == VerificationLevel.SINGLE_SOURCE)
         for ((field, offset) in offsets) {
             val member = objectValue.value().members().single { it.layout().name() == field }
             val read = (member.read() as MemberResult.Value).value()
@@ -137,17 +135,17 @@ internal class A301SoProfileParityTest {
             "route.multicast_waiter.lock_offset" to (ProbeSpec.BtfMemberOffset("rt_mutex_waiter", listOf("lock")) to 56L),
             "cred.copy_size" to (ProbeSpec.BtfTypeSize("cred") to 176L),
         )
-        val btfRequest = ExtractionRequestSet(btfExpected.map { (key, pair) ->
-            val probe = pair.first
-            TestFixtures.fact(key, FactValueType.OffsetType(if (probe is ProbeSpec.BtfTypeSize)
-                OffsetBase.TYPE_SIZE else OffsetBase.STRUCT_MEMBER), probe)
-        })
+        val policy = VerificationPolicy.RequireIndependentFamilies(1)
+        val btfQueries = btfExpected.values.map { (probe, _) -> when (val spec = probe) {
+            is ProbeSpec.BtfMemberOffset -> FactQuery.memberOffset(spec.typeName(), spec.memberPath(), policy)
+            is ProbeSpec.BtfTypeSize -> FactQuery.typeSize(spec.typeName(), policy)
+            else -> error("Unexpected BTF probe: $spec")
+        } }
         val converted = ExtractionCoordinator.convert(fileSource(image), SourceKind.ANDROID_BOOT,
             BtfTarget.AARCH64_LE, StandardLimits.btf)
         val material = (converted as BtfConversionOutcome.Completed).material()
-        val btfOutcome = ExtractionCoordinator.extractBtf(btfRequest, listOf(material),
-            StandardLimits.btf) { TestFixtures.producer }
-        val btfReport = (btfOutcome as ExtractionOutcome.Completed).report()
+        val btfReport = (KernelExtractors.btf().extract(AnalysisRequest(btfQueries),
+            BtfInput.Materials(listOf(material))) as ExtractionOutcome.Completed).report()
 
         val symbolExpected = linkedMapOf(
             "offset.init_task" to ("init_task" to 46_412_800L),
@@ -160,30 +158,23 @@ internal class A301SoProfileParityTest {
             "offset.slide_nfulnl_logger" to ("nfulnl_logger" to 45_096_488L),
             "offset.slide_boot_id" to ("sysctl_bootid" to 47_999_001L),
         )
-        val symbolRequest = ExtractionRequestSet(symbolExpected.map { (key, pair) ->
-            TestFixtures.fact(key, FactValueType.AddressType(AddressSpace.TEXT_RELATIVE),
-                ProbeSpec.SymbolAddress(pair.first, AddressSpace.TEXT_RELATIVE))
-        })
-        val symbolOutcome = SymbolExtractionCoordinator.extract(symbolRequest,
-            SymbolInput.AndroidBoot(fileSource(image)), StandardLimits.btf) { TestFixtures.producer }
-        val symbolReport = (symbolOutcome as ExtractionOutcome.Completed).report()
+        val symbolQueries = symbolExpected.values.map { (name, _) ->
+            FactQuery.symbol(name, AddressSpace.TEXT_RELATIVE, policy)
+        }
+        val symbolReport = (KernelExtractors.symbols().extract(AnalysisRequest(symbolQueries),
+            SymbolInput.AndroidBoot(fileSource(image))) as ExtractionOutcome.Completed).report()
 
         val mismatches = ArrayList<String>()
-        val memberOffsets: MemberOffsetResults = btfReport
         for ((key, pair) in btfExpected) {
-            val lookup = when (val probe = pair.first) {
-                is ProbeSpec.BtfMemberOffset -> memberOffsets.memberOffset(probe.typeName(), probe.memberPath())
-                is ProbeSpec.BtfTypeSize -> btfReport.typeSize(probe.typeName())
-                else -> error("Unexpected BTF probe: $probe")
-            }
-            val actual = (lookup.candidateResolution() as? ProbeLookup.Value<*>)?.value()
+            val query = btfQueries[btfExpected.keys.indexOf(key)]
+            val actual = btfReport.result(query).candidates().firstOrNull()?.value()
             val number = (actual as? FactValue.OffsetValue)?.value()?.toBits()
             println("A301SO_PROFILE_PARITY $key expected=${pair.second} actual=$number")
             if (number != pair.second) mismatches += key
         }
         for ((key, pair) in symbolExpected) {
-            val lookup = symbolReport.addressOf(pair.first, AddressSpace.TEXT_RELATIVE)
-            val actual = (lookup.candidateResolution() as? ProbeLookup.Value<*>)?.value()
+            val query = symbolQueries[symbolExpected.keys.indexOf(key)]
+            val actual = symbolReport.result(query).candidates().firstOrNull()?.value()
             val number = (actual as? FactValue.AddressValue)?.value()?.toBits()
             println("A301SO_PROFILE_PARITY $key expected=${pair.second} actual=$number")
             if (number != pair.second) mismatches += key
@@ -197,14 +188,14 @@ internal class A301SoProfileParityTest {
         val image = Path.of(text!!)
         val material = (ExtractionCoordinator.convert(fileSource(image), SourceKind.ANDROID_BOOT,
             BtfTarget.AARCH64_LE, StandardLimits.btf) as BtfConversionOutcome.Completed).material()
-        val member = FactQuery.MemberOffset("task_struct.cred", "task_struct", listOf("cred"),
+        val member = FactQuery.memberOffset("task_struct", listOf("cred"),
             VerificationPolicy.RequireIndependentFamilies(1))
         val btfRequest = AnalysisRequest(listOf(member))
         val btf = (io.github.nickji2019.kernelsymbolextractor.KernelExtractors.btf()
             .extract(btfRequest, BtfInput.Materials(listOf(material))) as ExtractionOutcome.Completed).report()
         assertEquals(1944L, btf.result(member).candidates().single().value().value().toBits())
 
-        val symbol = FactQuery.SymbolLookup("init_cred", "init_cred", AddressSpace.TEXT_RELATIVE,
+        val symbol = FactQuery.symbol("init_cred", AddressSpace.TEXT_RELATIVE,
             VerificationPolicy.RequireIndependentFamilies(1))
         val symbolRequest = AnalysisRequest(listOf(symbol))
         val symbols = (io.github.nickji2019.kernelsymbolextractor.KernelExtractors.symbols()
@@ -218,18 +209,13 @@ internal class A301SoProfileParityTest {
         assumeTrue(text != null && Files.isRegularFile(Path.of(text)))
         val image = Path.of(text!!)
         val anchors = listOf("remove_waiter", "rt_mutex_adjust_prio_chain")
-        val symbolRequest = ExtractionRequestSet(anchors.map { name ->
-            TestFixtures.fact(name, FactValueType.AddressType(AddressSpace.TEXT_RELATIVE),
-                ProbeSpec.SymbolAddress(name, AddressSpace.TEXT_RELATIVE))
-        })
-        val symbols = (SymbolExtractionCoordinator.extract(symbolRequest,
-            SymbolInput.AndroidBoot(fileSource(image)), StandardLimits.btf) { TestFixtures.producer }
-            as ExtractionOutcome.Completed).report()
-        val start = ((symbols.addressOf(anchors[0], AddressSpace.TEXT_RELATIVE)
-            .candidateResolution() as ProbeLookup.Value).value() as FactValue.AddressValue)
+        val policy = VerificationPolicy.RequireIndependentFamilies(1)
+        val queries = anchors.map { FactQuery.symbol(it, AddressSpace.TEXT_RELATIVE, policy) }
+        val symbols = (KernelExtractors.symbols().extract(AnalysisRequest(queries),
+            SymbolInput.AndroidBoot(fileSource(image))) as ExtractionOutcome.Completed).report()
+        val start = (symbols.result(queries[0]).candidates().single().value() as FactValue.AddressValue)
             .value().toBits()
-        val end = ((symbols.addressOf(anchors[1], AddressSpace.TEXT_RELATIVE)
-            .candidateResolution() as ProbeLookup.Value).value() as FactValue.AddressValue)
+        val end = (symbols.result(queries[1]).candidates().single().value() as FactValue.AddressValue)
             .value().toBits()
         assertTrue(start == 0x17773f0L && end == 0x1777904L)
         val words = mutableListOf<KernelRecord.CodeWord>()

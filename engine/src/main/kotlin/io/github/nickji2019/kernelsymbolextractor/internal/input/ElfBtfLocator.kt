@@ -12,8 +12,6 @@ import java.nio.ByteOrder
 
 /** Locates one ordinary BTF section; BTF contents remain owned by ArtifactResolver. */
 internal object ElfBtfLocator {
-    private const val MAX_SECTIONS = 65_536
-    private const val MAX_NAME_BYTES = 1_048_576
     internal const val SECTION_BYTES = 64
     private const val SHN_LORESERVE = 0xff00
     private const val SHN_XINDEX = 0xffff
@@ -71,7 +69,7 @@ internal object ElfBtfLocator {
             if (encodedCount >= SHN_LORESERVE || first.size != 0L) return corrupt
             encodedCount.toLong()
         }
-        if (count > MAX_SECTIONS) return limit
+        if (count > Int.MAX_VALUE.toLong() / SECTION_BYTES) return limit
         if (count < 1 || !inside(sectionOffset, count * SECTION_BYTES, source.size)) return corrupt
 
         val nameIndex: Long = if (encodedNameIndex == SHN_XINDEX) {
@@ -92,7 +90,7 @@ internal object ElfBtfLocator {
         if (nameSection.type != 3L) return unsupported
         if ((nameSection.flags and 0x800L) != 0L) return unsupported
         if (!inside(nameSection.offset, nameSection.size, source.size)) return corrupt
-        if (nameSection.size > MAX_NAME_BYTES) return limit
+        if (nameSection.size > Int.MAX_VALUE.toLong()) return limit
 
         val names = if (nameSection.size == 0L) ByteArray(0)
             else readBytes(source, nameSection.offset, nameSection.size.toInt(), checkpoint)

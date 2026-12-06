@@ -177,20 +177,21 @@ public final class KernelScan {
             return new ExtractionOutcome.Cancelled<>(cancelled.reason());
 
         ProviderFactReport report = ((ExtractionOutcome.Completed<ProviderFactReport>) extracted).report();
-        if (!request.equals(report.request()) || call.kind() != report.direct().provider().kind())
+        if (!request.equals(report.request()) || call.kind() != report.kind())
             return failed(FailureStage.RECONCILIATION, "scan.report_invalid");
         try {
             Emitter emitter = new Emitter(checkedSink, request);
             emitter.send(new KernelRecord.ProviderBegin(0, call.kind()));
-            ProviderReport provider = report.direct().provider();
-            for (int sourceOrdinal = 0; sourceOrdinal < provider.sources().size(); sourceOrdinal++)
-                emitter.source(sourceOrdinal, provider.sources().get(sourceOrdinal));
-            emitter.send(new KernelRecord.ProviderEnd(0, provider.terminal(), provider.reasonCode()));
+            for (SourceAttempt source : report.sources()) emitter.sourceBegin(source);
+            emitter.candidates(report);
+            for (SourceAttempt source : report.sources()) emitter.sourceEnd(source);
+            ProviderAttempt provider = report.attempts().get(0);
+            emitter.send(new KernelRecord.ProviderEnd(0, provider.terminal(), provider.reason()));
             emitter.facts(report);
             EnumMap<SourceState, Long> counts = new EnumMap<>(SourceState.class);
-            for (SourceReport source : provider.sources()) counts.merge(source.state(), 1L, Long::sum);
+            for (SourceAttempt source : report.sources()) counts.merge(source.state(), 1L, Long::sum);
             AnalysisSummary summary = new AnalysisSummary(report.producer(),
-                    List.of(new ProviderSummary(provider.kind(), provider.terminal(), provider.reasonCode())),
+                    List.of(new ProviderSummary(provider.kind(), provider.terminal(), provider.reason())),
                     counts, emitter.count, false);
             if (!checkedSink.valid(summary))
                 return failed(FailureStage.RECONCILIATION, "scan.record_contract");
@@ -209,6 +210,9 @@ public final class KernelScan {
             AnalysisRequest request, BtfInput input, KernelRecordSink sink) {
         KernelEvidenceProvider<BtfInput> eager = new KernelEvidenceProvider<>() {
             @Override public ProviderKind kind() { return ProviderKind.BTF; }
+            @Override public boolean supports(FactQuery<?> query, BtfInput selected) {
+                return KernelExtractors.btf().supports(query, selected);
+            }
             @Override public ExtractionOutcome<ProviderFactReport> extract(
                     AnalysisRequest requested, BtfInput selected) {
                 return KernelExtractors.btf().extract(requested, selected);
@@ -221,6 +225,7 @@ public final class KernelScan {
         private final KernelRecordSink sink;
         private final AnalysisRequest request;
         private final List<FactRequirement> requirements;
+        private final java.util.IdentityHashMap<SourceAttempt, Integer> sourceOrdinals = new java.util.IdentityHashMap<>();
         long count;
 
         Emitter(KernelRecordSink sink, AnalysisRequest request) {
@@ -235,72 +240,104 @@ public final class KernelScan {
             count = Math.addExact(count, 1);
         }
 
-        void source(int sourceOrdinal, SourceReport source) throws Exception {
-            KernelRecord.SourceRef ref = new KernelRecord.SourceRef(0, sourceOrdinal);
-            send(new KernelRecord.SourceBegin(ref, source.sourceKind()));
-            for (int observationOrdinal = 0; observationOrdinal < source.observations().size(); observationOrdinal++) {
-                ProviderObservation observation = source.observations().get(observationOrdinal);
-                int factOrdinal = factOrdinal(observation.factKey());
-                int probeOrdinal = requirements.get(factOrdinal).probes().indexOf(observation.probe());
-                if (probeOrdinal < 0) throw new IllegalStateException("unrequested probe");
-                if (observation instanceof ProviderObservation.Candidate candidate) {
-                    send(new KernelRecord.FactCandidate(candidate.factKey(), candidate.probe(),
-                            new KernelRecord.CandidateRef(ref, factOrdinal, probeOrdinal, observationOrdinal),
-                            candidate.value(), candidate.location()));
-                } else {
-                    KernelRecord.SourceProbeState.State state;
-                    StableCode reason;
-                    if (observation instanceof ProviderObservation.Miss miss) {
-                        state = KernelRecord.SourceProbeState.State.MISS; reason = miss.reason();
-                    } else if (observation instanceof ProviderObservation.Unavailable unavailable) {
-                        state = KernelRecord.SourceProbeState.State.UNAVAILABLE; reason = unavailable.reason();
-                    } else {
-                        state = KernelRecord.SourceProbeState.State.FAILED;
-                        reason = ((ProviderObservation.Failed) observation).reason();
+        void sourceBegin(SourceAttempt source) throws Exception {
+            sourceOrdinals.computeIfAbsent(source, ignored -> sourceOrdinals.size());
+            send(new KernelRecord.SourceBegin(new KernelRecord.SourceRef(0,
+                    sourceOrdinals.get(source)), source.sourceKind()));
+        }
+
+        void sourceEnd(SourceAttempt source) throws Exception {
+            send(new KernelRecord.SourceEnd(new KernelRecord.SourceRef(0,
+                    sourceOrdinals.get(source)), source.detectedFormat(), source.state(),
+                    source.sourceByteCount(), List.of(), source.reason()));
+        }
+
+        void candidates(ProviderFactReport report) throws Exception {
+            for (int factOrdinal = 0; factOrdinal < request.queries().size(); factOrdinal++) {
+                FactQuery<?> query = request.queries().get(factOrdinal);
+                FactResult<?> result = report.result(castQuery(query));
+                java.util.IdentityHashMap<SourceAttempt, Long> ordinals = new java.util.IdentityHashMap<>();
+                for (ValueCandidate<?> candidate : result.candidates()) {
+                    for (CandidateEvidence evidence : candidate.evidence()) {
+                        int probeOrdinal = probeOrdinal(query, evidence);
+                        if (probeOrdinal < 0) throw new IllegalStateException("unrequested probe");
+                        long candidateOrdinal = ordinals.getOrDefault(evidence.source(), 0L);
+                        ordinals.put(evidence.source(), Math.addExact(candidateOrdinal, 1L));
+                        KernelRecord.CandidateRef ref = new KernelRecord.CandidateRef(
+                                new KernelRecord.SourceRef(0, sourceOrdinals.get(evidence.source())),
+                                factOrdinal, probeOrdinal, candidateOrdinal);
+                        if (candidate.value() instanceof FactValue.StructLayoutValue
+                                || candidate.value() instanceof FactValue.InitializedObjectValue)
+                            send(new KernelRecord.FactCandidate(query, evidence.method(), ref,
+                                    candidate.value(), evidence.location()));
+                        else send(new KernelRecord.ScalarCandidate(query, evidence.method(), ref,
+                                candidate.value(), evidence.location()));
                     }
-                    send(new KernelRecord.SourceProbeState(observation.factKey(), observation.probe(),
-                            ref, factOrdinal, probeOrdinal, state, reason));
                 }
             }
-            send(new KernelRecord.SourceEnd(ref, source.detectedFormat(), source.state(),
-                    source.sourceByteCount(), source.conversionSteps(), source.reasonCode()));
         }
 
         void facts(ProviderFactReport report) throws Exception {
             for (int ordinal = 0; ordinal < request.queries().size(); ordinal++) {
                 FactQuery<?> query = request.queries().get(ordinal);
-                FactResult<? extends FactValue> result = report.fact(query.key());
+                FactResult<? extends FactValue> result = report.result(query);
                 for (StableCode diagnostic : result.diagnostics())
-                    send(new KernelRecord.FactInvalidReason(ordinal, query.key(), diagnostic));
+                    send(new KernelRecord.FactInvalidReason(ordinal, query, diagnostic));
                 KernelRecord.FactEnd end;
                 if (result.state() == FactState.VALUE) {
                     ValueCandidate<?> candidate = result.candidates().get(0);
                     CandidateEvidence evidence = candidate.evidence().get(0);
-                    end = new KernelRecord.FactEnd.Value(ordinal, query.key(),
+                    int probeOrdinal = probeOrdinal(query, evidence);
+                    if (probeOrdinal < 0) throw new IllegalStateException("unrequested probe");
+                    long candidateOrdinal = candidateOrdinal(result, evidence);
+                    end = new KernelRecord.FactEnd.Value(ordinal, query,
                             new KernelRecord.CandidateRef(new KernelRecord.SourceRef(
-                                    evidence.callOrdinal(), evidence.sourceOrdinal()), ordinal,
-                                    requirements.get(ordinal).probes().indexOf(evidence.probe()),
-                                    evidence.observationOrdinal()), candidate.confidence(),
+                                    0, sourceOrdinals.get(evidence.source())), ordinal,
+                                    probeOrdinal,
+                                    candidateOrdinal), candidate.evidenceLevel(),
                             candidate.policySatisfied());
                 } else if (result.state() == FactState.CONFLICT) {
-                    end = new KernelRecord.FactEnd.Conflict(ordinal, query.key());
+                    end = new KernelRecord.FactEnd.Conflict(ordinal, query);
                 } else if (result.state() == FactState.INVALID) {
-                    end = new KernelRecord.FactEnd.Invalid(ordinal, query.key(), result.diagnostics().size());
+                    end = new KernelRecord.FactEnd.Invalid(ordinal, query, result.diagnostics().size());
                 } else if (result.state() == FactState.FAILED) {
-                    end = new KernelRecord.FactEnd.Failed(ordinal, query.key());
+                    end = new KernelRecord.FactEnd.Failed(ordinal, query);
                 } else if (result.state() == FactState.UNSUPPORTED) {
-                    end = new KernelRecord.FactEnd.Unavailable(ordinal, query.key());
+                    end = new KernelRecord.FactEnd.Unavailable(ordinal, query);
                 } else {
-                    end = new KernelRecord.FactEnd.Missing(ordinal, query.key());
+                    end = new KernelRecord.FactEnd.Missing(ordinal, query);
                 }
                 send(end);
             }
         }
 
-        private int factOrdinal(String key) {
-            for (int ordinal = 0; ordinal < request.queries().size(); ordinal++)
-                if (request.queries().get(ordinal).key().equals(key)) return ordinal;
-            throw new IllegalStateException("unrequested fact");
+        private int probeOrdinal(FactQuery<?> query, CandidateEvidence evidence) {
+            return evidence.method().supports(query) && requirements.get(request.queries().indexOf(query))
+                    .probes().size() == 1 ? 0 : -1;
+        }
+
+        private long candidateOrdinal(FactResult<?> result, CandidateEvidence target) {
+            long ordinal = 0;
+            for (ValueCandidate<?> candidate : result.candidates()) for (CandidateEvidence evidence : candidate.evidence()) {
+                if (evidence == target) return ordinal;
+                if (evidence.source() == target.source()) ordinal = Math.addExact(ordinal, 1L);
+            }
+            throw new IllegalStateException("candidate evidence missing");
+        }
+
+        private static VerificationPolicy verification(FactQuery<?> query) {
+            if (query instanceof FactQuery.MemberOffset value) return value.verification();
+            if (query instanceof FactQuery.TypeSize value) return value.verification();
+            if (query instanceof FactQuery.StructLayout value) return value.verification();
+            if (query instanceof FactQuery.EnumValue value) return value.verification();
+            if (query instanceof FactQuery.SymbolLookup value) return value.verification();
+            if (query instanceof FactQuery.SymbolNeighbor value) return value.verification();
+            return ((FactQuery.InitializedObject) query).verification();
+        }
+
+        @SuppressWarnings("unchecked")
+        private static <T extends FactValue> FactQuery<T> castQuery(FactQuery<?> query) {
+            return (FactQuery<T>) query;
         }
     }
 

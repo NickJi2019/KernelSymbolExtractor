@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 final class EnumVocabularyTest {
     @Test
     void currentObjectVocabulariesRemainClosed() {
-        assertNames(AddressSpace.values(), "RUNTIME_VIRTUAL", "STATIC_VIRTUAL", "IMAGE_RELATIVE", "TEXT_RELATIVE", "PHYSICAL");
+        assertNames(AddressSpace.values(), "RUNTIME_VIRTUAL", "STATIC_VIRTUAL", "IMAGE_RELATIVE", "TEXT_RELATIVE", "PHYSICAL", "SECTION_RELATIVE");
         assertNames(OffsetBase.values(), "STRUCT_MEMBER", "TYPE_SIZE", "INSTRUCTION_PC", "IMAGE_BASE");
         assertNames(DistributionKind.values(), "RELEASE", "LOCAL");
         assertNames(SourceTreeState.values(), "CLEAN", "DIRTY", "UNKNOWN");

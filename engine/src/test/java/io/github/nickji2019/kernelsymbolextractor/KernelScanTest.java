@@ -1,9 +1,8 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import io.github.nickji2019.kernelsymbolextractor.api.internal.AnalysisRequestAdapter;
-
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
+import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
 import java.util.ArrayList;
 import java.util.List;
@@ -13,29 +12,31 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class KernelScanTest {
     private static final StableCode TEST = new StableCode("source.test");
+    private static final FactQuery.MemberOffset QUERY = FactQuery.memberOffset("cred",
+            List.of("usage"), new VerificationPolicy.RequireIndependentFamilies(1));
+    private static final EvidenceMethod METHOD = new EvidenceMethod(ProviderKind.BTF,
+            EvidenceFamily.TYPE_INFO, new StableCode("btf.member_offset"),
+            java.util.Set.of(FactKind.MEMBER_OFFSET));
 
     private static AnalysisRequest request() {
-        return new AnalysisRequest(List.of(new FactQuery.MemberOffset("cred.usage", "cred",
-                List.of("usage"), new VerificationPolicy.RequireIndependentFamilies(1))));
+        return AnalysisRequest.of(QUERY);
     }
 
     private static ProviderCall<String> call() {
         return new ProviderCall<>(new KernelEvidenceProvider<>() {
             @Override public ProviderKind kind() { return ProviderKind.BTF; }
+            @Override public boolean supports(FactQuery<?> query, String input) {
+                return QUERY.equals(query) && "test".equals(input);
+            }
             @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
-                ProbeSpec probe = AnalysisRequestAdapter.toLegacy(request).facts().get(0).probes().get(0);
                 ExtractorBuildIdentity producer = BuildIdentityProvider.INSTANCE.current(
                         KernelScanTest.class.getClassLoader());
-                SourceReport source = new SourceReport(SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
-                        SourceState.READY, UInt64.fromBits(64), TEST, List.of(), List.of(
-                        new ProviderObservation.Candidate("cred.usage", probe,
-                                new FactValue.OffsetValue(UInt64.fromBits(4), OffsetBase.STRUCT_MEMBER),
-                                new EvidenceLocation.ArtifactByteRange(
-                                        UInt64.fromBits(8), UInt64.fromBits(12)), List.of())));
-                ProviderReport run = new ProviderReport(ProviderKind.BTF,
-                        ProviderTerminalState.COMPLETED, TEST, producer, List.of(), List.of(source));
-                return new ExtractionOutcome.Completed<>(new ProviderFactReport(request,
-                        new BtfReport(AnalysisRequestAdapter.toLegacy(request), producer, run)));
+                ProviderFactReport report = EngineFactReportFixtures.report(request, producer,
+                        ProviderKind.BTF, SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
+                        query -> QUERY.equals(query)
+                                ? new FactValue.OffsetValue(UInt64.fromBits(4), OffsetBase.STRUCT_MEMBER)
+                                : null);
+                return new ExtractionOutcome.Completed<>(report);
             }
         }, "test");
     }
@@ -46,7 +47,7 @@ final class KernelScanTest {
         AnalysisSummary summary = ((ExtractionOutcome.Completed<AnalysisSummary>) outcome).report();
         assertInstanceOf(KernelRecord.ProviderBegin.class, records.get(0));
         assertInstanceOf(KernelRecord.SourceBegin.class, records.get(1));
-        assertInstanceOf(KernelRecord.FactCandidate.class, records.get(2));
+        assertInstanceOf(KernelRecord.ScalarCandidate.class, records.get(2));
         assertInstanceOf(KernelRecord.SourceEnd.class, records.get(3));
         assertInstanceOf(KernelRecord.ProviderEnd.class, records.get(4));
         assertInstanceOf(KernelRecord.FactEnd.Value.class, records.get(5));
@@ -64,6 +65,9 @@ final class KernelScanTest {
     @Test void streamingFailureInvalidatesEarlierTentativeCandidate() {
         KernelStreamingProvider<String> provider = new KernelStreamingProvider<>() {
             @Override public ProviderKind kind() { return ProviderKind.BTF; }
+            @Override public boolean supports(FactQuery<?> query, String input) {
+                return QUERY.equals(query) && "input".equals(input);
+            }
             @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
                 throw new AssertionError("streaming path must not call extract");
             }
@@ -72,18 +76,17 @@ final class KernelScanTest {
                 try {
                     KernelRecord.SourceRef source = new KernelRecord.SourceRef(0, 0);
                     KernelRecord.CandidateRef ref = new KernelRecord.CandidateRef(source, 0, 0, 0);
-                    ProbeSpec probe = AnalysisRequestAdapter.toLegacy(request).facts().get(0).probes().get(0);
                     sink.accept(new KernelRecord.ProviderBegin(0, kind()));
                     sink.accept(new KernelRecord.SourceBegin(source, SourceKind.RAW_BTF));
-                    sink.accept(new KernelRecord.FactCandidate("cred.usage", probe, ref,
+                    sink.accept(new KernelRecord.FactCandidate(QUERY, METHOD, ref,
                             new FactValue.OffsetValue(UInt64.fromBits(4), OffsetBase.STRUCT_MEMBER),
                             new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(8), UInt64.fromBits(12))));
-                    sink.accept(new KernelRecord.SourceProbeState("cred.usage", probe, source, 0, 0,
+                    sink.accept(new KernelRecord.SourceProbeState(QUERY, METHOD, source, 0, 0,
                             KernelRecord.SourceProbeState.State.FAILED, new StableCode("btf.malformed")));
                     sink.accept(new KernelRecord.SourceEnd(source, DetectedFormat.RAW_BTF,
                             SourceState.BTF_CORRUPT, UInt64.fromBits(64), List.of(), TEST));
                     sink.accept(new KernelRecord.ProviderEnd(0, ProviderTerminalState.FAILED, TEST));
-                    sink.accept(new KernelRecord.FactEnd.Failed(0, "cred.usage"));
+                    sink.accept(new KernelRecord.FactEnd.Failed(0, QUERY));
                     return new ExtractionOutcome.Completed<>(new AnalysisSummary(
                             BuildIdentityProvider.INSTANCE.current(KernelScanTest.class.getClassLoader()),
                             List.of(new ProviderSummary(kind(), ProviderTerminalState.FAILED, TEST)),
@@ -109,6 +112,9 @@ final class KernelScanTest {
     @Test void corruptSourceCannotBeReportedAsFinalValue() {
         KernelStreamingProvider<String> invalid = new KernelStreamingProvider<>() {
             @Override public ProviderKind kind() { return ProviderKind.BTF; }
+            @Override public boolean supports(FactQuery<?> query, String input) {
+                return QUERY.equals(query) && "input".equals(input);
+            }
             @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
                 throw new AssertionError();
             }
@@ -118,8 +124,7 @@ final class KernelScanTest {
                 try {
                     sink.accept(new KernelRecord.ProviderBegin(0, kind()));
                     sink.accept(new KernelRecord.SourceBegin(source, SourceKind.RAW_BTF));
-                    sink.accept(new KernelRecord.FactCandidate("cred.usage",
-                            AnalysisRequestAdapter.toLegacy(request).facts().get(0).probes().get(0),
+                    sink.accept(new KernelRecord.FactCandidate(QUERY, METHOD,
                             new KernelRecord.CandidateRef(source, 0, 0, 0),
                             new FactValue.OffsetValue(UInt64.fromBits(4), OffsetBase.STRUCT_MEMBER),
                             new EvidenceLocation.ArtifactByteRange(
@@ -127,7 +132,7 @@ final class KernelScanTest {
                     sink.accept(new KernelRecord.SourceEnd(source, DetectedFormat.RAW_BTF,
                             SourceState.BTF_CORRUPT, UInt64.fromBits(64), List.of(), TEST));
                     sink.accept(new KernelRecord.ProviderEnd(0, ProviderTerminalState.FAILED, TEST));
-                    sink.accept(new KernelRecord.FactEnd.Value(0, "cred.usage",
+                    sink.accept(new KernelRecord.FactEnd.Value(0, QUERY,
                             new KernelRecord.CandidateRef(source, 0, 0, 0),
                             VerificationLevel.SINGLE_SOURCE, false));
                 } catch (Exception ignored) {

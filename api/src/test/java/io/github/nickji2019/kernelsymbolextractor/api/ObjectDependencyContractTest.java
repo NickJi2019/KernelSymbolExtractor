@@ -9,25 +9,28 @@ final class ObjectDependencyContractTest {
     private static final VerificationPolicy POLICY =
             new VerificationPolicy.RequireIndependentFamilies(1);
 
-    @Test void factoryExposesOrderedCompanionFacts() {
-        var before = new FactQuery.TypeSize("cred.size", "cred", POLICY);
-        var object = new FactQuery.InitializedObject("cred.initialized", "init_cred", "cred", POLICY);
-        AnalysisRequest request = AnalysisRequest.withObjectDependencies(List.of(before, object));
-        assertEquals(List.of("cred.size", "cred.initialized.layout", "cred.initialized.symbol",
-                "cred.initialized"), request.queries().stream().map(FactQuery::key).toList());
-        assertEquals("cred", ((FactQuery.StructLayout) request.queries().get(1)).typeName());
-        assertEquals(AddressSpace.TEXT_RELATIVE,
-                ((FactQuery.SymbolLookup) request.queries().get(2)).addressSpace());
+    @Test void noScopeFactoriesDefaultToKernelImageAndQueryIdentityIsSemantic() {
+        FactQuery.TypeSize image = FactQuery.typeSize("cred", POLICY);
+        FactQuery.TypeSize sameImage = FactQuery.typeSize(FactScope.kernelImage(), "cred", POLICY);
+        FactQuery.TypeSize module = FactQuery.typeSize(FactScope.kernelModule("vendor_a"), "cred", POLICY);
+        assertEquals(image, sameImage);
+        assertEquals(FactScope.kernelImage(), image.scope());
+        assertNotEquals(image, module);
+        assertEquals(List.of(image, module), AnalysisRequest.of(image, module).queries());
     }
 
-    @Test void generatedKeyCollisionAndLengthAreRejected() {
-        var object = new FactQuery.InitializedObject("object", "init_cred", "cred", POLICY);
-        assertThrows(ModelConstructionException.class, () -> AnalysisRequest.withObjectDependencies(
-                List.of(new FactQuery.TypeSize("object.layout", "cred", POLICY), object)));
-        String key = "a".repeat(125);
-        var longKey = new FactQuery.InitializedObject(key, "init_cred", "cred", POLICY);
-        assertThrows(ModelConstructionException.class,
-                () -> AnalysisRequest.withObjectDependencies(List.of(longKey)));
+    @Test void duplicateSemanticQueriesAreRejectedAndModuleCoordinatesRetainSection() {
+        FactQuery.TypeSize size = FactQuery.typeSize("cred", POLICY);
+        assertThrows(ModelConstructionException.class, () -> AnalysisRequest.of(size, size));
+        var query = FactQuery.sectionSymbol(FactScope.kernelModule("vendor_a"), "init_task",
+                ".text", SymbolFilter.any(), POLICY);
+        var coordinate = new SectionRelativeAddress(".text", UInt64.fromBits(0x120));
+        var value = new FactValue.AddressValue(coordinate);
+        assertEquals(AddressSpace.SECTION_RELATIVE, query.addressSpace());
+        assertEquals(java.util.Optional.of(".text"), query.sectionName());
+        assertEquals(coordinate, value.sectionRelativeAddress().orElseThrow());
+        assertThrows(ModelConstructionException.class, () -> FactQuery.symbol("init_task",
+                AddressSpace.SECTION_RELATIVE));
     }
 
     @Test void notOpenedSourceCannotClaimReadBytesOrFormat() {
@@ -41,11 +44,14 @@ final class ObjectDependencyContractTest {
                 List.of(), List.of()));
     }
 
-    @Test void oldSupportConstructorHasNoDependencyLink() {
-        var support = new SupportObservation(new ProbeSpec.BtfTypeSize("cred"),
+    @Test void typedSupportWithoutExplicitLinkHasNoDependencyLink() {
+        FactQuery.TypeSize query = FactQuery.typeSize("cred", POLICY);
+        EvidenceMethod method = new EvidenceMethod(ProviderKind.BTF, EvidenceFamily.TYPE_INFO,
+                new StableCode("btf.type_size"), java.util.Set.of(FactKind.TYPE_SIZE));
+        var support = new SupportObservation(query,
                 new FactValue.OffsetValue(UInt64.fromBits(176), OffsetBase.TYPE_SIZE),
-                new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(1), UInt64.fromBits(4)),
-                EvidenceFamily.TYPE_INFO, List.of());
+                method, new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(1), UInt64.fromBits(4)),
+                List.of());
         assertTrue(support.dependencyLink().isEmpty());
     }
 }

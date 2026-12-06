@@ -45,6 +45,10 @@ tasks.withType<JavaCompile>().configureEach {
     options.release.set(17)
 }
 
+tasks.named<JavaCompile>("compileTestJava") {
+    options.compilerArgs.addAll(listOf("--add-modules", "jdk.jdi"))
+}
+
 tasks.withType<Javadoc>().configureEach {
     exclude("**/internal/bridge/**")
 }
@@ -55,6 +59,7 @@ tasks.named<ProcessResources>("processResources") {
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    jvmArgs("--add-modules=jdk.jdi")
 }
 
 publishing {

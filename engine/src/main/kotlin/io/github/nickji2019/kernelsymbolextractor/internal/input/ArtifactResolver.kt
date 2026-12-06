@@ -8,10 +8,11 @@ import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationChec
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OptionalReadFailed
 import io.github.nickji2019.kernelsymbolextractor.internal.session.InputFailed
 import io.github.nickji2019.kernelsymbolextractor.internal.session.SourceReader
+import io.github.nickji2019.kernelsymbolextractor.internal.session.MaterialView
 import java.nio.ByteBuffer
 
 internal class TargetMismatch : RuntimeException()
-internal class ScratchResourceFailed : RuntimeException()
+class ScratchResourceFailed : RuntimeException()
 
 internal sealed interface PreparedSymbolImage {
     data class Invalid(val state: SourceState, val reason: String, val format: DetectedFormat,
@@ -45,7 +46,7 @@ internal object ArtifactResolver {
             else -> DetectedFormat.UNKNOWN
         }
         val accepted = when (kind) {
-            SourceKind.SYSFS_BTF_VMLINUX -> format == DetectedFormat.RAW_BTF
+            SourceKind.RAW_BTF, SourceKind.SYSFS_BTF_VMLINUX -> format == DetectedFormat.RAW_BTF
             SourceKind.ANDROID_BOOT -> format == DetectedFormat.ANDROID_BOOT
             SourceKind.ARM64_IMAGE -> format in setOf(DetectedFormat.ARM64_IMAGE,
                 DetectedFormat.GZIP, DetectedFormat.LZ4_LEGACY)
@@ -97,6 +98,11 @@ internal object ArtifactResolver {
                 val info = CompressedKernelDecoder.decodeTo(source, offset, length, compression,
                     checkpoint, Long.MAX_VALUE, scratch::append, streaming = true)
                 scratch.finish()
+                steps += ArtifactConversionStep(if (compression == DetectedFormat.GZIP)
+                    ArtifactConversionOperation.GZIP_DECOMPRESS
+                    else ArtifactConversionOperation.LZ4_LEGACY_DECOMPRESS,
+                    UInt64.fromBits(0), UInt64.fromBits(info.consumed),
+                    DetectedFormat.ARM64_IMAGE, UInt64.fromBits(info.size))
                 if (scratch.size < 64L) return@use result(SourceState.FORMAT_UNSUPPORTED,
                     "input.kernel_format_unsupported")
                 val header = scratch.readFully(0, 64).asReadOnlyBuffer()
@@ -108,11 +114,6 @@ internal object ArtifactResolver {
                 try { verifyImageTarget(header, target) }
                 catch (_: TargetMismatch) { return@use result(SourceState.TARGET_MISMATCH,
                     "btf.target_mismatch") }
-                steps += ArtifactConversionStep(if (compression == DetectedFormat.GZIP)
-                    ArtifactConversionOperation.GZIP_DECOMPRESS
-                    else ArtifactConversionOperation.LZ4_LEGACY_DECOMPRESS,
-                    UInt64.fromBits(0), UInt64.fromBits(info.consumed),
-                    DetectedFormat.ARM64_IMAGE, UInt64.fromBits(info.size))
                 scanImage(scratch, 0, scratch.size)
             } } catch (failure: InputFailed) {
                 if (failure.detail.value().startsWith("scratch.")) throw ScratchResourceFailed()
@@ -120,7 +121,7 @@ internal object ArtifactResolver {
             }
 
         try {
-            if (kind == SourceKind.SYSFS_BTF_VMLINUX) {
+            if (kind == SourceKind.RAW_BTF || kind == SourceKind.SYSFS_BTF_VMLINUX) {
                 val checked = inspectBtfCandidate(source, 0, source.size, 0)
                 return scanLocated(source, when (checked) {
                     is Candidate.Valid -> Discovery.Ready(checked.span.sourceOffset, 0,
@@ -135,6 +136,8 @@ internal object ArtifactResolver {
                     is ElfBtfLocator.Result.Invalid -> result(found.state, found.reason)
                     is ElfBtfLocator.Result.Ready -> {
                         val checked = inspectBtfCandidate(source, found.offset, found.size, 0)
+                        if (checked is Candidate.Valid && checked.span.endianness != found.endianness)
+                            return result(SourceState.BTF_CORRUPT, "btf.malformed")
                         val discovery = when (checked) {
                             is Candidate.Valid -> Discovery.Ready(checked.span.sourceOffset, 0,
                                 checked.span.length, checked.span.endianness)
@@ -181,6 +184,9 @@ internal object ArtifactResolver {
             return scanImage(source, offset, length)
         } catch (failure: CompressedKernelProblem) {
             return result(failure.state, failure.reason)
+        } catch (_: OptionalReadFailed) {
+            checkpoint.check()
+            return result(SourceState.READ_FAILED, "input.read_failed")
         }
     }
     private sealed interface Discovery {
@@ -191,184 +197,74 @@ internal object ArtifactResolver {
     }
 
     fun convert(source: SourceReader, kind: SourceKind, target: BtfTarget,
-        limits: ExtractionLimits, checkpoint: OperationCheckpoint): BtfMaterial {
-        var format = DetectedFormat.UNKNOWN
-        val steps = ArrayList<ArtifactConversionStep>(2)
-        fun material(state: SourceState, reason: String, data: BtfData? = null) =
-            BtfMaterial(kind, format, target, state, StableCode(reason), UInt64.fromBits(source.size),
-                steps.toList(), data)
-        try {
-            if (source.size == 0L)
-                return material(SourceState.FORMAT_UNSUPPORTED, "input.format_unsupported")
-            val prefix = source.readFully(0, minOf(source.size, 64L).toInt()).asReadOnlyBuffer()
-            val bootMagic = prefix.remaining() >= 8 && ascii(prefix, 0, 8) == "ANDROID!"
-            val btfMagic = prefix.remaining() >= 2 && magicBtf(prefix, 0)
-            val elfMagic = prefix.remaining() >= 4 &&
-                (prefix.get(0).toInt() and 0xff) == 0x7f && ascii(prefix, 1, 3) == "ELF"
-            val kernelDetected = kernelFormat(prefix)
-            format = when {
-                bootMagic -> DetectedFormat.ANDROID_BOOT
-                kernelDetected != DetectedFormat.UNKNOWN -> kernelDetected
-                btfMagic -> DetectedFormat.RAW_BTF
-                elfMagic -> DetectedFormat.ELF
-                else -> DetectedFormat.UNKNOWN
-            }
-            val accepted = when (kind) {
-                SourceKind.RAW_BTF, SourceKind.SYSFS_BTF_VMLINUX -> format == DetectedFormat.RAW_BTF
-                SourceKind.ANDROID_BOOT -> format == DetectedFormat.ANDROID_BOOT
-                SourceKind.ARM64_IMAGE -> format == DetectedFormat.ARM64_IMAGE ||
-                    format == DetectedFormat.GZIP || format == DetectedFormat.LZ4_LEGACY
-                SourceKind.ELF_VMLINUX -> format == DetectedFormat.ELF
-                else -> false
-            }
-            if (!accepted)
-                return material(SourceState.FORMAT_UNSUPPORTED,
-                "input.format_unsupported")
-
-            var imageOffset = 0L
-            var imageSize = source.size
-            var activeReader: BoundedReader = source
-            var elfSection: ElfBtfLocator.Result.Ready? = null
-            fun prepareCompressed(payloadFormat: DetectedFormat, offset: Long, length: Long) {
-                val decoded = CompressedKernelDecoder.decode(source, offset, length,
-                    payloadFormat, checkpoint)
-                activeReader = OwnedImageReader(decoded, checkpoint)
-                imageOffset = 0L
-                imageSize = decoded.size.toLong()
-                val header = if (imageSize >= 64L)
-                    activeReader.readFully(0, 64).asReadOnlyBuffer() else null
-                if (header == null || ascii(header, 56, 4) != "ARMd")
-                    throw CompressedKernelProblem(SourceState.FORMAT_UNSUPPORTED,
-                        "input.kernel_format_unsupported")
-                val check = imageCheck(header)
-                if (check != null) throw CompressedKernelProblem(check,
-                    if (check == SourceState.FORMAT_UNSUPPORTED)
-                        "input.kernel_format_unsupported" else "input.kernel_corrupt")
-                steps += ArtifactConversionStep(
-                    if (payloadFormat == DetectedFormat.GZIP)
-                        ArtifactConversionOperation.GZIP_DECOMPRESS
-                    else ArtifactConversionOperation.LZ4_LEGACY_DECOMPRESS,
-                    UInt64.fromBits(0), UInt64.fromBits(decoded.consumed),
-                    DetectedFormat.ARM64_IMAGE, UInt64.fromBits(imageSize))
-                verifyImageTarget(header, target)
-            }
-            if (kind == SourceKind.ANDROID_BOOT) {
-                if (prefix.remaining() < 44)
-                    return material(SourceState.SOURCE_CORRUPT, "input.boot_corrupt")
-                val version = littleInt(prefix, 40)
-                if (version !in 3..4)
-                    return material(SourceState.FORMAT_UNSUPPORTED, "input.format_unsupported")
-                val headerSize = littleInt(prefix, 20)
-                val kernelSize = littleInt(prefix, 8)
-                if (headerSize !in 1580..4096 || kernelSize < 1 ||
-                    source.size < 4096L || kernelSize.toLong() > source.size - 4096L)
-                    return material(SourceState.SOURCE_CORRUPT, "input.boot_corrupt")
-                imageOffset = 4096L
-                imageSize = kernelSize.toLong()
-                val payloadPrefix = source.readFully(imageOffset, minOf(imageSize, 64L).toInt())
-                    .asReadOnlyBuffer()
-                val payloadFormat = kernelFormat(payloadPrefix)
-                if (payloadFormat == DetectedFormat.UNKNOWN)
-                    return material(SourceState.FORMAT_UNSUPPORTED,
-                        "input.kernel_format_unsupported")
-                if (payloadFormat == DetectedFormat.ARM64_IMAGE) {
-                    val check = imageCheck(payloadPrefix)
-                    if (check != null) return material(check,
-                        if (check == SourceState.FORMAT_UNSUPPORTED)
-                            "input.kernel_format_unsupported" else "input.boot_corrupt")
-                    try { verifyImageTarget(payloadPrefix, target) }
-                    catch (_: TargetMismatch) { return material(SourceState.TARGET_MISMATCH, "btf.target_mismatch") }
-                    steps += ArtifactConversionStep(ArtifactConversionOperation.BOOT_KERNEL_SLICE,
-                        UInt64.fromBits(imageOffset), UInt64.fromBits(imageSize),
-                        DetectedFormat.ARM64_IMAGE, UInt64.fromBits(imageSize))
-                } else {
-                    steps += ArtifactConversionStep(ArtifactConversionOperation.BOOT_KERNEL_SLICE,
-                        UInt64.fromBits(imageOffset), UInt64.fromBits(imageSize), payloadFormat,
-                        UInt64.fromBits(imageSize))
-                    prepareCompressed(payloadFormat, imageOffset, imageSize)
-                }
-            } else if (kind == SourceKind.ARM64_IMAGE) {
-                if (format == DetectedFormat.GZIP || format == DetectedFormat.LZ4_LEGACY)
-                    prepareCompressed(format, 0, source.size)
-                else {
-                    val check = imageCheck(prefix)
-                    if (check != null) return material(check,
-                        if (check == SourceState.FORMAT_UNSUPPORTED)
-                            "input.kernel_format_unsupported" else "input.kernel_corrupt")
-                    try { verifyImageTarget(prefix, target) }
-                    catch (_: TargetMismatch) { return material(SourceState.TARGET_MISMATCH, "btf.target_mismatch") }
-                }
-            } else if (kind == SourceKind.ELF_VMLINUX) {
-                when (val located = ElfBtfLocator.locate(source, prefix, target, checkpoint)) {
-                    ElfBtfLocator.Result.Absent -> return material(SourceState.BTF_ABSENT, "btf.no_table")
-                    is ElfBtfLocator.Result.Invalid -> return material(located.state, located.reason)
-                    is ElfBtfLocator.Result.Ready -> {
-                        imageOffset = located.offset
-                        imageSize = located.size
-                        elfSection = located
-                    }
-                }
+        checkpoint: OperationCheckpoint): BtfMaterial {
+        var data: BtfData? = null
+        val streamed = streamBtf(source, kind, target, checkpoint, ScratchImageFaults.NONE) { table, _ ->
+            if (table.size < 1L || table.size > BtfData.MAX_BYTES.toLong()) {
+                Pair(SourceState.LIMIT_EXCEEDED, "btf.limit_exceeded")
             } else {
-                val little = (prefix.get(0).toInt() and 0xff) == 0x9f
-                if (little != (target == BtfTarget.AARCH64_LE))
-                    return material(SourceState.TARGET_MISMATCH, "btf.target_mismatch")
+                data = BtfDataFillBridge.copyFrom(table.size.toInt()) { offset, length ->
+                    checkpoint.check()
+                    table.readFully(offset, length)
+                }
+                checkpoint.check()
+                Pair(SourceState.READY, "btf.ready")
             }
+        }
+        return BtfMaterial(kind, streamed.format, target, streamed.state,
+            StableCode(streamed.reason), UInt64.fromBits(source.size), streamed.steps,
+            if (streamed.state == SourceState.READY) data else null)
+    }
 
-            val discovery = if (format == DetectedFormat.RAW_BTF || kind == SourceKind.ELF_VMLINUX) {
-                val base = if (kind == SourceKind.ELF_VMLINUX) imageOffset else 0L
-                val available = if (kind == SourceKind.ELF_VMLINUX) imageSize else source.size
-                when (val checked = inspectBtfCandidate(source, base, available, 0)) {
-                    is Candidate.Valid -> Discovery.Ready(checked.span.sourceOffset, 0,
-                        checked.span.length, checked.span.endianness)
-                    is Candidate.Invalid -> Discovery.Invalid(checked.code)
-                    Candidate.Noise -> Discovery.Invalid(StableCode("btf.malformed"))
-                }
-            } else discoverBtf(activeReader, imageOffset, imageSize, limits)
-            if (discovery is Discovery.Ready && elfSection != null &&
-                discovery.endianness != elfSection.endianness)
-                return material(SourceState.BTF_CORRUPT, "btf.malformed")
-            if (discovery is Discovery.Ready &&
-                (discovery.endianness == Endianness.LITTLE) != (target == BtfTarget.AARCH64_LE))
-                return material(SourceState.TARGET_MISMATCH, "btf.target_mismatch")
-            when (discovery) {
-                Discovery.Absent -> return material(SourceState.BTF_ABSENT, "btf.no_table")
-                is Discovery.Invalid -> return material(when (discovery.code.value()) {
-                    "btf.ambiguous" -> SourceState.BTF_AMBIGUOUS
-                    "btf.limit_exceeded" -> SourceState.LIMIT_EXCEEDED
-                    else -> SourceState.BTF_CORRUPT
-                }, discovery.code.value())
-                is Discovery.Ready -> {
-                    if (discovery.length <= 0 || discovery.length > BtfData.MAX_BYTES ||
-                        discovery.length > limits.maxTemporaryBytes().toBits())
-                        return material(SourceState.LIMIT_EXCEEDED, "btf.limit_exceeded")
-                    val owned = ByteArray(discovery.length.toInt())
-                    var cursor = 0
-                    while (cursor < owned.size) {
-                        checkpoint.check()
-                        val chunk = minOf(ByteChunk.MAX_BYTES, owned.size - cursor)
-                        activeReader.readFully(discovery.sourceOffset + cursor, chunk).asReadOnlyBuffer()
-                            .get(owned, cursor, chunk)
-                        cursor += chunk
-                    }
-                    if (elfSection != null) steps += ArtifactConversionStep(
-                        ArtifactConversionOperation.ELF_BTF_SECTION,
-                        UInt64.fromBits(elfSection.offset), UInt64.fromBits(elfSection.size),
-                        DetectedFormat.RAW_BTF, UInt64.fromBits(discovery.length))
-                    else if (format != DetectedFormat.RAW_BTF) steps += ArtifactConversionStep(
-                        ArtifactConversionOperation.IMAGE_BTF_SLICE,
-                        UInt64.fromBits(discovery.imageOffset), UInt64.fromBits(discovery.length),
-                        DetectedFormat.RAW_BTF, UInt64.fromBits(discovery.length))
-                    return material(SourceState.READY, "btf.ready", BtfData.copyOf(ByteBuffer.wrap(owned)))
-                }
-            }
-        } catch (failure: CompressedKernelProblem) {
-            return material(failure.state, failure.reason)
+    /** Builds BTF material from an Image already prepared and owned by the analyzer scope. */
+    fun convertPreparedImage(view: MaterialView, target: BtfTarget,
+        checkpoint: OperationCheckpoint): BtfMaterial {
+        val reader = view.reader ?: return BtfMaterial(view.sourceKind, view.rootFormat, target,
+            view.terminal, StableCode(view.reason), UInt64.fromBits(view.sourceSize), view.steps, null)
+        val imageSize = minOf(view.declaredImageSize ?: 0L, reader.size)
+        fun material(state: SourceState, reason: String, steps: List<ArtifactConversionStep> = view.steps,
+            data: BtfData? = null) = BtfMaterial(view.sourceKind, view.rootFormat, target, state,
+                StableCode(reason), UInt64.fromBits(view.sourceSize), steps, data)
+        if (imageSize < 64L) return material(SourceState.FORMAT_UNSUPPORTED,
+            "input.kernel_format_unsupported")
+        val header = reader.readFully(0, 64).asReadOnlyBuffer()
+        val imageProblem = imageCheck(header)
+        if (imageProblem != null) return material(imageProblem, "input.kernel_corrupt")
+        try {
+            verifyImageTarget(header, target)
         } catch (_: TargetMismatch) {
             return material(SourceState.TARGET_MISMATCH, "btf.target_mismatch")
-        } catch (_: OptionalReadFailed) {
-            checkpoint.check()
-            return material(SourceState.READ_FAILED, "input.read_failed")
         }
+        val found = discoverBtf(reader, 0, imageSize, null, checkpoint)
+        if (found !is Discovery.Ready) return when (found) {
+            Discovery.Absent -> material(SourceState.BTF_ABSENT, "btf.no_table")
+            is Discovery.Invalid -> material(when (found.code.value()) {
+                "btf.ambiguous" -> SourceState.BTF_AMBIGUOUS
+                "btf.limit_exceeded" -> SourceState.LIMIT_EXCEEDED
+                else -> SourceState.BTF_CORRUPT
+            }, found.code.value())
+            is Discovery.Ready -> error("unreachable")
+        }
+        if ((found.endianness == Endianness.LITTLE) != (target == BtfTarget.AARCH64_LE))
+            return material(SourceState.TARGET_MISMATCH, "btf.target_mismatch")
+        val steps = view.steps + ArtifactConversionStep(ArtifactConversionOperation.IMAGE_BTF_SLICE,
+            UInt64.fromBits(found.imageOffset), UInt64.fromBits(found.length),
+            DetectedFormat.RAW_BTF, UInt64.fromBits(found.length))
+        if (found.length !in 1..BtfData.MAX_BYTES.toLong())
+            return material(SourceState.LIMIT_EXCEEDED, "btf.limit_exceeded", steps)
+        val table = object : BoundedReader {
+            override val size = found.length
+            override fun readFully(offset: Long, length: Int): ByteChunk {
+                if (offset < 0 || length < 1 || offset > size || length.toLong() > size - offset)
+                    throw InputFailed(StableCode("input.invalid_range"))
+                return reader.readFully(found.sourceOffset + offset, length)
+            }
+        }
+        val copied = BtfDataFillBridge.copyFrom(found.length.toInt()) { offset, length ->
+            checkpoint.check()
+            table.readFully(offset, length)
+        }
+        return material(SourceState.READY, "btf.ready", steps, copied)
     }
 
     /** Prepares one caller-selected boot or Image for the Symbol provider. */
@@ -513,6 +409,7 @@ internal object ArtifactResolver {
             val length = minOf(imageSize - cursor, 65_539L).toInt()
             val bytes = source.readFully(imageOffset + cursor, length).asReadOnlyBuffer()
             val inspected = minOf(65_536, length - 1)
+            var skipTo: Long? = null
             for (index in 0 until inspected) {
                 if (index + 3 >= length || !magicBtf(bytes, index) ||
                     (bytes.get(index + 2).toInt() and 0xff) != 1 ||
@@ -526,11 +423,20 @@ internal object ArtifactResolver {
                         if (valid != null && valid != checked.span)
                             return Discovery.Invalid(StableCode("btf.ambiguous"))
                         valid = checked.span
+                        val spanEnd = try {
+                            Math.addExact(checked.span.imageOffset, checked.span.length)
+                        } catch (_: ArithmeticException) {
+                            return Discovery.Invalid(StableCode("btf.malformed"))
+                        }
+                        if (spanEnd <= checked.span.imageOffset || spanEnd > imageSize)
+                            return Discovery.Invalid(StableCode("btf.malformed"))
+                        skipTo = spanEnd
+                        break
                     }
                     is Candidate.Invalid -> invalid = checked.code
                 }
             }
-            cursor += minOf(65_536L, imageSize - cursor)
+            cursor = skipTo ?: cursor + minOf(65_536L, imageSize - cursor)
         }
         if (invalid != null) return Discovery.Invalid(invalid)
         val span = valid ?: return Discovery.Absent

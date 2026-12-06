@@ -151,7 +151,8 @@ dependencies {
 }
 
 tasks.configureEach {
-    if (name.startsWith("configureCMake") || name.startsWith("externalNativeBuild")) {
+    if (name.startsWith("configureCMake") ||
+        name.startsWith("externalNativeBuild") && !name.startsWith("externalNativeBuildClean")) {
         dependsOn(unpackCapstone)
     }
     if (name.startsWith("process") && name.endsWith("JavaRes")) {

@@ -22,10 +22,6 @@ public record BtfMaterial(SourceKind sourceKind, DetectedFormat detectedFormat, 
         }
         ModelSupport.require(reasonCode, "reasonCode");
         ModelSupport.require(conversionSteps, "conversionSteps");
-        if (conversionSteps.size() > 16) {
-            throw new ModelConstructionException(ModelConstructionException.Reason.COLLECTION_HARD_LIMIT,
-                    "conversionSteps");
-        }
         conversionSteps = ModelSupport.copyList(conversionSteps, "conversionSteps");
         if ((state == SourceState.READY) != (data != null)) {
             throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "data");

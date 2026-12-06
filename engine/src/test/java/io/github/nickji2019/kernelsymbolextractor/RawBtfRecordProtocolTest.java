@@ -9,10 +9,11 @@ import static org.junit.jupiter.api.Assertions.*;
 final class RawBtfRecordProtocolTest {
     private static final StableCode REASON = new StableCode("source.test");
     private static final KernelRecord.SourceRef SOURCE = new KernelRecord.SourceRef(0, 0);
-    private static final ProbeSpec PROBE = new ProbeSpec.BtfTypeSize("foo");
-    private static final AnalysisRequest REQUEST = new AnalysisRequest(List.of(
-            new FactQuery.TypeSize("size", "foo",
-                    new VerificationPolicy.RequireIndependentFamilies(1))));
+    private static final FactQuery.TypeSize QUERY = FactQuery.typeSize("foo",
+            new VerificationPolicy.RequireIndependentFamilies(1));
+    private static final EvidenceMethod METHOD = new EvidenceMethod(ProviderKind.BTF,
+            EvidenceFamily.TYPE_INFO, new StableCode("btf.type_size"), java.util.Set.of(FactKind.TYPE_SIZE));
+    private static final AnalysisRequest REQUEST = AnalysisRequest.of(QUERY);
 
     private static RecordProtocolSink sink() {
         return new RecordProtocolSink(REQUEST, ignored -> {}, true);
@@ -23,7 +24,7 @@ final class RawBtfRecordProtocolTest {
     }
 
     private static KernelRecord.ScalarCandidate value(long ordinal, long size) {
-        return new KernelRecord.ScalarCandidate("size", PROBE, candidate(ordinal),
+        return new KernelRecord.ScalarCandidate(QUERY, METHOD, candidate(ordinal),
                 new FactValue.OffsetValue(UInt64.fromBits(size), OffsetBase.TYPE_SIZE),
                 new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(24), UInt64.fromBits(12)));
     }
@@ -52,11 +53,11 @@ final class RawBtfRecordProtocolTest {
             }
             checked.accept(new KernelRecord.ProviderEnd(0, ProviderTerminalState.COMPLETED, REASON));
             KernelRecord.FactEnd.Value forged = switch (fault) {
-                case 0 -> new KernelRecord.FactEnd.Value(0, "size", candidate(1),
+                case 0 -> new KernelRecord.FactEnd.Value(0, QUERY, candidate(1),
                         VerificationLevel.SINGLE_SOURCE, true);
-                case 1 -> new KernelRecord.FactEnd.Value(0, "size", candidate(0),
+                case 1 -> new KernelRecord.FactEnd.Value(0, QUERY, candidate(0),
                         VerificationLevel.CROSS_METHOD, true);
-                default -> new KernelRecord.FactEnd.Value(0, "size", candidate(0),
+                default -> new KernelRecord.FactEnd.Value(0, QUERY, candidate(0),
                         VerificationLevel.SINGLE_SOURCE, false);
             };
             assertThrows(IllegalStateException.class, () -> checked.accept(forged));
@@ -67,7 +68,7 @@ final class RawBtfRecordProtocolTest {
         RecordProtocolSink failed = sink();
         begin(failed);
         failed.accept(value(0, 4));
-        failed.accept(new KernelRecord.SourceProbeState("size", PROBE, SOURCE, 0, 0,
+        failed.accept(new KernelRecord.SourceProbeState(QUERY, METHOD, SOURCE, 0, 0,
                 KernelRecord.SourceProbeState.State.FAILED, REASON));
         assertThrows(IllegalStateException.class, () -> failed.accept(value(1, 4)));
 
@@ -76,10 +77,21 @@ final class RawBtfRecordProtocolTest {
         duplicate.accept(value(0, 4));
         ready(duplicate);
         duplicate.accept(new KernelRecord.ProviderEnd(0, ProviderTerminalState.COMPLETED, REASON));
-        duplicate.accept(new KernelRecord.FactEnd.Value(0, "size", candidate(0),
+        duplicate.accept(new KernelRecord.FactEnd.Value(0, QUERY, candidate(0),
                 VerificationLevel.SINGLE_SOURCE, true));
         assertThrows(IllegalStateException.class, () -> duplicate.accept(
-                new KernelRecord.FactEnd.Value(0, "size", candidate(0),
+                new KernelRecord.FactEnd.Value(0, QUERY, candidate(0),
                         VerificationLevel.SINGLE_SOURCE, true)));
+    }
+
+    @Test void rejectsEvidenceMethodThatDoesNotMatchQuerySemantics() throws Exception {
+        RecordProtocolSink checked = sink();
+        begin(checked);
+        EvidenceMethod wrong = new EvidenceMethod(ProviderKind.BTF, EvidenceFamily.TYPE_INFO,
+                new StableCode("btf.member_offset"), java.util.Set.of(FactKind.TYPE_SIZE));
+        assertThrows(IllegalStateException.class, () -> checked.accept(
+                new KernelRecord.ScalarCandidate(QUERY, wrong, candidate(0),
+                        new FactValue.OffsetValue(UInt64.fromBits(4), OffsetBase.TYPE_SIZE),
+                        new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(24), UInt64.fromBits(12)))));
     }
 }

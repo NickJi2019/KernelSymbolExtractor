@@ -585,8 +585,7 @@ abstract class VerifyObjectSourceBoundariesTask : DefaultTask() {
         val androidSources = productionSources(androidRoot)
         check(androidSources.map { it.name } == listOf(
             "AndroidBtfConversions.java", "AndroidBtfProvider.java",
-            "AndroidKernelExtractors.java", "AndroidKernelRecognizer.java",
-            "AndroidKernelReports.java", "AndroidStaticDataProvider.java", "AndroidSymbolProvider.java",
+            "AndroidKernelExtractors.java", "AndroidStaticDataProvider.java", "AndroidSymbolProvider.java",
             "AndroidDecoderFactory.java", "CapstoneAarch64Decoder.java")) {
             "Android production sources must match the approved provider surface."
         }
@@ -643,6 +642,7 @@ abstract class VerifyObjectSourceBoundariesTask : DefaultTask() {
             it.invariantSeparatorsPath.contains("/internal/bridge/") ||
                 it.invariantSeparatorsPath.endsWith("/internal/code/CodeScanCoordinator.kt") ||
                 it.invariantSeparatorsPath.endsWith("/KernelExtractors.java") ||
+                it.invariantSeparatorsPath.endsWith("/KernelAnalyzer.java") ||
                 it.invariantSeparatorsPath.endsWith("/KernelBtfConversions.java") ||
                 it.invariantSeparatorsPath.endsWith("/KernelScan.java")
         } + repository.resolve("samples").walkTopDown().filter {
@@ -653,12 +653,17 @@ abstract class VerifyObjectSourceBoundariesTask : DefaultTask() {
             "API, consumers, and unapproved engine sources must not use internal.bridge: $unapprovedBridgeUsers"
         }
         val bridgedAndroidEntries = setOf(
-            "AndroidBtfConversions.java", "AndroidBtfProvider.java",
-            "AndroidSymbolProvider.java",
+            "AndroidBtfConversions.java",
         )
         check(androidSources.filter { it.name in bridgedAndroidEntries }
             .all { bridgeReference in it.readText() }) {
-            "Each built-in Android provider entry must use the engine bridge."
+            "Android BTF conversions must use the engine bridge."
+        }
+        check(androidSources.single { it.name == "AndroidBtfProvider.java" }
+            .readText().contains("KernelExtractors.btf()") &&
+            androidSources.single { it.name == "AndroidSymbolProvider.java" }
+                .readText().contains("KernelExtractors.symbols()")) {
+            "Android BTF and Symbol provider facades must delegate to public KernelExtractors factories."
         }
         check(androidSources.single { it.name == "AndroidKernelExtractors.java" }
             .readText().contains("KernelScan.scanCodeInternal(")) {
@@ -979,7 +984,8 @@ fun Exec.configureIsolatedConsumer(sample: String, android: Boolean, vararg requ
 }
 
 val verifyIsolatedJavaConsumer = tasks.register<Exec>("verifyIsolatedJavaConsumer") {
-    configureIsolatedConsumer("java-consumer", false, "clean", "compileJava", "verifyResolvedKseArtifacts")
+    configureIsolatedConsumer("java-consumer", false, "clean", "verifyExternalProviderAnalyzerContract",
+        "verifyResolvedKseArtifacts")
 }
 
 val androidSdkPath =

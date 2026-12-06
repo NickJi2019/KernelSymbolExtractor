@@ -4,19 +4,48 @@ import java.util.List;
 import java.util.Optional;
 
 /** A bounded supporting observation nested under the candidate it supports. */
-public record SupportObservation(ProbeSpec probe, FactValue value, EvidenceLocation location,
-        EvidenceFamily family, List<SupportObservation> supports,
+public record SupportObservation(FactQuery<?> query, FactValue value, EvidenceMethod method,
+        EvidenceLocation location, Optional<SourceAttempt> source, List<SupportObservation> supports,
         Optional<DependencyLink> dependencyLink) {
-    public SupportObservation(ProbeSpec probe, FactValue value, EvidenceLocation location,
-            EvidenceFamily family, List<SupportObservation> supports) {
-        this(probe, value, location, family, supports, Optional.empty());
+    public SupportObservation(FactQuery<?> query, FactValue value, EvidenceMethod method,
+            EvidenceLocation location, List<SupportObservation> supports) {
+        this(query, value, method, location, Optional.empty(), supports, Optional.empty());
+    }
+    public SupportObservation(FactQuery<?> query, FactValue value, EvidenceMethod method,
+            EvidenceLocation location, SourceAttempt source, List<SupportObservation> supports,
+            Optional<DependencyLink> dependencyLink) {
+        this(query, value, method, location, Optional.of(ModelSupport.require(source, "source")),
+                supports, dependencyLink);
+    }
+    public SupportObservation(FactQuery<?> query, FactValue value, EvidenceMethod method,
+            EvidenceLocation location, List<SupportObservation> supports,
+            Optional<DependencyLink> dependencyLink) {
+        this(query, value, method, location, Optional.empty(), supports, dependencyLink);
+    }
+    public SupportObservation(FactQuery<?> query, FactValue value, EvidenceMethod method,
+            EvidenceLocation location, SourceAttempt source, List<SupportObservation> supports) {
+        this(query, value, method, location, source, supports, Optional.empty());
     }
     public SupportObservation {
-        ModelSupport.require(probe, "probe");
+        ModelSupport.require(query, "query");
         ModelSupport.require(value, "value");
+        ModelSupport.require(method, "method");
         ModelSupport.require(location, "location");
-        ModelSupport.require(family, "family");
+        ModelSupport.require(source, "source");
         supports = ModelSupport.copyList(supports, "supports");
         ModelSupport.require(dependencyLink, "dependencyLink");
+        if (!method.supports(query) || (source.isPresent() && !query.scope().equals(source.get().scope()))
+                || (source.isPresent() && (source.get().state() != SourceState.READY
+                        || source.get().providerAttempt().kind() != method.providerKind()))
+                || (location instanceof EvidenceLocation.ViewAndLeaf view
+                        && source.orElse(null) != view.source()))
+            throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "method");
+        if (dependencyLink.isPresent() && !dependencyLink.get().query().equals(query))
+            throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "dependencyLink");
     }
+
+    public EvidenceFamily family() { return method.family(); }
+
+    @Override public boolean equals(Object other) { return SupportStructure.equals(this, other); }
+    @Override public int hashCode() { return SupportStructure.hash(this); }
 }

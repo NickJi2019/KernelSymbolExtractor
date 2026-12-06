@@ -100,37 +100,32 @@ internal class A301SoFullGhostLockParityTest {
         for (field in listOf("prio", "normal_prio", "sched_task_group", "pi_lock",
             "pi_waiters", "pi_top_task", "pi_blocked_on", "pid", "tgid", "atomic_flags",
             "real_cred", "cred", "comm", "tasks", "seccomp"))
-            queries["task_struct.$field"] = FactQuery.MemberOffset(
-                "task_struct.$field", "task_struct", listOf(field), policy)
-        queries["route.multicast_waiter.task_offset"] = FactQuery.MemberOffset(
-            "route.multicast_waiter.task_offset", "rt_mutex_waiter", listOf("task"), policy)
-        queries["route.multicast_waiter.lock_offset"] = FactQuery.MemberOffset(
-            "route.multicast_waiter.lock_offset", "rt_mutex_waiter", listOf("lock"), policy)
-        queries["cred.copy_size"] = FactQuery.TypeSize("cred.copy_size", "cred", policy)
+            queries["task_struct.$field"] = FactQuery.memberOffset("task_struct", listOf(field), policy)
+        queries["route.multicast_waiter.task_offset"] = FactQuery.memberOffset(
+            "rt_mutex_waiter", listOf("task"), policy)
+        queries["route.multicast_waiter.lock_offset"] = FactQuery.memberOffset(
+            "rt_mutex_waiter", listOf("lock"), policy)
+        queries["cred.copy_size"] = FactQuery.typeSize("cred", policy)
         for ((key, symbol) in linkedMapOf(
             "init_task" to "init_task", "init_cred" to "init_cred",
             "empty_zero_page" to "empty_zero_page", "root_task_group" to "root_task_group",
             "selinux_enforcing" to "selinux_state", "selinux_blob_sizes" to "selinux_blob_sizes",
             "security_hook_heads" to "security_hook_heads",
             "slide_nfulnl_logger" to "nfulnl_logger", "slide_boot_id" to "sysctl_bootid"))
-            queries["offset.$key"] = FactQuery.SymbolLookup(
-                "offset.$key", symbol, AddressSpace.TEXT_RELATIVE, policy)
+            queries["offset.$key"] = FactQuery.symbol(symbol, AddressSpace.TEXT_RELATIVE, policy)
         val directKeys = queries.keys.toList()
-        val objectQuery = FactQuery.InitializedObject("cred.initialized", "init_cred", "cred", policy)
+        val objectQuery = FactQuery.initializedObject("init_cred", "cred", policy)
         queries["cred.initialized"] = objectQuery
-        val request = AnalysisRequest.withObjectDependencies(queries.values.toList())
+        val layoutQuery = FactQuery.structLayout("cred", policy)
+        val symbolQuery = FactQuery.symbol("init_cred", AddressSpace.TEXT_RELATIVE, policy)
+        val request = AnalysisRequest.of(*(queries.values + listOf(layoutQuery, symbolQuery)).toTypedArray())
         val boot = source(image)
-        val material = (KernelBtfConversions.fromAndroidBoot(boot,
-            BtfTarget.AARCH64_LE) as BtfConversionOutcome.Completed).material()
-        val outcome = KernelExtractors.analyzer().analyze(request, listOf(
-            ProviderCall(KernelExtractors.btf(), BtfInput.Materials(listOf(material))),
-            ProviderCall(KernelExtractors.symbols(), SymbolInput.AndroidBoot(boot)),
-            ProviderCall(KernelExtractors.staticData(),
-                StaticDataInput.AndroidBootForAnalysis(boot, UInt64.fromBits(0)))))
+        val outcome = KernelExtractors.analyzer().analyze(request,
+            listOf(KernelInput.androidBoot(boot, BtfTarget.AARCH64_LE, UInt64.fromBits(0))), emptyList())
         val report = (outcome as ExtractionOutcome.Completed).report()
         val computed = linkedMapOf<String, String>()
         for (key in directKeys) {
-            val fact = report.fact(key)
+            val fact = report.result(requireNotNull(queries[key]))
             check(fact.usable()) { "Unavailable direct fact: $key" }
             computed[key] = number(fact.candidates().single().value())
         }

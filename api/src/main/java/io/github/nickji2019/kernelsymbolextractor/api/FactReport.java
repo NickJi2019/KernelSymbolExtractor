@@ -1,12 +1,10 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
-import java.util.List;
-
 /** Common immutable candidate view for one blocking extraction or combination. */
-public sealed interface FactReport extends KernelReport permits ProviderFactReport, CombinedFactReport {
+public sealed interface FactReport permits ProviderFactReport, CombinedFactReport {
     AnalysisRequest request();
+    ExtractorBuildIdentity producer();
     <T extends FactValue> FactResult<T> result(FactQuery<T> query);
-    FactResult<? extends FactValue> fact(String key);
-    List<ProviderAttempt> attempts();
-    List<SourceAttempt> sources();
+    java.util.List<ProviderAttempt> attempts();
+    java.util.List<SourceAttempt> sources();
 }

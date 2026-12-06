@@ -10,9 +10,14 @@ import io.github.nickji2019.kernelsymbolextractor.internal.session.*
 
 /** A single caller-thread scan with no retained symbol table. */
 internal object SymbolScanCoordinator {
+    internal enum class AllocationPoint {
+        NEIGHBOR_LIST_CREATE, NEIGHBOR_TIE_APPEND, NEIGHBOR_TIE_SORT, SYMBOL_RECORD
+    }
+
     fun scan(input: SymbolInput, selection: SymbolSelection,
         sink: KernelRecordSink,
-        scratchFaults: ScratchImageFaults = ScratchImageFaults.NONE): ExtractionOutcome<AnalysisSummary> {
+        scratchFaults: ScratchImageFaults = ScratchImageFaults.NONE,
+        allocationFault: ((AllocationPoint) -> Unit)? = null): ExtractionOutcome<AnalysisSummary> {
         val checkpoint = OperationCheckpoint()
         var count = 0L
         var sinkFailure = false
@@ -38,10 +43,22 @@ internal object SymbolScanCoordinator {
             is SymbolInput.KallsymsText -> input.declaredSpace()
             else -> AddressSpace.STATIC_VIRTUAL
         }
+        fun symbolMatch(entry: SymbolEntry): KernelRecord.SymbolMatch {
+            val record = try {
+                allocationFault?.invoke(AllocationPoint.SYMBOL_RECORD)
+                entry.record(space)
+            } catch (_: OutOfMemoryError) { throw SymbolAllocationFailure() }
+            return try { KernelRecord.SymbolMatch(ref, record) }
+                catch (_: OutOfMemoryError) { throw SymbolAllocationFailure() }
+        }
         return try {
             emit(KernelRecord.ProviderBegin(0, ProviderKind.SYMBOL))
             emit(KernelRecord.SourceBegin(ref, kind))
-            val chosen = ArrayList<SymbolEntry>()
+            val chosen = try {
+                allocationFault?.invoke(AllocationPoint.NEIGHBOR_LIST_CREATE)
+                ArrayList<SymbolEntry>()
+            }
+                catch (_: OutOfMemoryError) { throw SymbolAllocationFailure() }
             var nearest: Long? = null
             var knownSize: Long? = null
             var textAnchor: Long? = null
@@ -65,9 +82,12 @@ internal object SymbolScanCoordinator {
                         (selection.direction() == SymbolNeighborDirection.AFTER &&
                             java.lang.Long.compareUnsigned(coordinate, best) < 0)
                     if (improvement) { nearest = coordinate; chosen.clear() }
-                    if (nearest == coordinate) chosen += entry
+                    if (nearest == coordinate) try {
+                        allocationFault?.invoke(AllocationPoint.NEIGHBOR_TIE_APPEND)
+                        chosen.add(entry)
+                    } catch (_: OutOfMemoryError) { throw SymbolAllocationFailure() }
                 } else if (SymbolSelectionRules.matches(entry, selection)) {
-                    emit(KernelRecord.SymbolMatch(ref, entry.record(space)))
+                    emit(symbolMatch(entry))
                 }
             }
             val data = try {
@@ -109,11 +129,21 @@ internal object SymbolScanCoordinator {
                                     is PreparedSymbolAccess.Invalid -> SymbolSourceData(
                                         prepared.state, prepared.reason, prepared.format,
                                         source.size, kind, space, steps = prepared.steps)
-                                    is PreparedSymbolAccess.Ready -> walkWithAnchor { visitor ->
-                                        EmbeddedKallsymsParser.walkTokenStreaming(EmbeddedImage(prepared.reader,
-                                            prepared.size, prepared.declaredSize,
-                                            prepared.endianness, prepared.format, prepared.steps),
-                                            kind, checkpoint, visitor).copy(sourceSize = source.size)
+                                    is PreparedSymbolAccess.Ready -> {
+                                        val image = EmbeddedImage(prepared.reader, prepared.size,
+                                            prepared.declaredSize, prepared.endianness,
+                                            prepared.format, prepared.steps)
+                                        if (selection is SymbolSelection.Neighbor &&
+                                            selection.space() == AddressSpace.TEXT_RELATIVE) {
+                                            EmbeddedKallsymsParser.walkTokenStreaming(image,
+                                                kind, checkpoint, ::accept, selection,
+                                                onValidatedTextAnchor = { anchor -> textAnchor = anchor })
+                                                .copy(sourceSize = source.size)
+                                        } else walkWithAnchor { visitor ->
+                                            EmbeddedKallsymsParser.walkTokenStreaming(image,
+                                                kind, checkpoint, visitor, selection)
+                                                .copy(sourceSize = source.size)
+                                        }
                                     }
                                 }
                             }
@@ -133,8 +163,11 @@ internal object SymbolScanCoordinator {
                     knownSize, kind, space)
             }
             if (data.state == SourceState.READY && selection is SymbolSelection.Neighbor) {
-                chosen.sortWith(compareBy<SymbolEntry> { it.name }.thenBy { it.location.toString() })
-                for (entry in chosen) emit(KernelRecord.SymbolMatch(ref, entry.record(space)))
+                try {
+                    allocationFault?.invoke(AllocationPoint.NEIGHBOR_TIE_SORT)
+                    chosen.sortWith(compareBy<SymbolEntry> { it.name }.thenBy { it.location.toString() })
+                } catch (_: OutOfMemoryError) { throw SymbolAllocationFailure() }
+                for (entry in chosen) emit(symbolMatch(entry))
             }
             emit(KernelRecord.SourceEnd(ref, data.format, data.state,
                 data.sourceSize?.let(UInt64::fromBits), data.steps, StableCode(data.reason)))
@@ -156,8 +189,7 @@ internal object SymbolScanCoordinator {
             ExtractionOutcome.Failed(FailureStage.CLEANUP,
                 ExtractionFailure(StableCode("scan.failed"), StableCode("resource.cleanup_failed")))
         } catch (_: SymbolAllocationFailure) {
-            ExtractionOutcome.Failed(FailureStage.RESOURCE,
-                ExtractionFailure(StableCode("scan.failed"), StableCode("resource.allocation_failed")))
+            resourceAllocationFailure()
         } catch (failure: InputFailed) {
             ExtractionOutcome.Failed(if (failure.detail.value().startsWith("scratch."))
                 FailureStage.RESOURCE else FailureStage.COORDINATION,
@@ -170,4 +202,8 @@ internal object SymbolScanCoordinator {
                     "scan.sink_failed" else "scan.provider_failed")))
         }
     }
+
+    internal fun resourceAllocationFailure(): ExtractionOutcome<AnalysisSummary> =
+        ExtractionOutcome.Failed(FailureStage.RESOURCE,
+            ExtractionFailure(StableCode("scan.failed"), StableCode("resource.allocation_failed")))
 }
