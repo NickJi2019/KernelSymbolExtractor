@@ -6,7 +6,7 @@
 
 设计先说明当前 consumer 怎样调用：入口、输入、返回／副作用、错误、取消、资源 owner 和终态。再推导必要 API、模块和 adapter。现有实现是证据，不是需求来源；测试便利和“以后可能用”不能单独证明生产抽象。
 
-首个可执行的 consumer 证据来自只解析 staging Maven 坐标的 Java 与 Android 隔离样例。GhostLock 的 production provider/API 由 GhostLock 自身计划批准。独立库禁止依赖 GhostLock class、manifest 或 profile path。
+首个可执行的 consumer 证据来自只解析 staging Maven 坐标的 Java 与 Android 隔离样例。downstream consumer 的 production provider/API 由 downstream consumer 自身计划批准。独立库禁止依赖 downstream consumer class、manifest 或 caller-owned data paths。
 
 ## 2. 范围与取代
 
@@ -27,7 +27,7 @@
 
 1. 最新用户裁定是否取代旧入口，旧实现路径是否真的停止生效；
 2. API／owner／lifecycle／failure 是否从真实 consumer 用法推导；
-3. library 是否泄漏 GhostLock/CVE/profile/Capstone native implementation；
+3. library 是否泄漏 downstream consumer、consumer-specific business rules、caller-owned schemas 或 Capstone native implementation；
 4. Maven version、descriptor/model object revision、caller-owned serialization边界、artifact checksum/signature是否各有单一含义；
 5. 验证矩阵是否覆盖行为、边界、失败和 publication identity，且没有提前把未运行项写成通过；
 6. 本批范围与明确保留是否一致，是否偷做后续平台／consumer。
@@ -50,5 +50,5 @@ critic 必须非作者、只读，不编辑计划、不跑产品门。首轮按�
 
 - 黑盒从 public API／Maven consumer 断言返回、错误、状态和副作用；白盒按 parser/provider/reconciler/native 结构选择分支、条件和路径覆盖。
 - expected value 来自已识别 corpus／需求，不由被测实现重算自证。
-- 编译成功只证明编译；AAR/JAR 存在只证明产物存在；library report、GhostLock profile、设备 exploitation 分层关闭。
+- 编译成功只证明编译；AAR/JAR 存在只证明产物存在；library report、调用者配置消费、设备端到端行为分层关闭。
 - conflict、请求或库版本不匹配、missing native classifier、bad signature/license metadata 和 cancellation 均须有明确拒绝或失败预期；不同来源是否同核由caller保证。

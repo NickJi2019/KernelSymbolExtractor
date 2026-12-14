@@ -1,17 +1,46 @@
 # Unreleased 0.x API changes
 
-The initialized-object API has changed incompatibly. The analyzer accepts
-caller-declared `KernelInput` roots through `KernelAnalyzer.analyze(...)` and
-plans each object's layout and symbol dependencies internally. Those hidden
-facts remain available through `SupportingFact` references in
-`CombinedFactReport`; they are not top-level request entries. The old
+The first-release publication set has two same-version coordinates:
+`io.github.nickji2019:kernel-symbol-extractor` contains the Java API and JVM
+engine, and `io.github.nickji2019:kernel-symbol-extractor-android` contains
+the Android facade and depends on the main artifact. The former separate API
+and engine coordinates are not published. This topology change is local
+staging work and does not indicate a Maven Central release.
+
+The initialized-object query still plans each object's layout and symbol
+dependencies internally. Those hidden facts remain available through
+`SupportingFact` references in `CombinedFactReport`; they are not top-level
+request entries. The previous analyzer accepted caller-declared `KernelInput`
+roots through `KernelAnalyzer.analyze(...)`; A4d removes those overloads and
+requires caller-owned prepared resources. The earlier
 `AnalysisRequest.withObjectDependencies(...)` path and
-`StaticDataInput.AndroidBootForAnalysis` have been removed. Direct StaticData
-calls continue to use `AndroidBootWithFacts`, and direct BTF conversion remains
-available. The analyzer preserves conflicting dependency candidates and
-evidence, and produces no initialized-object value when a required dependency
-fails or conflicts. This implementation snapshot is for local staging, not a
-Maven Central release.
+`StaticDataInput.AndroidBootForAnalysis` have also been removed. Direct
+StaticData calls continue to use `AndroidBootWithFacts`, and direct BTF
+conversion remains available. The prepared analyzer preserves conflicting
+dependency candidates and evidence, and produces no initialized-object value
+when a required dependency fails or conflicts. This implementation snapshot is
+for local staging, not a Maven Central release.
+
+A4a adds `KernelAnalyzer.analyzePrepared(AnalysisRequest,
+List<? extends KernelResource>)` and its overload with explicit
+`ProviderCall<?>` values. The caller selects already prepared views and keeps
+their owners open through the call. External providers execute before built-in
+prepared Symbol and BTF extraction; built-in observations retain one provider
+and source attempt per selected resource. The prepared path searches the full
+`Arm64Image` view for BTF, including bytes beyond a declared Image size. Before
+A4d removed the legacy root overloads, that path searched only to the declared
+Image size. Analyzer projection, typed report merge, and owner admission failures follow the
+prepared contract recorded in the plan. This is a local staging snapshot, not
+a Maven Central release.
+
+A4d removes both `KernelAnalyzer.analyze(...)` overloads that accepted
+`KernelInput` roots and opened or owned those roots inside the analyzer. Prepare
+with `KernelResources.prepare(KernelSource)`, inspect the preparation outcome,
+select the resources to analyze, and keep their `PreparedResources` owner open
+through `analyzePrepared(...)`. Independent direct conversion, scan, and
+`DeviceTreeChild` APIs remain available. This is an incompatible 0.x API
+change; this entry describes the local dirty `0.1.0-SNAPSHOT` staging artifacts
+only and does not authorize replacing a published version.
 
 The Android Code API changed incompatibly in D. `AndroidCodeProvider`,
 `CodeReport`, `CodeWindow`, `ProbeSpec.CodeSpEl0Read`, `RecognitionCall.Code`,
@@ -20,6 +49,19 @@ Use the blocking `AndroidKernelExtractors.scanCode(CodeInput, CodeRange,
 KernelRecordSink)` entry. It streams one `CodeWord` for every raw instruction word,
 with its PC, Image offset, typed decode state, and a final `CodeScanSummary`.
 The caller owns instruction interpretation, including `SP_EL0` decisions.
+
+A3c adds blocking `KernelExtractors.extractStaticData(AnalysisRequest,
+Arm64Image, FactReport, UInt64)` for caller-selected prepared Images. It uses
+the typed object query's exact layout and `TEXT_RELATIVE` symbol dependencies,
+preserves mixed request order, and reports module objects as unsupported. The
+existing legacy StaticData provider and analyzer path remain available during
+this migration batch. Prepared Image candidates retain Image-local locations
+and root/container provenance. The non-DENIED prepared projection, provenance,
+provider/report, source-failure, JVM, Android host, and isolated consumer gates
+have passed. The shared Image read-denial classification is still open pending
+its separately approved cross-batch reader revision and regression gates. Keep
+the selected `PreparedResources` owner open through the call.
+`textImageOffset` is the byte offset of `_text` within that prepared Image view.
 
 The BTF provider input changes from `List<BtfMaterial>` to `BtfInput`.
 Use `new BtfInput.Materials(materials)` for explicitly converted sources, or
@@ -113,3 +155,32 @@ other legacy report DTOs are no longer available. Android callers should use
 the analyzer. Object-based reports preserve shared `ProviderAttempt` and
 `SourceAttempt` references across their evidence graph. This is an incompatible
 change within the unreleased `0.x` line; consumers must recompile and migrate.
+
+F2 adds blocking typed queries for a named physical region, kernel physical
+load, and kernel physical offset, each bound to an explicitly selected FDT
+view. The current provider can return a `PHYSICAL_LAYOUT` candidate from the
+supported UEFI `[MemoryMap]` text in `/sw/uefi/uefiplat:payload`; its evidence
+means firmware declaration only. The region base is not used to infer either
+address query. On a successfully scanned view without another source, load and
+offset each return a complete `NO_CANDIDATE`; those provider paths remain
+`NOT_RUN` until their gates close.
+
+A3b changes Symbol extraction to consume caller-prepared `KernelResource` views.
+`KernelExtractors.symbols()` now accepts `KernelResource` in `supports` and
+`extract`, and `KernelExtractors.scanSymbols` / `KernelScan.scanSymbols` accept
+`KernelResource`. Prepare a System.map, saved kallsyms/proc snapshot, Android
+boot Image, or ELF vmlinux with `KernelResources.prepare(KernelSource...)`, then
+pass the returned `SymbolText`, `Arm64Image`, or `ElfSymbolTable` view directly
+to the Symbol entry point while its `PreparedResources` owner remains open.
+This is an incompatible API change in the unreleased 0.x line; callers must
+recompile and migrate. The implementation is under independent review, and the
+latest source revision's full/focused tests remain `NOT_RUN` because the scoped
+engine clean failed before tests started.
+
+A3d changes the public DeviceTree scan API incompatibly. The former
+`scanDeviceTree(DeviceTreeView, List<KernelInput>, DeviceTreeRecordSink)`
+signature has been removed from both JVM and Android facades. Prepare the
+selected source with `KernelResources.prepare(KernelSource...)`, select its
+`FdtBlob` resources, then call `scanDeviceTree(FdtBlob, sink)` for a single
+base or `scanDeviceTree(FdtBlob, orderedOverlays, sink)` for a composite. Keep
+all selected `PreparedResources` owners open until the synchronous scan returns.

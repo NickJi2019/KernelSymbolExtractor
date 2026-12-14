@@ -1,0 +1,88 @@
+# PhysicalLayout API reference
+
+## Scope
+
+`FactQuery.physicalRegion(view, label)`,
+`FactQuery.kernelPhysicalLoad(view)`, and
+`FactQuery.kernelPhysicalOffset(view)` are separate `KernelImage` queries. Each
+requires a caller-selected `DeviceTreeView` whose root is present in the same
+blocking analysis call. For an ELF that contains FDT spans, create the view from
+an explicit `DeviceTreeChild.elfOffset(input, offset, totalSize)` selection.
+The library does not select an ELF child, vendor_boot child, or overlay order
+from a filename or partition identity.
+
+## Region result
+
+The current `PHYSICAL_LAYOUT` provider reads the exact `payload` property at
+`/sw/uefi/uefiplat` from the selected view and parses the supported text
+`[MemoryMap]` form. A matching row produces a
+`FactValue.PhysicalRegionValue(label, PhysicalRange(base, size))` candidate.
+The label match is exact and case-sensitive. `PhysicalRange` is non-empty and
+uses checked unsigned arithmetic for its exclusive end.
+
+The evidence method identifies a firmware declaration. Candidate evidence
+points to the complete matching text row and its source provenance. The result's
+`supportingFacts()` contains the typed `DeviceTreeProperty` result for the
+property used by the provider, including its exact bytes and F1 source evidence.
+Callers should retain the report and inspect the fact state, `complete` flag,
+all candidates, attempts, diagnostics, evidence method, source and location.
+Equal rows can share one value candidate while retaining separate row evidence;
+different values remain visible as a conflict.
+
+## Load and DRAM base
+
+The selected `MemoryMap` row is only a region declaration. Its base is not
+promoted to `kernel_phys_load` or `kernel_phys_offset`. With a successfully
+scanned, supported view and no separate source for those facts, each address
+query has its own complete `NO_CANDIDATE` result and attempt. A failed,
+unavailable, or unsupported selected FDT observation propagates its terminal
+state and reason rather than being reported as an empty successful scan.
+
+Therefore, `NO_CANDIDATE` means this query returned no candidate. It does not
+mean that a runtime address is absent, prove a fallback address, or validate a
+device's memory layout. The library does not select a winner or interpret
+results under a caller-owned schema. A caller that uses a unique usable load or
+offset candidate must make that decision and retain the report evidence.
+
+## Blocking caller shape
+
+```java
+KernelInput.ElfWithDeviceTrees input = (KernelInput.ElfWithDeviceTrees)
+    KernelInput.elfWithDeviceTrees(source);
+DeviceTreeChild child = DeviceTreeChild.elfOffset(input, childOffset, childTotalSize);
+DeviceTreeView view = DeviceTreeView.base(child);
+FactQuery.PhysicalRegion region = FactQuery.physicalRegion(view, "Kernel");
+FactQuery.KernelPhysicalLoad load = FactQuery.kernelPhysicalLoad(view);
+FactQuery.KernelPhysicalOffset offset = FactQuery.kernelPhysicalOffset(view);
+
+PreparationOutcome preparation = KernelResources.prepare(KernelSource.elfWithDeviceTrees(source));
+if (preparation instanceof PreparationOutcome.Ready ready) {
+    try (PreparedResources owner = ready.resources()) {
+        FdtBlob blob = (FdtBlob) owner.resources().get(0);
+        var outcome = KernelExtractors.analyzer().analyzePrepared(
+            AnalysisRequest.of(region, load, offset), List.of(), java.util.Map.of(),
+            java.util.Map.of(child, blob), List.of());
+        if (outcome instanceof ExtractionOutcome.Completed<CombinedFactReport> completed) {
+            FactReport report = completed.report();
+            FactResult<FactValue.PhysicalRegionValue> regionResult = report.result(region);
+            FactResult<FactValue.PhysicalAddressValue> loadResult = report.result(load);
+            FactResult<FactValue.PhysicalAddressValue> offsetResult = report.result(offset);
+        }
+    }
+}
+```
+
+For Android, replace `KernelExtractors.analyzer()` with
+`AndroidKernelExtractors.analyzer()`. Both facades block until the complete
+report or a typed rejected, failed, or cancelled outcome is returned. Public
+isolated examples are in the Java and Android consumer projects under
+`samples/`.
+
+## Evidence limits
+
+An extracted region does not prove that firmware used that row on the running
+device. It does not prove the kernel was loaded at the region base, identify a
+DRAM base, establish active overlay selection, or validate the device's runtime
+address. Those claims require independent source or device evidence. No
+runtime-load inference is made from `vendor_boot.kernel_addr`, `dtb_addr`,
+`reserved-memory`, FDT presence, or region labels.

@@ -1,6 +1,6 @@
 # AGENTS.md — Kernel Symbol Extractor 工程纪律
 
-> 项目刚从 GhostLock 拆出，当前以用户要求和已批准计划为准。本文只约束本 repository；GhostLock 的运行架构、backend 状态和门禁不自动成为本库事实。
+> 本文约束本 repository；下游调用者的运行架构、执行状态和验证门不自动成为本库事实。
 
 ## 1. 最高原则与质疑义务
 
@@ -37,10 +37,10 @@
 ## 4. 库边界与单一权威
 
 - 本 repository 是 Kernel Symbol Extractor 源码、公共 API、构建和发布元数据的唯一权威。
-- 通用 engine 不得依赖 GhostLock、CVE、backend、profile path、具体符号全集、UI、DataStore 或 GhostLock runtime wire。
-- 新架构以类型化 `AnalysisRequest`／`FactQuery<T>` 表达 caller 需求；各 provider、综合入口与纯合并入口通过同一观测账本投影 immutable `FactReport`，保留候选、provider／来源证据、完整性和终态。当前 `ExtractionRequestSet` 仅是迁移期间的现有合同，不能成为第二套未来事实权威。不同来源是否属于同一内核由 caller 保证；library 不附加来源摘要或全局同核身份声明，不选择 GhostLock profile 字段，也不宣称 exploit／root／KernelSU 成功。
-- GhostLock 只能消费已发布的固定 Maven 版本；禁止复制本库源码、Git submodule、production `includeBuild` substitution、checked-in AAR/JAR 或按失败自动回退旧 Rust extractor。
-- 同一事实只有一处 owner；provider 只产 evidence，不写 profile、不选 winner、不修改共享全局 map。
+- 通用 engine 不得依赖 downstream consumer、consumer-specific business rule、执行后端、调用者的数据路径、具体符号全集、UI、DataStore 或调用者的运行时协议。
+- 新架构以类型化 `AnalysisRequest`／`FactQuery<T>` 表达 caller 需求；各 provider、综合入口与纯合并入口通过同一观测账本投影 immutable `FactReport`，保留候选、provider／来源证据、完整性和终态。当前 `ExtractionRequestSet` 仅是迁移期间的现有合同，不能成为第二套未来事实权威。不同来源是否属于同一内核由 caller 保证；library 不附加来源摘要或全局同核身份声明，也不选择调用者配置字段或声明设备端到端行为。
+- downstream consumer 只能消费已发布的固定 Maven 版本；禁止复制本库源码、Git submodule、production `includeBuild` substitution、checked-in AAR/JAR 或按失败自动回退其他实现。
+- 同一事实只有一处 owner；provider 只产 evidence，不写调用者拥有的序列化或配置数据、不选 winner、不修改共享全局 map。
 - 面向调用者的 Java 方法保持阻塞并直接返回终态，不暴露异步会话、Future、回调注册或进度轮询。内部并行可以使用普通 Java Thread，或在支持它的 JVM 上使用虚拟线程；两者都必须是本次调用拥有、返回前收束的实现细节。任务完成、取消和清理按确定的事件／阶段推进，不以定时或忙等轮询驱动。Android 运行路径只使用其实际支持的线程能力。
 
 ## 5. Maven、版本与供应链
@@ -62,15 +62,18 @@
 
 ## 7. 构建、测试与证据
 
-- 构建与发布逻辑统一写入 Gradle KTS；产物只写 repository 内各 module 的 `build/`。不创建独立 shell 构建包装、源码副本、rollback 脚本或验证包。
+- 构建与发布逻辑统一写入 Gradle KTS；默认产物只写 repository 内各 module 的 `build/`。经用户批准的 root／`:engine` JVM 外置构建 opt-in 仅接受 Gradle CLI `-Pkse.externalJvmBuild=true`，且只在 canonical checkout `/Users/nickji/Documents/Program/Project/KernelSymbolExtractor` 将两者分别写到固定路径 `/Users/nickji/.codex/builds/KernelSymbolExtractor/root` 与 `/Users/nickji/.codex/builds/KernelSymbolExtractor/engine`；不接受自定义路径。root shared build identity/legal resources 随 root 输出目录外置，engine 从同一位置读取；staging 仍固定在 repository root `build/`。该 JVM opt-in 单独使用时只用于 root／`:engine` JVM tasks。
+- 经用户批准的 Java isolated consumer 外置构建 opt-in 是独立开关，仅接受 Gradle CLI `-Pkse.externalIsolatedJavaConsumerBuild=true|false`，且只在同一 canonical checkout 生效。显式 `true` 时仅 consumer Gradle user home、project cache、sample `buildDirectory` 使用固定目录 `/Users/nickji/.codex/builds/KernelSymbolExtractor/java-consumer-gradle-home`、`java-consumer-project-cache`、`java-consumer-build`；不接受自定义路径。根脚本必须显式向 child Gradle 转发 `true` 或 `false`；root、user-home、sample `gradle.properties` 与环境变量不得激活该开关。缺省或显式 `false` 保持仓内原路径，Android consumer 不受此开关影响。清理前检查目标、祖先、nested symlink 与实际 Gradle `Delete.targetFiles`；project cache 不由本开关清理。
+- 经用户批准的 Android 外置构建 opt-in 是独立开关，仅接受 Gradle CLI `-Pkse.externalAndroidBuild=true`，且仅在同一 canonical checkout 将 `:android` build outputs 固定到 `/Users/nickji/.codex/builds/KernelSymbolExtractor/android`，AGP CMake staging 固定到 sibling `/Users/nickji/.codex/builds/KernelSymbolExtractor/android-cxx`；不提供自定义路径属性，flag 的路径值会因不是 `true` 或 `false` 而拒绝。未设置或显式 `false` 时，Android outputs 与 native staging 仍使用 `android/build` 与 `android/.cxx`。Android 本地 host/AAR/resource/metadata/isolated-consumer gates 可在该开关下运行；同时验证 root shared resources 和 engine 时，两个显式开关均须为 `true`。单独设置 JVM 开关不会改变 Android 输出路径。root staging 仍固定在仓内；Java isolated consumer 的三个外置目录由独立 CLI 开关控制，Android consumer 保持仓内默认路径。不创建独立 shell 构建包装、源码副本、rollback 脚本或验证包。
 - 验证按改动面选择：contract/unit、parser malformed/boundary corpus、provider/reconciliation、determinism/cancellation、JNI lifecycle、Android AAR/JVM resource、isolated Maven consumer 和 publication metadata。
-- profile 文件存在、真实镜像 extraction 成功、GhostLock profile 可消费、攻击链成功是四个不同结论，必须分别给证据；不能相互替代。
+- 配置文件存在、真实镜像 extraction 成功、下游调用者可消费 library 输出、设备端到端行为通过验证是四个不同结论，必须分别给证据；不能相互替代。
 - 对真实 kernel/version 支持的声明至少在测试／发布证据中绑定输入 image/fingerprint、library version、request revision、完整 terminal report；输入 fingerprint 不进入 library 的 Java report。设备依赖或端到端声明还须真实设备证据。
 - 测试报告写实际通过／失败／错误／跳过计数；构建成功、旧日志或报告生成成功不能替代所声称的行为。
 
 ## 8. 文件、协作与 Git
 
-- 保全用户和其他人的工作树改动。禁止 `checkout`、`restore`、`stash`、`reset`、`clean` 及等效写回；不擅自恢复或删除他人改动。
+- 保全用户和其他人的工作树改动。禁止 `checkout`、`restore`、`stash`、`reset`、`git clean` 及对源码工作树的等效写回；不擅自恢复或删除他人改动。执行 Gradle clean 前须只读检查目标 module 的构建输出，确认只含可再生构建产物；根 `build/` 或其它 module 中留存的测试样本、门禁证据不得随意清除，可按已核查的 module 定点 clean。root／`:engine` 外置 opt-in 下，只允许 Gradle 自身对应 clean 清理上述固定路径中的生成物。Java isolated consumer 外置 opt-in 下只允许既有 parent/child Gradle `Delete` task 清理固定 Gradle home/sample build；执行前检查现存目标类型与生成物 inventory、目标及祖先/nested symlink、canonical containment 和 raw/canonical `Delete.targetFiles`，project cache 不清理。Android 外置 opt-in 下，仅允许 AGP/Gradle clean task 清理固定的 Android `buildDirectory` 与 native staging；执行前必须按唯一计划只读检查两目录及 clean task graph 的全部实际目标，证明没有触及目标目录之外的路径。所有外置路径仍固定，不提供或使用任意 clean 目标；root staging、旧 isolated homes、samples 和 `build/e5*` 历史证据不得纳入 Android clean。
+- 新固定 corpus、不可再生测试资源与门禁证据须放在 source/docs 或明确持久的外部位置，不放 module `build/`；现存根 `build/e5*` 历史证据保留，不在其它批次顺手搬迁。
 - 共享工作树只允许一个写入流；可并行的其它工作必须只读并有明确边界。构建目录也只允许一个 writer。
 - 编辑使用定点修改；不创建源码／文档冗余副本、`MODIFIED_FILE`、`DIFF_FILE`、`VERIFICATION.txt`、baseline/rollback fixture 或演练目录。
 - 项目内普通文件的 basename（含去掉扩展名后的 stem）不得以空格加数字结尾；发现即按 iCloud 垃圾清理，执行前先确认匹配项仅位于本仓库内。
