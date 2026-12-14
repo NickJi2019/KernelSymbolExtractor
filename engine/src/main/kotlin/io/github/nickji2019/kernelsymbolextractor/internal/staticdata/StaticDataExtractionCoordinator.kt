@@ -2,6 +2,7 @@ package io.github.nickji2019.kernelsymbolextractor.internal.staticdata
 
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.api.internal.MergeValidationBridge
+import io.github.nickji2019.kernelsymbolextractor.api.PreparedResourcesAccess
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
 import io.github.nickji2019.kernelsymbolextractor.internal.ExtractionLimits
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider
@@ -36,16 +37,30 @@ internal object StaticDataExtractionCoordinator {
             operationCheckpoint)
     }
 
+    /** Prepared-only branch keeps state keyed by the converted typed-query handle. */
+    fun extractPreparedBorrowed(request: ExtractionRequestSet?, input: StaticDataInput.AndroidBootWithFacts?,
+        typedRequest: AnalysisRequest?, view: MaterialView?, limits: ExtractionLimits,
+        operationCheckpoint: OperationCheckpoint = OperationCheckpoint(),
+        producer: () -> ExtractorBuildIdentity = { BuildIdentityProvider.current() },
+    ): ExtractionOutcome<ProviderReport> {
+        if (request == null || input == null || typedRequest == null || view == null)
+            return reject(RejectionStage.REQUEST_VALIDATION, "object.null")
+        return extractFacts(request, input, limits, producer, ScratchImageFaults.NONE, view,
+            operationCheckpoint, preparedHandleMode = true, typedRequest = typedRequest)
+    }
+
     private data class FactDependency(val layout: LayoutType.StructType, val address: Long,
         val supports: List<SupportObservation>)
     private data class FactReady(val image: PreparedSymbolAccess.Ready, val effective: Long,
-        val values: Map<ProbeSpec.InitializedObject, FactValue.InitializedObjectValue>,
-        val locations: Map<ProbeSpec.InitializedObject, EvidenceLocation.InitializedObject>)
+        val values: Map<Any, FactValue.InitializedObjectValue>,
+        val locations: Map<Any, EvidenceLocation.InitializedObject>)
 
     private fun extractFacts(request: ExtractionRequestSet, input: StaticDataInput.AndroidBootWithFacts,
         limits: ExtractionLimits, producer: () -> ExtractorBuildIdentity,
         scratchFaults: ScratchImageFaults,
         borrowedView: MaterialView?, operationCheckpoint: OperationCheckpoint? = null,
+        preparedHandleMode: Boolean = false,
+        typedRequest: AnalysisRequest? = null,
     ): ExtractionOutcome<ProviderReport> {
         val checkpoint = operationCheckpoint ?: OperationCheckpoint()
         return try {
@@ -60,10 +75,11 @@ internal object StaticDataExtractionCoordinator {
             if (expected.isEmpty() || report.attempts().any { it.kind() == ProviderKind.STATIC_DATA }
                 || report.producer() != built)
                 return reject(RejectionStage.REQUEST_VALIDATION, "static.dependency_invalid")
-            val ready = LinkedHashMap<ProbeSpec.InitializedObject, FactDependency>()
-            val unavailable = LinkedHashMap<ProbeSpec.InitializedObject, StableCode>()
+            val ready = LinkedHashMap<Any, FactDependency>()
+            val unavailable = LinkedHashMap<Any, StableCode>()
             for (item in expected) {
                 val probe = item.probe as ProbeSpec.InitializedObject
+                val handle: Any = if (preparedHandleMode) item.key else probe
                 val matchingObjects = request.facts().singleOrNull { it.key() == item.key }
                     ?.probes()?.filterIsInstance<ProbeSpec.InitializedObject>()
                     ?.filter { it.symbolName() == probe.symbolName() && it.typeName() == probe.typeName() }
@@ -72,16 +88,43 @@ internal object StaticDataExtractionCoordinator {
                     return reject(RejectionStage.REQUEST_VALIDATION, "object.dependencies_required")
                 val requestedOwner = request.facts().singleOrNull { it.key() == item.key }
                     ?: return reject(RejectionStage.REQUEST_VALIDATION, "object.dependencies_required")
-                val owner = declared.queries().filterIsInstance<FactQuery.InitializedObject>()
+                val typedIndex = if (preparedHandleMode)
+                    item.key.removePrefix("kse.internal.query.").toIntOrNull() else null
+                val typedOwner = typedIndex?.let { typedRequest?.queries()?.getOrNull(it) }
+                    as? FactQuery.InitializedObject
+                val exactTypedOwner = if (preparedHandleMode) {
+                    val ownerQuery = typedOwner
+                        ?: return reject(RejectionStage.REQUEST_VALIDATION, "object.dependencies_required")
+                    if (ownerQuery.scope() != FactScope.kernelImage()
+                        || ownerQuery.symbolName() != probe.symbolName()
+                        || ownerQuery.typeName() != probe.typeName()
+                        || ownerQuery.verification() != requestedOwner.verification())
+                        return reject(RejectionStage.REQUEST_VALIDATION, "object.dependencies_required")
+                    ownerQuery
+                } else null
+                val owner = (if (exactTypedOwner != null)
+                    declared.queries().filterIsInstance<FactQuery.InitializedObject>()
+                        .singleOrNull { query -> query == exactTypedOwner }
+                else declared.queries().filterIsInstance<FactQuery.InitializedObject>()
                     .singleOrNull { query -> query.symbolName() == probe.symbolName()
                         && query.typeName() == probe.typeName()
-                        && query.verification() == requestedOwner.verification() }
+                        && query.verification() == requestedOwner.verification() })
                     ?: return reject(RejectionStage.REQUEST_VALIDATION, "object.dependencies_required")
                 if (owner.symbolName() != probe.symbolName() || owner.typeName() != probe.typeName())
                     return reject(RejectionStage.REQUEST_VALIDATION, "object.dependencies_required")
-                val layoutQuery = FactQuery.structLayout(owner.scope(), owner.typeName(), owner.verification())
-                val symbolQuery = FactQuery.symbol(owner.scope(), owner.symbolName(),
+                val layoutProbe = FactQuery.structLayout(owner.scope(), owner.typeName(), owner.verification())
+                val symbolProbe = FactQuery.symbol(owner.scope(), owner.symbolName(),
                     AddressSpace.TEXT_RELATIVE, owner.verification())
+                val layoutQuery = if (preparedHandleMode)
+                    declared.queries().filterIsInstance<FactQuery.StructLayout>()
+                        .singleOrNull { it == layoutProbe }
+                        ?: return reject(RejectionStage.REQUEST_VALIDATION, "object.dependencies_required")
+                else layoutProbe
+                val symbolQuery = if (preparedHandleMode)
+                    declared.queries().filterIsInstance<FactQuery.SymbolLookup>()
+                        .singleOrNull { it == symbolProbe }
+                        ?: return reject(RejectionStage.REQUEST_VALIDATION, "object.dependencies_required")
+                else symbolProbe
                 if (!declared.queries().contains(layoutQuery) || !declared.queries().contains(symbolQuery))
                     return reject(RejectionStage.REQUEST_VALIDATION, "object.dependencies_required")
                 val layoutResult = report.result(layoutQuery)
@@ -89,7 +132,7 @@ internal object StaticDataExtractionCoordinator {
                 if (!layoutResult.usable() || !symbolResult.usable()) {
                     val missing = if (!layoutResult.usable()) "layout" else "symbol"
                     val state = if (!layoutResult.usable()) layoutResult.state() else symbolResult.state()
-                    unavailable[probe] = StableCode("static.dependency_${missing}_${state.name.lowercase()}")
+                    unavailable[handle] = StableCode("static.dependency_${missing}_${state.name.lowercase()}")
                     continue
                 }
                 val layoutCandidate = layoutResult.candidates().single()
@@ -105,7 +148,7 @@ internal object StaticDataExtractionCoordinator {
                         evidence.supports(),
                         java.util.Optional.of(link))
                 }
-                ready[probe] = FactDependency(layout, address, supports)
+                ready[handle] = FactDependency(layout, address, supports)
             }
             var size: Long? = null
             var format = DetectedFormat.UNKNOWN
@@ -116,35 +159,46 @@ internal object StaticDataExtractionCoordinator {
                 }
                 is PreparedSymbolAccess.Ready -> {
                     format = image.format; steps = image.steps
-                    if (image.endianness != Endianness.LITTLE) return@decodeImage SourceState.TARGET_MISMATCH
-                    if (image.declaredSize <= 0L) return@decodeImage SourceState.FORMAT_UNSUPPORTED
+                    if (preparedHandleMode && image.declaredSize == 0L)
+                        return@decodeImage SourceState.FORMAT_UNSUPPORTED
+                    if (!preparedHandleMode && image.endianness != Endianness.LITTLE)
+                        return@decodeImage SourceState.TARGET_MISMATCH
+                    if (!preparedHandleMode && image.declaredSize <= 0L)
+                        return@decodeImage SourceState.FORMAT_UNSUPPORTED
+                    if (preparedHandleMode && image.endianness != Endianness.LITTLE)
+                        return@decodeImage SourceState.TARGET_MISMATCH
+                    if (image.declaredSize < 0L) return@decodeImage SourceState.FORMAT_UNSUPPORTED
                     val effective = minOf(image.declaredSize, image.size)
-                    val values = LinkedHashMap<ProbeSpec.InitializedObject,
+                    val values = LinkedHashMap<Any,
                         FactValue.InitializedObjectValue>()
-                    val locations = LinkedHashMap<ProbeSpec.InitializedObject,
+                    val locations = LinkedHashMap<Any,
                         EvidenceLocation.InitializedObject>()
-                    for ((probe, dependency) in ready) {
+                    for ((handle, dependency) in ready) {
                         checkpoint.check()
+                        val item = expected.first { candidate ->
+                            (if (preparedHandleMode) candidate.key else candidate.probe) == handle
+                        }
+                        val probe = item.probe as ProbeSpec.InitializedObject
                         val mapping = input.textImageOffset().toBits()
                         val start = mapping + dependency.address
                         val end = start + dependency.layout.byteSize().toBits()
                         if (java.lang.Long.compareUnsigned(start, mapping) < 0 ||
                             java.lang.Long.compareUnsigned(end, start) < 0 ||
                             java.lang.Long.compareUnsigned(end, effective) > 0) {
-                            unavailable[probe] = StableCode("static.object_out_of_range")
+                            unavailable[handle] = StableCode("static.object_out_of_range")
                             continue
                         }
                         val value = decodeStruct(dependency.layout, image.reader, start, end, checkpoint)
-                        values[probe] = FactValue.InitializedObjectValue(probe.symbolName(),
+                        values[handle] = FactValue.InitializedObjectValue(probe.symbolName(),
                             probe.typeName(), UInt64.fromBits(dependency.address), value)
-                        locations[probe] = EvidenceLocation.InitializedObject(probe.symbolName(),
+                        locations[handle] = EvidenceLocation.InitializedObject(probe.symbolName(),
                             probe.typeName(), UInt64.fromBits(dependency.address), input.textImageOffset(),
                             UInt64.fromBits(start), UInt64.fromBits(effective), dependency.layout.byteSize())
                     }
                     FactReady(image, effective, values, locations)
                 }
             }
-            val data: Any = if (ready.isEmpty()) SourceState.NOT_OPENED else if (borrowedView != null) {
+            val data: Any = try { if (ready.isEmpty()) SourceState.NOT_OPENED else if (borrowedView != null) {
                 size = borrowedView.sourceSize
                 format = borrowedView.rootFormat
                 steps = borrowedView.steps
@@ -156,20 +210,26 @@ internal object StaticDataExtractionCoordinator {
                         borrowedView.endianness ?: Endianness.LITTLE, borrowedView.rootFormat,
                         borrowedView.steps))
                 }
-            } else try {
+            } else {
                 SourceReader.use(input.source(), checkpoint, classifyAccessDenial = true) { source ->
                     size = source.size
                     if (source.size == 0L) return@use SourceState.EMPTY
                     SymbolImageAccess.useStreaming(source, SourceKind.ANDROID_BOOT, checkpoint,
                         scratchFaults, classifyScratchFailures = true, ::decodeImage)
                 }
+            }
+            } catch (fault: PreparedResourcesAccess.ReadFault) {
+                mapPreparedReadFault(fault, checkpoint)
+            } catch (failure: java.io.UncheckedIOException) {
+                val fault = failure.cause as? PreparedResourcesAccess.ReadFault ?: throw failure
+                mapPreparedReadFault(fault, checkpoint)
             } catch (_: OptionalOpenFailed) { SourceState.READ_FAILED }
               catch (_: OptionalReadFailed) { checkpoint.check(); SourceState.READ_FAILED }
               catch (_: OptionalAccessDenied) { checkpoint.check(); SourceState.DENIED }
               catch (failure: InputFailed) {
                   checkpoint.check()
                   if (failure.detail.value() == "input.source_contract") throw failure
-                  unavailable.clear()
+                  if (!preparedHandleMode) unavailable.clear()
                   SourceState.READ_FAILED
               }
             if (data is ExtractionOutcome<*>) {
@@ -183,25 +243,28 @@ internal object StaticDataExtractionCoordinator {
                 else "static.${state.name.lowercase()}")
             val observations = expected.map { item ->
                 val probe = item.probe as ProbeSpec.InitializedObject
+                val handle: Any = if (preparedHandleMode) item.key else probe
                 when {
                     hard -> ProviderObservation.Failed(item.key, probe, reason)
                     data !is FactReady -> ProviderObservation.Unavailable(item.key, probe,
-                        unavailable[probe] ?: reason)
-                    probe in unavailable -> ProviderObservation.Unavailable(item.key, probe,
-                        unavailable.getValue(probe))
+                        unavailable[handle] ?: reason)
+                    handle in unavailable -> ProviderObservation.Unavailable(item.key, probe,
+                        unavailable.getValue(handle))
                     else -> ProviderObservation.Candidate(item.key, probe,
-                        data.values.getValue(probe), data.locations.getValue(probe),
-                        ready.getValue(probe).supports)
+                        data.values.getValue(handle), data.locations.getValue(handle),
+                        ready.getValue(handle).supports)
                 }
             }
-            val source = SourceReport(SourceKind.ANDROID_BOOT, format, state,
+            val sourceKind = if (preparedHandleMode) borrowedView?.sourceKind ?: SourceKind.ANDROID_BOOT
+                else SourceKind.ANDROID_BOOT
+            val source = SourceReport(sourceKind, format, state,
                 size?.let(UInt64::fromBits), reason, steps, observations)
             val terminal = if (hard) ProviderTerminalState.FAILED
                 else if (state == SourceState.READY) ProviderTerminalState.COMPLETED
                 else ProviderTerminalState.NOT_APPLICABLE
             val provider = ProviderReport(ProviderKind.STATIC_DATA, terminal, reason,
                 built, emptyList(), listOf(source))
-            if (!MergeValidationBridge.validateProvider(request, provider))
+            if (!preparedHandleMode && !MergeValidationBridge.validateProvider(request, provider))
                 reject(RejectionStage.REQUEST_VALIDATION, "provider.contract_violation")
             else ExtractionOutcome.Completed(provider)
         } catch (stopped: OperationStop) {
@@ -222,6 +285,22 @@ internal object StaticDataExtractionCoordinator {
 
     private data class DecodeFrame(val layout: LayoutType.StructType, val base: Long,
         val limit: Long, val members: ArrayList<MemberResult>, var index: Int = 0)
+
+    private fun mapPreparedReadFault(fault: PreparedResourcesAccess.ReadFault,
+        checkpoint: OperationCheckpoint): SourceState = when (fault.kind()) {
+        PreparedResourcesAccess.ReadFaultKind.READ -> {
+            checkpoint.check(); SourceState.READ_FAILED
+        }
+        PreparedResourcesAccess.ReadFaultKind.DENIED -> {
+            checkpoint.check(); SourceState.DENIED
+        }
+        PreparedResourcesAccess.ReadFaultKind.SOURCE_CONTRACT ->
+            throw InputFailed(StableCode("input.source_contract"))
+        PreparedResourcesAccess.ReadFaultKind.RESOURCE -> throw ScratchResourceFailed()
+        PreparedResourcesAccess.ReadFaultKind.CANCELLED -> {
+            checkpoint.check(); throw OperationStop(CancellationReason.CALLER_REQUEST)
+        }
+    }
 
     private fun decodeStruct(layout: LayoutType.StructType, reader: BoundedReader,
         base: Long, limit: Long, checkpoint: OperationCheckpoint): InitializedValue.StructValue {

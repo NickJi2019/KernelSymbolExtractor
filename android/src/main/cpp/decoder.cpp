@@ -11,7 +11,7 @@ struct DecoderState {
 };
 
 // Private JNI wire format. Every numeric Capstone value is mapped before leaving this file.
-int mnemonic(unsigned int id) {
+int mnemonic(unsigned int id, arm64_cc condition) {
     switch (id) {
         case ARM64_INS_MRS: return 1;
         case ARM64_INS_BL: return 2;
@@ -24,8 +24,28 @@ int mnemonic(unsigned int id) {
         case ARM64_INS_STR: return 9;
         case ARM64_INS_STLR: return 10;
         case ARM64_INS_MOV: return 11;
+        case ARM64_INS_B:
+            return condition == ARM64_CC_INVALID || condition == ARM64_CC_AL ||
+                    condition == ARM64_CC_NV ? 12 : 13;
+        case ARM64_INS_CBZ: return 14;
+        case ARM64_INS_CBNZ: return 15;
+        case ARM64_INS_TBZ: return 16;
+        case ARM64_INS_TBNZ: return 17;
+        case ARM64_INS_BR: return 18;
+        case ARM64_INS_BLR: return 19;
+        case ARM64_INS_RET: return 20;
+        case ARM64_INS_CASA: return 21;
+        case ARM64_INS_STSET: return 22;
+        case ARM64_INS_STCLR: return 23;
+        case ARM64_INS_MOVZ: return 24;
+        case ARM64_INS_MOVN: return 25;
+        case ARM64_INS_MOVK: return 26;
         default: return 0;
     }
+}
+
+bool direct_target_mnemonic(int id) {
+    return id == 2 || (id >= 12 && id <= 17);
 }
 
 // number | (width == X64 ? 32 : 0) | (SP ? 64 : ZR ? 128 : 0)
@@ -148,11 +168,47 @@ Java_io_github_nickji2019_kernelsymbolextractor_android_internal_CapstoneAarch64
     } else if (remaining != 0 || !state->instruction->detail) {
         wire[0] = 2; // Failed
     } else {
-        const int mapped = mnemonic(state->instruction->id);
+        const cs_arm64& detail = state->instruction->detail->arm64;
+        int mapped = mnemonic(state->instruction->id, detail.cc);
+        const uint32_t bits = static_cast<uint32_t>(word);
+        const bool move_wide_family = (bits & 0x1f800000U) == 0x12800000U;
+        uint32_t move_imm16 = 0;
+        uint32_t move_shift = 0;
+        if (move_wide_family) {
+            const uint32_t sf = (bits >> 31) & 1U;
+            const uint32_t opc = (bits >> 29) & 3U;
+            const uint32_t hw = (bits >> 21) & 3U;
+            const uint32_t rd = bits & 31U;
+            const int expected = opc == 2U ? 24 : opc == 0U ? 25 : opc == 3U ? 26 : 0;
+            const int encoded_reg = static_cast<int>(rd | (sf ? 32U : 0U) | (rd == 31U ? 128U : 0U));
+            const int decoded_reg = detail.op_count > 0 && detail.operands[0].type == ARM64_OP_REG
+                    ? reg(detail.operands[0].reg) : -1;
+            const unsigned int id = state->instruction->id;
+            const bool id_matches = (expected == 24 && (id == ARM64_INS_MOVZ || id == ARM64_INS_MOV)) ||
+                    (expected == 25 && id == ARM64_INS_MOVN) ||
+                    (expected == 26 && id == ARM64_INS_MOVK);
+            if (expected == 0 || (sf == 0U && hw >= 2U) || detail.op_count != 2 ||
+                    detail.operands[1].type != ARM64_OP_IMM || decoded_reg != encoded_reg || !id_matches) {
+                mapped = 0; // Successfully decoded, but semantic detail cannot certify this family.
+            } else {
+                mapped = expected;
+                move_imm16 = (bits >> 5) & 0xffffU;
+                move_shift = hw * 16U;
+            }
+        }
         wire[1] = mapped;
         if (mapped != 0) {
-            const cs_arm64& detail = state->instruction->detail->arm64;
             int count = 0;
+            if (move_wide_family) {
+                const uint32_t rd = bits & 31U;
+                const uint32_t sf = (bits >> 31) & 1U;
+                wire[3] = 1;
+                wire[4] = static_cast<jlong>(rd | (sf ? 32U : 0U) | (rd == 31U ? 128U : 0U));
+                wire[13] = 6;
+                wire[14] = static_cast<jlong>(move_imm16);
+                wire[15] = static_cast<jlong>(move_shift);
+                count = 2;
+            } else {
             for (int i = 0; i < detail.op_count; ++i) {
                 const cs_arm64_op& op = detail.operands[i];
                 jlong* field = &wire[3 + count * 10];
@@ -164,7 +220,9 @@ Java_io_github_nickji2019_kernelsymbolextractor_android_internal_CapstoneAarch64
                     field[4] = extend(op.ext);
                     if (field[1] < 0 || field[2] < 0 || field[4] < 0) { wire[0] = 2; break; }
                 } else if (op.type == ARM64_OP_IMM) {
-                    field[0] = mapped == 2 || (mapped == 7 && i == 1) ? 3 : 2;
+                    const bool branch_target = direct_target_mnemonic(mapped) &&
+                            i == detail.op_count - 1;
+                    field[0] = branch_target || (mapped == 7 && i == 1) ? 3 : 2;
                     field[1] = op.imm;
                 } else if (op.type == ARM64_OP_MEM) {
                     field[0] = 4;
@@ -191,6 +249,14 @@ Java_io_github_nickji2019_kernelsymbolextractor_android_internal_CapstoneAarch64
                     break;
                 }
                 ++count;
+            }
+            // Capstone omits RET's architectural default LR operand for `ret`.
+            // Keep the typed decoder projection explicit and stable as X30.
+            if (wire[0] == 0 && mapped == 20 && count == 0) {
+                wire[3] = 1;
+                wire[4] = reg(ARM64_REG_LR);
+                count = 1;
+            }
             }
             wire[2] = count;
         }

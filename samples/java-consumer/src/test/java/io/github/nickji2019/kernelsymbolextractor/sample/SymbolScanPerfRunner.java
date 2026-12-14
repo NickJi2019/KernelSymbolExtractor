@@ -41,11 +41,18 @@ public final class SymbolScanPerfRunner {
             throw new IllegalStateException("input SHA-256 mismatch: expected=" +
                     expectedSha256 + " actual=" + beforeHash);
         }
-        SymbolInput input = switch (inputKind) {
-            case "android-boot" -> new SymbolInput.AndroidBoot(fileSource(path));
-            case "arm64-image" -> new SymbolInput.Arm64Image(fileSource(path));
+        KernelSource source = switch (inputKind) {
+            case "android-boot" -> KernelSource.androidBoot(fileSource(path));
+            case "arm64-image" -> KernelSource.arm64Image(fileSource(path));
             default -> throw new IllegalArgumentException("unsupported input kind: " + inputKind);
         };
+        PreparationOutcome prepared = KernelResources.prepare(source);
+        if (!(prepared instanceof PreparationOutcome.Ready ready))
+            throw new IllegalStateException("symbol input preparation failed: " + prepared);
+        try (PreparedResources owner = ready.resources()) {
+        KernelResource input = owner.resources().stream().filter(resource ->
+                resource instanceof Arm64Image || resource instanceof SymbolText
+                        || resource instanceof ElfSymbolTable).findFirst().orElseThrow();
         SymbolSelection selection = switch (selectionKind) {
             case "exact" -> new SymbolSelection.ExactName(expectedName, SymbolFilter.any());
             case "text-relative-exact" ->
@@ -86,9 +93,10 @@ public final class SymbolScanPerfRunner {
         System.out.printf("summary iterations=%d min_ns=%d median_ns=%d max_ns=%d " +
                 "input_sha256=%s bytes=%d%n", iterations, durations[0],
                 durations[durations.length / 2], durations[durations.length - 1], afterHash, inputSize);
+        }
     }
 
-    private static long scanOnce(SymbolInput input, SymbolSelection selection,
+    private static long scanOnce(KernelResource input, SymbolSelection selection,
             String expectedName, long expectedAddress, long inputSize,
             DetectedFormat expectedFormat) {
         ArrayList<SymbolRecord> matches = new ArrayList<>(1);
@@ -139,7 +147,7 @@ public final class SymbolScanPerfRunner {
         return elapsed;
     }
 
-    private static long scanTextAnchor(SymbolInput input, long inputSize,
+    private static long scanTextAnchor(KernelResource input, long inputSize,
             DetectedFormat expectedFormat) {
         ArrayList<SymbolRecord> matches = new ArrayList<>(1);
         KernelRecord.SourceEnd[] sourceEnd = new KernelRecord.SourceEnd[1];

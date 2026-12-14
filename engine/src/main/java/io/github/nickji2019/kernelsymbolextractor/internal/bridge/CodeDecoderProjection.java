@@ -38,6 +38,8 @@ public final class CodeDecoderProjection {
         if (source instanceof Aarch64Decoder.Register register) return register(register);
         if (source instanceof Aarch64Decoder.Immediate immediate)
             return new Aarch64Instruction.Immediate(immediate.value());
+        if (source instanceof Aarch64Decoder.MoveWideImmediate immediate)
+            return new Aarch64Instruction.MoveWideImmediate(immediate.imm16(), immediate.shift());
         if (source instanceof Aarch64Decoder.PcTarget target)
             return new Aarch64Instruction.PcTarget(UInt64.fromBits(target.addressBits()));
         if (source instanceof Aarch64Decoder.Memory memory)

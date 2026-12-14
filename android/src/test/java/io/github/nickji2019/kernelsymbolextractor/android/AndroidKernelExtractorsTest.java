@@ -1,6 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.android;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -15,10 +16,62 @@ import static org.junit.Assert.*;
 import static org.junit.Assume.assumeTrue;
 
 public final class AndroidKernelExtractorsTest {
+    @Test public void androidConsumerCanPrepareRawImageResource() throws Exception {
+        byte[] image = new byte[128];
+        ByteBuffer header = ByteBuffer.wrap(image).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        header.putLong(16, 128L);
+        header.putLong(24, 0L);
+        header.put(56, (byte) 'A'); header.put(57, (byte) 'R');
+        header.put(58, (byte) 'M'); header.put(59, (byte) 'd');
+        ArtifactSource source = () -> new ArtifactSource.ReadLease() {
+            @Override public long size() { return image.length; }
+            @Override public ByteChunk readFully(long offset, int length) {
+                return ByteChunk.copyOf(ByteBuffer.wrap(image, Math.toIntExact(offset), length)
+                        .slice().asReadOnlyBuffer());
+            }
+            @Override public void close() {}
+        };
+        PreparationOutcome outcome = KernelResources.prepare(KernelSource.arm64Image(source));
+        assertTrue(String.valueOf(outcome), outcome instanceof PreparationOutcome.Ready);
+        try (PreparedResources resources = ((PreparationOutcome.Ready) outcome).resources()) {
+            assertTrue(resources.resources().get(0) instanceof Arm64Image);
+            assertEquals('A', resources.resources().get(0).readFully(56, 4).asReadOnlyBuffer().get(0));
+        }
+    }
+
+    @Test public void androidFacadeSynchronouslyScansPreparedDeviceTree() throws Exception {
+        ByteBuffer image = ByteBuffer.allocate(72).order(java.nio.ByteOrder.BIG_ENDIAN);
+        image.putInt(0xd00dfeed).putInt(72).putInt(56).putInt(72).putInt(40)
+                .putInt(17).putInt(16).putInt(0).putInt(0).putInt(16)
+                .putLong(0).putLong(0).putInt(1).putInt(0).putInt(2).putInt(9);
+        byte[] bytes = image.array();
+        ArtifactSource source = () ->
+                new ArtifactSource.ReadLease() {
+                    @Override public long size() { return bytes.length; }
+                    @Override public ByteChunk readFully(long offset, int length) {
+                        return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
+                                .slice().asReadOnlyBuffer());
+                    }
+                    @Override public void close() {}
+                };
+        PreparationOutcome outcome = KernelResources.prepare(KernelSource.rawFdt(source));
+        assertTrue(String.valueOf(outcome), outcome instanceof PreparationOutcome.Ready);
+        try (PreparedResources resources = ((PreparationOutcome.Ready) outcome).resources()) {
+            FdtBlob blob = (FdtBlob) resources.resources().get(0);
+            java.util.List<DeviceTreeRecord> records = new java.util.ArrayList<>();
+            ExtractionOutcome<AnalysisSummary> scan = AndroidKernelExtractors.scanDeviceTree(blob, records::add);
+            assertTrue(String.valueOf(scan), scan instanceof ExtractionOutcome.Completed<?>);
+            assertEquals(1, records.size());
+            assertEquals("/", ((DeviceTreeRecord.Node) records.get(0)).path());
+            assertEquals(1, ((ExtractionOutcome.Completed<AnalysisSummary>) scan)
+                    .report().emittedRecordCount());
+        }
+    }
+
     @Test public void androidAnalyzerReturnsTypedNoInputFact() {
         FactQuery.MemberOffset query = FactQuery.memberOffset("task_struct", "pid");
         ExtractionOutcome<CombinedFactReport> outcome = AndroidKernelExtractors.analyzer()
-                .analyze(AnalysisRequest.of(query), List.of(), List.of());
+                .analyzePrepared(AnalysisRequest.of(query), List.of());
         assertTrue(String.valueOf(outcome), outcome instanceof ExtractionOutcome.Completed<?>);
         FactResult<FactValue.OffsetValue> result = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome)
                 .report().result(query);
@@ -27,18 +80,24 @@ public final class AndroidKernelExtractorsTest {
         assertFalse(result.usable());
     }
 
-    @Test public void androidProviderAdapterDeclaresTypedQuerySupport() {
+    @Test public void androidProviderAdapterDeclaresTypedQuerySupport() throws Exception {
         FactQuery.MemberOffset query = FactQuery.memberOffset("foo", "bar");
-        BtfMaterial empty = new BtfMaterial(SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
-                BtfTarget.AARCH64_LE, SourceState.EMPTY,
-                new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode("btf.empty"),
-                UInt64.fromBits(0), List.of(), null);
+        byte[] btf = java.nio.ByteBuffer.allocate(25).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .putShort((short) 0xeb9f).put((byte) 1).put((byte) 0).putInt(24)
+                .putInt(0).putInt(0).putInt(0).putInt(1).put((byte) 0).array();
+        PreparationOutcome prepared = KernelResources.prepare(KernelSource.rawBtf(source(btf),
+                BtfTarget.AARCH64_LE));
+        assertTrue(prepared instanceof PreparationOutcome.Ready);
+        PreparedResources owner = ((PreparationOutcome.Ready) prepared).resources();
         AndroidBtfProvider provider = new AndroidBtfProvider();
-        assertEquals(ProviderKind.BTF, provider.kind());
-        assertTrue(provider.supports(query, new BtfInput.Materials(List.of(empty))));
+        try {
+            assertEquals(ProviderKind.BTF, provider.kind());
+            assertTrue(provider.supports(query, owner.resources().get(0)));
+            assertFalse(provider.supports(query, null));
+        } finally { owner.close(); }
     }
 
-    @Test public void engineSymbolStreamAcceptsMoreThanOldTextLimits() {
+    @Test public void engineSymbolStreamAcceptsMoreThanOldTextLimits() throws Exception {
         byte[] first = "1000 T target\n".getBytes(StandardCharsets.US_ASCII);
         byte[] row = ("1000 T filler" + "x".repeat(57) + "\n")
                 .getBytes(StandardCharsets.US_ASCII);
@@ -60,19 +119,23 @@ public final class AndroidKernelExtractorsTest {
         };
         AtomicInteger matches = new AtomicInteger();
         AtomicReference<KernelRecord.SourceEnd> end = new AtomicReference<>();
-        ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scanSymbols(
-                new SymbolInput.SystemMap(source),
-                new SymbolSelection.ExactName("target", SymbolFilter.any()), record -> {
-                    if (record instanceof KernelRecord.SymbolMatch) matches.incrementAndGet();
-                    if (record instanceof KernelRecord.SourceEnd sourceEnd) end.set(sourceEnd);
-                });
-        assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
-        assertEquals(1, matches.get());
-        assertEquals(SourceState.READY, end.get().state());
+        PreparationOutcome preparation = KernelResources.prepare(KernelSource.systemMap(source));
+        assertTrue(String.valueOf(preparation), preparation instanceof PreparationOutcome.Ready);
+        try (PreparedResources owner = ((PreparationOutcome.Ready) preparation).resources()) {
+            KernelResource resource = owner.resources().get(0);
+            ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scanSymbols(
+                    resource, new SymbolSelection.ExactName("target", SymbolFilter.any()), record -> {
+                        if (record instanceof KernelRecord.SymbolMatch) matches.incrementAndGet();
+                        if (record instanceof KernelRecord.SourceEnd sourceEnd) end.set(sourceEnd);
+                    });
+            assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
+            assertEquals(1, matches.get());
+            assertEquals(SourceState.READY, end.get().state());
+        }
         assertEquals(1, closes.get());
     }
 
-    @Test public void realA301soBootProducesTypedBtfAndSymbolFacts() {
+    @Test public void realA301soBootProducesTypedBtfAndSymbolFacts() throws Exception {
         String image = System.getenv("KSE_TEST_BOOT_IMAGE");
         assumeTrue(image != null && Files.isRegularFile(Path.of(image)));
         ArtifactSource boot = () -> {
@@ -94,12 +157,41 @@ public final class AndroidKernelExtractorsTest {
         FactQuery.TypeSize size = FactQuery.typeSize("cred");
         FactQuery.SymbolLookup address = FactQuery.symbol("init_cred", AddressSpace.TEXT_RELATIVE);
         AnalysisRequest request = AnalysisRequest.of(size, address);
-        ExtractionOutcome<CombinedFactReport> outcome = AndroidKernelExtractors.analyzer().analyze(request,
-                List.of(KernelInput.androidBoot(boot, BtfTarget.AARCH64_LE, UInt64.fromBits(0))), List.of());
+        PreparationOutcome preparation = KernelResources.prepare(KernelSource.androidBoot(boot));
+        assertTrue(String.valueOf(preparation), preparation instanceof PreparationOutcome.Ready);
+        try (PreparedResources owner = ((PreparationOutcome.Ready) preparation).resources()) {
+            List<KernelResource> resources = owner.resources();
+            var offsets = resources.stream().filter(Arm64Image.class::isInstance)
+                    .map(Arm64Image.class::cast).collect(java.util.stream.Collectors.toMap(
+                            preparedImage -> preparedImage, preparedImage -> UInt64.fromBits(0)));
+            ExtractionOutcome<CombinedFactReport> outcome = AndroidKernelExtractors.analyzer()
+                    .analyzePrepared(request, resources, offsets, List.of());
         assertTrue(String.valueOf(outcome), outcome instanceof ExtractionOutcome.Completed<?>);
         FactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
         assertTrue(report.result(size).toString(), report.result(size).usable());
         assertTrue(report.result(address).toString(), report.result(address).usable());
         assertEquals(UInt64.fromBits(176), report.result(size).candidates().get(0).value().value());
+        }
     }
+
+    private static ArtifactSource source(byte[] bytes) {
+        return () -> new ArtifactSource.ReadLease() {
+            @Override public long size() { return bytes.length; }
+            @Override public ByteChunk readFully(long offset, int length) {
+                return ByteChunk.copyOf(java.nio.ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
+                        .slice().asReadOnlyBuffer());
+            }
+            @Override public void close() { }
+        };
+    }
+
+    @Test public void callArgumentEntryIsTheBlockingAndroidFacade() throws Exception {
+        var method = AndroidKernelExtractors.class.getMethod("analyzeCodeCallArgument",
+                Arm64Image.class, CodeCallArgumentQuery.class);
+        assertEquals(ExtractionOutcome.class, method.getReturnType());
+        assertTrue(java.lang.reflect.Modifier.isPublic(method.getModifiers()));
+        assertTrue(java.lang.reflect.Modifier.isStatic(method.getModifiers()));
+        assertEquals(2, method.getParameterCount());
+    }
+
 }

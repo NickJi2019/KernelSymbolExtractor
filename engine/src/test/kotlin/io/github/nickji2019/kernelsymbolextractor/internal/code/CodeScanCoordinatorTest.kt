@@ -1,15 +1,20 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.code
 
 import io.github.nickji2019.kernelsymbolextractor.KernelScan
+import io.github.nickji2019.kernelsymbolextractor.KernelResources
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.internal.TestFixtures
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.Aarch64Decoder
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.io.IOException
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.function.BiFunction
 
 class CodeScanCoordinatorTest {
     private fun raw(words: IntArray): ByteArray = ByteArray(64 + words.size * 4).also { image ->
@@ -163,6 +168,325 @@ class CodeScanCoordinatorTest {
             assertEquals(if (boot) SourceKind.ANDROID_BOOT else SourceKind.ARM64_IMAGE,
                 (records[1] as KernelRecord.SourceBegin).kind())
         }
+    }
+
+    @Test fun preparedCodeCoversRawAndBootV3V4Images() {
+        val imageBytes = TestFixtures.image(TestFixtures.btf()).also {
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(64, 0xd5384100.toInt())
+        }
+        val variants = mutableListOf(
+            Triple(KernelSource.arm64Image(TestFixtures.source(imageBytes)), SourceKind.ARM64_IMAGE, imageBytes))
+        for (version in 3..4) {
+            val boot = TestFixtures.boot(imageBytes).also {
+                ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(20, if (version == 4) 1584 else 1580).putInt(40, version)
+            }
+            variants += Triple(KernelSource.androidBoot(TestFixtures.source(boot)),
+                SourceKind.ANDROID_BOOT, imageBytes)
+        }
+        for ((source, kind, expectedBytes) in variants) {
+            val ready = assertInstanceOf(PreparationOutcome.Ready::class.java,
+                KernelResources.prepare(source))
+            val owner = ready.resources()
+            try {
+                assertEquals(1, owner.resources().size, "kind=$kind attempts=${owner.attempts()}")
+                val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single())
+                val records = mutableListOf<KernelRecord>()
+                val outcome = KernelScan.scanPreparedCode(image, UInt64.fromBits(0),
+                    CodeRange(UInt64.fromBits(64), UInt64.fromBits(68)),
+                    KernelRecordSink(records::add), factory())
+                val summary = (outcome as ExtractionOutcome.Completed<CodeScanSummary>).report()
+                assertEquals(1L, summary.emittedWords())
+                assertEquals(kind, records.filterIsInstance<KernelRecord.SourceBegin>().single().kind())
+                val code = records.filterIsInstance<KernelRecord.CodeWord>().single().record()
+                assertEquals(expectedBytes.copyOfRange(64, 68).let {
+                    ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).int
+                }, code.encodedWordLeBits())
+                assertEquals(64L, code.textRelativePc().toBits())
+                assertEquals(64L, code.imageOffset().toBits())
+            } finally { owner.close() }
+        }
+    }
+
+    @Test fun preparedCodeScansCompressedBootPayloads() {
+        val imageBytes = TestFixtures.image(TestFixtures.btf()).also {
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(64, 0xd5384100.toInt())
+        }
+        val gzip = ByteArrayOutputStream().also { out ->
+            GZIPOutputStream(out).use { it.write(imageBytes) }
+        }.toByteArray()
+        assertArrayEquals(imageBytes, GZIPInputStream(gzip.inputStream()).use { it.readBytes() })
+        val literal = ByteArrayOutputStream().also { out ->
+            val extra = imageBytes.size - 15
+            out.write(0xf0)
+            var remaining = extra
+            while (remaining >= 255) { out.write(255); remaining -= 255 }
+            out.write(remaining)
+            out.write(imageBytes)
+        }.toByteArray()
+        val lz4 = ByteArrayOutputStream().also { out ->
+            out.write(byteArrayOf(2, 0x21, 0x4c, 0x18))
+            repeat(4) { out.write(literal.size ushr (it * 8) and 0xff) }
+            out.write(literal)
+            out.write(byteArrayOf(0, 0, 0, 0))
+        }.toByteArray()
+        fun boot(payload: ByteArray, version: Int) = ByteArray(4096 + payload.size + 7).also {
+            "ANDROID!".toByteArray().copyInto(it)
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(8, payload.size).putInt(20, if (version == 4) 1584 else 1580)
+                .putInt(40, version)
+            payload.copyInto(it, 4096)
+        }
+        for ((payload, version) in listOf(gzip to 4, lz4 to 4)) {
+            val sourceBytes = boot(payload, version)
+            val ready = assertInstanceOf(PreparationOutcome.Ready::class.java,
+                KernelResources.prepare(KernelSource.androidBoot(TestFixtures.source(sourceBytes))))
+            val owner = ready.resources()
+            try {
+                val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single())
+                val records = mutableListOf<KernelRecord>()
+                val outcome = KernelScan.scanPreparedCode(image, UInt64.fromBits(0),
+                    CodeRange(UInt64.fromBits(64), UInt64.fromBits(68)),
+                    KernelRecordSink(records::add), factory())
+                val summary = (outcome as ExtractionOutcome.Completed<CodeScanSummary>).report()
+                assertEquals(1L, summary.emittedWords())
+                assertEquals(SourceKind.ANDROID_BOOT,
+                    records.filterIsInstance<KernelRecord.SourceBegin>().single().kind())
+                val end = records.filterIsInstance<KernelRecord.SourceEnd>().single()
+                assertEquals(DetectedFormat.ANDROID_BOOT, end.format())
+                assertEquals(sourceBytes.size.toLong(), end.sourceByteCount().toBits())
+                assertTrue(end.conversionSteps().any {
+                    it.operation() == ArtifactConversionOperation.GZIP_DECOMPRESS ||
+                        it.operation() == ArtifactConversionOperation.LZ4_LEGACY_DECOMPRESS
+                })
+                assertEquals(0xd5384100.toInt(),
+                    records.filterIsInstance<KernelRecord.CodeWord>().single().record().encodedWordLeBits())
+            } finally { owner.close() }
+        }
+    }
+
+    @Test fun preparedImageCodeMatchesRawAndDoesNotReopenRoot() {
+        val bytes = raw(intArrayOf(0xd5384100.toInt(), 0xd503201f.toInt()))
+        val opens = AtomicInteger()
+        val closes = AtomicInteger()
+        val source = TestFixtures.source(bytes, opens, closes)
+        val prepared = assertInstanceOf(PreparationOutcome.Ready::class.java,
+            KernelResources.prepare(KernelSource.arm64Image(source)))
+        val owner = prepared.resources()
+        try {
+            val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single())
+            val range = CodeRange(UInt64.fromBits(64), UInt64.fromBits(72))
+            val legacy = mutableListOf<KernelRecord>()
+            val direct = mutableListOf<KernelRecord>()
+            val rawOutcome = scan(bytes, range, legacy)
+            val before = opens.get()
+            val preparedOutcome = KernelScan.scanPreparedCode(image, UInt64.fromBits(0), range,
+                KernelRecordSink(direct::add), factory())
+            assertEquals(rawOutcome, preparedOutcome)
+            assertEquals(legacy, direct)
+            assertEquals(before, opens.get(), "prepared scan must not reopen root source")
+            assertEquals(1, opens.get(), "prepared Code scan must not reopen the root")
+            assertEquals(0, closes.get())
+        } finally {
+            owner.close()
+        }
+        assertEquals(1, closes.get())
+    }
+
+    @Test fun preparedOwnerAndMappingRejectBeforeOpeningDecoder() {
+        val bytes = raw(intArrayOf(0xd503201f.toInt()))
+        val prepared = assertInstanceOf(PreparationOutcome.Ready::class.java,
+            KernelResources.prepare(KernelSource.arm64Image(TestFixtures.source(bytes))))
+        val owner = prepared.resources()
+        val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single())
+        val opened = AtomicInteger()
+        val factory = Aarch64Decoder.Factory {
+            opened.incrementAndGet()
+            error("invalid prepared input must not open decoder")
+        }
+        try {
+            val outOfRange = KernelScan.scanPreparedCode(image, UInt64.fromBits(0),
+                CodeRange(UInt64.fromBits(0x1000), UInt64.fromBits(0x1004)),
+                KernelRecordSink { }, factory)
+            assertInstanceOf(ExtractionOutcome.Rejected::class.java, outOfRange)
+            assertEquals(0, opened.get())
+        } finally {
+            owner.close()
+        }
+        val closed = KernelScan.scanPreparedCode(image, UInt64.fromBits(0),
+            CodeRange(UInt64.fromBits(64), UInt64.fromBits(68)), KernelRecordSink { }, factory)
+        assertInstanceOf(ExtractionOutcome.Rejected::class.java, closed)
+        assertEquals(0, opened.get())
+    }
+
+    @Test fun preparedCodeCancellationFinalCheckpointAndFatalCleanup() {
+        val bytes = raw(intArrayOf(0xd503201f.toInt()))
+        fun ownerAndImage(): Pair<PreparedResources, Arm64Image> {
+            val ready = assertInstanceOf(PreparationOutcome.Ready::class.java,
+                KernelResources.prepare(KernelSource.arm64Image(TestFixtures.source(bytes))))
+            val owner = ready.resources()
+            return owner to assertInstanceOf(Arm64Image::class.java, owner.resources().single())
+        }
+        val range = CodeRange(UInt64.fromBits(64), UInt64.fromBits(68))
+        try {
+            val (owner, image) = ownerAndImage()
+            try {
+                val interruptedSink = KernelScan.scanPreparedCode(image, UInt64.fromBits(0), range,
+                    KernelRecordSink { throw InterruptedException("sink interrupted") }, factory())
+                assertInstanceOf(ExtractionOutcome.Cancelled::class.java, interruptedSink)
+                assertTrue(Thread.currentThread().isInterrupted)
+            } finally {
+                Thread.interrupted()
+                owner.close()
+            }
+
+            val (finalOwner, finalImage) = ownerAndImage()
+            try {
+                val finalInterrupt = KernelScan.scanPreparedCode(finalImage, UInt64.fromBits(0), range,
+                    KernelRecordSink { record ->
+                        if (record is KernelRecord.ProviderEnd) Thread.currentThread().interrupt()
+                    }, factory())
+                assertInstanceOf(ExtractionOutcome.Cancelled::class.java, finalInterrupt)
+                assertTrue(Thread.currentThread().isInterrupted)
+            } finally {
+                Thread.interrupted()
+                finalOwner.close()
+            }
+
+            val (fatalOwner, fatalImage) = ownerAndImage()
+            try {
+                val fatalFactory = Aarch64Decoder.Factory { throw AssertionError("fatal factory failure") }
+                assertThrows(AssertionError::class.java) {
+                    KernelScan.scanPreparedCode(fatalImage, UInt64.fromBits(0), range,
+                        KernelRecordSink { }, fatalFactory)
+                }
+            } finally {
+                fatalOwner.close()
+            }
+
+            val (unavailableOwner, unavailableImage) = ownerAndImage()
+            try {
+                val unavailable = KernelScan.scanPreparedCode(unavailableImage, UInt64.fromBits(0), range,
+                    KernelRecordSink { }, Aarch64Decoder.Factory {
+                        Aarch64Decoder.OpenResult.Failed(Aarch64Decoder.Failure.NATIVE_UNAVAILABLE)
+                    })
+                val failed = assertInstanceOf(ExtractionOutcome.Failed::class.java, unavailable)
+                assertEquals(FailureStage.NATIVE_INITIALIZATION, failed.stage())
+                assertEquals("code.native_unavailable", failed.failure().detailCode().value())
+            } finally { unavailableOwner.close() }
+
+            val (cleanupOwner, cleanupImage) = ownerAndImage()
+            try {
+                val failingClose = Aarch64Decoder.Factory {
+                    Aarch64Decoder.OpenResult.Ready(object : Aarch64Decoder {
+                        override fun decodeOne(encodedWordLe: Int, pcBits: Long) =
+                            Aarch64Decoder.Step.Undecoded()
+                        override fun close() = Aarch64Decoder.CloseResult.Failed(
+                            Aarch64Decoder.Failure.CLEANUP_FAILED)
+                    })
+                }
+                val cleanup = KernelScan.scanPreparedCode(cleanupImage, UInt64.fromBits(0), range,
+                    KernelRecordSink { }, failingClose)
+                assertEquals(FailureStage.CLEANUP,
+                    assertInstanceOf(ExtractionOutcome.Failed::class.java, cleanup).stage())
+            } finally { cleanupOwner.close() }
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test fun preparedMetadataEndianDeclaredSizeAndMappedTailUseTypedTerminals() {
+        val bytes = raw(intArrayOf(0xd503201f.toInt()))
+        fun makeImage(declared: Long, endian: Endianness): Pair<PreparedResources, Arm64Image> {
+            val source = TestFixtures.source(bytes)
+            val origin = ResourceOrigin(source, SourceKind.ARM64_IMAGE, DetectedFormat.ARM64_IMAGE,
+                UInt64.fromBits(0), UInt64.fromBits(bytes.size.toLong()), emptyList(), emptyList())
+            val owner = PreparedResourcesAccess.create(emptyList(), bytes.size.toLong(),
+                BiFunction { offset, length -> ByteChunk.copyOf(ByteBuffer.wrap(bytes.copyOfRange(
+                    offset.toInt(), offset.toInt() + length)).asReadOnlyBuffer()) }, emptyList())
+            val image = PreparedResourcesAccess.addArm64Image(owner, origin, bytes.size.toLong(),
+                UInt64.fromBits(declared), endian, 0L)
+            return owner to image
+        }
+        val opened = AtomicInteger()
+        val unusedFactory = Aarch64Decoder.Factory {
+            opened.incrementAndGet()
+            error("metadata rejection must not open decoder")
+        }
+        for ((declared, endian, expected) in listOf(
+            Triple(Long.MIN_VALUE, Endianness.LITTLE, SourceState.SOURCE_CORRUPT),
+            Triple(32L, Endianness.LITTLE, SourceState.SOURCE_CORRUPT),
+            Triple(bytes.size.toLong() + 4, Endianness.LITTLE, SourceState.SOURCE_CORRUPT),
+            Triple(0L, Endianness.BIG, SourceState.TARGET_MISMATCH))) {
+            val (owner, image) = makeImage(declared, endian)
+            try {
+                val records = mutableListOf<KernelRecord>()
+                val outcome = KernelScan.scanPreparedCode(image, UInt64.fromBits(0),
+                    CodeRange(UInt64.fromBits(64), UInt64.fromBits(68)),
+                    KernelRecordSink(records::add), unusedFactory)
+                assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
+                assertEquals(expected, records.filterIsInstance<KernelRecord.SourceEnd>().single().state())
+            } finally { owner.close() }
+        }
+        val (tailOwner, tailImage) = makeImage(0L, Endianness.LITTLE)
+        try {
+            val outOfRange = KernelScan.scanPreparedCode(tailImage, UInt64.fromBits(0),
+                CodeRange(UInt64.fromBits(68), UInt64.fromBits(72)), KernelRecordSink { }, unusedFactory)
+            assertInstanceOf(ExtractionOutcome.Rejected::class.java, outOfRange)
+            val overflow = KernelScan.scanPreparedCode(tailImage, UInt64.fromBits(-4),
+                CodeRange(UInt64.fromBits(4), UInt64.fromBits(8)), KernelRecordSink { }, unusedFactory)
+            assertInstanceOf(ExtractionOutcome.Rejected::class.java, overflow)
+        } finally { tailOwner.close() }
+        assertEquals(0, opened.get())
+    }
+
+    @Test fun preparedReadFailuresKeepTypedSourceAndResourceClassifications() {
+        val bytes = raw(intArrayOf(0xd503201f.toInt()))
+        val source = TestFixtures.source(bytes)
+        val origin = ResourceOrigin(source, SourceKind.ARM64_IMAGE, DetectedFormat.ARM64_IMAGE,
+            UInt64.fromBits(0), UInt64.fromBits(bytes.size.toLong()), emptyList(), emptyList())
+        fun scan(fault: PreparedResourcesAccess.ReadFaultKind?, shortRead: Boolean = false):
+            Triple<PreparedResources, ExtractionOutcome<CodeScanSummary>, MutableList<KernelRecord>> {
+            val owner = PreparedResourcesAccess.create(emptyList(), bytes.size.toLong(),
+                BiFunction { offset, length ->
+                    if (fault != null) throw PreparedResourcesAccess.ReadFault(fault, null)
+                    if (shortRead) ByteChunk.copyOf(ByteBuffer.allocate(0))
+                    else ByteChunk.copyOf(ByteBuffer.wrap(bytes.copyOfRange(offset.toInt(),
+                        offset.toInt() + length)).asReadOnlyBuffer())
+                }, emptyList())
+            val image = PreparedResourcesAccess.addArm64Image(owner, origin, bytes.size.toLong(),
+                UInt64.fromBits(0), Endianness.LITTLE, 0L)
+            val records = mutableListOf<KernelRecord>()
+            val result = KernelScan.scanPreparedCode(image, UInt64.fromBits(0),
+                CodeRange(UInt64.fromBits(64), UInt64.fromBits(68)), KernelRecordSink(records::add), factory())
+            return Triple(owner, result, records)
+        }
+        for ((fault, state) in listOf(
+            PreparedResourcesAccess.ReadFaultKind.READ to SourceState.READ_FAILED,
+            PreparedResourcesAccess.ReadFaultKind.DENIED to SourceState.DENIED)) {
+            val (owner, result, records) = scan(fault)
+            try {
+                assertInstanceOf(ExtractionOutcome.Completed::class.java, result)
+                assertEquals(state, records.filterIsInstance<KernelRecord.SourceEnd>().single().state())
+                assertTrue(records.none { it is KernelRecord.CodeWord })
+            } finally { owner.close() }
+        }
+        for ((fault, shortRead) in listOf(
+            PreparedResourcesAccess.ReadFaultKind.SOURCE_CONTRACT to false,
+            null to true)) {
+            val (owner, result, _) = scan(fault, shortRead)
+            try {
+                val failed = assertInstanceOf(ExtractionOutcome.Failed::class.java, result)
+                assertEquals(FailureStage.COORDINATION, failed.stage())
+                assertEquals("input.source_contract", failed.failure().detailCode().value())
+            } finally { owner.close() }
+        }
+        val (resourceOwner, resourceResult, _) = scan(PreparedResourcesAccess.ReadFaultKind.RESOURCE)
+        try {
+            val failed = assertInstanceOf(ExtractionOutcome.Failed::class.java, resourceResult)
+            assertEquals(FailureStage.RESOURCE, failed.stage())
+            assertEquals("resource.scratch_failed", failed.failure().detailCode().value())
+        } finally { resourceOwner.close() }
     }
 
     @Test fun rangeBeyondLegacyWindowStreamsAcrossChunks() {
@@ -362,5 +686,35 @@ class CodeScanCoordinatorTest {
             CodeRange(UInt64.fromBits(64), UInt64.fromBits(68)), KernelRecordSink {}, wrongPc)
         assertEquals(FailureStage.NATIVE_INTEGRITY, (result as ExtractionOutcome.Failed).stage())
         assertEquals("code.decoder_contract", result.failure().detailCode().value())
+    }
+
+    @Test fun rawCodeScanProjectsNewControlFlowWordAsRecognizedWithoutChangingCoverage() {
+        val branch = 0x14000002
+        val typedFactory = Aarch64Decoder.Factory {
+            Aarch64Decoder.OpenResult.Ready(object : Aarch64Decoder {
+                override fun decodeOne(encodedWordLe: Int, pcBits: Long): Aarch64Decoder.Step =
+                    if (encodedWordLe == branch) Aarch64Decoder.Step.Decoded(
+                        Aarch64Decoder.Instruction(pcBits, Aarch64Decoder.Mnemonic.B, listOf(
+                            Aarch64Decoder.PcTarget(pcBits + 8))))
+                    else Aarch64Decoder.Step.Decoded(Aarch64Decoder.Instruction(pcBits,
+                        Aarch64Decoder.Mnemonic.OTHER, emptyList()))
+                override fun close() = Aarch64Decoder.CloseResult.Closed()
+            })
+        }
+        val records = mutableListOf<KernelRecord>()
+        val range = CodeRange(UInt64.fromBits(64), UInt64.fromBits(68))
+        val outcome = scan(raw(intArrayOf(branch)), range, records, typedFactory)
+        val summary = (outcome as ExtractionOutcome.Completed<CodeScanSummary>).report()
+        assertEquals(1L, summary.emittedWords())
+        assertEquals(1L, summary.recognizedWords())
+        assertEquals(0L, summary.otherWords())
+        assertTrue(summary.rawCoverageComplete())
+        val code = records.filterIsInstance<KernelRecord.CodeWord>().single().record()
+        val instruction = assertInstanceOf(CodeWordRecord.Decode.Recognized::class.java,
+            code.decode()).instruction()
+        assertEquals(Aarch64Instruction.Mnemonic.B, instruction.mnemonic())
+        assertEquals(UInt64.fromBits(72),
+            assertInstanceOf(Aarch64Instruction.PcTarget::class.java,
+                instruction.operands().single()).address())
     }
 }

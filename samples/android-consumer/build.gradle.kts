@@ -40,7 +40,6 @@ tasks.register("verifyResolvedKseArtifacts") {
         val expected =
             mapOf(
                 "kernel-symbol-extractor" to kseVersion,
-                "kernel-symbol-extractor-engine" to kseVersion,
                 "kernel-symbol-extractor-android" to kseVersion,
             )
         check(actual == expected) { "Resolved KSE artifacts are $actual, expected $expected" }

@@ -1,9 +1,11 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
 import io.github.nickji2019.kernelsymbolextractor.api.internal.AnalysisRequestAdapter;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.PreparedStaticDataReportValidator;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
+import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 
@@ -19,11 +21,103 @@ public final class KernelExtractors {
     }
 
     public static ExtractionOutcome<AnalysisSummary> scanSymbols(
-            SymbolInput input, SymbolSelection selection, KernelRecordSink sink) {
+            KernelResource input, SymbolSelection selection, KernelRecordSink sink) {
         return KernelScan.scanSymbols(input, selection, sink);
     }
 
-    public static KernelStreamingProvider<BtfInput> btf() {
+    /**
+     * Synchronously scans one caller-selected prepared FDT.
+     * @param base selected FDT blob; its prepared owner must remain open through return
+     * @param sink synchronous recipient of provisional FDT records
+     * @return the terminal scan outcome
+     */
+    public static ExtractionOutcome<AnalysisSummary> scanDeviceTree(FdtBlob base, DeviceTreeRecordSink sink) {
+        return EngineBridge.scanPreparedDeviceTree(base, sink);
+    }
+
+    /**
+     * Synchronously scans a caller-selected base and caller-ordered prepared overlays.
+     * @param base selected base FDT; its prepared owner must remain open through return
+     * @param overlays non-empty immutable snapshot of overlays in application order
+     * @param sink synchronous recipient of provisional FDT records
+     * @return the terminal scan outcome
+     */
+    public static ExtractionOutcome<AnalysisSummary> scanDeviceTree(
+            FdtBlob base, List<FdtBlob> overlays, DeviceTreeRecordSink sink) {
+        return EngineBridge.scanPreparedDeviceTree(base, overlays, sink);
+    }
+
+    /** Direct BTF provider over caller-selected prepared resources. */
+    private static final KernelStreamingProvider<KernelResource> BTF_PROVIDER = new KernelStreamingProvider<>() {
+            @Override public ProviderKind kind() { return ProviderKind.BTF; }
+            @Override public boolean supports(FactQuery<?> query, KernelResource resource) {
+                return query != null && KernelExtractors.supports(kind(), query)
+                        && (resource instanceof BtfTable || resource instanceof Arm64Image);
+            }
+            @Override public ExtractionOutcome<ProviderFactReport> extract(
+                    AnalysisRequest request, KernelResource resource) {
+                if (request == null || resource == null ||
+                        !(resource instanceof BtfTable || resource instanceof Arm64Image))
+                    return new ExtractionOutcome.Rejected<>(RejectionStage.REQUEST_VALIDATION,
+                            new ExtractionFailure(new StableCode("request.invalid"),
+                                    new StableCode("btf.input_invalid")));
+                try {
+                    return direct(request, EngineBridge.extractPreparedBtf(
+                            AnalysisRequestAdapter.toLegacy(request), List.of(resource)), null, resource);
+                } catch (OutOfMemoryError allocation) {
+                    if (Thread.currentThread().isInterrupted())
+                        return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
+                    return new ExtractionOutcome.Failed<>(FailureStage.RESOURCE,
+                            new ExtractionFailure(new StableCode("resource.failed"),
+                                    new StableCode("resource.allocation_failed")));
+                }
+            }
+            @Override public ExtractionOutcome<AnalysisSummary> scan(
+                    AnalysisRequest request, KernelResource resource, KernelRecordSink sink) {
+                return KernelScan.scanPreparedBtf(request, resource, sink);
+            }
+        };
+
+    public static KernelStreamingProvider<KernelResource> btf() { return BTF_PROVIDER; }
+
+    static ExtractionOutcome<ProviderReport> extractPreparedBtfBorrowed(
+            AnalysisRequest request, KernelResource resource, PreparedResourcesAccess.CallBorrow borrow) {
+        return EngineBridge.extractPreparedBtfBorrowed(
+                AnalysisRequestAdapter.toLegacy(request), resource, borrow);
+    }
+
+    static ExtractionOutcome<ProviderReport> extractPreparedSymbolsBorrowed(
+            AnalysisRequest request, KernelResource resource, PreparedResourcesAccess.CallBorrow borrow) {
+        return EngineBridge.extractPreparedSymbols(
+                AnalysisRequestAdapter.toLegacy(request), resource, borrow);
+    }
+
+    /** Single-ledger eager extraction over a caller-ordered set of prepared BTF tables. */
+    public static ExtractionOutcome<ProviderFactReport> extractBtf(
+            AnalysisRequest request, List<BtfTable> tables) {
+        if (request == null || tables == null) return new ExtractionOutcome.Rejected<>(
+                RejectionStage.REQUEST_VALIDATION,
+                new ExtractionFailure(new StableCode("request.invalid"), new StableCode("object.null")));
+        try {
+            ArrayList<KernelResource> resources = new ArrayList<>(tables.size());
+            for (BtfTable table : tables) {
+                if (table == null) return new ExtractionOutcome.Rejected<>(RejectionStage.REQUEST_VALIDATION,
+                        new ExtractionFailure(new StableCode("request.invalid"), new StableCode("object.invalid")));
+                resources.add(table);
+            }
+            return direct(request, EngineBridge.extractPreparedBtf(
+                    AnalysisRequestAdapter.toLegacy(request), List.copyOf(resources)), null, List.copyOf(resources));
+        } catch (OutOfMemoryError allocation) {
+            if (Thread.currentThread().isInterrupted())
+                return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
+            return new ExtractionOutcome.Failed<>(FailureStage.RESOURCE,
+                    new ExtractionFailure(new StableCode("resource.failed"),
+                            new StableCode("resource.allocation_failed")));
+        }
+    }
+
+    /** Package-private migration bridge for the analyzer and old-path regression oracle. */
+    static KernelStreamingProvider<BtfInput> legacyBtf() {
         return new KernelStreamingProvider<>() {
             @Override public ProviderKind kind() { return ProviderKind.BTF; }
             @Override public boolean supports(FactQuery<?> query, BtfInput input) {
@@ -68,7 +162,62 @@ public final class KernelExtractors {
                 materials == null ? null : materials.values());
     }
 
-    public static KernelEvidenceProvider<SymbolInput> symbols() {
+    private static final KernelEvidenceProvider<KernelResource> SYMBOL_PROVIDER = new KernelEvidenceProvider<>() {
+        @Override public ProviderKind kind() { return ProviderKind.SYMBOL; }
+        @Override public boolean supports(FactQuery<?> query, KernelResource resource) {
+            return KernelExtractors.supports(kind(), query, resource)
+                    && (resource instanceof SymbolText || resource instanceof ElfSymbolTable
+                            || resource instanceof Arm64Image);
+        }
+        @Override public ExtractionOutcome<ProviderFactReport> extract(
+                AnalysisRequest request, KernelResource resource) {
+            if (request == null)
+                return new ExtractionOutcome.Rejected<>(RejectionStage.REQUEST_VALIDATION,
+                        new ExtractionFailure(new StableCode("request.invalid"),
+                                new StableCode("request.invalid")));
+            if (request.queries().stream().noneMatch(query -> query instanceof FactQuery.SymbolLookup
+                    || query instanceof FactQuery.SymbolNeighbor))
+                return new ExtractionOutcome.Rejected<>(RejectionStage.REQUEST_VALIDATION,
+                        new ExtractionFailure(new StableCode("request.invalid"),
+                                new StableCode("provider.no_requested_probes")));
+            if (resource == null || !(resource instanceof SymbolText || resource instanceof ElfSymbolTable
+                    || resource instanceof Arm64Image)) return new ExtractionOutcome.Rejected<>(
+                            RejectionStage.REQUEST_VALIDATION, new ExtractionFailure(
+                                    new StableCode("request.invalid"), new StableCode("symbol.input_invalid")));
+            if (Thread.currentThread().isInterrupted())
+                return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
+            PreparedResourcesAccess.CallBorrow borrow;
+            try { borrow = PreparedResourcesAccess.borrow(List.of(resource)); }
+            catch (IllegalStateException closed) { return new ExtractionOutcome.Rejected<>(
+                    RejectionStage.INPUT_ACQUISITION, new ExtractionFailure(new StableCode("input.invalid"),
+                            new StableCode("resource.closed"))); }
+            catch (IllegalArgumentException invalid) { return new ExtractionOutcome.Rejected<>(
+                    RejectionStage.REQUEST_VALIDATION, new ExtractionFailure(new StableCode("request.invalid"),
+                            new StableCode("symbol.input_invalid"))); }
+            catch (OutOfMemoryError allocation) {
+                if (Thread.currentThread().isInterrupted())
+                    return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
+                return new ExtractionOutcome.Failed<>(FailureStage.RESOURCE,
+                        new ExtractionFailure(new StableCode("resource.failed"),
+                                new StableCode("resource.allocation_failed")));
+            }
+            try {
+                return direct(request, EngineBridge.extractPreparedSymbols(
+                        AnalysisRequestAdapter.toLegacy(request), resource, borrow), null, resource);
+            } catch (OutOfMemoryError allocation) {
+                if (Thread.currentThread().isInterrupted())
+                    return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
+                return new ExtractionOutcome.Failed<>(FailureStage.RESOURCE,
+                        new ExtractionFailure(new StableCode("resource.failed"),
+                                new StableCode("resource.allocation_failed")));
+            } finally { borrow.close(); }
+        }
+    };
+
+    public static KernelEvidenceProvider<KernelResource> symbols() { return SYMBOL_PROVIDER; }
+
+    /** Package-private legacy input bridge for the analyzer and test oracle. */
+    static KernelEvidenceProvider<SymbolInput> legacySymbols() {
         return new KernelEvidenceProvider<>() {
             @Override public ProviderKind kind() { return ProviderKind.SYMBOL; }
             @Override public boolean supports(FactQuery<?> query, SymbolInput input) {
@@ -96,6 +245,298 @@ public final class KernelExtractors {
                         ? direct(request, outcome, withFacts.dependencies(), input) : direct(request, outcome, null, input);
             }
         };
+    }
+
+    /**
+     * Direct blocking StaticData extraction from a caller-selected prepared Image.
+     * The caller must keep the owning {@link PreparedResources} open until this method returns.
+     * {@code dependencies} must contain the Image-scoped layout and TEXT_RELATIVE symbol facts
+     * for each requested initialized object, using that object's type, symbol, and verification policy.
+     * {@code textImageOffset} is the byte offset of the kernel {@code _text} address in this Image view.
+     */
+    public static ExtractionOutcome<ProviderFactReport> extractStaticData(
+            AnalysisRequest request, Arm64Image image, FactReport dependencies, UInt64 textImageOffset) {
+        if (request == null || image == null || dependencies == null || textImageOffset == null)
+            return new ExtractionOutcome.Rejected<>(RejectionStage.REQUEST_VALIDATION,
+                    new ExtractionFailure(new StableCode("request.invalid"),
+                            new StableCode("request.invalid/object.null")));
+        if (Thread.currentThread().isInterrupted())
+            return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
+        try {
+            List<FactQuery<?>> supported = request.queries().stream()
+                    .filter(query -> query instanceof FactQuery.InitializedObject
+                            && query.scope().equals(FactScope.kernelImage()))
+                    .toList();
+            if (supported.isEmpty()) return staticDataRejected("static.dependency_invalid");
+            AnalysisRequest preparedRequest = new AnalysisRequest(supported);
+            if (dependencies.attempts().stream().anyMatch(attempt -> attempt.kind() == ProviderKind.STATIC_DATA))
+                return staticDataRejected("static.dependency_invalid");
+            if (!dependencies.producer().equals(
+                    io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider.INSTANCE
+                            .current(KernelExtractors.class.getClassLoader())))
+                return staticDataRejected("static.dependency_invalid");
+            if (!PreparedStaticDataReportValidator.validDependencies(preparedRequest, dependencies))
+                return staticDataRejected("object.dependencies_required");
+
+            boolean anyReady = false;
+            for (FactQuery<?> query : supported) {
+                FactQuery.InitializedObject object = (FactQuery.InitializedObject) query;
+                FactQuery.StructLayout layout = FactQuery.structLayout(object.scope(), object.typeName(),
+                        object.verification());
+                FactQuery.SymbolLookup symbol = FactQuery.symbol(object.scope(), object.symbolName(),
+                        AddressSpace.TEXT_RELATIVE, object.verification());
+                anyReady |= dependencies.result(layout).usable() && dependencies.result(symbol).usable();
+            }
+
+            PreparedResourcesAccess.CallBorrow borrow = null;
+            if (anyReady) {
+                try { borrow = PreparedResourcesAccess.borrow(List.of(image)); }
+                catch (IllegalStateException closed) {
+                    return new ExtractionOutcome.Rejected<>(RejectionStage.INPUT_ACQUISITION,
+                            new ExtractionFailure(new StableCode("input.invalid"),
+                                    new StableCode("resource.closed")));
+                } catch (IllegalArgumentException invalid) {
+                    return new ExtractionOutcome.Rejected<>(RejectionStage.REQUEST_VALIDATION,
+                            new ExtractionFailure(new StableCode("request.invalid"),
+                                    new StableCode("static.input_invalid")));
+                }
+            }
+            try {
+                if (Thread.currentThread().isInterrupted())
+                    return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
+                StaticDataInput.AndroidBootWithFacts input = new StaticDataInput.AndroidBootWithFacts(
+                        image.origin().root(), textImageOffset, dependencies);
+                ExtractionOutcome<ProviderReport> raw = EngineBridge.extractPreparedStaticData(
+                        AnalysisRequestAdapter.toLegacy(preparedRequest), preparedRequest, input, image, borrow);
+                if (raw instanceof ExtractionOutcome.Completed<ProviderReport> completedRaw
+                        && !PreparedStaticDataReportValidator.validPreparedProvider(
+                                preparedRequest, completedRaw.report(), dependencies, image,
+                                borrow == null ? null : borrow.rootSourceSize(image), textImageOffset))
+                    return new ExtractionOutcome.Failed<>(FailureStage.RECONCILIATION,
+                            new ExtractionFailure(new StableCode("projection.failed"),
+                                    new StableCode("report.invalid")));
+                if (!(raw instanceof ExtractionOutcome.Completed<ProviderReport> completedRaw))
+                    return mapPreparedStaticDataOutcome(raw);
+                if (Thread.currentThread().isInterrupted())
+                    return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
+                return projectPreparedStaticDataQuery(request, preparedRequest, completedRaw.report(),
+                        dependencies, image);
+            } catch (RuntimeException invalid) {
+                return new ExtractionOutcome.Failed<>(FailureStage.RECONCILIATION,
+                        new ExtractionFailure(new StableCode("projection.failed"),
+                                new StableCode("report.invalid")));
+            } catch (OutOfMemoryError allocation) {
+                if (Thread.currentThread().isInterrupted())
+                    return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
+                return new ExtractionOutcome.Failed<>(FailureStage.RESOURCE,
+                        new ExtractionFailure(new StableCode("resource.failed"),
+                                new StableCode("resource.allocation_failed")));
+            } finally {
+                if (borrow != null) borrow.close();
+            }
+        } catch (OutOfMemoryError allocation) {
+            if (Thread.currentThread().isInterrupted())
+                return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
+            return new ExtractionOutcome.Failed<>(FailureStage.RESOURCE,
+                    new ExtractionFailure(new StableCode("resource.failed"),
+                            new StableCode("resource.allocation_failed")));
+        }
+    }
+
+    private static ExtractionOutcome<ProviderFactReport> projectPreparedStaticDataQuery(
+            AnalysisRequest request, AnalysisRequest preparedRequest, ProviderReport prepared,
+            FactReport dependencies, Arm64Image image) {
+        SourceReport rawSource = prepared.sources().get(0);
+        ProviderAttempt providerAttempt = new ProviderAttempt(prepared.kind(), prepared.terminal(),
+                prepared.reasonCode(), prepared.producer(), prepared.diagnostics());
+        SourceAttempt source = new SourceAttempt(FactScope.kernelImage(), rawSource.sourceKind(),
+                rawSource.detectedFormat(), rawSource.state(), rawSource.reasonCode(),
+                rawSource.sourceByteCount(), providerAttempt);
+        List<SourceAttempt> sources = List.of(source);
+        java.util.HashMap<String, ProviderObservation> observations = new java.util.HashMap<>();
+        for (ProviderObservation observation : rawSource.observations())
+            observations.put(observation.factKey(), observation);
+        IdentityHashMap<FactQuery<?>, Integer> handles = new IdentityHashMap<>();
+        for (int index = 0; index < preparedRequest.queries().size(); index++)
+            handles.put(preparedRequest.queries().get(index), index);
+        ArrayList<FactEntry<?>> entries = new ArrayList<>(request.queries().size());
+        for (FactQuery<?> query : request.queries()) {
+            Integer index = handles.get(query);
+            if (index != null) {
+                ProviderObservation observation = observations.get(AnalysisRequestAdapter.legacyHandle(index));
+                entries.add(projectPreparedQuery(query, observation, source, prepared, dependencies, image));
+            } else {
+                entries.add(unsupportedPreparedEntry(query));
+            }
+        }
+        try {
+            return new ExtractionOutcome.Completed<>(new ProviderFactReport(request, prepared.producer(),
+                    ProviderKind.STATIC_DATA, entries, sources, providerAttempt));
+        } catch (RuntimeException invalid) {
+            return new ExtractionOutcome.Failed<>(FailureStage.RECONCILIATION,
+                    new ExtractionFailure(new StableCode("projection.failed"),
+                            new StableCode("report.invalid")));
+        }
+    }
+
+    private static ExtractionOutcome<ProviderFactReport> mapPreparedStaticDataOutcome(
+            ExtractionOutcome<ProviderReport> raw) {
+        if (raw instanceof ExtractionOutcome.Rejected<ProviderReport> rejected)
+            return new ExtractionOutcome.Rejected<>(rejected.stage(), rejected.failure());
+        if (raw instanceof ExtractionOutcome.Failed<ProviderReport> failed)
+            return new ExtractionOutcome.Failed<>(failed.stage(), failed.failure());
+        return new ExtractionOutcome.Cancelled<>(
+                ((ExtractionOutcome.Cancelled<ProviderReport>) raw).reason());
+    }
+
+    private static <T extends FactValue> FactEntry<T> projectPreparedQuery(FactQuery<T> query,
+            ProviderObservation observation, SourceAttempt source, ProviderReport provider,
+            FactReport dependencies, Arm64Image image) {
+        if (observation == null) throw new ModelConstructionException(
+                ModelConstructionException.Reason.INVALID_VALUE, "observation");
+        FactQuery.InitializedObject object = (FactQuery.InitializedObject) query;
+        FactQuery.StructLayout layout = FactQuery.structLayout(object.scope(), object.typeName(),
+                object.verification());
+        FactQuery.SymbolLookup symbol = FactQuery.symbol(object.scope(), object.symbolName(),
+                AddressSpace.TEXT_RELATIVE, object.verification());
+        List<SupportingFact<?>> supporting = List.of(supporting(layout, dependencies.result(layout)),
+                supporting(symbol, dependencies.result(symbol)));
+        ArrayList<io.github.nickji2019.kernelsymbolextractor.api.id.StableCode> diagnostics =
+                new ArrayList<>(provider.diagnostics().stream().map(ExtractionDiagnostic::detailCode).toList());
+        ArrayList<ValueCandidate<T>> candidates = new ArrayList<>();
+        FactAttempt.State attemptState;
+        io.github.nickji2019.kernelsymbolextractor.api.id.StableCode attemptReason;
+        if (observation instanceof ProviderObservation.Candidate candidate) {
+            T value = query.valueClass().cast(candidate.value());
+            EvidenceLocation location = bindPreparedStaticDataLocation(
+                    (EvidenceLocation.InitializedObject) candidate.location(), source, image);
+            CandidateEvidence evidence = new CandidateEvidence(query.factKind(),
+                    EvidenceMethod.forQuery(ProviderKind.STATIC_DATA, query), source, location,
+                    candidate.supports());
+            candidates.add(new ValueCandidate<>(value, VerificationLevel.SINGLE_SOURCE,
+                    policySatisfied(query, List.of(evidence)), List.of(evidence)));
+            attemptState = FactAttempt.State.CANDIDATE;
+            attemptReason = new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode("none");
+        } else if (observation instanceof ProviderObservation.Miss miss) {
+            attemptState = FactAttempt.State.MISS;
+            attemptReason = miss.reason();
+        } else if (observation instanceof ProviderObservation.Failed failed) {
+            attemptState = FactAttempt.State.FAILED;
+            attemptReason = failed.reason();
+        } else {
+            ProviderObservation.Unavailable unavailable = (ProviderObservation.Unavailable) observation;
+            attemptState = FactAttempt.State.UNAVAILABLE;
+            attemptReason = unavailable.reason();
+        }
+        if (isPreparedHardFailure(source.state())) {
+            attemptState = FactAttempt.State.FAILED;
+            attemptReason = source.reason();
+        }
+        java.util.Optional<ViewProvenance> provenance = image.origin().steps().isEmpty()
+                ? java.util.Optional.empty() : preparedProvenance(source, image);
+        FactAttempt.FromSource attempt = new FactAttempt.FromSource(query, source, attemptState,
+                attemptReason, provenance);
+        FactState state = candidates.isEmpty() ? FactState.NO_CANDIDATE : FactState.VALUE;
+        boolean complete = state == FactState.VALUE && source.state() == SourceState.READY
+                && provider.terminal() == ProviderTerminalState.COMPLETED;
+        if (!diagnostics.isEmpty()) { state = FactState.INVALID; candidates.clear(); complete = false; }
+        if (supporting.stream().anyMatch(item -> item.result().state() == FactState.INVALID)) {
+            state = FactState.INVALID; candidates.clear(); complete = false;
+        } else if (supporting.stream().anyMatch(item -> item.result().state() == FactState.FAILED)) {
+            state = FactState.FAILED; candidates.clear(); complete = false;
+        } else if (supporting.stream().anyMatch(item -> item.result().state() == FactState.CONFLICT)) {
+            state = FactState.CONFLICT; candidates.clear(); complete = false;
+        } else if (isPreparedHardFailure(source.state())) {
+            state = FactState.FAILED; candidates.clear(); complete = false;
+        } else if (observation instanceof ProviderObservation.Failed) {
+            state = FactState.FAILED; candidates.clear(); complete = false;
+        }
+        return new FactEntry<>(query, new FactResult<>(state, complete,
+                candidates, List.of(attempt), diagnostics, supporting));
+    }
+
+    private static boolean isPreparedHardFailure(SourceState state) {
+        return state == SourceState.READ_FAILED || state == SourceState.DENIED
+                || state == SourceState.SOURCE_CORRUPT || state == SourceState.TARGET_MISMATCH
+                || state == SourceState.LIMIT_EXCEEDED;
+    }
+
+    private static EvidenceLocation bindPreparedStaticDataLocation(EvidenceLocation.InitializedObject view,
+            SourceAttempt source, Arm64Image image) {
+        ResourceOrigin origin = image.origin();
+        if (origin.steps().isEmpty()) {
+            if (origin.mappings().size() == 1
+                    && origin.mappings().get(0) instanceof CoordinateMapping.Exact exact
+                    && exact.inputOffset().toBits() == 0L && exact.outputOffset().toBits() == 0L
+                    && exact.length().equals(UInt64.fromBits(image.size()))) return view;
+            if (origin.mappings().isEmpty()) return view;
+            throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "provenance");
+        }
+        if (origin.steps().size() != origin.mappings().size())
+            throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "provenance");
+        List<ArtifactConversionStep> sourceSteps = origin.steps();
+        List<CoordinateMapping> mappings = origin.mappings();
+        java.util.ArrayList<ViewProvenance.Conversion> conversions = new java.util.ArrayList<>(sourceSteps.size());
+        for (int index = 0; index < sourceSteps.size(); index++) {
+            ArtifactConversionStep step = sourceSteps.get(index);
+            conversions.add(new ViewProvenance.Conversion(step.operation(), step.inputOffset(), step.inputLength(),
+                    step.outputFormat(), step.outputByteCount(), mappings.get(index)));
+        }
+        EvidenceLocation leaf = mapPreparedImageRange(view.imageByteOffset(), view.objectByteSize(), mappings);
+        if (leaf == null) throw new ModelConstructionException(
+                ModelConstructionException.Reason.INVALID_VALUE, "provenance");
+        ViewProvenance provenance = new ViewProvenance.SingleSourcePath(source, source, conversions,
+                ViewTerminal.completed());
+        return new EvidenceLocation.ViewAndLeaf(view, leaf, provenance, source);
+    }
+
+    private static java.util.Optional<ViewProvenance> preparedProvenance(SourceAttempt source, Arm64Image image) {
+        ResourceOrigin origin = image.origin();
+        if (origin.steps().isEmpty()) return java.util.Optional.empty();
+        if (origin.steps().size() != origin.mappings().size())
+            throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "provenance");
+        ArrayList<ViewProvenance.Conversion> conversions = new ArrayList<>(origin.steps().size());
+        for (int index = 0; index < origin.steps().size(); index++) {
+            ArtifactConversionStep step = origin.steps().get(index);
+            conversions.add(new ViewProvenance.Conversion(step.operation(), step.inputOffset(), step.inputLength(),
+                    step.outputFormat(), step.outputByteCount(), origin.mappings().get(index)));
+        }
+        return java.util.Optional.of(new ViewProvenance.SingleSourcePath(source, source, conversions,
+                ViewTerminal.completed()));
+    }
+
+    private static EvidenceLocation mapPreparedImageRange(UInt64 imageOffset, UInt64 length,
+            List<CoordinateMapping> mappings) {
+        java.math.BigInteger offset = new java.math.BigInteger(imageOffset.toUnsignedString());
+        java.math.BigInteger size = new java.math.BigInteger(length.toUnsignedString());
+        for (int index = mappings.size() - 1; index >= 0; index--) {
+            CoordinateMapping mapping = mappings.get(index);
+            if (mapping instanceof CoordinateMapping.Exact exact) {
+                java.math.BigInteger output = new java.math.BigInteger(exact.outputOffset().toUnsignedString());
+                java.math.BigInteger limit = output.add(new java.math.BigInteger(exact.length().toUnsignedString()));
+                if (offset.compareTo(output) < 0 || offset.add(size).compareTo(limit) > 0) return null;
+                offset = new java.math.BigInteger(exact.inputOffset().toUnsignedString())
+                        .add(offset.subtract(output));
+            } else if (mapping instanceof CoordinateMapping.ContainerRangeOnly container) {
+                offset = new java.math.BigInteger(container.inputOffset().toUnsignedString());
+                size = new java.math.BigInteger(container.inputLength().toUnsignedString());
+            }
+            if (offset.add(size).bitLength() > 64) return null;
+        }
+        return new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(offset.longValue()),
+                UInt64.fromBits(size.longValue()));
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static FactEntry<?> unsupportedPreparedEntry(FactQuery<?> query) {
+        FactResult<?> result = new FactResult<>(FactState.UNSUPPORTED, false,
+                List.of(), List.of(), List.of(), List.of());
+        return new FactEntry((FactQuery) query, result);
+    }
+
+    private static ExtractionOutcome.Rejected<ProviderFactReport> staticDataRejected(String detail) {
+        return new ExtractionOutcome.Rejected<>(RejectionStage.REQUEST_VALIDATION,
+                new ExtractionFailure(new StableCode("request.invalid"), new StableCode(detail)));
     }
 
     public static ExtractionOutcome<CombinedFactReport> merge(
@@ -147,12 +588,21 @@ public final class KernelExtractors {
     }
 
     private static boolean supports(ProviderKind kind, FactQuery<?> query) {
+        if (query == null) return false;
         return switch (kind) {
             case BTF -> query.factKind() == FactKind.MEMBER_OFFSET || query.factKind() == FactKind.TYPE_SIZE
                     || query.factKind() == FactKind.STRUCT_LAYOUT || query.factKind() == FactKind.ENUM_VALUE;
             case SYMBOL -> query.factKind() == FactKind.SYMBOL_LOOKUP
                     || query.factKind() == FactKind.SYMBOL_NEIGHBOR;
             case STATIC_DATA -> query.factKind() == FactKind.INITIALIZED_OBJECT;
+            case DEVICE_TREE -> query.factKind() == FactKind.DEVICE_TREE_NODE
+                    || query.factKind() == FactKind.DEVICE_TREE_PROPERTY
+                    || query.factKind() == FactKind.DEVICE_TREE_COMPATIBLE
+                    || query.factKind() == FactKind.DEVICE_TREE_MEMORY
+                    || query.factKind() == FactKind.DEVICE_TREE_RESERVED_MEMORY;
+            case PHYSICAL_LAYOUT -> query.factKind() == FactKind.PHYSICAL_REGION
+                    || query.factKind() == FactKind.KERNEL_PHYSICAL_LOAD
+                    || query.factKind() == FactKind.KERNEL_PHYSICAL_OFFSET;
             case ARM64_DISASSEMBLY -> false;
         };
     }
@@ -169,6 +619,12 @@ public final class KernelExtractors {
             return requested == AddressSpace.RUNTIME_VIRTUAL || requested == AddressSpace.TEXT_RELATIVE;
         if (input instanceof SymbolInput.KallsymsText text)
             return requested == text.declaredSpace() || requested == AddressSpace.TEXT_RELATIVE;
+        if (input instanceof KernelResource resource) {
+            if (!query.scope().equals(FactScope.kernelImage())) return false;
+            AddressSpace nativeSpace = resource instanceof SymbolText text
+                    ? text.addressSpace() : AddressSpace.STATIC_VIRTUAL;
+            return requested == nativeSpace || requested == AddressSpace.TEXT_RELATIVE;
+        }
         return requested == AddressSpace.STATIC_VIRTUAL || requested == AddressSpace.TEXT_RELATIVE;
     }
 
@@ -180,12 +636,19 @@ public final class KernelExtractors {
                 report.reasonCode(), report.producer(), report.diagnostics());
         java.util.IdentityHashMap<SourceReport, java.util.Map<FactScope, SourceAttempt>> byRaw =
                 new java.util.IdentityHashMap<>();
+        java.util.IdentityHashMap<SourceReport, KernelResource> resourceByRaw = new java.util.IdentityHashMap<>();
         java.util.ArrayList<SourceAttempt> sources = new java.util.ArrayList<>();
-        for (SourceReport raw : report.sources()) {
+        List<KernelResource> resourceInputs = resourceInputs(input);
+        for (int rawIndex = 0; rawIndex < report.sources().size(); rawIndex++) {
+            SourceReport raw = report.sources().get(rawIndex);
+            if (rawIndex < resourceInputs.size()) resourceByRaw.put(raw, resourceInputs.get(rawIndex));
             java.util.LinkedHashSet<FactScope> scopes = new java.util.LinkedHashSet<>();
             for (FactQuery<?> query : request.queries()) if (supports(report.kind(), query, input)) scopes.add(query.scope());
-            if (scopes.isEmpty() && !request.queries().isEmpty())
+            if (scopes.isEmpty() && !request.queries().isEmpty()
+                    && !(input instanceof KernelResource && report.kind() == ProviderKind.SYMBOL))
                 scopes.add(request.queries().get(0).scope());
+            else if (scopes.isEmpty() && !request.queries().isEmpty())
+                scopes.add(FactScope.kernelImage());
             java.util.LinkedHashMap<FactScope, SourceAttempt> scoped = new java.util.LinkedHashMap<>();
             for (FactScope scope : scopes) {
                 SourceAttempt source = new SourceAttempt(scope, raw.sourceKind(), raw.detectedFormat(), raw.state(),
@@ -198,15 +661,26 @@ public final class KernelExtractors {
         java.util.ArrayList<FactEntry<?>> entries = new java.util.ArrayList<>();
         for (int index = 0; index < request.queries().size(); index++)
             entries.add(projectQuery(request.queries().get(index), AnalysisRequestAdapter.legacyHandle(index),
-                    report, providerAttempt, byRaw, dependencies, input));
+                    report, providerAttempt, byRaw, resourceByRaw, dependencies, input));
         return new ObservationBatch(request, report.producer(), report.kind(), entries,
                 List.of(providerAttempt), sources);
+    }
+
+    private static List<KernelResource> resourceInputs(Object input) {
+        if (input instanceof KernelResource resource) return List.of(resource);
+        if (input instanceof List<?> list && list.stream().allMatch(KernelResource.class::isInstance)) {
+            java.util.ArrayList<KernelResource> resources = new java.util.ArrayList<>(list.size());
+            for (Object value : list) resources.add((KernelResource) value);
+            return List.copyOf(resources);
+        }
+        return List.of();
     }
 
     @SuppressWarnings("unchecked")
     private static <T extends FactValue> FactEntry<T> projectQuery(FactQuery<?> untyped, String factKey,
             ProviderReport report, ProviderAttempt providerAttempt,
             java.util.IdentityHashMap<SourceReport, java.util.Map<FactScope, SourceAttempt>> byRaw,
+            java.util.IdentityHashMap<SourceReport, KernelResource> resourceByRaw,
             FactReport dependencies, Object input) {
         FactQuery<T> query = (FactQuery<T>) untyped;
         var request = AnalysisRequestAdapter.toLegacy(AnalysisRequest.of(query));
@@ -214,7 +688,9 @@ public final class KernelExtractors {
         boolean applicable = supports(report.kind(), query, input)
                 && ProviderProbeCatalog.accepts(report.kind(), probe)
                 && report.sources().stream().noneMatch(source -> source.state() == SourceState.REDACTED);
-        java.util.LinkedHashMap<T, java.util.List<CandidateEvidence>> groups = new java.util.LinkedHashMap<>();
+        java.util.LinkedHashMap<T, java.util.List<FactEvidence>> groups = new java.util.LinkedHashMap<>();
+        java.util.ArrayList<RecoveredCandidate<T>> recovered = new java.util.ArrayList<>();
+        boolean partialEvidence = false;
         java.util.ArrayList<FactAttempt> attempts = new java.util.ArrayList<>();
         java.util.LinkedHashSet<io.github.nickji2019.kernelsymbolextractor.api.id.StableCode> diagnostics =
                 new java.util.LinkedHashSet<>();
@@ -228,19 +704,49 @@ public final class KernelExtractors {
                         .filter(item -> item.factKey().equals(factKey) && item.probe().equals(probe)).toList();
                 FactAttempt.State state;
                 io.github.nickji2019.kernelsymbolextractor.api.id.StableCode reason = raw.reasonCode();
-                if (!matched.isEmpty() && matched.stream().allMatch(
-                        item -> item instanceof ProviderObservation.Candidate)) {
+                if (!matched.isEmpty() && matched.stream().allMatch(item ->
+                        item instanceof ProviderObservation.Candidate
+                                || item instanceof ProviderObservation.RecoveryCandidate)) {
                     state = FactAttempt.State.CANDIDATE;
                     reason = new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode("none");
                     for (ProviderObservation observation : matched) {
-                        ProviderObservation.Candidate candidate = (ProviderObservation.Candidate) observation;
-                        if (query.valueClass().isInstance(candidate.value())) {
-                            T value = query.valueClass().cast(candidate.value());
-                            List<SupportObservation> supports = bindSupports(candidate.supports(), source);
-                            EvidenceLocation location = bindLocation(candidate.location(), raw, source);
-                            groups.computeIfAbsent(value, ignored -> new java.util.ArrayList<>()).add(
-                                    new CandidateEvidence(query.factKind(), EvidenceMethod.forQuery(report.kind(), query),
-                                            source, location, supports));
+                        FactValue candidateValue;
+                        EvidenceLocation candidateLocation;
+                        List<SupportObservation> supports;
+                        RecoveryStatus recoveryStatus = null;
+                        DamageObservation recoveryDamage = null;
+                        if (observation instanceof ProviderObservation.Candidate candidate) {
+                            candidateValue = candidate.value();
+                            candidateLocation = candidate.location();
+                            supports = candidate.supports();
+                        } else {
+                            ProviderObservation.RecoveryCandidate candidate =
+                                    (ProviderObservation.RecoveryCandidate) observation;
+                            candidateValue = candidate.value();
+                            candidateLocation = candidate.location();
+                            supports = List.of();
+                            recoveryStatus = candidate.status();
+                            recoveryDamage = candidate.damage();
+                        }
+                        if (query.valueClass().isInstance(candidateValue)) {
+                            T value = query.valueClass().cast(candidateValue);
+                            List<SupportObservation> boundSupports = bindSupports(supports, raw, source,
+                                    resourceByRaw.get(raw));
+                            EvidenceLocation location = bindLocation(candidateLocation, raw, source,
+                                    resourceByRaw.get(raw));
+                            if (recoveryStatus == null) {
+                                groups.computeIfAbsent(value, ignored -> new java.util.ArrayList<>()).add(
+                                        new CandidateEvidence(query.factKind(), EvidenceMethod.forQuery(
+                                                report.kind(), query), source, location, boundSupports));
+                            } else {
+                                RecoveryEvidence evidence = new RecoveryEvidence(EvidenceMethod.forQuery(
+                                        ProviderKind.BTF, query), source, location, recoveryStatus);
+                                recovered.add(new RecoveredCandidate<>(query, value, evidence,
+                                        bindDamage(recoveryDamage, raw, source, resourceByRaw.get(raw))));
+                                if (recoveryStatus == RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE)
+                                    groups.computeIfAbsent(value, ignored -> new java.util.ArrayList<>()).add(evidence);
+                                else partialEvidence = true;
+                            }
                         } else diagnostics.add(new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode(
                                 "fact.type_mismatch"));
                     }
@@ -248,11 +754,15 @@ public final class KernelExtractors {
                     state = FactAttempt.State.MISS; reason = miss.reason();
                 } else if (matched.size() == 1 && matched.get(0) instanceof ProviderObservation.Unavailable unavailable) {
                     state = FactAttempt.State.UNAVAILABLE; reason = unavailable.reason(); complete = false;
+                    partialEvidence |= raw.state() == SourceState.PARTIAL
+                            || raw.state() == SourceState.BTF_CORRUPT && !raw.damageObservations().isEmpty();
                 } else if (matched.size() == 1 && matched.get(0) instanceof ProviderObservation.Failed failure) {
                     state = FactAttempt.State.FAILED; reason = failure.reason(); complete = false; failed = true;
                 } else {
                     state = raw.state() == SourceState.READY ? FactAttempt.State.FAILED
                             : FactAttempt.State.UNAVAILABLE;
+                    partialEvidence |= raw.state() == SourceState.PARTIAL
+                            || raw.state() == SourceState.BTF_CORRUPT && !raw.damageObservations().isEmpty();
                     complete = false;
                     failed |= state == FactAttempt.State.FAILED;
                 }
@@ -262,14 +772,28 @@ public final class KernelExtractors {
                 attempts.add(new FactAttempt.FromProvider(query, providerAttempt, FactAttempt.State.FAILED,
                         report.reasonCode()));
         }
+        boolean authoritative = groups.values().stream().flatMap(List::stream)
+                .anyMatch(evidence -> evidence instanceof CandidateEvidence
+                        && evidence.source().state() == SourceState.READY);
+        if (authoritative) {
+            groups.values().forEach(evidence -> evidence.removeIf(item ->
+                    !(item instanceof CandidateEvidence) || item.source().state() != SourceState.READY));
+            groups.entrySet().removeIf(entry -> entry.getValue().isEmpty());
+        } else if (partialEvidence) groups.clear();
+        boolean promotedRecovery = groups.values().stream().flatMap(List::stream)
+                .anyMatch(RecoveryEvidence.class::isInstance);
         java.util.ArrayList<ValueCandidate<T>> candidates = new java.util.ArrayList<>();
         for (var group : groups.entrySet()) {
-            List<CandidateEvidence> evidence = List.copyOf(group.getValue());
+            List<FactEvidence> evidence = List.copyOf(group.getValue());
             candidates.add(new ValueCandidate<>(group.getKey(), evidenceLevel(evidence),
                     policySatisfied(query, evidence), evidence));
         }
+        boolean isolatedBtfFailure = authoritative && report.kind() == ProviderKind.BTF
+                && report.terminal() == ProviderTerminalState.COMPLETED;
         FactState state = !diagnostics.isEmpty() ? FactState.INVALID
-                : failed ? FactState.FAILED : candidates.size() > 1 ? FactState.CONFLICT
+                : failed && !isolatedBtfFailure ? FactState.FAILED
+                : partialEvidence && !authoritative ? FactState.PARTIAL
+                : candidates.size() > 1 ? FactState.CONFLICT
                 : candidates.size() == 1 ? FactState.VALUE
                 : !applicable ? FactState.UNSUPPORTED : FactState.NO_CANDIDATE;
         List<SupportingFact<?>> supporting = List.of();
@@ -288,39 +812,137 @@ public final class KernelExtractors {
             }
             if (state == FactState.INVALID || state == FactState.FAILED || state == FactState.CONFLICT) complete = false;
         }
-        return new FactEntry<>(query, new FactResult<>(state, complete && state != FactState.INVALID
-                && state != FactState.FAILED, candidates, attempts, List.copyOf(diagnostics), supporting));
+        return new FactEntry<>(query, new FactResult<>(state, (authoritative || promotedRecovery || complete)
+                && state != FactState.INVALID && state != FactState.FAILED && state != FactState.PARTIAL,
+                candidates, attempts, List.copyOf(diagnostics), supporting, recovered));
+    }
+
+    private static DamageObservation bindDamage(DamageObservation damage, SourceReport raw,
+            SourceAttempt source, KernelResource resource) {
+        return new DamageObservation(damage.reason(), bindDamageRanges(damage.checkedRanges(), raw, source, resource),
+                bindDamageRanges(damage.unknownRanges(), raw, source, resource));
+    }
+
+    private static List<DamageRange> bindDamageRanges(List<DamageRange> ranges, SourceReport raw,
+            SourceAttempt source, KernelResource resource) {
+        return ranges.stream().map(range -> new DamageRange(range.logicalRange(),
+                bindLocation(range.sourceLocation(), raw, source, resource))).toList();
     }
 
     private static EvidenceLocation bindLocation(EvidenceLocation location, SourceReport raw,
-            SourceAttempt source) {
-        if (!(location instanceof EvidenceLocation.ArtifactByteRange viewRange)
-                || raw.conversionSteps().isEmpty()) return location;
+            SourceAttempt source, KernelResource resource) {
+        if (!(location instanceof EvidenceLocation.ArtifactByteRange viewRange)) return location;
+        if (resource instanceof SymbolText) return location;
+        if ((raw.sourceKind() == SourceKind.ARM64_IMAGE || raw.sourceKind() == SourceKind.ANDROID_BOOT)
+                && raw.conversionSteps().stream().anyMatch(step ->
+                        step.operation() == ArtifactConversionOperation.IMAGE_BTF_SLICE))
+            return bindImageBtfLocation(viewRange, raw, source);
         java.util.ArrayList<ViewProvenance.Conversion> steps = new java.util.ArrayList<>();
-        for (ArtifactConversionStep step : raw.conversionSteps()) {
+        EvidenceLocation leafLocation = viewRange;
+        if (resource != null) {
+            ResourceOrigin origin = resource.origin();
+            List<ArtifactConversionStep> conversions = origin.steps();
+            List<CoordinateMapping> mappings = origin.mappings();
+            if (resource instanceof ElfSymbolTable && !mappings.isEmpty()
+                    && mappings.get(0) instanceof CoordinateMapping.Exact exact) {
+                java.math.BigInteger rootOffset = new java.math.BigInteger(exact.inputOffset().toUnsignedString())
+                        .add(new java.math.BigInteger(viewRange.offset().toUnsignedString()));
+                if (rootOffset.bitLength() > 64) throw new ModelConstructionException(
+                        ModelConstructionException.Reason.INVALID_VALUE, "location");
+                leafLocation = new EvidenceLocation.ArtifactByteRange(
+                        UInt64.fromBits(rootOffset.longValue()), viewRange.length());
+            }
+            for (int index = 0; index < conversions.size(); index++) {
+                ArtifactConversionStep step = conversions.get(index);
+                CoordinateMapping mapping = mappings.get(index);
+                steps.add(new ViewProvenance.Conversion(step.operation(), step.inputOffset(), step.inputLength(),
+                        step.outputFormat(), step.outputByteCount(), mapping));
+            }
+            if (raw.conversionSteps().size() > conversions.size()) {
+                for (int index = conversions.size(); index < raw.conversionSteps().size(); index++) {
+                    ArtifactConversionStep step = raw.conversionSteps().get(index);
+                    CoordinateMapping mapping = new CoordinateMapping.Exact(step.inputOffset(),
+                            UInt64.fromBits(0), step.outputByteCount());
+                    steps.add(new ViewProvenance.Conversion(step.operation(), step.inputOffset(),
+                            step.inputLength(), step.outputFormat(), step.outputByteCount(), mapping));
+                }
+            }
+        } else if (!raw.conversionSteps().isEmpty()) {
+            for (ArtifactConversionStep step : raw.conversionSteps()) {
+                CoordinateMapping mapping;
+                if (step.operation() == ArtifactConversionOperation.GZIP_DECOMPRESS
+                        || step.operation() == ArtifactConversionOperation.LZ4_LEGACY_DECOMPRESS) {
+                    mapping = new CoordinateMapping.ContainerRangeOnly(step.inputOffset(), step.inputLength());
+                } else {
+                    mapping = new CoordinateMapping.Exact(step.inputOffset(), UInt64.fromBits(0), step.inputLength());
+                }
+                steps.add(new ViewProvenance.Conversion(step.operation(), step.inputOffset(), step.inputLength(),
+                        step.outputFormat(), step.outputByteCount(), mapping));
+            }
+        } else return location;
+        ViewProvenance provenance = new ViewProvenance.SingleSourcePath(source, source, steps,
+                ViewTerminal.completed());
+        return new EvidenceLocation.ViewAndLeaf(location, leafLocation, provenance, source);
+    }
+
+    private static EvidenceLocation bindImageBtfLocation(EvidenceLocation.ArtifactByteRange recordRange,
+            SourceReport raw, SourceAttempt source) {
+        List<ArtifactConversionStep> sourceSteps = raw.conversionSteps();
+        if (sourceSteps.isEmpty()) throw invalidBtfLocation();
+        int tableStepIndex = -1;
+        for (int index = 0; index < sourceSteps.size(); index++)
+            if (sourceSteps.get(index).operation() == ArtifactConversionOperation.IMAGE_BTF_SLICE)
+                tableStepIndex = index;
+        if (tableStepIndex < 0 || tableStepIndex != sourceSteps.size() - 1) throw invalidBtfLocation();
+        ArtifactConversionStep tableStep = sourceSteps.get(tableStepIndex);
+        java.math.BigInteger recordOffset = new java.math.BigInteger(recordRange.offset().toUnsignedString());
+        java.math.BigInteger recordLength = new java.math.BigInteger(recordRange.length().toUnsignedString());
+        java.math.BigInteger tableLength = new java.math.BigInteger(tableStep.outputByteCount().toUnsignedString());
+        if (recordLength.signum() == 0 || recordOffset.add(recordLength).compareTo(tableLength) > 0)
+            throw invalidBtfLocation();
+
+        ArrayList<CoordinateMapping> mappings = new ArrayList<>(sourceSteps.size());
+        ArrayList<ViewProvenance.Conversion> conversions = new ArrayList<>(sourceSteps.size());
+        for (ArtifactConversionStep step : sourceSteps) {
             CoordinateMapping mapping;
             if (step.operation() == ArtifactConversionOperation.GZIP_DECOMPRESS
                     || step.operation() == ArtifactConversionOperation.LZ4_LEGACY_DECOMPRESS) {
                 mapping = new CoordinateMapping.ContainerRangeOnly(step.inputOffset(), step.inputLength());
             } else {
-                mapping = new CoordinateMapping.Exact(step.inputOffset(), UInt64.fromBits(0), step.inputLength());
+                mapping = new CoordinateMapping.Exact(step.inputOffset(), UInt64.fromBits(0),
+                        step.inputLength());
             }
-            steps.add(new ViewProvenance.Conversion(step.operation(), step.inputOffset(), step.inputLength(),
-                    step.outputFormat(), step.outputByteCount(), mapping));
+            mappings.add(mapping);
+            conversions.add(new ViewProvenance.Conversion(step.operation(), step.inputOffset(),
+                    step.inputLength(), step.outputFormat(), step.outputByteCount(), mapping));
         }
-        ViewProvenance provenance = new ViewProvenance.SingleSourcePath(source, steps,
+        EvidenceLocation mapped = mapPreparedImageRange(recordRange.offset(), recordRange.length(), mappings);
+        if (!(mapped instanceof EvidenceLocation.ArtifactByteRange leaf)) throw invalidBtfLocation();
+        UInt64 rootBytes = source.sourceByteCount();
+        if (rootBytes == null || new java.math.BigInteger(leaf.offset().toUnsignedString())
+                .add(new java.math.BigInteger(leaf.length().toUnsignedString()))
+                .compareTo(new java.math.BigInteger(rootBytes.toUnsignedString())) > 0)
+            throw invalidBtfLocation();
+        ViewProvenance provenance = new ViewProvenance.SingleSourcePath(source, source, conversions,
                 ViewTerminal.completed());
-        return new EvidenceLocation.ViewAndLeaf(location, viewRange, provenance, source);
+        return new EvidenceLocation.ViewAndLeaf(recordRange, leaf, provenance, source);
+    }
+
+    private static ModelConstructionException invalidBtfLocation() {
+        return new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "location");
     }
 
     private static List<SupportObservation> bindSupports(List<SupportObservation> supports,
-            SourceAttempt source) {
+            SourceReport raw, SourceAttempt source, KernelResource resource) {
         java.util.ArrayList<SupportObservation> result = new java.util.ArrayList<>(supports.size());
         for (SupportObservation item : supports) {
             java.util.Optional<SourceAttempt> bound = item.source().isPresent()
                     ? item.source() : java.util.Optional.of(source);
+            EvidenceLocation location = source.providerAttempt().kind() == ProviderKind.SYMBOL
+                    ? bindLocation(item.location(), raw, source, resource) : item.location();
             result.add(new SupportObservation(item.query(), item.value(), item.method(),
-                    item.location(), bound, bindSupports(item.supports(), source), item.dependencyLink()));
+                    location, bound,
+                    bindSupports(item.supports(), raw, source, resource), item.dependencyLink()));
         }
         return List.copyOf(result);
     }
@@ -330,7 +952,7 @@ public final class KernelExtractors {
         return new SupportingFact<>((FactQuery<FactValue>) query, (FactResult<FactValue>) result);
     }
 
-    private static VerificationLevel evidenceLevel(List<CandidateEvidence> evidence) {
+    private static VerificationLevel evidenceLevel(List<? extends FactEvidence> evidence) {
         long families = evidence.stream().map(item -> item.method().family()).distinct().count();
         long recipes = evidence.stream().map(item -> List.of(item.method().family(), item.method().recipeCode()))
                 .distinct().count();
@@ -338,7 +960,12 @@ public final class KernelExtractors {
                 : recipes > 1 ? VerificationLevel.SAME_METHOD : VerificationLevel.SINGLE_SOURCE;
     }
 
-    static boolean policySatisfied(FactQuery<?> query, List<CandidateEvidence> evidence) {
+    static boolean policySatisfied(FactQuery<?> query, List<? extends FactEvidence> evidence) {
+        if (query instanceof FactQuery.DeviceTreeNode || query instanceof FactQuery.DeviceTreeProperty
+                || query instanceof FactQuery.DeviceTreeCompatible || query instanceof FactQuery.DeviceTreeMemory
+                || query instanceof FactQuery.DeviceTreeReservedMemory
+                || query instanceof FactQuery.PhysicalRegion || query instanceof FactQuery.KernelPhysicalLoad
+                || query instanceof FactQuery.KernelPhysicalOffset) return !evidence.isEmpty();
         VerificationPolicy policy;
         if (query instanceof FactQuery.MemberOffset item) policy = item.verification();
         else if (query instanceof FactQuery.TypeSize item) policy = item.verification();
@@ -349,7 +976,7 @@ public final class KernelExtractors {
         else policy = ((FactQuery.InitializedObject) query).verification();
         java.util.Set<EvidenceFamily> families = new java.util.HashSet<>();
         java.util.Set<EvidenceRecipe> recipes = new java.util.HashSet<>();
-        for (CandidateEvidence item : evidence) {
+        for (FactEvidence item : evidence) {
             families.add(item.method().family());
             recipes.add(new EvidenceRecipe(item.method().family(), item.method().recipeCode()));
         }

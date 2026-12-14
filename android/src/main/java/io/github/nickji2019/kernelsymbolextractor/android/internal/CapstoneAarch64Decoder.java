@@ -74,25 +74,73 @@ final class CapstoneAarch64Decoder implements Aarch64Decoder {
         if (Thread.currentThread().isInterrupted()) return new Step.Failed(Failure.DECODE_FAILED);
         try {
             long[] wire = nativeDecode(nativePointer, encodedWordLe, pcBits, faultStage);
-            if (wire == null || wire.length != 83) return new Step.Failed(Failure.DECODE_FAILED);
-            if (wire[0] == 1) return new Step.Undecoded();
-            if (wire[0] != 0 || wire[1] < 0 || wire[1] >= Mnemonic.values().length ||
-                    wire[2] < 0 || wire[2] > 8) return new Step.Failed(Failure.DECODE_FAILED);
-            Mnemonic mnemonic = wire[1] == 0 ? Mnemonic.OTHER
-                    : Mnemonic.values()[(int) wire[1] - 1];
-            List<Operand> operands = new ArrayList<>((int) wire[2]);
-            for (int index = 0; index < wire[2]; index++) {
-                int start = 3 + index * 10;
-                operands.add(toOperand(wire, start, encodedWordLe, pcBits, mnemonic));
-            }
-            if (mnemonic == Mnemonic.OTHER && !operands.isEmpty())
+            return decodeWire(wire, encodedWordLe, pcBits);
+        } catch (AddressOverflow failure) {
+            return new Step.Failed(Failure.ADDRESS_OVERFLOW);
+        } catch (RuntimeException | LinkageError | OutOfMemoryError failure) {
+            return new Step.Failed(Failure.DECODE_FAILED);
+        }
+    }
+
+    // Package-private to let JVM tests exercise malformed JNI payloads without loading the DSO.
+    static Step decodeWire(long[] wire, int encodedWordLe, long pcBits) {
+        if (wire == null || wire.length != 83) return new Step.Failed(Failure.DECODE_FAILED);
+        if (wire[0] == 1) return new Step.Undecoded();
+        if (wire[0] != 0 || wire[1] < 0 || wire[1] > 26 || wire[2] < 0 || wire[2] > 8)
+            return new Step.Failed(Failure.DECODE_FAILED);
+        try {
+            Mnemonic mnemonic = mnemonic((int) wire[1]);
+            if (!validShape(mnemonic, wire, (int) wire[2]) ||
+                    wire[1] >= 24 && !validMoveWide(wire, encodedWordLe, (int) wire[1]))
                 return new Step.Failed(Failure.DECODE_FAILED);
+            List<Operand> operands = new ArrayList<>((int) wire[2]);
+            for (int index = 0; index < wire[2]; index++)
+                operands.add(toOperand(wire, 3 + index * 10, encodedWordLe, pcBits, mnemonic));
             return new Step.Decoded(new Instruction(pcBits, mnemonic, operands));
         } catch (AddressOverflow failure) {
             return new Step.Failed(Failure.ADDRESS_OVERFLOW);
         } catch (RuntimeException | LinkageError | OutOfMemoryError failure) {
             return new Step.Failed(Failure.DECODE_FAILED);
         }
+    }
+
+    private static boolean validMoveWide(long[] wire, int word, int wireId) {
+        if (wire[2] != 2) return false;
+        long bits = Integer.toUnsignedLong(word);
+        if ((bits & 0x1f800000L) != 0x12800000L) return false;
+        int sf = (int) ((bits >>> 31) & 1L);
+        int opc = (int) ((bits >>> 29) & 3L);
+        int hw = (int) ((bits >>> 21) & 3L);
+        int expectedId = opc == 2 ? 24 : opc == 0 ? 25 : opc == 3 ? 26 : 0;
+        if (expectedId != wireId || sf == 0 && hw >= 2) return false;
+        long encodedRd = (bits & 31L) | (sf == 1 ? 32L : 0L) | ((bits & 31L) == 31 ? 128L : 0L);
+        int first = 3;
+        int second = 13;
+        return wire[first] == 1 && wire[first + 1] == encodedRd && wire[first + 2] == 0 &&
+                wire[first + 3] == 0 && wire[first + 4] == 0 && wire[second] == 6 &&
+                wire[second + 1] == ((bits >>> 5) & 0xffffL) && wire[second + 2] == hw * 16L &&
+                wire[second + 3] == 0 && wire[second + 4] == 0 && wire[second + 5] == 0 &&
+                wire[second + 6] == 0 && wire[second + 7] == 0 && wire[second + 8] == 0 &&
+                wire[second + 9] == 0;
+    }
+
+    private static boolean validShape(Mnemonic mnemonic, long[] wire, int count) {
+        if (mnemonic == Mnemonic.MOVZ || mnemonic == Mnemonic.MOVN || mnemonic == Mnemonic.MOVK)
+            return count == 2 && wire[3] == 1 && wire[13] == 6;
+        int[] expected = switch (mnemonic) {
+            case B, B_COND -> new int[]{3};
+            case CBZ, CBNZ -> new int[]{1, 3};
+            case TBZ, TBNZ -> new int[]{1, 2, 3};
+            case BR, BLR, RET -> new int[]{1};
+            case CASA -> new int[]{1, 1, 4};
+            case STSET, STCLR -> new int[]{1, 4};
+            default -> null;
+        };
+        if (expected == null) return true;
+        if (count != expected.length) return false;
+        for (int index = 0; index < expected.length; index++)
+            if (wire[3 + index * 10] != expected[index]) return false;
+        return true;
     }
 
     @Override public CloseResult close() {
@@ -125,6 +173,8 @@ final class CapstoneAarch64Decoder implements Aarch64Decoder {
             }
             case 5 -> new SystemRegister(wire[start + 1] == 1
                     ? SystemRegisterName.SP_EL0 : SystemRegisterName.OTHER);
+            case 6 -> new MoveWideImmediate(Math.toIntExact(wire[start + 1]),
+                    Math.toIntExact(wire[start + 2]));
             default -> throw new IllegalArgumentException("operand");
         };
     }
@@ -150,6 +200,18 @@ final class CapstoneAarch64Decoder implements Aarch64Decoder {
         if (mnemonic == Mnemonic.BL) {
             base = pc;
             offset = (word << 6 >> 6) * 4L;
+        } else if (mnemonic == Mnemonic.B) {
+            base = pc;
+            offset = signExtend(word & 0x03ff_ffff, 26) * 4L;
+        } else if (mnemonic == Mnemonic.B_COND) {
+            base = pc;
+            offset = signExtend((word >>> 5) & 0x7ffff, 19) * 4L;
+        } else if (mnemonic == Mnemonic.CBZ || mnemonic == Mnemonic.CBNZ) {
+            base = pc;
+            offset = signExtend((word >>> 5) & 0x7ffff, 19) * 4L;
+        } else if (mnemonic == Mnemonic.TBZ || mnemonic == Mnemonic.TBNZ) {
+            base = pc;
+            offset = signExtend((word >>> 5) & 0x3fff, 14) * 4L;
         } else if (mnemonic == Mnemonic.ADRP) {
             base = pc & ~4095L;
             int imm21 = ((word >>> 5) & 0x7ffff) << 2 | ((word >>> 29) & 3);
@@ -161,6 +223,44 @@ final class CapstoneAarch64Decoder implements Aarch64Decoder {
         if (offset >= 0 ? Long.compareUnsigned(result, base) < 0
                 : Long.compareUnsigned(result, base) > 0) throw new AddressOverflow();
         return result;
+    }
+
+    private static Mnemonic mnemonic(int wireId) {
+        return switch (wireId) {
+            case 0 -> Mnemonic.OTHER;
+            case 1 -> Mnemonic.MRS;
+            case 2 -> Mnemonic.BL;
+            case 3 -> Mnemonic.STP;
+            case 4 -> Mnemonic.SUB;
+            case 5 -> Mnemonic.ADD;
+            case 6 -> Mnemonic.CMP;
+            case 7 -> Mnemonic.ADRP;
+            case 8 -> Mnemonic.LDR;
+            case 9 -> Mnemonic.STR;
+            case 10 -> Mnemonic.STLR;
+            case 11 -> Mnemonic.MOV;
+            case 12 -> Mnemonic.B;
+            case 13 -> Mnemonic.B_COND;
+            case 14 -> Mnemonic.CBZ;
+            case 15 -> Mnemonic.CBNZ;
+            case 16 -> Mnemonic.TBZ;
+            case 17 -> Mnemonic.TBNZ;
+            case 18 -> Mnemonic.BR;
+            case 19 -> Mnemonic.BLR;
+            case 20 -> Mnemonic.RET;
+            case 21 -> Mnemonic.CASA;
+            case 22 -> Mnemonic.STSET;
+            case 23 -> Mnemonic.STCLR;
+            case 24 -> Mnemonic.MOVZ;
+            case 25 -> Mnemonic.MOVN;
+            case 26 -> Mnemonic.MOVK;
+            default -> throw new IllegalArgumentException("mnemonic");
+        };
+    }
+
+    private static long signExtend(int value, int bits) {
+        int shift = Integer.SIZE - bits;
+        return (long) (value << shift) >> shift;
     }
 
     private static final class AddressOverflow extends RuntimeException {}

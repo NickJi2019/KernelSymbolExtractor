@@ -3,6 +3,7 @@ package io.github.nickji2019.kernelsymbolextractor.internal.input
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
 import io.github.nickji2019.kernelsymbolextractor.internal.ExtractionLimits
+import io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OptionalReadFailed
@@ -13,6 +14,9 @@ import java.nio.ByteBuffer
 
 internal class TargetMismatch : RuntimeException()
 class ScratchResourceFailed : RuntimeException()
+
+internal data class ResolvedBtfOccurrence(val material: BtfMaterial,
+    val damage: DamageObservation? = null)
 
 internal sealed interface PreparedSymbolImage {
     data class Invalid(val state: SourceState, val reason: String, val format: DetectedFormat,
@@ -27,10 +31,45 @@ internal object ArtifactResolver {
     internal data class StreamResult(val state: SourceState, val reason: String,
         val format: DetectedFormat, val steps: List<ArtifactConversionStep>)
 
+    private data class DiscoveredTable(val sourceOffset: Long, val imageOffset: Long,
+        val length: Long, val endianness: Endianness, val checked: List<ByteSpan>)
+    internal data class ByteSpan(val offset: Long, val length: Long)
+    private data class DiscoveredDamage(val sourceOffset: Long, val imageOffset: Long,
+        val checked: List<ByteSpan>, val unknown: List<ByteSpan>,
+        val provenEnvelopeEnd: Long?, val reason: StableCode)
+    private sealed interface DiscoverySet {
+        data object Absent : DiscoverySet
+        data class Invalid(val code: StableCode) : DiscoverySet
+        data class Ready(val tables: List<DiscoveredTable>, val damages: List<DiscoveredDamage>) : DiscoverySet
+    }
+
     /** One selected source route; the callback sees only a bounded BTF table. */
     fun streamBtf(source: SourceReader, kind: SourceKind, target: BtfTarget,
         checkpoint: OperationCheckpoint, scratchFaults: ScratchImageFaults,
         onTable: (BoundedReader, Endianness) -> Pair<SourceState, String>): StreamResult {
+        return streamBtfInternal(source, kind, target, checkpoint, scratchFaults,
+            multiTableImage = false, onTable = { table, endianness, _, _ -> onTable(table, endianness) })
+    }
+
+    /** Enumerates complete tables in an Image synchronously, retaining each table's physical span. */
+    internal fun streamBtfOccurrences(source: SourceReader, kind: SourceKind, target: BtfTarget,
+        checkpoint: OperationCheckpoint, scratchFaults: ScratchImageFaults,
+        onTable: (BoundedReader, Endianness, List<ArtifactConversionStep>, DetectedFormat) ->
+            Pair<SourceState, String>,
+        onDamage: (Long, List<ByteSpan>, List<ByteSpan>, StableCode,
+            List<ArtifactConversionStep>, DetectedFormat) -> Unit =
+            { _, _, _, _, _, _ -> }):
+        StreamResult = streamBtfInternal(source, kind, target, checkpoint, scratchFaults,
+            multiTableImage = true, onTable = onTable, onDamage = onDamage)
+
+    private fun streamBtfInternal(source: SourceReader, kind: SourceKind, target: BtfTarget,
+        checkpoint: OperationCheckpoint, scratchFaults: ScratchImageFaults,
+        multiTableImage: Boolean,
+        onTable: (BoundedReader, Endianness, List<ArtifactConversionStep>, DetectedFormat) ->
+            Pair<SourceState, String>,
+        onDamage: (Long, List<ByteSpan>, List<ByteSpan>, StableCode,
+            List<ArtifactConversionStep>, DetectedFormat) -> Unit =
+            { _, _, _, _, _, _ -> }): StreamResult {
         var format = DetectedFormat.UNKNOWN
         val steps = ArrayList<ArtifactConversionStep>(3)
         fun result(state: SourceState, reason: String) =
@@ -55,7 +94,8 @@ internal object ArtifactResolver {
         }
         if (!accepted) return result(SourceState.FORMAT_UNSUPPORTED, "input.format_unsupported")
 
-        fun scanLocated(reader: BoundedReader, discovery: Discovery): StreamResult {
+        fun scanLocated(reader: BoundedReader, discovery: Discovery,
+            tableSteps: List<ArtifactConversionStep> = steps.toList()): StreamResult {
             when (discovery) {
                 Discovery.Absent -> return result(SourceState.BTF_ABSENT, "btf.no_table")
                 is Discovery.Invalid -> return result(when (discovery.code.value()) {
@@ -78,13 +118,56 @@ internal object ArtifactResolver {
                             return reader.readFully(base + offset, length)
                         }
                     }
-                    val (state, reason) = onTable(table, discovery.endianness)
+                    val (state, reason) = onTable(table, discovery.endianness, tableSteps, format)
                     return result(state, reason)
                 }
             }
         }
 
         fun scanImage(reader: BoundedReader, offset: Long, size: Long): StreamResult {
+            if (multiTableImage) {
+                val discovered = discoverBtfOccurrences(reader, offset, size, checkpoint)
+                val occurrences = when (discovered) {
+                    DiscoverySet.Absent -> return result(SourceState.BTF_ABSENT, "btf.no_table")
+                    is DiscoverySet.Invalid -> return result(when (discovered.code.value()) {
+                        "btf.limit_exceeded" -> SourceState.LIMIT_EXCEEDED
+                        else -> SourceState.BTF_CORRUPT
+                    }, discovered.code.value())
+                    is DiscoverySet.Ready -> discovered
+                }
+                val events = (occurrences.tables.map { it.imageOffset to it } +
+                    occurrences.damages.map { it.imageOffset to it }).sortedBy { it.first }
+                var partial = false
+                for ((_, event) in events) {
+                    checkpoint.check()
+                    if (event is DiscoveredDamage) {
+                        onDamage(event.imageOffset, event.checked, event.unknown, event.reason,
+                            steps.toList(), format)
+                        partial = true
+                        continue
+                    }
+                    val occurrence = event as DiscoveredTable
+                    if ((occurrence.endianness == Endianness.LITTLE) !=
+                        (target == BtfTarget.AARCH64_LE)) {
+                        onDamage(occurrence.imageOffset, occurrence.checked,
+                            complement(occurrence.length, occurrence.checked),
+                            StableCode("btf.target_mismatch"), steps.toList(), format)
+                        partial = true
+                        continue
+                    }
+                    val tableSteps = steps + ArtifactConversionStep(
+                        ArtifactConversionOperation.IMAGE_BTF_SLICE,
+                        UInt64.fromBits(occurrence.imageOffset), UInt64.fromBits(occurrence.length),
+                        DetectedFormat.RAW_BTF, UInt64.fromBits(occurrence.length))
+                    val table = boundedTable(reader, occurrence.sourceOffset, occurrence.length)
+                    val (state, reason) = onTable(table, occurrence.endianness, tableSteps, format)
+                    if (state == SourceState.LIMIT_EXCEEDED)
+                        return result(SourceState.LIMIT_EXCEEDED, reason)
+                    if (state != SourceState.READY) partial = true
+                }
+                return result(if (partial) SourceState.PARTIAL else SourceState.READY,
+                    if (partial) "btf.partial" else "provider.completed")
+            }
             val discovery = discoverBtf(reader, offset, size, null, checkpoint)
             if (discovery is Discovery.Ready) steps += ArtifactConversionStep(
                 ArtifactConversionOperation.IMAGE_BTF_SLICE,
@@ -196,6 +279,71 @@ internal object ArtifactResolver {
             val length: Long, val endianness: Endianness) : Discovery
     }
 
+    private fun boundedTable(reader: BoundedReader, base: Long, tableSize: Long): BoundedReader =
+        object : BoundedReader {
+            override val size = tableSize
+            override fun readFully(offset: Long, length: Int): ByteChunk {
+                if (offset < 0 || length < 1 || offset > tableSize ||
+                    length.toLong() > tableSize - offset)
+                    throw InputFailed(StableCode("input.invalid_range"))
+                return reader.readFully(Math.addExact(base, offset), length)
+            }
+        }
+
+    private fun discoverBtfOccurrences(source: BoundedReader, imageOffset: Long,
+        imageSize: Long, checkpoint: OperationCheckpoint): DiscoverySet {
+        if (imageOffset < 0 || imageSize < 0 || imageOffset > source.size ||
+            imageSize > source.size - imageOffset) return DiscoverySet.Invalid(StableCode("btf.malformed"))
+        var cursor = 0L
+        var signatures = 0L
+        val damages = ArrayList<DiscoveredDamage>()
+        val tables = ArrayList<DiscoveredTable>()
+        while (cursor < imageSize) {
+            checkpoint.check()
+            val length = minOf(imageSize - cursor, 65_539L).toInt()
+            val bytes = source.readFully(Math.addExact(imageOffset, cursor), length).asReadOnlyBuffer()
+            val inspected = minOf(65_536, length - 1)
+            var skipTo: Long? = null
+            for (index in 0 until inspected) {
+                if (index + 3 >= length || !magicBtf(bytes, index) ||
+                    (bytes.get(index + 2).toInt() and 0xff) != 1 ||
+                    (bytes.get(index + 3).toInt() and 0xff) != 0) continue
+                signatures = Math.addExact(signatures, 1)
+                if (signatures > StandardLimits.btf.maxBtfTypes().toLong())
+                    return DiscoverySet.Invalid(StableCode("btf.limit_exceeded"))
+                when (val checked = inspectBtfCandidate(source, imageOffset, imageSize,
+                    cursor + index.toLong())) {
+                    Candidate.Noise -> Unit
+                    is Candidate.Valid -> {
+                        val spanEnd = try { Math.addExact(checked.span.imageOffset, checked.span.length) }
+                            catch (_: ArithmeticException) {
+                                return DiscoverySet.Invalid(StableCode("btf.malformed"))
+                            }
+                        if (spanEnd <= checked.span.imageOffset || spanEnd > imageSize)
+                            return DiscoverySet.Invalid(StableCode("btf.malformed"))
+                        tables += DiscoveredTable(checked.span.sourceOffset, checked.span.imageOffset,
+                            checked.span.length, checked.span.endianness, checked.span.checked)
+                        skipTo = spanEnd
+                        break
+                    }
+                    is Candidate.Invalid -> {
+                        val occurrenceOffset = cursor + index.toLong()
+                        damages += DiscoveredDamage(Math.addExact(imageOffset, occurrenceOffset),
+                            occurrenceOffset, checked.checked, checked.unknown,
+                            checked.provenEnvelopeEnd, checked.code)
+                        if (checked.provenEnvelopeEnd != null) {
+                            skipTo = Math.addExact(occurrenceOffset, checked.provenEnvelopeEnd)
+                            break
+                        }
+                    }
+                }
+            }
+            cursor = skipTo ?: cursor + minOf(65_536L, imageSize - cursor)
+        }
+        return if (tables.isEmpty() && damages.isEmpty()) DiscoverySet.Absent
+            else DiscoverySet.Ready(tables.toList(), damages.toList())
+    }
+
     fun convert(source: SourceReader, kind: SourceKind, target: BtfTarget,
         checkpoint: OperationCheckpoint): BtfMaterial {
         var data: BtfData? = null
@@ -214,6 +362,98 @@ internal object ArtifactResolver {
         return BtfMaterial(kind, streamed.format, target, streamed.state,
             StableCode(streamed.reason), UInt64.fromBits(source.size), streamed.steps,
             if (streamed.state == SourceState.READY) data else null)
+    }
+
+    /** Extracts BTF from one already-prepared view without reopening its root or decoding it again. */
+    fun convertPreparedResource(resource: KernelResource, reader: SourceReader,
+        rootSourceSize: Long, checkpoint: OperationCheckpoint): BtfMaterial {
+        val origin = resource.origin()
+        val target = when (resource) {
+            is BtfTable -> resource.target()
+            is Arm64Image -> if (resource.endianness() == Endianness.LITTLE)
+                BtfTarget.AARCH64_LE else BtfTarget.AARCH64_BE
+            else -> throw InputFailed(StableCode("input.source_contract"))
+        }
+        fun material(state: SourceState, reason: String, steps: List<ArtifactConversionStep> = origin.steps(),
+            data: BtfData? = null) = BtfMaterial(origin.sourceKind(), origin.format(), target, state,
+                StableCode(reason), UInt64.fromBits(rootSourceSize), steps, data)
+
+        if (resource is BtfTable) {
+            if (resource.size() !in 1..BtfData.MAX_BYTES.toLong())
+                return material(SourceState.LIMIT_EXCEEDED, "btf.limit_exceeded")
+            val copied = BtfDataFillBridge.copyFrom(resource.size().toInt()) { offset, length ->
+                checkpoint.check()
+                reader.readFully(offset, length)
+            }
+            checkpoint.check()
+            return material(SourceState.READY, "btf.ready", data = copied)
+        }
+
+        resource as Arm64Image
+        var data: BtfData? = null
+        val streamed = streamBtf(reader, SourceKind.ARM64_IMAGE, target, checkpoint,
+            ScratchImageFaults.NONE) { table, _ ->
+            if (table.size !in 1L..BtfData.MAX_BYTES.toLong())
+                Pair(SourceState.LIMIT_EXCEEDED, "btf.limit_exceeded")
+            else {
+                data = BtfDataFillBridge.copyFrom(table.size.toInt()) { offset, length ->
+                    checkpoint.check()
+                    table.readFully(offset, length)
+                }
+                checkpoint.check()
+                Pair(SourceState.READY, "btf.ready")
+            }
+        }
+        val steps = origin.steps() + streamed.steps
+        return material(streamed.state, streamed.reason, steps,
+            if (streamed.state == SourceState.READY) data else null)
+    }
+
+    /** Converts each complete table in one already-selected Image into an independent material. */
+    fun convertPreparedOccurrences(resource: KernelResource, reader: SourceReader,
+        rootSourceSize: Long, checkpoint: OperationCheckpoint): List<ResolvedBtfOccurrence> {
+        if (resource !is Arm64Image) return listOf(
+            ResolvedBtfOccurrence(convertPreparedResource(resource, reader, rootSourceSize, checkpoint)))
+        val origin = resource.origin()
+        val target = if (resource.endianness() == Endianness.LITTLE)
+            BtfTarget.AARCH64_LE else BtfTarget.AARCH64_BE
+        val materials = ArrayList<ResolvedBtfOccurrence>()
+        val streamed = streamBtfOccurrences(reader, SourceKind.ARM64_IMAGE, target, checkpoint,
+            ScratchImageFaults.NONE, onTable = { table, _, tableSteps, _ ->
+            if (table.size !in 1L..BtfData.MAX_BYTES.toLong()) {
+                val steps = origin.steps() + tableSteps
+                materials += ResolvedBtfOccurrence(BtfMaterial(origin.sourceKind(), origin.format(),
+                    target, SourceState.LIMIT_EXCEEDED, StableCode("btf.limit_exceeded"),
+                    UInt64.fromBits(rootSourceSize), steps, null))
+                Pair(SourceState.LIMIT_EXCEEDED, "btf.limit_exceeded")
+            } else {
+                val data = BtfDataFillBridge.copyFrom(table.size.toInt()) { offset, length ->
+                    checkpoint.check()
+                    table.readFully(offset, length)
+                }
+                checkpoint.check()
+                materials += ResolvedBtfOccurrence(BtfMaterial(origin.sourceKind(), origin.format(), target,
+                    SourceState.READY, StableCode("btf.ready"), UInt64.fromBits(rootSourceSize),
+                    origin.steps() + tableSteps, data))
+                Pair(SourceState.READY, "btf.ready")
+            }
+        }, onDamage = { imageOffset, checked, unknown, reason, damageSteps, _ ->
+            fun ranges(spans: List<ByteSpan>) = spans.map { span ->
+                val start = Math.addExact(imageOffset, span.offset)
+                val end = Math.addExact(start, span.length)
+                DamageRange(CheckedInterval(UInt64.fromBits(start), UInt64.fromBits(end)),
+                    EvidenceLocation.ArtifactByteRange(UInt64.fromBits(start), UInt64.fromBits(span.length)))
+            }
+            val damage = DamageObservation(reason, ranges(checked), ranges(unknown))
+            val state = if (reason.value() == "btf.target_mismatch") SourceState.TARGET_MISMATCH
+                else SourceState.PARTIAL
+            materials += ResolvedBtfOccurrence(BtfMaterial(origin.sourceKind(), origin.format(), target,
+                state, reason, UInt64.fromBits(rootSourceSize), origin.steps() + damageSteps, null), damage)
+        })
+        if (materials.isNotEmpty()) return materials.toList()
+        return listOf(ResolvedBtfOccurrence(BtfMaterial(origin.sourceKind(), origin.format(), target,
+            streamed.state, StableCode(streamed.reason), UInt64.fromBits(rootSourceSize),
+            origin.steps() + streamed.steps, null)))
     }
 
     /** Builds BTF material from an Image already prepared and owned by the analyzer scope. */
@@ -265,6 +505,57 @@ internal object ArtifactResolver {
             table.readFully(offset, length)
         }
         return material(SourceState.READY, "btf.ready", steps, copied)
+    }
+
+    /** Converts all complete BTF occurrences from a prepared Image view, retaining each slice. */
+    fun convertPreparedImageOccurrences(view: MaterialView, target: BtfTarget,
+        checkpoint: OperationCheckpoint): List<BtfMaterial> {
+        val reader = view.reader ?: return listOf(BtfMaterial(view.sourceKind, view.rootFormat, target,
+            view.terminal, StableCode(view.reason), UInt64.fromBits(view.sourceSize), view.steps, null))
+        // A prepared Image's reader is the selected logical view. Keep header format/target
+        // validation below, but scan the whole bounded view just like the streaming path.
+        val imageSize = reader.size
+        fun invalid(state: SourceState, reason: String) = listOf(BtfMaterial(view.sourceKind,
+            view.rootFormat, target, state, StableCode(reason), UInt64.fromBits(view.sourceSize),
+            view.steps, null))
+        if (imageSize < 64L) return invalid(SourceState.FORMAT_UNSUPPORTED,
+            "input.kernel_format_unsupported")
+        val header = reader.readFully(0, 64).asReadOnlyBuffer()
+        imageCheck(header)?.let { return invalid(it, "input.kernel_corrupt") }
+        try { verifyImageTarget(header, target) }
+        catch (_: TargetMismatch) { return invalid(SourceState.TARGET_MISMATCH, "btf.target_mismatch") }
+        val found = when (val found = discoverBtfOccurrences(reader, 0, imageSize, checkpoint)) {
+            DiscoverySet.Absent -> return invalid(SourceState.BTF_ABSENT, "btf.no_table")
+            is DiscoverySet.Invalid -> return invalid(when (found.code.value()) {
+                "btf.limit_exceeded" -> SourceState.LIMIT_EXCEEDED
+                else -> SourceState.BTF_CORRUPT
+            }, found.code.value())
+            is DiscoverySet.Ready -> found
+        }
+        val materials = ArrayList<BtfMaterial>(found.tables.size + found.damages.size)
+        for (table in found.tables) {
+            checkpoint.check()
+            if ((table.endianness == Endianness.LITTLE) != (target == BtfTarget.AARCH64_LE))
+                return invalid(SourceState.TARGET_MISMATCH, "btf.target_mismatch")
+            val steps = view.steps + ArtifactConversionStep(ArtifactConversionOperation.IMAGE_BTF_SLICE,
+                UInt64.fromBits(table.imageOffset), UInt64.fromBits(table.length),
+                DetectedFormat.RAW_BTF, UInt64.fromBits(table.length))
+            if (table.length !in 1L..BtfData.MAX_BYTES.toLong())
+                return invalid(SourceState.LIMIT_EXCEEDED, "btf.limit_exceeded")
+            val bounded = boundedTable(reader, table.sourceOffset, table.length)
+            val data = BtfDataFillBridge.copyFrom(table.length.toInt()) { offset, length ->
+                checkpoint.check()
+                bounded.readFully(offset, length)
+            }
+            materials += BtfMaterial(view.sourceKind, view.rootFormat, target, SourceState.READY,
+                StableCode("btf.ready"), UInt64.fromBits(view.sourceSize), steps, data)
+        }
+        for (damage in found.damages) {
+            checkpoint.check()
+            materials += BtfMaterial(view.sourceKind, view.rootFormat, target, SourceState.PARTIAL,
+                damage.reason, UInt64.fromBits(view.sourceSize), view.steps, null)
+        }
+        return materials.toList()
     }
 
     /** Prepares one caller-selected boot or Image for the Symbol provider. */
@@ -390,12 +681,13 @@ internal object ArtifactResolver {
             throw TargetMismatch()
     }
 
-    private data class Span(val sourceOffset: Long, val imageOffset: Long,
-        val length: Long, val endianness: Endianness)
-    private sealed interface Candidate {
+    internal data class Span(val sourceOffset: Long, val imageOffset: Long,
+        val length: Long, val endianness: Endianness, val checked: List<ByteSpan> = emptyList())
+    internal sealed interface Candidate {
         data object Noise : Candidate
         data class Valid(val span: Span) : Candidate
-        data class Invalid(val code: StableCode) : Candidate
+        data class Invalid(val code: StableCode, val checked: List<ByteSpan>,
+            val unknown: List<ByteSpan>, val provenEnvelopeEnd: Long?) : Candidate
     }
 
     private fun discoverBtf(source: BoundedReader, imageOffset: Long,
@@ -443,31 +735,56 @@ internal object ArtifactResolver {
         return Discovery.Ready(span.sourceOffset, span.imageOffset, span.length, span.endianness)
     }
 
-    private fun inspectBtfCandidate(source: BoundedReader, imageOffset: Long,
-        imageSize: Long, relativeOffset: Long): Candidate {
-        val malformed = Candidate.Invalid(StableCode("btf.malformed"))
-        if (relativeOffset > imageSize - 24) return malformed
-        val bytes = source.readFully(imageOffset + relativeOffset, 24).asReadOnlyBuffer()
-        if (!magicBtf(bytes, 0)) return malformed
-        val little = (bytes.get(0).toInt() and 0xff) == 0x9f
-        if ((bytes.get(2).toInt() and 0xff) != 1 || (bytes.get(3).toInt() and 0xff) != 0)
-            return Candidate.Invalid(StableCode("btf.kind_unsupported"))
+    internal fun inspectBtfCandidate(source: BoundedReader, imageOffset: Long,
+        imageSize: Long, relativeOffset: Long, requireAlignedTypeLength: Boolean = false): Candidate {
+        val checked = ArrayList<ByteSpan>()
+        var provenEnvelopeEnd: Long? = null
+        fun unknown(): List<ByteSpan> {
+            val limit = imageSize - relativeOffset
+            var cursor = 0L
+            val gaps = ArrayList<ByteSpan>()
+            for (span in checked.sortedBy { it.offset }) {
+                if (span.offset > cursor) gaps += ByteSpan(cursor, span.offset - cursor)
+                cursor = maxOf(cursor, Math.addExact(span.offset, span.length))
+            }
+            if (cursor < limit) gaps += ByteSpan(cursor, limit - cursor)
+            return gaps
+        }
+        fun invalid(code: String = "btf.malformed") = Candidate.Invalid(StableCode(code),
+            checked.toList(), unknown(), provenEnvelopeEnd)
+        if (relativeOffset < 0 || relativeOffset >= imageSize) return invalid()
+        val available = imageSize - relativeOffset
+        if (available < 4) {
+            if (available > 0) checked += ByteSpan(0, available)
+            return invalid()
+        }
+        val signature = source.readFully(Math.addExact(imageOffset, relativeOffset), 4).asReadOnlyBuffer()
+        checked += ByteSpan(0, 4)
+        if (!magicBtf(signature, 0)) return invalid()
+        val little = (signature.get(0).toInt() and 0xff) == 0x9f
+        if ((signature.get(2).toInt() and 0xff) != 1 || (signature.get(3).toInt() and 0xff) != 0)
+            return invalid("btf.kind_unsupported")
         fun word(offset: Int): Long {
+            val bytes = source.readFully(Math.addExact(imageOffset,
+                Math.addExact(relativeOffset, offset.toLong())), 4).asReadOnlyBuffer()
+            checked += ByteSpan(offset.toLong(), 4)
             var value = 0L
             for (index in 0..3) {
-                val byte = bytes.get(offset + index).toLong() and 0xffL
+                val byte = bytes.get(index).toLong() and 0xffL
                 value = value or (byte shl (if (little) index * 8 else (3 - index) * 8))
             }
             return value
         }
+        if (available < 24) return invalid()
         val headerLength = word(4)
         val typeOffset = word(8)
         val typeLength = word(12)
         val stringOffset = word(16)
         val stringLength = word(20)
-        val available = imageSize - relativeOffset
         if (typeOffset > available && stringOffset > available) return Candidate.Noise
-        if (headerLength < 24L || typeOffset % 4L != 0L || stringLength < 1L) return malformed
+        if (headerLength < 24L || typeOffset % 4L != 0L ||
+            requireAlignedTypeLength && typeLength % 4L != 0L ||
+            stringLength < 1L) return invalid()
         val typeStart: Long
         val typeEnd: Long
         val stringStart: Long
@@ -478,16 +795,21 @@ internal object ArtifactResolver {
             stringStart = Math.addExact(headerLength, stringOffset)
             stringEnd = Math.addExact(stringStart, stringLength)
         } catch (_: ArithmeticException) {
-            return malformed
+            return invalid()
         }
         if (typeEnd > stringStart || stringEnd > available ||
-            typeEnd > available || stringEnd <= headerLength) return malformed
+            typeEnd > available || stringEnd <= headerLength) return invalid()
+        provenEnvelopeEnd = maxOf(typeEnd, stringEnd)
         val absoluteStringStart = imageOffset + relativeOffset + stringStart
-        if (source.readFully(absoluteStringStart, 1).asReadOnlyBuffer().get(0).toInt() != 0 ||
-            source.readFully(absoluteStringStart + stringLength - 1, 1).asReadOnlyBuffer().get(0).toInt() != 0)
-            return malformed
+        checked += ByteSpan(stringStart, 1)
+        val firstStringByte = source.readFully(absoluteStringStart, 1).asReadOnlyBuffer().get(0).toInt()
+        checked += ByteSpan(stringStart + stringLength - 1, 1)
+        val finalStringByte = source.readFully(absoluteStringStart + stringLength - 1, 1)
+            .asReadOnlyBuffer().get(0).toInt()
+        if (firstStringByte != 0 || finalStringByte != 0) return invalid()
         return Candidate.Valid(Span(imageOffset + relativeOffset, relativeOffset,
-            maxOf(typeEnd, stringEnd), if (little) Endianness.LITTLE else Endianness.BIG))
+            maxOf(typeEnd, stringEnd), if (little) Endianness.LITTLE else Endianness.BIG,
+            checked.toList()))
     }
 
     private fun magicBtf(bytes: ByteBuffer, offset: Int): Boolean {
@@ -495,6 +817,17 @@ internal object ArtifactResolver {
         val first = bytes.get(offset).toInt() and 0xff
         val second = bytes.get(offset + 1).toInt() and 0xff
         return (first == 0x9f && second == 0xeb) || (first == 0xeb && second == 0x9f)
+    }
+
+    private fun complement(limit: Long, spans: List<ByteSpan>): List<ByteSpan> {
+        var cursor = 0L
+        val gaps = ArrayList<ByteSpan>()
+        for (span in spans.sortedBy { it.offset }) {
+            if (span.offset > cursor) gaps += ByteSpan(cursor, span.offset - cursor)
+            cursor = maxOf(cursor, Math.addExact(span.offset, span.length))
+        }
+        if (cursor < limit) gaps += ByteSpan(cursor, limit - cursor)
+        return gaps
     }
 
     internal fun littleInt(bytes: ByteBuffer, offset: Int): Int =

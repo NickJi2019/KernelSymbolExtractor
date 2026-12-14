@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets
 
 internal object BuildIdentityProvider {
     private const val RESOURCE =
-        "META-INF/kernel-symbol-extractor/kernel-symbol-extractor-engine/build-identity.json"
+        "META-INF/kernel-symbol-extractor/kernel-symbol-extractor/build-identity.json"
 
     fun current(classLoader: ClassLoader = BuildIdentityProvider::class.java.classLoader): ExtractorBuildIdentity {
         val bytes = classLoader.getResourceAsStream(RESOURCE)?.use { it.readBytes() }

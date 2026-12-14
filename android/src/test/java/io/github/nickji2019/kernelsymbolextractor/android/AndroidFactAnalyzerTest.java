@@ -1,6 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.android;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
@@ -42,8 +43,7 @@ public final class AndroidFactAnalyzerTest {
         var symbol = FactQuery.symbol("init_cred", AddressSpace.TEXT_RELATIVE, policy);
         var object = FactQuery.initializedObject("init_cred", "cred", policy);
         AnalysisRequest request = AnalysisRequest.of(pid, size, layout, symbol, object);
-        var outcome = AndroidKernelExtractors.analyzer().analyze(request,
-                List.of(KernelInput.androidBoot(boot, BtfTarget.AARCH64_LE, UInt64.fromBits(0))), List.of());
+        var outcome = analyzePreparedBoot(request, boot);
         assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
         var report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
         assertEquals(1496L, report.result(pid).candidates().get(0).value().value().toBits());
@@ -62,8 +62,7 @@ public final class AndroidFactAnalyzerTest {
         var layout = FactQuery.structLayout("kse_absent_type", policy);
         var symbol = FactQuery.symbol("init_cred", AddressSpace.TEXT_RELATIVE, policy);
         AnalysisRequest request = AnalysisRequest.of(object, layout, symbol);
-        var outcome = AndroidKernelExtractors.analyzer().analyze(request,
-                List.of(KernelInput.androidBoot(boot, BtfTarget.AARCH64_LE, UInt64.fromBits(0))), List.of());
+        var outcome = analyzePreparedBoot(request, boot);
         assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
         var report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
         assertEquals(FactState.NO_CANDIDATE, report.result(object).state());
@@ -78,12 +77,36 @@ public final class AndroidFactAnalyzerTest {
                 AddressSpace.TEXT_RELATIVE, new VerificationPolicy.RequireIndependentFamilies(1)));
         Thread.currentThread().interrupt();
         try {
-            assertTrue(AndroidKernelExtractors.analyzer().analyze(request,
-                    List.of(KernelInput.androidBoot(source, BtfTarget.AARCH64_LE, UInt64.fromBits(0))),
-                    List.of()) instanceof ExtractionOutcome.Cancelled<?>);
+            assertTrue(analyzePreparedBoot(request, source) instanceof ExtractionOutcome.Cancelled<?>);
             assertEquals(0, opens.get());
         } finally {
             Thread.interrupted();
+        }
+    }
+
+    private static ExtractionOutcome<CombinedFactReport> analyzePreparedBoot(
+            AnalysisRequest request, ArtifactSource source) {
+        PreparationOutcome preparation = KernelResources.prepare(KernelSource.androidBoot(source));
+        if (!(preparation instanceof PreparationOutcome.Ready ready)) {
+            if (preparation instanceof PreparationOutcome.Cancelled cancelled)
+                return new ExtractionOutcome.Cancelled<>(cancelled.reason());
+            if (preparation instanceof PreparationOutcome.Rejected rejected)
+                return new ExtractionOutcome.Rejected<>(rejected.stage(), rejected.failure());
+            if (preparation instanceof PreparationOutcome.Failed failed)
+                return new ExtractionOutcome.Failed<>(failed.stage(), failed.failure());
+            throw new AssertionError(preparation);
+        }
+        try (PreparedResources owner = ready.resources()) {
+            List<KernelResource> resources = owner.resources();
+            var offsets = resources.stream().filter(Arm64Image.class::isInstance)
+                    .map(Arm64Image.class::cast).collect(java.util.stream.Collectors.toMap(
+                            image -> image, image -> UInt64.fromBits(0)));
+            return AndroidKernelExtractors.analyzer().analyzePrepared(request, resources, offsets, List.of());
+        } catch (java.io.IOException failure) {
+            return new ExtractionOutcome.Failed<>(FailureStage.CLEANUP,
+                    new ExtractionFailure(new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode(
+                            "analysis.cleanup_failed"), new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode(
+                            "test.owner_close_failed")));
         }
     }
 }

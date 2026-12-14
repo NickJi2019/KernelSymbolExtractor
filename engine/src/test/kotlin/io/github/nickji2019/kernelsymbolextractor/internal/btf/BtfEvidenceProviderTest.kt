@@ -1,14 +1,19 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.btf
 
 import io.github.nickji2019.kernelsymbolextractor.api.*
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ProviderReportContractValidator
+import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
 import io.github.nickji2019.kernelsymbolextractor.KernelBtfConversions
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
+import io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess
 import io.github.nickji2019.kernelsymbolextractor.internal.ExtractionLimits
 import io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits
 import io.github.nickji2019.kernelsymbolextractor.internal.TestFixtures
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge
 import io.github.nickji2019.kernelsymbolextractor.internal.reconcile.EvidenceReconciler
 import io.github.nickji2019.kernelsymbolextractor.internal.session.ExtractionCoordinator
+import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
+import io.github.nickji2019.kernelsymbolextractor.internal.session.RequestedProbe
 import java.io.RandomAccessFile
 import java.lang.management.ManagementFactory
 import java.lang.management.MemoryType
@@ -23,6 +28,437 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 
 internal class BtfEvidenceProviderTest {
+    @Test fun checkpointPagesRoundUpPartialTypeRecordsWithoutUnderAllocation() {
+        assertEquals(0, BtfIndex.checkpointPageCount(0))
+        assertEquals(1, BtfIndex.checkpointPageCount(1))
+        assertEquals(1, BtfIndex.checkpointPageCount(11))
+        assertEquals(1, BtfIndex.checkpointPageCount(12))
+        assertEquals(2, BtfIndex.checkpointPageCount(12L * 131_072 + 1))
+    }
+
+    @Test fun partialPrefixKeepsCheckedRecordsAndMarksTheRemainingTypeBytesUnknown() {
+        val complete = TestFixtures.btf()
+        val header = ByteBuffer.wrap(complete).order(ByteOrder.LITTLE_ENDIAN)
+        val typeLength = header.getInt(12)
+        val stringStart = 24 + typeLength
+        val typeBytes = complete.copyOfRange(24, stringStart)
+        val strings = complete.copyOfRange(stringStart, complete.size)
+        val damagedRecord = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0).putInt(31 shl 24).putInt(0).array()
+        val malformed = ByteArray(24).also {
+            complete.copyInto(it, 0, 0, 24)
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(12, typeLength + damagedRecord.size)
+                .putInt(16, typeLength + damagedRecord.size)
+        } + typeBytes + damagedRecord + strings
+        val reader = BtfByteReader.Memory(ByteBuffer.wrap(malformed), Endianness.LITTLE)
+        val index = BtfIndex.parse(reader, Endianness.LITTLE, StandardLimits.btf,
+            OperationCheckpoint(), streaming = false, allowPartialPrefix = true)
+        assertEquals(BtfIndex.UnknownSuffix(24L + typeLength,
+            24L + typeLength + damagedRecord.size, "btf.kind_unsupported"), index.unknownSuffix)
+        assertTrue(index.memberOffsets("foo", listOf("bar"), 8,
+            OperationCheckpoint()).isNotEmpty())
+        index.validateRecoveryClosure(2, OperationCheckpoint())
+
+        val badReference = complete.copyOf().also {
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(24 + 16 + 16, 99)
+        }
+        val badReferenceIndex = BtfIndex.parse(
+            BtfByteReader.Memory(ByteBuffer.wrap(badReference), Endianness.LITTLE),
+            Endianness.LITTLE, StandardLimits.btf, OperationCheckpoint(), streaming = false,
+            allowPartialPrefix = true)
+        assertTrue(badReferenceIndex.hasDamage)
+        assertEquals("btf.malformed", assertThrows(BtfProblem::class.java) {
+            badReferenceIndex.validateRecoveryClosure(2, OperationCheckpoint())
+        }.code)
+
+        val cyclic = complete.copyOf().also {
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(24 + 16 + 16, 2)
+        }
+        val cyclicIndex = BtfIndex.parse(BtfByteReader.Memory(ByteBuffer.wrap(cyclic), Endianness.LITTLE),
+            Endianness.LITTLE, StandardLimits.btf, OperationCheckpoint(), streaming = false)
+        assertEquals("btf.type_cycle", assertThrows(BtfProblem::class.java) {
+            cyclicIndex.validateRecoveryClosure(2, OperationCheckpoint())
+        }.code)
+
+        val truncatedRecord = ByteArray(24).also {
+            complete.copyInto(it, 0, 0, 24)
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(12, typeLength + 4).putInt(16, typeLength + 4)
+        } + typeBytes + byteArrayOf(0, 0, 0, 0) + strings
+        val truncatedIndex = BtfIndex.parse(
+            BtfByteReader.Memory(ByteBuffer.wrap(truncatedRecord), Endianness.LITTLE),
+            Endianness.LITTLE, StandardLimits.btf, OperationCheckpoint(), streaming = false,
+            allowPartialPrefix = true)
+        assertEquals(BtfIndex.UnknownSuffix(24L + typeLength, 24L + typeLength + 4,
+            "btf.malformed"), truncatedIndex.unknownSuffix)
+    }
+
+    @Test fun framedTypedFaultDoesNotHideLaterRecordsAndIsScopedByKindAndName() {
+        val validTyped = enumSequenceBtf(badRecordName = "bad", badNameOffset = false)
+        val index = BtfIndex.parse(BtfByteReader.Memory(ByteBuffer.wrap(validTyped), Endianness.LITTLE),
+            Endianness.LITTLE, StandardLimits.btf, OperationCheckpoint(), streaming = false,
+            allowPartialPrefix = true)
+        val enumProbe = ProbeSpec.BtfEnumValue("enumx", "value")
+        assertEquals(1, index.recordFaults.size)
+        assertEquals(2, index.recordFaults.keys.single())
+        assertFalse(index.hasRelevantFault(ProbeSpec.BtfEnumValue("enumy", "value")))
+        assertEquals(listOf(7L), index.enumValues("enumy", "value", 8,
+            OperationCheckpoint()).map { it.value })
+
+        val unreadableName = enumSequenceBtf(badRecordName = "bad", badNameOffset = true)
+        val unreadableIndex = BtfIndex.parse(
+            BtfByteReader.Memory(ByteBuffer.wrap(unreadableName), Endianness.LITTLE),
+            Endianness.LITTLE, StandardLimits.btf, OperationCheckpoint(), streaming = false,
+            allowPartialPrefix = true)
+        assertFalse(unreadableIndex.hasRelevantFault(enumProbe))
+        assertFalse(unreadableIndex.hasRelevantFault(ProbeSpec.BtfMemberOffset("foo", listOf("bar"))))
+        assertEquals(listOf(7L), unreadableIndex.enumValues("enumy", "value", 8,
+            OperationCheckpoint()).map { it.value })
+        val typedDamage = unreadableIndex.damageObservation()
+        val typedFault = unreadableIndex.recordFaults.values.single()
+        assertEquals(4, typedFault.length, "the failed name-offset field is one encoded u32")
+        assertTrue(typedDamage.checkedRanges().any {
+            it.logicalRange().start().toBits() == typedFault.offset &&
+                it.logicalRange().endExclusive().toBits() == typedFault.offset + 4
+        })
+        assertTrue(typedDamage.unknownRanges().any {
+            it.logicalRange().start().toBits() == typedFault.offset + 4
+        }, "the unread remainder of the record stays unknown")
+    }
+
+    @Test fun unrelatedMalformedStringDoesNotEraseAClosedRecoveryCandidate() {
+        val complete = TestFixtures.btf()
+        val header = ByteBuffer.wrap(complete).order(ByteOrder.LITTLE_ENDIAN)
+        val oldStringLength = header.getInt(20)
+        val malformedTail = byteArrayOf(0xff.toByte()) + "unvalidated-tail".toByteArray() + byteArrayOf(0)
+        val bytes = complete + malformedTail
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(20, oldStringLength + malformedTail.size)
+        val index = BtfIndex.parse(BtfByteReader.Memory(ByteBuffer.wrap(bytes), Endianness.LITTLE),
+            Endianness.LITTLE, StandardLimits.btf, OperationCheckpoint(), streaming = false,
+            allowPartialPrefix = true)
+        assertTrue(index.hasDamage)
+        assertEquals(1, index.stringFaults.size)
+        val stringFault = index.stringFaults.single()
+        assertEquals(1L, stringFault.checkedLength,
+            "only the malformed lead byte is UTF-8 validated as the fault")
+        assertEquals(malformedTail.size.toLong() - 2, stringFault.unknownLength,
+            "bytes after the malformed byte and before the terminator remain unvalidated")
+        assertEquals(bytes.size.toLong() - 1, stringFault.terminatorOffset,
+            "the terminator is checked as a separate one-byte interval")
+        assertTrue(index.damageObservation().checkedRanges.any { range ->
+            range.logicalRange().start().toBits() == bytes.size.toLong() - 1 &&
+                range.logicalRange().endExclusive().toBits() == bytes.size.toLong()
+        })
+        assertTrue(index.recordFaults.isEmpty())
+        assertThrows(BtfProblem::class.java) {
+            BtfIndex.parse(BtfByteReader.Memory(ByteBuffer.wrap(bytes), Endianness.LITTLE),
+                Endianness.LITTLE, StandardLimits.btf, OperationCheckpoint(), streaming = false,
+                allowPartialPrefix = false)
+        }
+
+        val material = BtfMaterial(SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
+            BtfTarget.AARCH64_LE, SourceState.READY, StableCode("provider.completed"),
+            UInt64.fromBits(bytes.size.toLong()), emptyList(), BtfData.copyOf(ByteBuffer.wrap(bytes)))
+        val query = FactQuery.memberOffset("foo", listOf("bar"),
+            VerificationPolicy.RequireIndependentFamilies(1))
+        val outcome = LegacyBtfTestAccess.provider().extract(AnalysisRequest(listOf(query)),
+            BtfInput.Materials(listOf(material)))
+        assertTrue(outcome is ExtractionOutcome.Completed<*>, describe(outcome))
+        val report = (outcome as ExtractionOutcome.Completed<ProviderFactReport>).report()
+        assertEquals(SourceState.PARTIAL, report.sources().single().state())
+        assertEquals(FactState.VALUE, report.result(query).state(),
+            report.result(query).attempts().toString())
+        assertTrue(report.result(query).usable())
+
+        val unterminated = complete + byteArrayOf(0xff.toByte())
+        ByteBuffer.wrap(unterminated).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(20, oldStringLength + 1)
+        val unterminatedIndex = try { BtfIndex.parse(BtfByteReader.Memory(ByteBuffer.wrap(unterminated),
+            Endianness.LITTLE), Endianness.LITTLE, StandardLimits.btf, OperationCheckpoint(),
+            streaming = false, allowPartialPrefix = true) }
+        catch (problem: BtfProblem) { throw AssertionError(problem.code, problem) }
+        val direct = unterminatedIndex.memberOffsets("foo", listOf("bar"), 8,
+            OperationCheckpoint())
+        assertTrue(direct.isNotEmpty(), direct.toString())
+        try { unterminatedIndex.validateRecoveryClosure(direct.single().typeId, OperationCheckpoint()) }
+        catch (problem: BtfProblem) { throw AssertionError(problem.code, problem) }
+        val unterminatedMaterial = BtfMaterial(SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
+            BtfTarget.AARCH64_LE, SourceState.READY, StableCode("provider.completed"),
+            UInt64.fromBits(unterminated.size.toLong()), emptyList(),
+            BtfData.copyOf(ByteBuffer.wrap(unterminated)))
+        val unterminatedOutcome = LegacyBtfTestAccess.provider().extract(AnalysisRequest(listOf(query)),
+            BtfInput.Materials(listOf(unterminatedMaterial)))
+        assertTrue(unterminatedOutcome is ExtractionOutcome.Completed<*>, unterminatedOutcome.toString())
+        val unterminatedReport = (unterminatedOutcome as ExtractionOutcome.Completed<ProviderFactReport>).report()
+        assertEquals(FactState.VALUE, unterminatedReport.result(query).state(),
+            unterminatedReport.result(query).attempts().toString())
+        assertTrue(unterminatedReport.result(query).usable())
+    }
+
+    @Test fun publicExtractionPromotesARecoveryProvenIndependentOfTypedDamagedSiblingRecord() {
+        val bytes = enumSequenceBtf(badRecordName = "broken", badNameOffset = false)
+        val material = BtfMaterial(SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
+            BtfTarget.AARCH64_LE, SourceState.READY, StableCode("provider.completed"),
+            UInt64.fromBits(bytes.size.toLong()), emptyList(), BtfData.copyOf(ByteBuffer.wrap(bytes)))
+        val query = FactQuery.enumValue("enumy", "value",
+            VerificationPolicy.RequireIndependentFamilies(1))
+        val request = AnalysisRequest(listOf(query))
+        val outcome = LegacyBtfTestAccess.provider().extract(request, BtfInput.Materials(listOf(material)))
+        assertTrue(outcome is ExtractionOutcome.Completed<*>)
+        val report = (outcome as ExtractionOutcome.Completed<ProviderFactReport>).report()
+        val result = report.result(query)
+        assertEquals(ProviderTerminalState.COMPLETED, report.attempts().single().terminal())
+        assertEquals(SourceState.PARTIAL, report.sources().single().state())
+        assertEquals(FactState.VALUE, result.state())
+        assertTrue(result.usable())
+        assertEquals(listOf(7L), result.candidates().map {
+            (it.value() as FactValue.SignedValue).value()
+        })
+        assertEquals(RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE,
+            result.candidates().single().evidence().single().let { (it as RecoveryEvidence).status() })
+    }
+
+    @Test fun readyValueSurvivesQueryLocalFailedBtfSibling() {
+        val good = TestFixtures.enum64Btf(7, signed = false)
+        val bad = TestFixtures.enum64Btf(Long.MIN_VALUE, signed = false)
+        val badIndex = BtfIndex.parse(BtfByteReader.Memory(ByteBuffer.wrap(bad), Endianness.LITTLE),
+            Endianness.LITTLE, StandardLimits.btf, OperationCheckpoint(), streaming = false,
+            allowPartialPrefix = true)
+        assertNull(badIndex.unknownSuffix)
+        assertTrue(badIndex.recordFaults.isEmpty(), badIndex.recordFaults.toString())
+        assertEquals("btf.enum_out_of_range", assertThrows(BtfProblem::class.java) {
+            badIndex.enumValues("enumx", "value", 8, OperationCheckpoint())
+        }.code)
+        fun material(bytes: ByteArray) = BtfMaterial(SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
+            BtfTarget.AARCH64_LE, SourceState.READY, StableCode("provider.completed"),
+            UInt64.fromBits(bytes.size.toLong()), emptyList(), BtfData.copyOf(ByteBuffer.wrap(bytes)))
+        val query = FactQuery.enumValue("enumx", "value",
+            VerificationPolicy.RequireIndependentFamilies(1))
+        val raw = BtfEvidenceProvider.collect(listOf(material(good), material(bad)),
+            listOf(RequestedProbe("fact.enum", ProbeSpec.BtfEnumValue("enumx", "value"))),
+            StandardLimits.btf, OperationCheckpoint(), TestFixtures.producer)
+        val rawRequest = ExtractionRequestSet(listOf(FactRequirement("fact.enum",
+            FactValueType.SignedType.instance(), true,
+            listOf(ProbeSpec.BtfEnumValue("enumx", "value")), emptyList(),
+            VerificationPolicy.RequireIndependentFamilies(1))))
+        assertTrue(ProviderReportContractValidator.valid(rawRequest, raw), raw.toString())
+        val outcome = LegacyBtfTestAccess.provider().extract(AnalysisRequest(listOf(query)),
+            BtfInput.Materials(listOf(material(good), material(bad))))
+        assertTrue(outcome is ExtractionOutcome.Completed<*>, describe(outcome))
+        val report = (outcome as ExtractionOutcome.Completed<ProviderFactReport>).report()
+        assertEquals(ProviderTerminalState.COMPLETED, report.attempts().single().terminal())
+        assertEquals(FactState.VALUE, report.result(query).state(), report.result(query).attempts().toString())
+        assertTrue(report.result(query).usable())
+    }
+
+    @Test fun readyValueSurvivesDamagedSiblingInEitherMaterialOrder() {
+        val good = TestFixtures.btf()
+        val bad = withUnsupportedTypeSuffix(TestFixtures.enum64Btf(7, signed = false))
+        fun material(bytes: ByteArray) = BtfMaterial(SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
+            BtfTarget.AARCH64_LE, SourceState.READY, StableCode("provider.completed"),
+            UInt64.fromBits(bytes.size.toLong()), emptyList(), BtfData.copyOf(ByteBuffer.wrap(bytes)))
+        val query = FactQuery.memberOffset("foo", listOf("bar"),
+            VerificationPolicy.RequireIndependentFamilies(1))
+        for (ordered in listOf(listOf(material(good), material(bad)), listOf(material(bad), material(good)))) {
+            val outcome = LegacyBtfTestAccess.provider().extract(AnalysisRequest(listOf(query)),
+                BtfInput.Materials(ordered))
+            assertTrue(outcome is ExtractionOutcome.Completed<*>, describe(outcome))
+            val report = (outcome as ExtractionOutcome.Completed<ProviderFactReport>).report()
+            assertEquals(ProviderTerminalState.COMPLETED, report.attempts().single().terminal())
+            assertEquals(FactState.VALUE, report.result(query).state(), report.result(query).attempts().toString())
+            assertTrue(report.result(query).usable())
+            assertTrue(report.result(query).complete())
+            assertEquals(1, report.result(query).candidates().size)
+            assertTrue(report.sources().any { it.state() == SourceState.PARTIAL })
+        }
+    }
+
+    @Test fun partialRecoveryDoesNotCallMultipleSameNameMatchesUnique() {
+        val bytes = enumRepeatedBtf(duplicate = true, badSameName = false)
+        val material = BtfMaterial(SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
+            BtfTarget.AARCH64_LE, SourceState.READY, StableCode("provider.completed"),
+            UInt64.fromBits(bytes.size.toLong()), emptyList(), BtfData.copyOf(ByteBuffer.wrap(bytes)))
+        val query = FactQuery.enumValue("enumy", "value",
+            VerificationPolicy.RequireIndependentFamilies(1))
+        val report = (LegacyBtfTestAccess.provider().extract(AnalysisRequest(listOf(query)),
+            BtfInput.Materials(listOf(material))) as ExtractionOutcome.Completed<ProviderFactReport>).report()
+        val result = report.result(query)
+        assertEquals(FactState.PARTIAL, result.state())
+        assertFalse(result.usable())
+        assertEquals(2, result.recoveredCandidates().size)
+        assertTrue(result.recoveredCandidates().all {
+            it.evidence().status() == RecoveryStatus.UNIQUENESS_UNRESOLVED
+        })
+    }
+
+    @Test fun sameNameTypedFaultKeepsValidRecoveryButBlocksUniqueness() {
+        val bytes = enumRepeatedBtf(duplicate = false, badSameName = true)
+        val material = BtfMaterial(SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
+            BtfTarget.AARCH64_LE, SourceState.READY, StableCode("provider.completed"),
+            UInt64.fromBits(bytes.size.toLong()), emptyList(), BtfData.copyOf(ByteBuffer.wrap(bytes)))
+        val query = FactQuery.enumValue("enumy", "value",
+            VerificationPolicy.RequireIndependentFamilies(1))
+        val report = (LegacyBtfTestAccess.provider().extract(AnalysisRequest(listOf(query)),
+            BtfInput.Materials(listOf(material))) as ExtractionOutcome.Completed<ProviderFactReport>).report()
+        val result = report.result(query)
+        assertEquals(FactState.PARTIAL, result.state())
+        assertFalse(result.usable())
+        assertEquals(1, result.recoveredCandidates().size)
+        assertEquals(7L, (result.recoveredCandidates().single().value() as FactValue.SignedValue).value())
+        assertEquals(RecoveryStatus.UNIQUENESS_UNRESOLVED,
+            result.recoveredCandidates().single().evidence().status())
+    }
+
+    @Test fun sameNameCandidateWithMalformedClosureStringCannotPromote() {
+        val bytes = enumWithMalformedSiblingMemberName()
+        val index = BtfIndex.parse(BtfByteReader.Memory(ByteBuffer.wrap(bytes), Endianness.LITTLE),
+            Endianness.LITTLE, StandardLimits.btf, OperationCheckpoint(), streaming = false,
+            allowPartialPrefix = true)
+        assertEquals(listOf(7L, 7L), index.enumValues("enumy", "value", 8,
+            OperationCheckpoint()).map { it.value })
+        assertEquals("btf.malformed", assertThrows(BtfProblem::class.java) {
+            index.validateRecoveryClosure(2, OperationCheckpoint())
+        }.code)
+
+        val material = BtfMaterial(SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
+            BtfTarget.AARCH64_LE, SourceState.READY, StableCode("provider.completed"),
+            UInt64.fromBits(bytes.size.toLong()), emptyList(), BtfData.copyOf(ByteBuffer.wrap(bytes)))
+        val query = FactQuery.enumValue("enumy", "value",
+            VerificationPolicy.RequireIndependentFamilies(1))
+        val outcome = LegacyBtfTestAccess.provider().extract(AnalysisRequest(listOf(query)),
+            BtfInput.Materials(listOf(material)))
+        assertTrue(outcome is ExtractionOutcome.Completed<*>, describe(outcome))
+        val result = (outcome as ExtractionOutcome.Completed<ProviderFactReport>).report().result(query)
+        assertEquals(FactState.PARTIAL, result.state())
+        assertFalse(result.usable())
+        assertEquals(1, result.recoveredCandidates().size)
+        assertEquals(RecoveryStatus.UNIQUENESS_UNRESOLVED,
+            result.recoveredCandidates().single().evidence().status())
+    }
+
+    private fun enumSequenceBtf(badRecordName: String, badNameOffset: Boolean): ByteArray {
+        val strings = byteArrayOf(0) + "enumx\u0000value\u0000".toByteArray() +
+            badRecordName.toByteArray() + byteArrayOf(0) + "enumy\u0000".toByteArray()
+        val badRecordNameOffset = if (badNameOffset) 999 else 13
+        val types = ByteBuffer.allocate(60).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(1).putInt((6 shl 24) or 1).putInt(4).putInt(7).putInt(1)
+            .putInt(badRecordNameOffset).putInt((6 shl 24) or 1).putInt(4).putInt(999).putInt(2)
+            .putInt(14 + badRecordName.length).putInt((6 shl 24) or 1).putInt(4).putInt(7).putInt(7).array()
+        val header = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(0xeb9f.toShort()).put(1).put(0).putInt(24).putInt(0)
+            .putInt(types.size).putInt(types.size).putInt(strings.size).array()
+        return header + types + strings
+    }
+
+    private fun enumRepeatedBtf(duplicate: Boolean, badSameName: Boolean): ByteArray {
+        val base = enumSequenceBtf("bad", badNameOffset = false)
+        val header = ByteBuffer.wrap(base).order(ByteOrder.LITTLE_ENDIAN)
+        val typeLength = header.getInt(12)
+        val enumyName = 14 + "bad".length
+        val types = base.copyOfRange(24, 24 + typeLength)
+        // Record 2 has a readable enumy type name and an invalid member-name offset.
+        if (badSameName) ByteBuffer.wrap(types).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(20, enumyName).putInt(20 + 12, 999)
+        val appended = if (!duplicate) ByteArray(0) else ByteBuffer.allocate(20)
+            .order(ByteOrder.LITTLE_ENDIAN).putInt(enumyName).putInt((6 shl 24) or 1)
+            .putInt(4).putInt(7).putInt(8).array()
+        val strings = base.copyOfRange(24 + typeLength, base.size)
+        val newTypes = types + appended
+        val newHeader = base.copyOfRange(0, 24).also {
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(12, newTypes.size)
+                .putInt(16, newTypes.size)
+        }
+        return newHeader + newTypes + strings
+    }
+
+    private fun enumWithMalformedSiblingMemberName(): ByteArray {
+        val base = enumSequenceBtf("bad", badNameOffset = false)
+        val header = ByteBuffer.wrap(base).order(ByteOrder.LITTLE_ENDIAN)
+        val oldTypeLength = header.getInt(12)
+        val oldStringLength = header.getInt(20)
+        val enumyName = 14 + "bad".length
+        val badStringName = oldStringLength
+        val oldTypes = base.copyOfRange(24, 24 + oldTypeLength)
+        val firstType = oldTypes.copyOfRange(0, 20)
+        val secondHeader = oldTypes.copyOfRange(20, 32).also {
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(0, enumyName).putInt(4, (6 shl 24) or 2).putInt(8, 4)
+        }
+        val firstEntry = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(7).putInt(7).array()
+        val badNamedEntry = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(badStringName).putInt(8).array()
+        val thirdType = oldTypes.copyOfRange(40, 60)
+        val types = firstType + secondHeader + firstEntry + badNamedEntry + thirdType
+        val strings = base.copyOfRange(24 + oldTypeLength, base.size) + byteArrayOf(0xff.toByte(), 0)
+        val newHeader = base.copyOfRange(0, 24).also {
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(12, types.size)
+                .putInt(16, types.size).putInt(20, oldStringLength + 2)
+        }
+        return newHeader + types + strings
+    }
+
+    private fun withUnsupportedTypeSuffix(complete: ByteArray): ByteArray {
+        val header = ByteBuffer.wrap(complete).order(ByteOrder.LITTLE_ENDIAN)
+        val oldTypeLength = header.getInt(12)
+        val oldStringOffset = header.getInt(16)
+        val suffix = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0).putInt(31 shl 24).putInt(0).array()
+        val newTypes = complete.copyOfRange(24, 24 + oldTypeLength) + suffix
+        val strings = complete.copyOfRange(24 + oldStringOffset, complete.size)
+        val newHeader = complete.copyOfRange(0, 24).also {
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(12, newTypes.size)
+                .putInt(16, newTypes.size)
+        }
+        return newHeader + newTypes + strings
+    }
+
+    private fun describe(outcome: ExtractionOutcome<*>): String = when (outcome) {
+        is ExtractionOutcome.Rejected<*> -> "rejected ${outcome.stage()} ${outcome.failure().code().value()} ${outcome.failure().detailCode().value()}"
+        is ExtractionOutcome.Failed<*> -> "failed ${outcome.stage()} ${outcome.failure().code().value()} ${outcome.failure().detailCode().value()}"
+        is ExtractionOutcome.Cancelled<*> -> "cancelled ${outcome.reason()}"
+        is ExtractionOutcome.Completed<*> -> "completed"
+    }
+
+    @Test fun publicMaterialsExtractionRetainsAUniquePrefixCandidateAsPartialRecovery() {
+        val complete = TestFixtures.btf()
+        val header = ByteBuffer.wrap(complete).order(ByteOrder.LITTLE_ENDIAN)
+        val typeLength = header.getInt(12)
+        val stringStart = 24 + typeLength
+        val typeBytes = complete.copyOfRange(24, stringStart)
+        val strings = complete.copyOfRange(stringStart, complete.size)
+        val damagedRecord = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0).putInt(31 shl 24).putInt(0).array()
+        val bytes = ByteArray(24).also {
+            complete.copyInto(it, 0, 0, 24)
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(12, typeLength + damagedRecord.size)
+                .putInt(16, typeLength + damagedRecord.size)
+        } + typeBytes + damagedRecord + strings
+        val material = BtfMaterial(SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
+            BtfTarget.AARCH64_LE, SourceState.READY, StableCode("provider.completed"),
+            UInt64.fromBits(bytes.size.toLong()), emptyList(), BtfData.copyOf(ByteBuffer.wrap(bytes)))
+        val query = FactQuery.memberOffset("foo", listOf("bar"),
+            VerificationPolicy.RequireIndependentFamilies(1))
+        val request = AnalysisRequest(listOf(query))
+        val outcome = LegacyBtfTestAccess.provider().extract(request, BtfInput.Materials(listOf(material)))
+
+        assertTrue(outcome is ExtractionOutcome.Completed<*>)
+        val report = (outcome as ExtractionOutcome.Completed<ProviderFactReport>).report()
+        val result = report.result(query)
+        assertEquals(ProviderTerminalState.COMPLETED, report.attempts().single().terminal())
+        assertEquals(SourceState.PARTIAL, report.sources().single().state())
+        assertEquals(FactState.PARTIAL, result.state())
+        assertFalse(result.usable())
+        assertTrue(result.candidates().isEmpty())
+        val recovered = result.recoveredCandidates().single()
+        assertEquals(RecoveryStatus.UNIQUENESS_UNRESOLVED, recovered.evidence().status())
+        assertEquals(4L, (recovered.value() as FactValue.OffsetValue).value().toBits())
+        assertEquals(1, recovered.damage().unknownRanges().size)
+    }
+
     @Test fun cumulativeObservationCountsUseLongAcrossSourcesButCandidateListsStayIntBounded() {
         assertEquals(Int.MAX_VALUE.toLong() + 1L,
             BtfEvidenceProvider.checkedObservationTotal(Int.MAX_VALUE.toLong(), 1L, Long.MAX_VALUE))
@@ -59,7 +495,7 @@ internal class BtfEvidenceProviderTest {
         val policy = VerificationPolicy.RequireIndependentFamilies(1)
         val query = FactQuery.typeSize("int", policy)
         val request = AnalysisRequest(listOf(query))
-        val extraction: ExtractionOutcome<ProviderFactReport> = KernelExtractors.btf().extract(
+        val extraction: ExtractionOutcome<ProviderFactReport> = io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider().extract(
             request, BtfInput.Materials(listOf(material)))
         val report = (extraction as ExtractionOutcome.Completed<ProviderFactReport>).report()
         val fact: FactResult<FactValue.OffsetValue> = report.result(query)
@@ -113,7 +549,7 @@ internal class BtfEvidenceProviderTest {
         val query = FactQuery.typeSize("int",
             VerificationPolicy.RequireIndependentFamilies(1))
         val request = AnalysisRequest(listOf(query))
-        val extraction: ExtractionOutcome<ProviderFactReport> = KernelExtractors.btf().extract(
+        val extraction: ExtractionOutcome<ProviderFactReport> = io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider().extract(
             request, BtfInput.Raw(sparseSource(tableSize, listOf(0L to prefix)), BtfTarget.AARCH64_LE))
         val report = (extraction as ExtractionOutcome.Completed<ProviderFactReport>).report()
         assertFalse(report.result(query).usable())
@@ -229,7 +665,7 @@ internal class BtfEvidenceProviderTest {
     private fun layout(typeName: String) = FactQuery.structLayout(typeName, policy)
 
     private fun report(request: AnalysisRequest, materials: List<BtfMaterial>): ProviderFactReport {
-        val outcome = KernelExtractors.btf().extract(request, BtfInput.Materials(materials))
+        val outcome = io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider().extract(request, BtfInput.Materials(materials))
         return assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome).report()
                 as ProviderFactReport
     }
@@ -312,16 +748,16 @@ internal class BtfEvidenceProviderTest {
                 target = BtfTarget.AARCH64_BE).state())
     }
 
-    @Test fun anyHardSourcePreventsAllCandidatesInThatProviderCall() {
+    @Test fun corruptBtfOccurrenceDoesNotAbortCompletedProviderScan() {
         val query = member("foo", "bar")
         val request = AnalysisRequest.of(query)
         val ready = convert(TestFixtures.btf())
         val corrupt = convert(TestFixtures.btf().copyOf().also { it[4] = 1 })
         val result = report(request, listOf(ready, corrupt))
-        assertEquals(ProviderTerminalState.FAILED, result.attempts().single().terminal())
+        assertEquals(ProviderTerminalState.COMPLETED, result.attempts().single().terminal())
         assertEquals(listOf(SourceState.READY, SourceState.BTF_CORRUPT),
             result.sources().map { it.state() })
-        assertEquals(FactState.FAILED, result.result(query).state())
+        assertEquals(FactState.VALUE, result.result(query).state())
     }
 
     @Test fun twoDistinctEmbeddedTablesAreAmbiguous() {
@@ -340,7 +776,7 @@ internal class BtfEvidenceProviderTest {
         val sizeQuery = size("foo")
         val request = AnalysisRequest(listOf(memberQuery, sizeQuery))
         val result = report(request, listOf(convert(TestFixtures.btf(bitfield = true))))
-        assertEquals(ProviderTerminalState.FAILED, result.attempts().single().terminal())
+        assertEquals(ProviderTerminalState.COMPLETED, result.attempts().single().terminal())
         assertEquals(FactState.FAILED, result.result(memberQuery).state())
         assertEquals(FactValue.OffsetValue(UInt64.fromBits(16), OffsetBase.TYPE_SIZE),
             result.result(sizeQuery).candidates().single().value())
@@ -351,7 +787,7 @@ internal class BtfEvidenceProviderTest {
         val layoutQuery = layout("foo")
         val request = AnalysisRequest(listOf(memberQuery, layoutQuery))
         val result = report(request, listOf(convert(TestFixtures.btf(bitfield = true))))
-        assertEquals(ProviderTerminalState.FAILED, result.attempts().single().terminal())
+        assertEquals(ProviderTerminalState.COMPLETED, result.attempts().single().terminal())
         val value = result.result(layoutQuery).candidates().single().value() as FactValue.StructLayoutValue
         assertTrue(value.layout().members().single().type() is LayoutType.UnsupportedType)
     }
@@ -374,8 +810,8 @@ internal class BtfEvidenceProviderTest {
         val query = layout("foo")
         val request = AnalysisRequest.of(query)
         val result = report(request, listOf(convert(TestFixtures.btf(duplicate = true))))
-        assertEquals(ProviderTerminalState.FAILED, result.attempts().single().terminal())
-        assertEquals(SourceState.BTF_AMBIGUOUS, result.sources().single().state())
+        assertEquals(ProviderTerminalState.COMPLETED, result.attempts().single().terminal())
+        assertEquals(SourceState.READY, result.sources().single().state())
         assertEquals(FactState.FAILED, result.result(query).state())
     }
 
@@ -387,7 +823,7 @@ internal class BtfEvidenceProviderTest {
         val query = member("foo", "bar")
         val result = report(AnalysisRequest.of(query), listOf(forged))
         assertEquals(SourceState.BTF_CORRUPT, result.sources().single().state())
-        assertEquals(ProviderTerminalState.FAILED, result.attempts().single().terminal())
+        assertEquals(ProviderTerminalState.COMPLETED, result.attempts().single().terminal())
     }
 
     @Test fun extractionNeedsAtLeastOneMaterialAndBtfProbe() {
@@ -397,7 +833,7 @@ internal class BtfEvidenceProviderTest {
         assertThrows(ModelConstructionException::class.java) { BtfInput.Materials(emptyList()) }
         val symbolQuery = FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL)
         val symbolOnly = AnalysisRequest.of(symbolQuery)
-        assertTrue(KernelExtractors.btf().extract(symbolOnly, BtfInput.Materials(listOf(material)))
+        assertTrue(io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider().extract(symbolOnly, BtfInput.Materials(listOf(material)))
             is ExtractionOutcome.Rejected)
     }
 
@@ -492,7 +928,7 @@ internal class BtfEvidenceProviderTest {
         }
         val elfResult = measure("gki_elf_btf_extract") {
             assertInstanceOf(ExtractionOutcome.Completed::class.java,
-                KernelExtractors.btf().extract(request, BtfInput.Materials(listOf(elf))))
+                io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider().extract(request, BtfInput.Materials(listOf(elf))))
                 .report() as ProviderFactReport
         }
         assertEquals(SourceKind.ELF_VMLINUX,
@@ -544,7 +980,7 @@ internal class BtfEvidenceProviderTest {
         val request = AnalysisRequest(listOf(taskSize, taskMm, taskCred))
         val report = measure("pixel5_live_sysfs_extract") {
             assertInstanceOf(ExtractionOutcome.Completed::class.java,
-                KernelExtractors.btf().extract(request, BtfInput.Materials(listOf(material))))
+                io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider().extract(request, BtfInput.Materials(listOf(material))))
                 .report() as ProviderFactReport
         }
         assertEquals(SourceKind.SYSFS_BTF_VMLINUX,

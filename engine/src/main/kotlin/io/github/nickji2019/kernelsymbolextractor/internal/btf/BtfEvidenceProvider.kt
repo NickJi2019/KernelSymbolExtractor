@@ -3,6 +3,7 @@ package io.github.nickji2019.kernelsymbolextractor.internal.btf
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
 import io.github.nickji2019.kernelsymbolextractor.internal.ExtractionLimits
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ResolvedBtfOccurrence
 import io.github.nickji2019.kernelsymbolextractor.internal.reconcile.EvidenceReconciler
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import io.github.nickji2019.kernelsymbolextractor.internal.session.RequestedProbe
@@ -12,33 +13,60 @@ internal class UnrepresentableBtfCount : RuntimeException()
 /** Parses the submitted BTF bytes inside this call and emits one provider report. */
 internal object BtfEvidenceProvider {
     private data class Parsed(val material: BtfMaterial, val state: SourceState,
-        val reason: StableCode, val index: BtfIndex?)
+        val reason: StableCode, val index: BtfIndex?, val damage: DamageObservation? = null)
 
     fun collect(materials: List<BtfMaterial>, probes: List<RequestedProbe>,
         limits: ExtractionLimits, checkpoint: OperationCheckpoint,
+        producer: ExtractorBuildIdentity): ProviderReport = collectOccurrences(
+            materials.map(::ResolvedBtfOccurrence), probes, limits, checkpoint, producer)
+
+    internal fun collectOccurrences(occurrences: List<ResolvedBtfOccurrence>, probes: List<RequestedProbe>,
+        limits: ExtractionLimits, checkpoint: OperationCheckpoint,
         producer: ExtractorBuildIdentity): ProviderReport {
+        val materials = occurrences.map { it.material }
         val minimumObservations = try {
             Math.multiplyExact(materials.size.toLong(), probes.size.toLong())
         } catch (_: ArithmeticException) { throw UnrepresentableBtfCount() }
         checkedObservationTotal(0L, minimumObservations, limits.maxProviderObservations())
-        val parsed = materials.map { material ->
+        val parsed = occurrences.map { occurrence ->
+            val material = occurrence.material
             checkpoint.check()
-            if (material.state() != SourceState.READY)
-                Parsed(material, material.state(), material.reasonCode(), null)
+            if (material.state() != SourceState.READY) Parsed(material,
+                if (material.state() == SourceState.PARTIAL && occurrence.damage == null)
+                    SourceState.BTF_CORRUPT else material.state(),
+                if (material.state() == SourceState.PARTIAL && occurrence.damage == null)
+                    StableCode("btf.damage_unavailable") else material.reasonCode(),
+                null, occurrence.damage)
             else try {
                 val buffer = material.data().asReadOnlyBuffer()
                 val endianness = if (material.target() == BtfTarget.AARCH64_LE)
                     Endianness.LITTLE else Endianness.BIG
-                Parsed(material, SourceState.READY, material.reasonCode(),
-                    BtfIndex.parse(BtfByteReader.Memory(buffer, endianness), endianness,
-                        limits, checkpoint, true))
+                val index = BtfIndex.parse(BtfByteReader.Memory(buffer, endianness), endianness,
+                    limits, checkpoint, true, allowPartialPrefix = true)
+                val suffix = index.unknownSuffix
+                val damage = if (index.hasDamage) index.damageObservation() else null
+                Parsed(material, if (index.hasDamage) SourceState.PARTIAL else SourceState.READY,
+                    StableCode(suffix?.reason ?: index.recordFaults.values.firstOrNull()?.reason
+                        ?: material.reasonCode().value()), index, damage)
             } catch (problem: BtfProblem) {
-                Parsed(material, if (problem.code == "btf.limit_exceeded") SourceState.LIMIT_EXCEEDED
-                    else SourceState.BTF_CORRUPT, StableCode(problem.code), null)
+                val state = if (problem.code == "btf.limit_exceeded") SourceState.LIMIT_EXCEEDED
+                    else SourceState.BTF_CORRUPT
+                val byteCount = material.data().asReadOnlyBuffer().remaining().toLong()
+                val unknown = if (problem.checkedRanges.isEmpty() && problem.unknownRanges.isEmpty() &&
+                    byteCount > 0L) listOf(BtfByteSpan(0, byteCount)) else problem.unknownRanges
+                fun damageRanges(spans: List<BtfByteSpan>) = spans.map { span ->
+                    val end = Math.addExact(span.offset, span.length)
+                    DamageRange(CheckedInterval(UInt64.fromBits(span.offset), UInt64.fromBits(end)),
+                        EvidenceLocation.ArtifactByteRange(UInt64.fromBits(span.offset),
+                            UInt64.fromBits(span.length)))
+                }
+                val damage = if (state == SourceState.BTF_CORRUPT)
+                    DamageObservation(StableCode(problem.code), damageRanges(problem.checkedRanges),
+                        damageRanges(unknown)) else null
+                Parsed(material, state, StableCode(problem.code), null, damage)
             }
         }
-        val hard = setOf(SourceState.BTF_CORRUPT, SourceState.BTF_AMBIGUOUS,
-            SourceState.TARGET_MISMATCH, SourceState.LIMIT_EXCEEDED)
+        val hard = setOf(SourceState.BTF_AMBIGUOUS, SourceState.LIMIT_EXCEEDED)
         val firstHard = parsed.firstOrNull { it.state in hard }
         if (firstHard != null) {
             val sources = parsed.map { item ->
@@ -52,12 +80,19 @@ internal object BtfEvidenceProvider {
             return ProviderReport(ProviderKind.BTF, ProviderTerminalState.FAILED,
                 firstHard.reason, producer, emptyList(), sources)
         }
-        if (parsed.none { it.state == SourceState.READY }) {
+        if (parsed.none { it.index != null }) {
             val sources = parsed.map { item -> source(item, probes.map { requested ->
                 ProviderObservation.Unavailable(requested.key, requested.probe, item.reason)
             }) }
-            return ProviderReport(ProviderKind.BTF, ProviderTerminalState.NOT_APPLICABLE,
-                StableCode("btf.no_table"), producer, emptyList(), sources)
+            val scannedOccurrence = parsed.any {
+                it.state == SourceState.PARTIAL && it.damage != null ||
+                    it.state == SourceState.TARGET_MISMATCH || it.state == SourceState.BTF_CORRUPT
+            }
+            return ProviderReport(ProviderKind.BTF,
+                if (scannedOccurrence) ProviderTerminalState.COMPLETED
+                else ProviderTerminalState.NOT_APPLICABLE,
+                StableCode(if (scannedOccurrence) "provider.completed" else "btf.no_table"),
+                producer, emptyList(), sources)
         }
 
         var observationTotal = 0L
@@ -66,7 +101,6 @@ internal object BtfEvidenceProvider {
         val sources = parsed.map { item ->
             checkpoint.check()
             val observations = ArrayList<ProviderObservation>()
-            var sourceProblem: String? = null
             if (item.index == null) {
                 for (requested in probes) observations += ProviderObservation.Unavailable(
                     requested.key, requested.probe, item.reason)
@@ -76,46 +110,85 @@ internal object BtfEvidenceProvider {
                     val probe = requested.probe as ProbeSpec.BtfStructLayout
                     try {
                         val layout = item.index.structLayout(probe.typeName(), checkpoint)
-                        if (layout == null) observations += ProviderObservation.Miss(requested.key,
+                        val uncertain = item.index.hasRelevantFault(probe)
+                        if (layout == null) observations += if (item.index.unknownSuffix != null || uncertain)
+                            ProviderObservation.Unavailable(requested.key, probe,
+                                StableCode("btf.unknown_suffix")) else ProviderObservation.Miss(requested.key,
                             probe, StableCode("btf.not_found"))
-                        else observations += ProviderObservation.Candidate(requested.key, probe,
+                        else if (item.state == SourceState.PARTIAL) {
+                            val closureValid = try {
+                                item.index.validateRecoveryTypeName(probe.typeName(), checkpoint)
+                                true
+                            } catch (_: BtfProblem) { false }
+                            if (closureValid) observations += ProviderObservation.RecoveryCandidate(requested.key,
+                                probe, FactValue.StructLayoutValue(layout.layout),
+                                EvidenceLocation.ArtifactByteRange(UInt64.fromBits(layout.recordOffset),
+                                    UInt64.fromBits(layout.recordLength.toLong())),
+                                if (uncertain) RecoveryStatus.UNIQUENESS_UNRESOLVED
+                                else RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE,
+                                item.damage ?: throw BtfProblem("btf.malformed"))
+                            else observations += ProviderObservation.Unavailable(requested.key, probe,
+                                StableCode("btf.recovery_unproven"))
+                        } else observations += ProviderObservation.Candidate(requested.key, probe,
                             FactValue.StructLayoutValue(layout.layout),
                             EvidenceLocation.ArtifactByteRange(UInt64.fromBits(layout.recordOffset),
                                 UInt64.fromBits(layout.recordLength.toLong())), emptyList())
                     } catch (problem: BtfProblem) {
-                        failed = true
-                        if (problem.code == "btf.ambiguous") sourceProblem = problem.code
-                        observations += ProviderObservation.Failed(requested.key, probe,
-                            StableCode(problem.code))
+                        observations += if (item.state == SourceState.PARTIAL)
+                            ProviderObservation.Unavailable(requested.key, probe,
+                                StableCode("btf.recovery_unproven"))
+                        else ProviderObservation.Failed(requested.key, probe, StableCode(problem.code))
                     }
                     continue
                 }
                 val found = try {
                     when (val probe = requested.probe) {
                         is ProbeSpec.MemberOffset -> item.index.memberOffsets(
-                            probe.typeName(), probe.memberPath(), limits.maxCandidatesPerFact(), checkpoint)
+                            probe.typeName(), probe.memberPath(), limits.maxCandidatesPerFact(), checkpoint,
+                            item.state == SourceState.PARTIAL)
                         is ProbeSpec.BtfMemberOffset -> item.index.memberOffsets(
-                            probe.typeName(), probe.memberPath(), limits.maxCandidatesPerFact(), checkpoint)
+                            probe.typeName(), probe.memberPath(), limits.maxCandidatesPerFact(), checkpoint,
+                            item.state == SourceState.PARTIAL)
                         is ProbeSpec.BtfTypeSize -> item.index.typeSizes(
-                            probe.typeName(), limits.maxCandidatesPerFact(), checkpoint)
+                            probe.typeName(), limits.maxCandidatesPerFact(), checkpoint,
+                            item.state == SourceState.PARTIAL)
                         is ProbeSpec.BtfEnumValue -> item.index.enumValues(
-                            probe.typeName(), probe.memberName(), limits.maxCandidatesPerFact(), checkpoint)
+                            probe.typeName(), probe.memberName(), limits.maxCandidatesPerFact(), checkpoint,
+                            item.state == SourceState.PARTIAL)
                         else -> throw BtfProblem("btf.malformed")
                     }
                 } catch (problem: BtfProblem) {
-                    failed = true
-                    if (problem.code == "btf.ambiguous") sourceProblem = problem.code
                     observations += ProviderObservation.Failed(requested.key, requested.probe,
                         StableCode(problem.code))
                     continue
                 }
-                if (found.isEmpty()) observations += ProviderObservation.Miss(requested.key,
-                    requested.probe, StableCode("btf.not_found"))
+                val uncertain = item.index.hasRelevantFault(requested.probe)
+                if (found.isEmpty()) observations += if (item.index.unknownSuffix != null || uncertain)
+                    ProviderObservation.Unavailable(requested.key, requested.probe,
+                        StableCode("btf.unknown_suffix")) else ProviderObservation.Miss(requested.key,
+                        requested.probe, StableCode("btf.not_found"))
                 else {
+                    var relevantDamage = uncertain || item.index.unknownSuffix != null
+                    val recoveryFound = if (item.state != SourceState.PARTIAL) found else found.filter { value ->
+                        try { item.index.validateRecoveryClosure(value.typeId, checkpoint); true }
+                        catch (_: BtfProblem) { relevantDamage = true; false }
+                    }
+                    if (item.state == SourceState.PARTIAL && recoveryFound.size > 1)
+                        relevantDamage = true
+                    if (recoveryFound.isEmpty() && item.state == SourceState.PARTIAL && relevantDamage) {
+                        observations += ProviderObservation.Unavailable(requested.key, requested.probe,
+                            StableCode("btf.recovery_unproven"))
+                        continue
+                    }
+                    if (recoveryFound.isEmpty()) {
+                        observations += ProviderObservation.Miss(requested.key, requested.probe,
+                            StableCode("btf.not_found"))
+                        continue
+                    }
                     val total = checkedCandidateTotal(candidateCounts[requested.key] ?: 0L,
-                        found.size.toLong(), limits.maxCandidatesPerFact())
+                        recoveryFound.size.toLong(), limits.maxCandidatesPerFact())
                     candidateCounts[requested.key] = total
-                    for (value in found) {
+                    for (value in recoveryFound) {
                         val factValue: FactValue = when (requested.probe) {
                             is ProbeSpec.MemberOffset, is ProbeSpec.BtfMemberOffset -> FactValue.OffsetValue(
                                 UInt64.fromBits(value.value), OffsetBase.STRUCT_MEMBER)
@@ -123,21 +196,25 @@ internal object BtfEvidenceProvider {
                                 UInt64.fromBits(value.value), OffsetBase.TYPE_SIZE)
                             else -> FactValue.SignedValue(value.value)
                         }
-                        observations += ProviderObservation.Candidate(requested.key, requested.probe,
+                        if (item.state == SourceState.PARTIAL) {
+                            observations += ProviderObservation.RecoveryCandidate(requested.key,
+                                requested.probe, factValue, EvidenceLocation.ArtifactByteRange(
+                                    UInt64.fromBits(value.recordOffset),
+                                    UInt64.fromBits(value.recordLength.toLong())),
+                                if (relevantDamage || recoveryFound.size != 1)
+                                    RecoveryStatus.UNIQUENESS_UNRESOLVED
+                                else RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE,
+                                item.damage ?: throw BtfProblem("btf.malformed"))
+                        } else observations += ProviderObservation.Candidate(requested.key, requested.probe,
                             factValue, EvidenceLocation.ArtifactByteRange(
                                 UInt64.fromBits(value.recordOffset),
                                 UInt64.fromBits(value.recordLength.toLong())), emptyList())
                     }
                 }
             }
-            val sourceObservations = if (sourceProblem == null) observations else
-                probes.map { ProviderObservation.Failed(it.key, it.probe, StableCode(sourceProblem)) }
-            observationTotal = checkedObservationTotal(observationTotal, sourceObservations.size.toLong(),
+            observationTotal = checkedObservationTotal(observationTotal, observations.size.toLong(),
                 limits.maxProviderObservations())
-            if (sourceProblem == null) source(item, sourceObservations)
-            else source(item.copy(state = if (sourceProblem == "btf.ambiguous")
-                SourceState.BTF_AMBIGUOUS else SourceState.BTF_CORRUPT,
-                reason = StableCode(sourceProblem)), sourceObservations)
+            source(item, observations)
         }
         return ProviderReport(ProviderKind.BTF,
             if (failed) ProviderTerminalState.FAILED else ProviderTerminalState.COMPLETED,
@@ -148,7 +225,7 @@ internal object BtfEvidenceProvider {
     private fun source(item: Parsed, observations: List<ProviderObservation>): SourceReport =
         SourceReport(item.material.sourceKind(), item.material.detectedFormat(), item.state,
             item.material.sourceByteCount(), item.reason,
-            item.material.conversionSteps(), observations)
+            item.material.conversionSteps(), observations, item.damage?.let(::listOf) ?: emptyList())
 
     internal fun checkedObservationTotal(current: Long, increment: Long, limit: Long): Long {
         val total = try { Math.addExact(current, increment) }

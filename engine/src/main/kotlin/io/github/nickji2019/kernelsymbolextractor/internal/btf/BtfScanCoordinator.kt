@@ -19,6 +19,9 @@ internal object BtfScanCoordinator {
         var nextOrdinal = 0L
         var failed = false
         var missing = false
+        var partial = false
+        var authoritative = false
+        val unresolvedRecovery = ArrayList<KernelRecord.CandidateRef>()
         var layoutCandidates = 0L
         var layoutConflict = false
 
@@ -48,6 +51,49 @@ internal object BtfScanCoordinator {
         sink: KernelRecordSink, metrics: BtfScanMetrics? = null): ExtractionOutcome<AnalysisSummary> =
         scanSource(request, input.source(), SourceKind.RAW_BTF, input.target(), sink, metrics)
 
+    /** Scans one prepared BTF table or Image view while the caller holds its admitted owner token. */
+    fun scanPrepared(request: AnalysisRequest?, resource: KernelResource,
+        borrow: PreparedResourcesAccess.CallBorrow, sink: KernelRecordSink):
+        ExtractionOutcome<AnalysisSummary> {
+        return scanPrepared(request, resource, borrow, sink, LayoutTokenStore.Faults.NONE)
+    }
+
+    internal fun scanPrepared(request: AnalysisRequest?, resource: KernelResource,
+        borrow: PreparedResourcesAccess.CallBorrow, sink: KernelRecordSink,
+        layoutFaults: LayoutTokenStore.Faults): ExtractionOutcome<AnalysisSummary> {
+        val origin = resource.origin()
+        val target = when (resource) {
+            is BtfTable -> resource.target()
+            is Arm64Image -> if (resource.endianness() == Endianness.LITTLE)
+                BtfTarget.AARCH64_LE else BtfTarget.AARCH64_BE
+            else -> return rejected("btf.input_invalid")
+        }
+        val routeKind = if (resource is Arm64Image) SourceKind.ARM64_IMAGE else SourceKind.RAW_BTF
+        val rootBytes = borrow.rootSourceSize(resource)
+        val source = ArtifactSource {
+            object : ArtifactSource.ReadLease {
+                override fun size(): Long = resource.size()
+                override fun readFully(offset: Long, length: Int): ByteChunk =
+                    borrow.readFully(resource, offset, length)
+                override fun close() {}
+            }
+        }
+        val projectedSink = object : KernelRecordSink {
+            override fun accept(record: KernelRecord) {
+                when (record) {
+                    is KernelRecord.SourceBegin -> sink.accept(KernelRecord.SourceBegin(
+                        record.source(), origin.sourceKind()))
+                    is KernelRecord.SourceEnd -> sink.accept(KernelRecord.SourceEnd(
+                        record.source(), origin.format(), record.state(), UInt64.fromBits(rootBytes),
+                        origin.steps() + record.conversionSteps(), record.reason(), record.damageObservations()))
+                    else -> sink.accept(record)
+                }
+            }
+        }
+        return scanSource(request, source, routeKind, target, projectedSink,
+            layoutFaults = layoutFaults)
+    }
+
     fun scanSource(request: AnalysisRequest?, sourceInput: ArtifactSource, kind: SourceKind,
         target: BtfTarget, sink: KernelRecordSink,
         metrics: BtfScanMetrics? = null,
@@ -69,6 +115,15 @@ internal object BtfScanCoordinator {
         var steps: List<ArtifactConversionStep> = emptyList()
         var sourceReason = "btf.malformed"
         var sinkFailure = false
+        var nextSourceOrdinal = 0
+        val sourceStateCounts = mutableMapOf<SourceState, Long>()
+        data class BegunSource(val format: DetectedFormat, val steps: List<ArtifactConversionStep>)
+        val begunSources = linkedMapOf<KernelRecord.SourceRef, BegunSource>()
+        data class PendingSourceEnd(val source: KernelRecord.SourceRef,
+            val format: DetectedFormat, val state: SourceState,
+            val steps: List<ArtifactConversionStep>, val reason: String,
+            val damage: List<DamageObservation> = emptyList())
+        val pendingSourceEnds = ArrayList<PendingSourceEnd>()
         fun emit(record: KernelRecord) {
             checkpoint.check()
             try { sink.accept(record) } catch (error: Exception) {
@@ -89,26 +144,177 @@ internal object BtfScanCoordinator {
             return EvidenceMethod(ProviderKind.BTF, EvidenceFamily.TYPE_INFO, StableCode(recipe),
                 setOf(query.factKind()))
         }
-        fun probeState(ordinal: Int, state: KernelRecord.SourceProbeState.State, reason: String) {
+        fun probeState(sourceRef: KernelRecord.SourceRef, ordinal: Int,
+            state: KernelRecord.SourceProbeState.State, reason: String) {
             val query = request.queries()[ordinal]
-            emit(KernelRecord.SourceProbeState(query, method(ordinal), ref,
+            emit(KernelRecord.SourceProbeState(query, method(ordinal), sourceRef,
                 ordinal, 0, state, StableCode(reason)))
         }
+        fun sourceBegin(sourceRef: KernelRecord.SourceRef) {
+            emit(KernelRecord.SourceBegin(sourceRef, kind))
+            begunSources[sourceRef] = BegunSource(DetectedFormat.UNKNOWN, emptyList())
+        }
+        fun sourceEnd(sourceRef: KernelRecord.SourceRef, format: DetectedFormat,
+            sourceState: SourceState, sourceSteps: List<ArtifactConversionStep>, reason: String,
+            damage: List<DamageObservation> = emptyList()) {
+            if (pendingSourceEnds.none { it.source == sourceRef })
+                pendingSourceEnds += PendingSourceEnd(sourceRef, format, sourceState,
+                    sourceSteps.toList(), reason, damage.toList())
+        }
+        fun publishSourceEnd(end: PendingSourceEnd) {
+            emit(KernelRecord.SourceEnd(end.source, end.format, end.state,
+                knownSize?.let(UInt64::fromBits), end.steps, StableCode(end.reason), end.damage))
+            sourceStateCounts[end.state] = Math.addExact(sourceStateCounts.getOrDefault(end.state, 0L), 1L)
+        }
+        var layoutCleanup: LayoutTokenStore.Problem? = null
+        var layoutsClosed = false
         val outcome = try {
             emit(KernelRecord.ProviderBegin(0, ProviderKind.BTF))
-            emit(KernelRecord.SourceBegin(ref, kind))
+            sourceBegin(ref)
             val sourceState: SourceState = try {
                 SourceReader.use(sourceInput, checkpoint, classifyAccessDenial = true) { source ->
                     knownSize = source.size
                     if (source.size == 0L) return@use SourceState.EMPTY
-                    fun scanTable(table: BoundedReader, endianness: Endianness): Pair<SourceState, String> {
+                    fun scanTable(table: BoundedReader, endianness: Endianness,
+                        sourceRef: KernelRecord.SourceRef, sourceSteps: List<ArtifactConversionStep>,
+                        sourceFormat: DetectedFormat, endSource: Boolean): Pair<SourceState, String> {
+                        val localStates = Array(request.queries().size) { FactState() }
                         val reader = BtfByteReader.Source(table, endianness, metrics)
                         val index = try {
-                            BtfIndex.parse(reader, endianness, StandardLimits.btf, checkpoint, true, metrics)
+                            BtfIndex.parse(reader, endianness, StandardLimits.btf, checkpoint, true, metrics,
+                                allowPartialPrefix = endSource)
                         } catch (problem: BtfProblem) {
-                            return Pair(if (problem.code == "btf.limit_exceeded") SourceState.LIMIT_EXCEEDED
-                                else SourceState.BTF_CORRUPT, problem.code)
+                            val state = if (problem.code == "btf.limit_exceeded") SourceState.LIMIT_EXCEEDED
+                                else SourceState.BTF_CORRUPT
+                            if (state == SourceState.BTF_CORRUPT) {
+                                fun ranges(spans: List<BtfByteSpan>) = spans.map { span ->
+                                    val end = Math.addExact(span.offset, span.length)
+                                    DamageRange(CheckedInterval(UInt64.fromBits(span.offset),
+                                        UInt64.fromBits(end)), EvidenceLocation.ArtifactByteRange(
+                                            UInt64.fromBits(span.offset), UInt64.fromBits(span.length)))
+                                }
+                                val unknown = if (problem.checkedRanges.isEmpty() &&
+                                    problem.unknownRanges.isEmpty() && table.size > 0L)
+                                    listOf(BtfByteSpan(0, table.size)) else problem.unknownRanges
+                                val damage = DamageObservation(StableCode(problem.code),
+                                    ranges(problem.checkedRanges), ranges(unknown))
+                                for (ordinal in request.queries().indices) {
+                                    states[ordinal].partial = true
+                                    probeState(sourceRef, ordinal,
+                                        KernelRecord.SourceProbeState.State.UNAVAILABLE, problem.code)
+                                }
+                                sourceEnd(sourceRef, sourceFormat, state, sourceSteps,
+                                    problem.code, listOf(damage))
+                            } else if (endSource) {
+                                sourceEnd(sourceRef, sourceFormat, state, sourceSteps, problem.code)
+                            }
+                            return Pair(state, problem.code)
                         }
+                        if (endSource && index.hasDamage) {
+                            val damage = index.damageObservation()
+                            for ((ordinal, query) in request.queries().withIndex()) {
+                                checkpoint.check()
+                                val probe = when (query) {
+                                    is FactQuery.MemberOffset -> ProbeSpec.BtfMemberOffset(
+                                        query.typeName(), query.memberPath())
+                                    is FactQuery.TypeSize -> ProbeSpec.BtfTypeSize(query.typeName())
+                                    is FactQuery.EnumValue -> ProbeSpec.BtfEnumValue(
+                                        query.typeName(), query.memberName())
+                                    is FactQuery.StructLayout -> ProbeSpec.BtfStructLayout(query.typeName())
+                                    else -> throw IllegalStateException("Validated BTF query changed")
+                                }
+                                var found = emptyList<BtfIndex.Found>()
+                                var layoutValue: FactValue? = null
+                                var layoutLocation: EvidenceLocation? = null
+                                var uncertain = index.hasRelevantFault(probe)
+                                try {
+                                    when (query) {
+                                        is FactQuery.MemberOffset -> found = index.memberOffsets(
+                                            query.typeName(), query.memberPath(),
+                                            StandardLimits.btf.maxCandidatesPerFact(), checkpoint, true)
+                                        is FactQuery.TypeSize -> found = index.typeSizes(
+                                            query.typeName(), StandardLimits.btf.maxCandidatesPerFact(),
+                                            checkpoint, true)
+                                        is FactQuery.EnumValue -> found = index.enumValues(
+                                            query.typeName(), query.memberName(),
+                                            StandardLimits.btf.maxCandidatesPerFact(), checkpoint, true)
+                                        is FactQuery.StructLayout -> {
+                                            val layout = index.structLayout(query.typeName(), checkpoint)
+                                            if (layout != null) {
+                                                index.validateRecoveryTypeName(query.typeName(), checkpoint)
+                                                layoutValue = FactValue.StructLayoutValue(layout.layout)
+                                                layoutLocation = EvidenceLocation.ArtifactByteRange(
+                                                    UInt64.fromBits(layout.recordOffset),
+                                                    UInt64.fromBits(layout.recordLength.toLong()))
+                                            }
+                                        }
+                                        else -> throw IllegalStateException("Validated BTF query changed")
+                                    }
+                                } catch (problem: BtfProblem) {
+                                    if (problem.code == "btf.limit_exceeded") {
+                                        if (endSource) sourceEnd(sourceRef, sourceFormat,
+                                            SourceState.LIMIT_EXCEEDED, sourceSteps, problem.code)
+                                        return Pair(SourceState.LIMIT_EXCEEDED, problem.code)
+                                    }
+                                    uncertain = true
+                                    states[ordinal].partial = true
+                                    probeState(sourceRef, ordinal,
+                                        KernelRecord.SourceProbeState.State.UNAVAILABLE, problem.code)
+                                    continue
+                                }
+                                val proved = found.filter { item ->
+                                    try { index.validateRecoveryClosure(item.typeId, checkpoint); true }
+                                    catch (_: BtfProblem) { uncertain = true; false }
+                                }
+                                val count = if (query is FactQuery.StructLayout) {
+                                    if (layoutValue == null) 0 else 1
+                                } else proved.size
+                                if (count == 0) {
+                                    val localPartial = uncertain || index.unknownSuffix != null
+                                    states[ordinal].partial = states[ordinal].partial || localPartial
+                                    probeState(sourceRef, ordinal,
+                                        if (localPartial)
+                                            KernelRecord.SourceProbeState.State.UNAVAILABLE
+                                        else KernelRecord.SourceProbeState.State.MISS,
+                                        if (localPartial) damage.reason().value() else "btf.not_found")
+                                    continue
+                                }
+                                val unique = count == 1 && !uncertain && index.unknownSuffix == null
+                                if (!unique) states[ordinal].partial = true
+                                val items = if (query is FactQuery.StructLayout) listOf<BtfIndex.Found?>(null)
+                                    else proved.map { it }
+                                for (item in items) {
+                                    val value = layoutValue ?: when (query) {
+                                        is FactQuery.MemberOffset -> FactValue.OffsetValue(
+                                            UInt64.fromBits(item!!.value), OffsetBase.STRUCT_MEMBER)
+                                        is FactQuery.TypeSize -> FactValue.OffsetValue(
+                                            UInt64.fromBits(item!!.value), OffsetBase.TYPE_SIZE)
+                                        is FactQuery.EnumValue -> FactValue.SignedValue(item!!.value)
+                                        else -> throw IllegalStateException("Validated query changed")
+                                    }
+                                    val location = layoutLocation ?: EvidenceLocation.ArtifactByteRange(
+                                        UInt64.fromBits(item!!.recordOffset),
+                                        UInt64.fromBits(item.recordLength.toLong()))
+                                    val local = localStates[ordinal]
+                                    val candidate = KernelRecord.CandidateRef(sourceRef, ordinal, 0,
+                                        local.nextOrdinal)
+                                    emit(KernelRecord.RecoveryCandidate(query, method(ordinal), candidate,
+                                        value, location, if (unique) RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE
+                                            else RecoveryStatus.UNIQUENESS_UNRESOLVED, damage))
+                                    local.accept(value, candidate)
+                                    if (unique) {
+                                        states[ordinal].accept(value, candidate)
+                                        if (states[ordinal].partial)
+                                            states[ordinal].unresolvedRecovery += candidate
+                                    }
+                                    else states[ordinal].unresolvedRecovery += candidate
+                                }
+                            }
+                            if (endSource) sourceEnd(sourceRef, sourceFormat, SourceState.PARTIAL,
+                                sourceSteps, "btf.partial", listOf(damage))
+                            return Pair(SourceState.PARTIAL, "btf.partial")
+                        }
+                        var operationLimit = false
                         index.scanQueries(request.queries(), checkpoint,
                         { ordinal, found ->
                             val query = request.queries()[ordinal]
@@ -120,17 +326,19 @@ internal object BtfScanCoordinator {
                                 is FactQuery.EnumValue -> FactValue.SignedValue(found.value)
                                 else -> throw IllegalStateException("Validated query changed")
                             }
-                            val state = states[ordinal]
-                            val candidate = KernelRecord.CandidateRef(ref, ordinal, 0, state.nextOrdinal)
+                            val local = localStates[ordinal]
+                            val candidate = KernelRecord.CandidateRef(sourceRef, ordinal, 0, local.nextOrdinal)
                             emit(KernelRecord.ScalarCandidate(query, method(ordinal), candidate,
                                 value, EvidenceLocation.ArtifactByteRange(
                                     UInt64.fromBits(found.recordOffset),
                                     UInt64.fromBits(found.recordLength.toLong()))))
-                            state.accept(value, candidate)
+                            local.accept(value, candidate)
+                            states[ordinal].accept(value, candidate)
+                            states[ordinal].authoritative = true
                         }, { ordinal, found, traverse ->
                             val query = request.queries()[ordinal] as FactQuery.StructLayout
-                            val state = states[ordinal]
-                            val candidate = KernelRecord.CandidateRef(ref, ordinal, 0, state.nextOrdinal)
+                            val local = localStates[ordinal]
+                            val candidate = KernelRecord.CandidateRef(sourceRef, ordinal, 0, local.nextOrdinal)
                             emit(KernelRecord.LayoutCandidateBegin(query,
                                 method(ordinal), candidate,
                                 EvidenceLocation.ArtifactByteRange(UInt64.fromBits(found.recordOffset),
@@ -150,7 +358,10 @@ internal object BtfScanCoordinator {
                                     emit(record)
                                 }
                                 emit(KernelRecord.LayoutCandidateEnd(candidate))
-                                state.acceptLayout(candidate, layouts.end())
+                                val same = layouts.end()
+                                local.acceptLayout(candidate, same)
+                                states[ordinal].acceptLayout(candidate, same)
+                                states[ordinal].authoritative = true
                             } catch (problem: BtfProblem) {
                                 layouts.abort()
                                 emit(KernelRecord.LayoutCandidateAbort(candidate, StableCode(problem.code)))
@@ -160,49 +371,105 @@ internal object BtfScanCoordinator {
                                 emit(KernelRecord.LayoutCandidateAbort(candidate,
                                     StableCode("input.read_failed")))
                                 throw problem
+                            } catch (problem: OptionalAccessDenied) {
+                                layouts.abort()
+                                emit(KernelRecord.LayoutCandidateAbort(candidate,
+                                    StableCode("input.denied")))
+                                throw problem
                             }
                         }, { ordinal, found, problem ->
-                            val state = states[ordinal]
+                            val state = localStates[ordinal]
                             if (problem != null) {
+                                if (problem.code == "btf.limit_exceeded") operationLimit = true
                                 state.failed = true
-                                probeState(ordinal, KernelRecord.SourceProbeState.State.FAILED, problem.code)
+                                states[ordinal].failed = true
+                                probeState(sourceRef, ordinal,
+                                    KernelRecord.SourceProbeState.State.FAILED, problem.code)
                             } else if (!found) {
                                 state.missing = true
-                                probeState(ordinal, KernelRecord.SourceProbeState.State.MISS, "btf.not_found")
+                                probeState(sourceRef, ordinal,
+                                    KernelRecord.SourceProbeState.State.MISS, "btf.not_found")
                             }
                         })
+                        if (operationLimit) {
+                            if (endSource) sourceEnd(sourceRef, sourceFormat,
+                                SourceState.LIMIT_EXCEEDED, sourceSteps, "btf.limit_exceeded")
+                            return Pair(SourceState.LIMIT_EXCEEDED, "btf.limit_exceeded")
+                        }
+                        if (endSource) sourceEnd(sourceRef, sourceFormat, SourceState.READY,
+                            sourceSteps, "provider.completed")
                         return Pair(SourceState.READY, "provider.completed")
                     }
                     if (kind == SourceKind.RAW_BTF) {
                         val endianness = if (target == BtfTarget.AARCH64_LE)
                             Endianness.LITTLE else Endianness.BIG
-                        val (state, reason) = scanTable(source, endianness)
+                        val (state, reason) = scanTable(source, endianness, ref, emptyList(),
+                            DetectedFormat.RAW_BTF, false)
                         sourceReason = reason
                         detectedFormat = if (state == SourceState.READY)
                             DetectedFormat.RAW_BTF else DetectedFormat.UNKNOWN
                         state
                     } else {
-                        val located = ArtifactResolver.streamBtf(source, kind, target, checkpoint,
-                            scratchFaults,
-                            ::scanTable)
+                        val located = ArtifactResolver.streamBtfOccurrences(source, kind, target,
+                            checkpoint, scratchFaults, onTable = { table, endianness, tableSteps, sourceFormat ->
+                            val ordinal = nextSourceOrdinal
+                            nextSourceOrdinal = Math.addExact(nextSourceOrdinal, 1)
+                            val sourceRef = KernelRecord.SourceRef(0, ordinal)
+                            if (ordinal > 0) sourceBegin(sourceRef)
+                            begunSources[sourceRef] = BegunSource(sourceFormat, tableSteps.toList())
+                            scanTable(table, endianness, sourceRef, tableSteps,
+                                sourceFormat, endSource = true)
+                        }, onDamage = { imageOffset, checked, unknown, reason, damageSteps, sourceFormat ->
+                            val ordinal = nextSourceOrdinal
+                            nextSourceOrdinal = Math.addExact(nextSourceOrdinal, 1)
+                            val sourceRef = KernelRecord.SourceRef(0, ordinal)
+                            if (ordinal > 0) sourceBegin(sourceRef)
+                            begunSources[sourceRef] = BegunSource(sourceFormat, damageSteps.toList())
+                            fun ranges(spans: List<ArtifactResolver.ByteSpan>) = spans.map { span ->
+                                val start = Math.addExact(imageOffset, span.offset)
+                                val end = Math.addExact(start, span.length)
+                                DamageRange(CheckedInterval(UInt64.fromBits(start), UInt64.fromBits(end)),
+                                    EvidenceLocation.ArtifactByteRange(UInt64.fromBits(start),
+                                        UInt64.fromBits(span.length)))
+                            }
+                            val damage = DamageObservation(reason, ranges(checked), ranges(unknown))
+                            for (queryOrdinal in request.queries().indices) {
+                                states[queryOrdinal].partial = true
+                                states[queryOrdinal].winner?.let {
+                                    states[queryOrdinal].unresolvedRecovery += it
+                                }
+                                probeState(sourceRef, queryOrdinal,
+                                    KernelRecord.SourceProbeState.State.UNAVAILABLE, reason.value())
+                            }
+                            sourceEnd(sourceRef, sourceFormat, SourceState.PARTIAL,
+                                damageSteps, reason.value(), listOf(damage))
+                        })
                         detectedFormat = located.format
                         steps = located.steps
                         sourceReason = located.reason
+                        if (pendingSourceEnds.isEmpty()) sourceEnd(ref, detectedFormat, located.state,
+                            steps, located.reason)
                         located.state
                     }
                 }
             } catch (_: OptionalOpenFailed) { SourceState.READ_FAILED
             } catch (_: OptionalReadFailed) { SourceState.READ_FAILED
             } catch (_: OptionalAccessDenied) { SourceState.DENIED }
-            val hard = sourceState in setOf(SourceState.BTF_CORRUPT, SourceState.BTF_AMBIGUOUS,
+            // Layout comparison owns scratch storage too. Close it before any source or provider
+            // success terminal can commit tentative candidate events.
+            layouts.close()
+            layoutsClosed = true
+            val hard = sourceState in setOf(SourceState.BTF_AMBIGUOUS,
                 SourceState.SOURCE_CORRUPT, SourceState.TARGET_MISMATCH, SourceState.LIMIT_EXCEEDED)
             val terminal = when {
                 hard || (sourceState == SourceState.READY && states.any { it.failed }) ->
                     ProviderTerminalState.FAILED
-                sourceState == SourceState.READY -> ProviderTerminalState.COMPLETED
+                sourceState in setOf(SourceState.READY, SourceState.PARTIAL, SourceState.BTF_CORRUPT) ->
+                    ProviderTerminalState.COMPLETED
                 else -> ProviderTerminalState.NOT_APPLICABLE
             }
-            val reason = StableCode(if (sourceState == SourceState.READY)
+            val reason = StableCode(if (sourceState in setOf(SourceState.READY, SourceState.PARTIAL,
+                    SourceState.BTF_CORRUPT))
                 if (terminal == ProviderTerminalState.FAILED) "btf.probe_failed"
                 else "provider.completed" else if (kind != SourceKind.RAW_BTF &&
                 sourceState !in setOf(SourceState.READ_FAILED, SourceState.DENIED, SourceState.EMPTY))
@@ -214,14 +481,36 @@ internal object BtfScanCoordinator {
                 SourceState.LIMIT_EXCEEDED -> "btf.limit_exceeded"
                 else -> "btf.malformed"
             })
-            emit(KernelRecord.SourceEnd(ref, detectedFormat, sourceState,
-                knownSize?.let(UInt64::fromBits), steps, reason))
+            for ((sourceRef, sourceMeta) in begunSources) {
+                if (pendingSourceEnds.none { it.source == sourceRef }) {
+                    val terminalReason = when (sourceState) {
+                        SourceState.READY, SourceState.PARTIAL -> "provider.completed"
+                        SourceState.EMPTY -> "input.empty"
+                        SourceState.DENIED -> "input.denied"
+                        SourceState.READ_FAILED -> "input.read_failed"
+                        SourceState.LIMIT_EXCEEDED -> "btf.limit_exceeded"
+                        else -> sourceReason
+                    }
+                    sourceEnd(sourceRef,
+                        if (sourceMeta.format == DetectedFormat.UNKNOWN) detectedFormat else sourceMeta.format,
+                        sourceState,
+                        if (sourceMeta.steps.isEmpty()) steps else sourceMeta.steps,
+                        terminalReason)
+                }
+            }
+            // SourceEnd commits a source's tentative records. Delay it until the source lease and
+            // any Image scratch owner have both closed successfully; cleanup failure must not
+            // publish a READY terminal for bytes whose operation did not complete.
+            pendingSourceEnds.forEach(::publishSourceEnd)
             emit(KernelRecord.ProviderEnd(0, terminal, reason))
             for ((ordinal, query) in request.queries().withIndex()) {
                 val state = states[ordinal]
                 val end: KernelRecord.FactEnd = when {
                     hard -> KernelRecord.FactEnd.Failed(ordinal, query)
-                    sourceState != SourceState.READY -> KernelRecord.FactEnd.Unavailable(ordinal, query)
+                    state.partial && !state.authoritative -> KernelRecord.FactEnd.Partial(ordinal,
+                        query, state.unresolvedRecovery, StableCode("btf.unknown_suffix"))
+                    sourceState !in setOf(SourceState.READY, SourceState.PARTIAL) ->
+                        KernelRecord.FactEnd.Unavailable(ordinal, query)
                     state.failed -> KernelRecord.FactEnd.Failed(ordinal, query)
                     state.second != null || state.layoutConflict ->
                         KernelRecord.FactEnd.Conflict(ordinal, query)
@@ -245,7 +534,7 @@ internal object BtfScanCoordinator {
             }
             ExtractionOutcome.Completed(AnalysisSummary(BuildIdentityProvider.current(),
                 listOf(ProviderSummary(ProviderKind.BTF, terminal, reason)),
-                mapOf(sourceState to 1L), count, false))
+                sourceStateCounts.toMap(), count, false))
         } catch (stop: OperationStop) {
             ExtractionOutcome.Cancelled(stop.reason)
         } catch (_: InputCleanupFailed) {
@@ -265,8 +554,14 @@ internal object BtfScanCoordinator {
             else failed(FailureStage.COORDINATION, if (sinkFailure) "scan.sink_failed"
                 else "scan.provider_failed")
         }
-        return try { layouts.close(); outcome }
-        catch (_: LayoutTokenStore.Problem) { failed(FailureStage.CLEANUP, "resource.cleanup_failed") }
+        finally {
+            if (!layoutsClosed) {
+                try { layouts.close() }
+                catch (problem: LayoutTokenStore.Problem) { layoutCleanup = problem }
+            }
+        }
+        if (layoutCleanup != null) return failed(FailureStage.CLEANUP, "resource.cleanup_failed")
+        return outcome
     }
 
     private fun rejected(detail: String): ExtractionOutcome.Rejected<AnalysisSummary> =

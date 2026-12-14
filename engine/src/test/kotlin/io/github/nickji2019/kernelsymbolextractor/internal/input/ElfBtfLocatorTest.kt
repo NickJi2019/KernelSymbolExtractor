@@ -1,8 +1,11 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.input
 
+import io.github.nickji2019.kernelsymbolextractor.PreparedAnalyzerTestSupport;
+
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.KernelBtfConversions
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
+import io.github.nickji2019.kernelsymbolextractor.KernelResources
 import io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits
 import io.github.nickji2019.kernelsymbolextractor.internal.TestFixtures
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge
@@ -247,7 +250,7 @@ internal class ElfBtfLocatorTest {
         val credSizeQuery = FactQuery.typeSize("cred", policy)
         val request = AnalysisRequest(listOf(
             taskSizeQuery, taskMmQuery, credSizeQuery))
-        val compactOutcome = KernelExtractors.btf().extract(request,
+        val compactOutcome = io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider().extract(request,
             BtfInput.Materials(listOf(converted)))
         assertInstanceOf(ExtractionOutcome.Completed::class.java, compactOutcome)
         val compact = (compactOutcome as ExtractionOutcome.Completed<ProviderFactReport>).report()
@@ -277,9 +280,26 @@ internal class ElfBtfLocatorTest {
             assertTrue(fact.usable())
             assertEquals(expected, (fact.candidates().single().value() as FactValue.OffsetValue)
                 .value().toBits())
-            val location = assertInstanceOf(EvidenceLocation.ArtifactByteRange::class.java,
+            val location = assertInstanceOf(EvidenceLocation.ViewAndLeaf::class.java,
                 fact.candidates().single().evidence().single().location())
-            assertEquals(expectedLocations.getValue(key), location.offset().toBits())
+            val viewRange = assertInstanceOf(EvidenceLocation.ArtifactByteRange::class.java,
+                location.viewLocation())
+            val leafRange = assertInstanceOf(EvidenceLocation.ArtifactByteRange::class.java,
+                location.leafLocation())
+            val viewOffset = expectedLocations.getValue(key)
+            assertEquals(viewOffset, viewRange.offset().toBits())
+            assertEquals(viewRange.length(), leafRange.length())
+            assertEquals(btfOffset + viewOffset, leafRange.offset().toBits())
+            assertTrue(viewRange.offset().toBits() + viewRange.length().toBits() <= btfLength.toLong())
+            assertTrue(leafRange.offset().toBits() + leafRange.length().toBits() <= bootSize)
+            assertSame(compactSource, location.source())
+            val provenance = assertInstanceOf(ViewProvenance.SingleSourcePath::class.java,
+                location.provenance())
+            assertSame(compactSource, provenance.source())
+            assertInstanceOf(ViewTerminal.Completed::class.java, provenance.terminal())
+            assertEquals(listOf(ArtifactConversionOperation.BOOT_KERNEL_SLICE,
+                ArtifactConversionOperation.IMAGE_BTF_SLICE),
+                provenance.steps().map { it.operation() })
         }
         val records = ArrayList<KernelRecord>()
         val result = KernelBtfConversions.scanFromAndroidBoot(request, fileSource(path),
@@ -347,23 +367,23 @@ internal class ElfBtfLocatorTest {
         val policy = VerificationPolicy.RequireIndependentFamilies(1)
         val query = FactQuery.typeSize("foo", policy)
         val request = AnalysisRequest.of(query)
-        val directOutcome = KernelExtractors.btf().extract(request,
+        val directOutcome = io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider().extract(request,
             BtfInput.Materials(listOf(converted)))
         assertInstanceOf(ExtractionOutcome.Completed::class.java, directOutcome)
         val direct = (directOutcome as ExtractionOutcome.Completed<ProviderFactReport>).report()
-        assertEquals(ProviderTerminalState.FAILED, direct.attempts().single().terminal())
-        assertEquals(SourceState.BTF_CORRUPT,
+        assertEquals(ProviderTerminalState.COMPLETED, direct.attempts().single().terminal())
+        assertEquals(SourceState.PARTIAL,
             direct.sources().single().state())
         assertFalse(direct.result(query).usable())
         val records = ArrayList<KernelRecord>()
         val outcome = KernelBtfConversions.scanFromArm64Image(request, TestFixtures.source(image),
             BtfTarget.AARCH64_LE, records::add)
         assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
-        assertEquals(SourceState.BTF_CORRUPT,
+        assertEquals(SourceState.PARTIAL,
             records.filterIsInstance<KernelRecord.SourceEnd>().single().state())
-        assertEquals(ProviderTerminalState.FAILED,
+        assertEquals(ProviderTerminalState.COMPLETED,
             records.filterIsInstance<KernelRecord.ProviderEnd>().single().terminal())
-        assertInstanceOf(KernelRecord.FactEnd.Failed::class.java,
+        assertInstanceOf(KernelRecord.FactEnd.Partial::class.java,
             records.filterIsInstance<KernelRecord.FactEnd>().single())
         assertTrue(records.filterIsInstance<KernelRecord.ScalarCandidate>().isEmpty())
     }
@@ -633,7 +653,7 @@ internal class ElfBtfLocatorTest {
 
         val query = FactQuery.typeSize("target",
             VerificationPolicy.RequireIndependentFamilies(1))
-        val result = KernelExtractors.btf().extract(AnalysisRequest(listOf(query)),
+        val result = io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider().extract(AnalysisRequest(listOf(query)),
             BtfInput.Materials(listOf(converted)))
         val report = assertInstanceOf(ExtractionOutcome.Completed::class.java, result).report()
             as ProviderFactReport
@@ -655,8 +675,9 @@ internal class ElfBtfLocatorTest {
         // Evidence covers the complete BTF type record; the IMAGE_BTF_SLICE step retains
         // the enclosing Image coordinates separately.
         val leafRange = location.leafLocation() as EvidenceLocation.ArtifactByteRange
-        assertEquals(24L, leafRange.offset().toBits())
+        assertEquals(validBtfOffset + 24L, leafRange.offset().toBits())
         assertEquals(12L, leafRange.length().toBits())
+        assertTrue(leafRange.offset().toBits() <= imageLength - leafRange.length().toBits())
     }
 
     @Test fun publicRawConversionKeepsReadResourceAndCleanupTerminalsDistinctAfterDiscovery() {
@@ -711,7 +732,7 @@ internal class ElfBtfLocatorTest {
 
     @Test fun elfRouteReturnsOwnedBtfAndDirectReport() {
         val btf = TestFixtures.btf()
-        val bytes = elf(btf)
+        val bytes = elf(btf + ByteArray(16))
         val opens = AtomicInteger()
         val closes = AtomicInteger()
         val extractor = EngineBridge
@@ -727,17 +748,75 @@ internal class ElfBtfLocatorTest {
         val step = material.conversionSteps().single()
         assertEquals(ArtifactConversionOperation.ELF_BTF_SECTION, step.operation())
         assertEquals(UInt64.fromBits(512), step.inputOffset())
-        assertEquals(UInt64.fromBits(btf.size.toLong()), step.inputLength())
+        assertEquals(UInt64.fromBits((btf.size + 16).toLong()), step.inputLength())
+        assertEquals(UInt64.fromBits(btf.size.toLong()), step.outputByteCount())
         assertEquals(DetectedFormat.RAW_BTF, step.outputFormat())
         val query = FactQuery.memberOffset("foo", "bar")
         val request = AnalysisRequest.of(query)
-        val outcome = KernelExtractors.btf().extract(request, BtfInput.Materials(listOf(material)))
+        val outcome = io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider().extract(request, BtfInput.Materials(listOf(material)))
         val report = assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome).report()
                 as ProviderFactReport
         assertEquals(UInt64.fromBits(4),
             (report.result(query).candidates().single().value() as FactValue.OffsetValue).value())
         assertEquals(SourceKind.ELF_VMLINUX, report.sources().single().sourceKind())
         assertEquals(1, opens.get())
+    }
+
+    @Test fun directPreparedElfBtfPreservesPaddedSectionPrefixMapping() {
+        val btf = TestFixtures.btf()
+        val bytes = elf(btf + ByteArray(16))
+        val prepared = assertInstanceOf(PreparationOutcome.Ready::class.java,
+            KernelResources.prepare(KernelSource.elfVmlinux(TestFixtures.source(bytes))))
+        val owner = prepared.resources()
+        try {
+            val table = assertInstanceOf(BtfTable::class.java, owner.resources().single())
+            assertEquals(1, table.origin().steps().size)
+            val step = table.origin().steps().single()
+            assertEquals(ArtifactConversionOperation.ELF_BTF_SECTION, step.operation())
+            assertEquals(512L, step.inputOffset().toBits())
+            assertTrue(step.inputLength().toBits() > step.outputByteCount().toBits())
+            assertEquals((btf.size + 16).toLong(), step.inputLength().toBits())
+            assertEquals(btf.size.toLong(), step.outputByteCount().toBits())
+            assertEquals(1, table.origin().mappings().size)
+            val originMapping = assertInstanceOf(CoordinateMapping.Exact::class.java,
+                table.origin().mappings().single())
+            assertEquals(step.inputOffset(), originMapping.inputOffset())
+            assertEquals(UInt64.fromBits(0), originMapping.outputOffset())
+            assertEquals(step.outputByteCount(), originMapping.length())
+
+            val query = FactQuery.memberOffset("foo", "bar")
+            val report = assertInstanceOf(ExtractionOutcome.Completed::class.java,
+                KernelExtractors.btf().extract(AnalysisRequest.of(query), table))
+                .report() as ProviderFactReport
+            assertEquals(bytes.size.toLong(), report.sources().single().sourceByteCount().toBits())
+            val location = assertInstanceOf(EvidenceLocation.ViewAndLeaf::class.java,
+                report.result(query).candidates().single().evidence().single().location())
+            val provenance = assertInstanceOf(ViewProvenance.SingleSourcePath::class.java,
+                location.provenance())
+            val conversion = provenance.steps().single()
+            assertEquals(ArtifactConversionOperation.ELF_BTF_SECTION, conversion.operation())
+            assertEquals(step.inputOffset(), conversion.inputOffset())
+            assertEquals(step.inputLength(), conversion.inputLength())
+            val exact = assertInstanceOf(CoordinateMapping.Exact::class.java, conversion.mapping())
+            assertEquals(step.outputByteCount(), exact.length())
+            assertTrue(java.math.BigInteger(exact.length().toUnsignedString())
+                    .compareTo(java.math.BigInteger(conversion.inputLength().toUnsignedString())) <= 0)
+
+            val legacyMaterial = assertInstanceOf(BtfConversionOutcome.Completed::class.java,
+                EngineBridge.convertBtf(TestFixtures.source(bytes), SourceKind.ELF_VMLINUX,
+                    BtfTarget.AARCH64_LE)).material()
+            val legacy = assertInstanceOf(ExtractionOutcome.Completed::class.java,
+                io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider()
+                    .extract(AnalysisRequest.of(query), BtfInput.Materials(listOf(legacyMaterial))))
+                .report() as ProviderFactReport
+            val analyzer = assertInstanceOf(ExtractionOutcome.Completed::class.java,
+                PreparedAnalyzerTestSupport.analyze(AnalysisRequest.of(query),
+                    KernelInput.vmlinux(TestFixtures.source(bytes), BtfTarget.AARCH64_LE)))
+                .report() as CombinedFactReport
+            val expectedValue = report.result(query).candidates().single().value()
+            assertEquals(expectedValue, legacy.result(query).candidates().single().value())
+            assertEquals(expectedValue, analyzer.result(query).candidates().single().value())
+        } finally { owner.close() }
     }
 
     @Test fun bigEndianAndExecutableAreAcceptedButWrongTargetIsNot() {
@@ -792,7 +871,7 @@ internal class ElfBtfLocatorTest {
         val enumQuery = FactQuery.enumValue("enumx", "value", policy)
         val sizeQuery = FactQuery.typeSize("enumx", policy)
         val request = AnalysisRequest(listOf(enumQuery, sizeQuery))
-        val extraction = KernelExtractors.btf().extract(request, BtfInput.Materials(listOf(converted)))
+        val extraction = io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider().extract(request, BtfInput.Materials(listOf(converted)))
         val report = (extraction as ExtractionOutcome.Completed<ProviderFactReport>).report()
         val enumResult: FactResult<FactValue.SignedValue> = report.result(enumQuery)
         assertTrue(enumResult.usable())

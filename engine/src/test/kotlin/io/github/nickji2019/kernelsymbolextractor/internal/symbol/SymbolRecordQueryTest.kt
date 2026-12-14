@@ -1,8 +1,14 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.symbol
 
+import io.github.nickji2019.kernelsymbolextractor.PreparedAnalyzerTestSupport;
+
+import io.github.nickji2019.kernelsymbolextractor.LegacySymbolOracle
+
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
+import io.github.nickji2019.kernelsymbolextractor.KernelResources
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.internal.TestFixtures
+import io.github.nickji2019.kernelsymbolextractor.api.PreparedResourcesAccess
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -85,7 +91,7 @@ internal class SymbolRecordQueryTest {
             SymbolFilter.any(), policy)
         val request = AnalysisRequest(listOf(function, data, neighbor))
         val completed = assertInstanceOf(ExtractionOutcome.Completed::class.java,
-            KernelExtractors.symbols().extract(request, input))
+            LegacySymbolOracle.symbols().extract(request, input))
         val report = completed.report() as ProviderFactReport
         assertEquals(FactState.VALUE, report.result(function).state())
         assertEquals(FactState.NO_CANDIDATE, report.result(data).state())
@@ -99,7 +105,7 @@ internal class SymbolRecordQueryTest {
         val input = SymbolInput.SystemMap(TestFixtures.source(rows))
         val selection = SymbolSelection.AllFragments(listOf("zero", "COPY"), SymbolFilter.any())
         val records = ArrayList<KernelRecord>()
-        val outcome = KernelExtractors.scanSymbols(input, selection) { records += it }
+        val outcome = LegacySymbolOracle.scanSymbols(input, selection) { records += it }
         assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
         assertEquals(listOf("ZeroCopy_Receive", "zerocopy_stats"),
             records.filterIsInstance<KernelRecord.SymbolMatch>().map { it.record().name() })
@@ -133,7 +139,7 @@ internal class SymbolRecordQueryTest {
         }
         var matches = 0
         var terminal: KernelRecord.SourceEnd? = null
-        val result = measured("text_over_old_limits") { KernelExtractors.scanSymbols(
+        val result = measured("text_over_old_limits") { LegacySymbolOracle.scanSymbols(
             SymbolInput.SystemMap(source),
             SymbolSelection.ExactName("target", SymbolFilter.any())) { event ->
             if (event is KernelRecord.SymbolMatch) matches++
@@ -153,7 +159,7 @@ internal class SymbolRecordQueryTest {
         val longName = "x".repeat(4097)
         val rows = "1000 T _text\n1000 T _text\n1200 T $longName\n1300 T target\n"
         val matches = ArrayList<KernelRecord.SymbolMatch>()
-        val result = KernelExtractors.scanSymbols(
+        val result = LegacySymbolOracle.scanSymbols(
             SymbolInput.SystemMap(TestFixtures.source(rows.toByteArray())),
             SymbolSelection.Neighbor(UInt64.fromBits(0x250), AddressSpace.TEXT_RELATIVE,
                 SymbolNeighborDirection.BEFORE, SymbolFilter.any())) { event ->
@@ -208,7 +214,7 @@ internal class SymbolRecordQueryTest {
         }
         var found: SymbolRecord? = null
         var end: KernelRecord.SourceEnd? = null
-        val result = measured("elf_over_old_limits") { KernelExtractors.scanSymbols(
+        val result = measured("elf_over_old_limits") { LegacySymbolOracle.scanSymbols(
             SymbolInput.Vmlinux(source),
             SymbolSelection.ExactName(name, SymbolFilter.any())) { event ->
             if (event is KernelRecord.SymbolMatch) found = event.record()
@@ -245,7 +251,7 @@ internal class SymbolRecordQueryTest {
             .putShort(symbolOffset + 30, 3).putLong(symbolOffset + 32, 0x1234)
         "\u0000target\u0000".toByteArray().copyInto(bytes, stringOffset)
         var found: SymbolRecord? = null
-        val result = KernelExtractors.scanSymbols(
+        val result = LegacySymbolOracle.scanSymbols(
             SymbolInput.Vmlinux(TestFixtures.source(bytes)),
             SymbolSelection.ExactName("target", SymbolFilter.any())) { event ->
             if (event is KernelRecord.SymbolMatch) found = event.record()
@@ -279,7 +285,7 @@ internal class SymbolRecordQueryTest {
                     }
                 }
             }
-            return KernelExtractors.scanSymbols(SymbolInput.SystemMap(source),
+            return LegacySymbolOracle.scanSymbols(SymbolInput.SystemMap(source),
                 SymbolSelection.ExactName("target", SymbolFilter.any())) { events += it } to events
         }
         val (readFailure, readEvents) = scan(false, false)
@@ -309,14 +315,14 @@ internal class SymbolRecordQueryTest {
             }
         }
         val selected = SymbolSelection.ExactName("target", SymbolFilter.any())
-        val sinkFailure = KernelExtractors.scanSymbols(SymbolInput.SystemMap(source()),
+        val sinkFailure = LegacySymbolOracle.scanSymbols(SymbolInput.SystemMap(source()),
             selected) { event ->
             if (event is KernelRecord.SymbolMatch) throw IllegalStateException("synthetic sink")
         }
         assertEquals(FailureStage.CLEANUP,
             assertInstanceOf(ExtractionOutcome.Failed::class.java, sinkFailure).stage())
         val interruption = try {
-            KernelExtractors.scanSymbols(SymbolInput.SystemMap(source()), selected) { event ->
+            LegacySymbolOracle.scanSymbols(SymbolInput.SystemMap(source()), selected) { event ->
                 if (event is KernelRecord.SymbolMatch) Thread.currentThread().interrupt()
             }
         } finally { Thread.interrupted() }
@@ -354,7 +360,7 @@ internal class SymbolRecordQueryTest {
         for (distinct in listOf(false, true)) {
             val matches = ArrayList<SymbolRecord>()
             var end: KernelRecord.SourceEnd? = null
-            val outcome = KernelExtractors.scanSymbols(
+            val outcome = LegacySymbolOracle.scanSymbols(
                 SymbolInput.SystemMap(source(distinct)),
                 SymbolSelection.Neighbor(UInt64.fromBits(0x300), AddressSpace.TEXT_RELATIVE,
                     SymbolNeighborDirection.BEFORE,
@@ -373,7 +379,7 @@ internal class SymbolRecordQueryTest {
     @Test fun textRelativeNeighborUsesUniqueTextAnchorAndReturnsRawRecord() {
         val rows = "1000 T _text\n1200 T before\n1300 T exact\n1400 T after\n".toByteArray()
         val records = ArrayList<KernelRecord>()
-        val outcome = KernelExtractors.scanSymbols(
+        val outcome = LegacySymbolOracle.scanSymbols(
             SymbolInput.SystemMap(TestFixtures.source(rows)),
             SymbolSelection.Neighbor(UInt64.fromBits(0x300), AddressSpace.TEXT_RELATIVE,
                 SymbolNeighborDirection.BEFORE, SymbolFilter.any())) { records += it }
@@ -388,7 +394,7 @@ internal class SymbolRecordQueryTest {
         val rows = "1 T low\n7fffffffffffffff T middle\nfffffffffffffffe D near\n".toByteArray()
         val input = SymbolInput.SystemMap(TestFixtures.source(rows))
         val records = ArrayList<KernelRecord.SymbolMatch>()
-        val outcome = KernelExtractors.scanSymbols(input,
+        val outcome = LegacySymbolOracle.scanSymbols(input,
             SymbolSelection.Neighbor(UInt64.fromBits(-1L), AddressSpace.STATIC_VIRTUAL,
                 SymbolNeighborDirection.BEFORE,
                 SymbolFilter(Optional.of(SymbolCategory.FUNCTION), Optional.empty()))) { record ->
@@ -411,7 +417,7 @@ internal class SymbolRecordQueryTest {
             AddressSpace.STATIC_VIRTUAL, SymbolNeighborDirection.BEFORE,
             SymbolFilter(Optional.of(SymbolCategory.DATA), Optional.empty()), policy)
         val report = assertInstanceOf(ExtractionOutcome.Completed::class.java,
-            KernelExtractors.symbols().extract(AnalysisRequest(listOf(before, after, filtered)),
+            LegacySymbolOracle.symbols().extract(AnalysisRequest(listOf(before, after, filtered)),
                 SymbolInput.SystemMap(TestFixtures.source(rows)))).report() as ProviderFactReport
         val previous = report.result(before).candidates().single().value()
         assertEquals(0x200L, previous.address().toBits())
@@ -423,7 +429,7 @@ internal class SymbolRecordQueryTest {
     @Test fun missingTextAnchorDoesNotProduceRelativeNeighbor() {
         val rows = "1200 T before\n1300 T after\n".toByteArray()
         val records = ArrayList<KernelRecord>()
-        val outcome = KernelExtractors.scanSymbols(
+        val outcome = LegacySymbolOracle.scanSymbols(
             SymbolInput.SystemMap(TestFixtures.source(rows)),
             SymbolSelection.Neighbor(UInt64.fromBits(0x300), AddressSpace.TEXT_RELATIVE,
                 SymbolNeighborDirection.BEFORE, SymbolFilter.any())) { records += it }
@@ -437,7 +443,7 @@ internal class SymbolRecordQueryTest {
         val input = SymbolInput.SystemMap(TestFixtures.source(
             "1000 T _text\n1200 T target\nnot a symbol\n".toByteArray()))
         val records = ArrayList<KernelRecord>()
-        val outcome = KernelExtractors.scanSymbols(input,
+        val outcome = LegacySymbolOracle.scanSymbols(input,
             SymbolSelection.ExactName("target", SymbolFilter.any())) { records += it }
         assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
         assertEquals(1, records.filterIsInstance<KernelRecord.SymbolMatch>().size)
@@ -451,7 +457,7 @@ internal class SymbolRecordQueryTest {
         val closes = AtomicInteger()
         val input = SymbolInput.SystemMap(TestFixtures.source(
             "1000 T _text\n1200 T target\n".toByteArray(), closes = closes))
-        val outcome = KernelExtractors.scanSymbols(input,
+        val outcome = LegacySymbolOracle.scanSymbols(input,
             SymbolSelection.ExactName("target", SymbolFilter.any())) { record ->
             if (record is KernelRecord.SymbolMatch) throw IllegalStateException("sink")
         }
@@ -461,10 +467,10 @@ internal class SymbolRecordQueryTest {
 
     private fun directAndAnalyzer(request: AnalysisRequest, input: SymbolInput):
         Pair<ProviderFactReport, CombinedFactReport> {
-        val directOutcome = KernelExtractors.symbols().extract(request, input)
+        val directOutcome = LegacySymbolOracle.symbols().extract(request, input)
         val direct = assertInstanceOf(ExtractionOutcome.Completed::class.java,
             directOutcome).report() as ProviderFactReport
-        val analyzerOutcome = KernelExtractors.analyzer().analyze(request,
+        val analyzerOutcome = PreparedAnalyzerTestSupport.analyze(request,
             listOf(input.asKernelInput()), emptyList())
         val analyzed = assertInstanceOf(ExtractionOutcome.Completed::class.java,
             analyzerOutcome).report() as CombinedFactReport
@@ -578,6 +584,21 @@ internal class SymbolRecordQueryTest {
         "\u0000target\u0000".toByteArray().copyInto(bytes, stringOffset)
         data.putInt(indexOffset, 0).putInt(indexOffset + 4, 3)
         return bytes
+    }
+
+    @Test fun preparedElfFreezesButDoesNotExposeExtendedIndexSectionBytes() {
+        val prepared = KernelResources.prepare(KernelSource.elfVmlinux(
+            TestFixtures.source(elfWithExtendedSymbolIndex())))
+        val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, prepared)
+        ready.resources().use { owner ->
+            val table = assertInstanceOf(ElfSymbolTable::class.java, owner.resources().single())
+            val borrow = PreparedResourcesAccess.borrow(listOf(table))
+            try {
+                assertThrows(IllegalArgumentException::class.java) {
+                    borrow.readElfCompanion(table, 4, 0, 4)
+                }
+            } finally { borrow.close() }
+        }
     }
 
     @Test fun textRelativeExactLookupKeepsAnchorSupportForDirectAndAnalyzer() {
@@ -929,11 +950,10 @@ internal class SymbolRecordQueryTest {
         }
     }
 
-    @Test fun publicDirectAndAnalyzerFaultsKeepTerminalAndCleanupPrecedence() {
+    @Test fun publicDirectAndPreparedCallerFaultsKeepTheirTerminalOwners() {
         val query = FactQuery.symbol("target", AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
         val request = AnalysisRequest(listOf(query))
-        val faults = listOf("open", "read", "contract", "oom", "cleanup", "oom_cleanup",
-            "interrupt")
+        val faults = listOf("open", "read", "contract", "oom", "cleanup", "oom_cleanup", "interrupt")
         for (inputKind in listOf("text", "elf")) {
             val content = if (inputKind == "text") "1000 T target\n".toByteArray()
                 else elfSymbols(listOf("target" to 0x1000L))
@@ -966,52 +986,48 @@ internal class SymbolRecordQueryTest {
                     }
                 }
                 val input = inputFactory(source)
-                val direct = KernelExtractors.symbols().extract(request, input)
-                val directInterruptPreserved = fault == "interrupt" &&
-                    Thread.currentThread().isInterrupted
+                val direct = LegacySymbolOracle.symbols().extract(request, input)
+                if (fault == "open" || fault == "read") {
+                    val directReport = assertInstanceOf(ExtractionOutcome.Completed::class.java, direct)
+                        .report() as ProviderFactReport
+                    assertEquals(SourceState.READ_FAILED, directReport.sources().single().state(), label)
+                    assertTrue(directReport.result(query).candidates().isEmpty(), label)
+                } else if (fault != "interrupt") {
+                    val directFailure = assertInstanceOf(ExtractionOutcome.Failed::class.java, direct)
+                    assertEquals(if (fault == "cleanup" || fault == "oom_cleanup") FailureStage.CLEANUP
+                        else if (fault == "oom") FailureStage.RESOURCE else FailureStage.COORDINATION,
+                        directFailure.stage(), label)
+                }
+                val directInterruptPreserved = fault == "interrupt" && Thread.currentThread().isInterrupted
                 if (fault == "interrupt") Thread.interrupted()
-                val analyzed = KernelExtractors.analyzer().analyze(request,
-                    listOf(input.asKernelInput()), emptyList())
-                val analyzerCallerInterrupted = Thread.currentThread().isInterrupted
+                val prepared = PreparedAnalyzerTestSupport.prepare(input.asKernelInput())
+                val callerInterruptPreserved = Thread.currentThread().isInterrupted
                 if (fault == "interrupt") Thread.interrupted()
                 assertEquals(2, opens.get(), label)
-                assertEquals(if (fault == "open") 0 else 2, closes.get(), label)
+                assertEquals(if (fault == "open") 0 else if (fault == "cleanup") 1 else 2,
+                    closes.get(), label)
                 if (fault == "interrupt") {
                     assertInstanceOf(ExtractionOutcome.Cancelled::class.java, direct)
                     assertTrue(directInterruptPreserved, "$label direct interrupt flag")
-                    assertInstanceOf(ExtractionOutcome.Cancelled::class.java, analyzed)
-                    assertTrue(analyzerCallerInterrupted, "$label analyzer caller-thread interrupt restored")
-                } else if (fault == "contract") {
-                    val analyzerFailure = assertInstanceOf(ExtractionOutcome.Failed::class.java, analyzed)
-                    assertEquals(FailureStage.COORDINATION, analyzerFailure.stage(), label)
-                    assertEquals("input.source_contract", analyzerFailure.failure().detailCode().value(), label)
-                } else if (fault == "open" || fault == "read") {
-                    val report = assertInstanceOf(ExtractionOutcome.Completed::class.java,
-                        direct).report() as ProviderFactReport
-                    assertEquals(SourceState.READ_FAILED, report.sources().single().state(), label)
-                    val combined = assertInstanceOf(ExtractionOutcome.Completed::class.java,
-                        analyzed).report() as CombinedFactReport
-                    assertEquals(SourceState.READ_FAILED, combined.sources().single().state(), label)
-                    assertTrue(combined.result(query).candidates().isEmpty(), label)
+                    assertInstanceOf(PreparationOutcome.Cancelled::class.java, prepared)
+                    assertTrue(callerInterruptPreserved, "$label preparation interrupt restored")
+                } else if (fault == "cleanup") {
+                    val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, prepared)
+                    assertThrows(IOException::class.java) { ready.resources().close() }
+                    assertEquals(2, closes.get(), label)
                 } else {
-                    val directFailure = assertInstanceOf(ExtractionOutcome.Failed::class.java, direct)
-                    assertEquals(if (fault == "cleanup" || fault == "oom_cleanup")
-                        FailureStage.CLEANUP else if (fault == "oom") FailureStage.RESOURCE
-                        else FailureStage.COORDINATION, directFailure.stage(), label)
-                    if (fault == "cleanup" || fault == "oom_cleanup") {
-                        val analyzerFailure = assertInstanceOf(ExtractionOutcome.Failed::class.java,
-                            analyzed)
-                        assertEquals(FailureStage.CLEANUP, analyzerFailure.stage(), label)
-                    } else {
-                        val combined = assertInstanceOf(ExtractionOutcome.Completed::class.java,
-                            analyzed).report() as CombinedFactReport
-                        assertTrue(combined.result(query).candidates().isEmpty(), label)
-                        val attempt = combined.attempts().single()
-                        assertEquals(ProviderTerminalState.FAILED, attempt.terminal(), label)
-                        val expectedReason = if (fault == "oom")
-                            "resource.allocation_failed" else "input.source_contract"
-                        assertEquals(expectedReason, attempt.reason().value(), label)
+                    val failed = assertInstanceOf(PreparationOutcome.Failed::class.java, prepared)
+                    val expected = when (fault) {
+                        "open" -> "resource.open_failed"
+                        "read" -> "resource.read_failed"
+                        "contract" -> "input.source_contract"
+                        "oom" -> "resource.allocation_failed"
+                        else -> "resource.cleanup_failed"
                     }
+                    assertEquals(expected, failed.failure().detailCode().value(), label)
+                    assertEquals(if (fault == "contract") FailureStage.COORDINATION
+                        else if (fault == "oom_cleanup") FailureStage.CLEANUP else FailureStage.RESOURCE,
+                        failed.stage(), label)
                 }
             }
         }
@@ -1083,22 +1099,33 @@ internal class SymbolRecordQueryTest {
             }
         }
 
-        data class InputCase(val label: String, val input: SymbolInput,
+        data class InputCase(val label: String, val input: SymbolInput, val kernelInput: KernelInput,
             val opens: AtomicInteger, val closes: AtomicInteger)
         val inputs = listOf(InputCase("text", SymbolInput.SystemMap(textSource),
-            textOpens, textCloses), InputCase("elf", SymbolInput.Vmlinux(elfSource),
-            elfOpens, elfCloses))
-        for ((name, input, opens, closes) in inputs) {
-            val (direct, analyzed) = directAndAnalyzer(request, input)
+            KernelInput.systemMap(textSource), textOpens, textCloses),
+            InputCase("elf", SymbolInput.Vmlinux(elfSource), KernelInput.vmlinux(elfSource,
+                BtfTarget.AARCH64_LE), elfOpens, elfCloses))
+        for ((name, input, kernelInput, opens, closes) in inputs) {
+            val direct = assertInstanceOf(ExtractionOutcome.Completed::class.java,
+                LegacySymbolOracle.symbols().extract(request, input)).report() as ProviderFactReport
             assertEquals(FactState.NO_CANDIDATE, direct.result(query).state(), name)
             assertTrue(direct.result(query).candidates().isEmpty(), name)
             val provider = direct.attempts().single()
             assertEquals(ProviderTerminalState.NOT_APPLICABLE, provider.terminal(), name)
             assertEquals(SourceState.READ_FAILED, direct.sources().single().state(), name)
             assertEquals("input.read_failed", direct.sources().single().reason().value(), name)
-            assertSemanticParity(query, direct, analyzed, name)
-            assertEquals(SourceState.READ_FAILED, analyzed.sources().single().state(), name)
-            assertTrue(analyzed.result(query).candidates().isEmpty(), name)
+            val analyzed = assertInstanceOf(ExtractionOutcome.Completed::class.java,
+                PreparedAnalyzerTestSupport.analyze(request, listOf(kernelInput), emptyList()))
+                .report() as CombinedFactReport
+            if (name == "text") {
+                assertEquals(FactState.NO_CANDIDATE, analyzed.result(query).state(), name)
+                assertEquals(SourceState.READ_FAILED, analyzed.sources().single().state(), name)
+            } else {
+                // Prepared ELF symbol tables are bounded selected views; they do not read the late tail.
+                assertEquals(FactState.VALUE, analyzed.result(query).state(), name)
+                assertEquals(UInt64.fromBits(0x1000),
+                    (analyzed.result(query).candidates().single().value() as FactValue.AddressValue).value(), name)
+            }
             assertEquals(2, opens.get(), name)
             assertEquals(2, closes.get(), name)
         }
@@ -1232,11 +1259,30 @@ internal class SymbolRecordQueryTest {
         val redacted = space == AddressSpace.RUNTIME_VIRTUAL && expected.values.all { it == 0L }
         assertEquals(if (redacted) SourceState.REDACTED else SourceState.READY,
             sourceReport.state(), label)
+        if (redacted) {
+            assertEquals("symbol.redacted", sourceReport.reason().value(), label)
+            val analyzedSource = analyzed.sources().single()
+            assertEquals(SourceState.REDACTED, analyzedSource.state(), label)
+            assertEquals("symbol.redacted", analyzedSource.reason().value(), label)
+        }
         for (query in queries) {
             val result = direct.result(query)
-            assertSemanticParity(query, direct, analyzed, "$label ${query.symbolName()}")
-            if (redacted) assertTrue(result.candidates().isEmpty(), "$label ${query.symbolName()}")
-            else {
+            if (redacted) {
+                val message = "$label ${query.symbolName()}"
+                assertEquals(FactState.UNSUPPORTED, result.state(), message)
+                assertFalse(result.complete(), message)
+                assertTrue(result.candidates().isEmpty(), message)
+                assertTrue(result.attempts().isEmpty(), message)
+
+                val analyzedResult = analyzed.result(query)
+                assertEquals(FactState.NO_CANDIDATE, analyzedResult.state(), message)
+                assertFalse(analyzedResult.complete(), message)
+                assertTrue(analyzedResult.candidates().isEmpty(), message)
+                val noInput = assertInstanceOf(FactAttempt.NoInput::class.java,
+                    analyzedResult.attempts().single())
+                assertEquals("analysis.no_input", noInput.reason().value(), message)
+            } else {
+                assertSemanticParity(query, direct, analyzed, "$label ${query.symbolName()}")
                 assertTrue(result.usable(), "$label ${query.symbolName()}")
                 val address = result.candidates().single().value() as FactValue.AddressValue
                 assertEquals(expected.getValue(query.symbolName()),

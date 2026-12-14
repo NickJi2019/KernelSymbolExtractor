@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import io.github.nickji2019.kernelsymbolextractor.api.Aarch64Instruction;
+import io.github.nickji2019.kernelsymbolextractor.api.CodeWordRecord;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -58,6 +60,24 @@ final class Aarch64DecoderContractTest {
                 Aarch64Decoder.Addressing.POST_INDEX, false));
         assertThrows(IllegalArgumentException.class, () -> new Aarch64Decoder.Instruction(
                 0x1000, Aarch64Decoder.Mnemonic.OTHER, List.of(new Aarch64Decoder.Immediate(1))));
+    }
+
+    @Test void selectedControlAndAtomicMnemonicsProjectToPublicDto() {
+        for (Aarch64Decoder.Mnemonic mnemonic : List.of(Aarch64Decoder.Mnemonic.B,
+                Aarch64Decoder.Mnemonic.B_COND, Aarch64Decoder.Mnemonic.CBZ,
+                Aarch64Decoder.Mnemonic.CBNZ, Aarch64Decoder.Mnemonic.TBZ,
+                Aarch64Decoder.Mnemonic.TBNZ, Aarch64Decoder.Mnemonic.BR,
+                Aarch64Decoder.Mnemonic.BLR, Aarch64Decoder.Mnemonic.RET,
+                Aarch64Decoder.Mnemonic.CASA, Aarch64Decoder.Mnemonic.STSET,
+                Aarch64Decoder.Mnemonic.STCLR)) {
+            CodeWordRecord.Decode.Recognized hit = assertInstanceOf(
+                    CodeWordRecord.Decode.Recognized.class, CodeDecoderProjection.project(
+                            0, 0x1000, 0, new Aarch64Decoder.Step.Decoded(
+                                    new Aarch64Decoder.Instruction(0x1000, mnemonic, List.of())))
+                            .decode());
+            Aarch64Instruction projected = hit.instruction();
+            assertEquals(mnemonic.name(), projected.mnemonic().name());
+        }
     }
 
     private static final class FakeDecoder implements Aarch64Decoder {

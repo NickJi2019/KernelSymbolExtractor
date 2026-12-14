@@ -7,6 +7,8 @@ import java.util.ArrayDeque;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -17,6 +19,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     private final boolean rawBtf;
     private final SourceKind directBtfKind;
     private final RawFactState[] rawFacts;
+    private final Map<KernelRecord.SourceRef, RawFactState[]> rawSourceFacts = new HashMap<>();
     private final LayoutTokenStore layouts;
     private final ArrayDeque<LayoutFrame> layoutStack = new ArrayDeque<>();
     private KernelRecord.CandidateRef activeLayout;
@@ -26,6 +29,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     private final UInt64 textImageOffset;
     private final KernelRecordSink downstream;
     private final Map<KernelRecord.SourceRef, SourceState> sources = new HashMap<>();
+    private final List<KernelRecord.SourceEnd> pendingSourceEnds = new ArrayList<>();
     private final Set<Integer> factsEnded = new HashSet<>();
     private final EnumMap<SourceState, Long> counts = new EnumMap<>(SourceState.class);
     private boolean providerBegun;
@@ -33,6 +37,8 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     private ProviderKind providerKind;
     private KernelRecord.ProviderEnd providerEnd;
     private boolean failed;
+    private boolean protocolRejected;
+    private boolean downstreamFailed;
     private LayoutTokenStore.Problem layoutProblem;
     private long count;
     private long codeWords;
@@ -88,17 +94,43 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     }
 
     @Override public void accept(KernelRecord record) throws Exception {
-        if (failed || Thread.currentThread() != owner || Thread.currentThread().isInterrupted())
+        if (failed || Thread.currentThread() != owner || Thread.currentThread().isInterrupted()) {
+            failed = true;
+            protocolRejected = true;
             throw bad();
+        }
+        final long nextCount;
         try {
             check(record);
-            downstream.accept(record);
-            count = Math.addExact(count, 1);
+            nextCount = Math.addExact(count, 1);
         } catch (Exception error) {
             if (error instanceof LayoutTokenStore.Problem problem) layoutProblem = problem;
             failed = true;
+            protocolRejected = true;
             throw error;
         }
+        try {
+            if (rawBtf && record instanceof KernelRecord.SourceEnd end) {
+                pendingSourceEnds.add(end);
+            } else {
+                if (rawBtf && record instanceof KernelRecord.ProviderEnd) {
+                    try {
+                        layouts.close();
+                    } catch (LayoutTokenStore.Problem problem) {
+                        layoutProblem = problem;
+                        throw problem;
+                    }
+                    for (KernelRecord.SourceEnd end : pendingSourceEnds) downstream.accept(end);
+                    pendingSourceEnds.clear();
+                }
+                downstream.accept(record);
+            }
+        } catch (Exception error) {
+            failed = true;
+            if (!(error instanceof LayoutTokenStore.Problem)) downstreamFailed = true;
+            throw error;
+        }
+        count = nextCount;
     }
 
     private void check(KernelRecord record) {
@@ -143,14 +175,36 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
                     && (begin.source().sourceOrdinal() != 0 || !sources.isEmpty()))
                     || (rawBtf && (providerKind != ProviderKind.BTF
                     || begin.kind() != directBtfKind
-                    || begin.source().sourceOrdinal() != 0 || !sources.isEmpty()))) throw bad();
+                    || begin.source().sourceOrdinal() != sources.size()))) throw bad();
             sources.put(begin.source(), null);
+            if (rawBtf) rawSourceFacts.put(begin.source(), newRawFactStates());
             return;
         }
         if (record instanceof KernelRecord.FactCandidate candidate) {
             if (rawBtf || request == null || providerEnded || !open(candidate.candidate().source())
                     || !fact(candidate.candidate().factOrdinal(), candidate.query())
                     || !candidate.method().equals(evidenceMethod(candidate.query(), providerKind))) throw bad();
+            return;
+        }
+        if (record instanceof KernelRecord.RecoveryCandidate candidate) {
+            int ordinal = candidate.candidate().factOrdinal();
+            RawFactState[] sourceStates = rawSourceFacts.get(candidate.candidate().source());
+            if (!rawBtf || request == null || providerEnded || !open(candidate.candidate().source())
+                    || !fact(ordinal, candidate.query()) || candidate.candidate().probeOrdinal() != 0
+                    || !candidate.method().equals(evidenceMethod(candidate.query(), providerKind))
+                    || sourceStates == null || candidate.candidate().candidateOrdinal()
+                        != sourceStates[ordinal].nextCandidate
+                    || sourceStates[ordinal].probeState != null
+                    || !rawValueMatches(candidate.query(), candidate.value())) throw bad();
+            RawFactState local = sourceStates[ordinal];
+            local.nextCandidate = Math.addExact(local.nextCandidate, 1);
+            local.recoveryCandidates.add(candidate.candidate());
+            RawFactState aggregate = rawFacts[ordinal];
+            aggregate.recoveryCandidates.add(candidate.candidate());
+            if (candidate.status() == RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE) {
+                acceptRawValue(aggregate, candidate.value(), candidate.candidate());
+                acceptRawValue(local, candidate.value(), candidate.candidate());
+            } else aggregate.partial = true;
             return;
         }
         if (record instanceof KernelRecord.ScalarCandidate candidate) {
@@ -162,14 +216,15 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         }
         if (record instanceof KernelRecord.LayoutCandidateBegin begin) {
             int ordinal = begin.candidate().factOrdinal();
+            RawFactState[] sourceFacts = rawSourceFacts.get(begin.candidate().source());
             if (!rawBtf || providerEnded || activeLayout != null || abortedLayout != null
                     || !open(begin.candidate().source()) || !fact(ordinal, begin.query())
                     || !(request.queries().get(ordinal) instanceof FactQuery.StructLayout query)
                     || !begin.method().equals(evidenceMethod(query, ProviderKind.BTF))
-                    || begin.candidate().source().sourceOrdinal() != 0
                     || begin.candidate().probeOrdinal() != 0
-                    || begin.candidate().candidateOrdinal() != rawFacts[ordinal].nextCandidate
-                    || rawFacts[ordinal].probeState != null) throw bad();
+                    || sourceFacts == null
+                    || begin.candidate().candidateOrdinal() != sourceFacts[ordinal].nextCandidate
+                    || sourceFacts[ordinal].probeState != null) throw bad();
             layouts.begin(ordinal);
             activeLayout = begin.candidate();
             layoutRootSeen = false;
@@ -216,12 +271,18 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         if (record instanceof KernelRecord.LayoutCandidateEnd end) {
             if (!end.candidate().equals(activeLayout) || !layoutRootSeen || !layoutStack.isEmpty())
                 throw bad();
-            RawFactState state = rawFacts[end.candidate().factOrdinal()];
+            RawFactState[] sourceFacts = rawSourceFacts.get(end.candidate().source());
+            RawFactState state = sourceFacts[end.candidate().factOrdinal()];
+            RawFactState aggregate = rawFacts[end.candidate().factOrdinal()];
             boolean same = layouts.end();
             if (state.winner == null) state.winner = end.candidate();
             if (!same) state.layoutConflict = true;
             state.layoutCandidates++;
             state.nextCandidate++;
+            if (aggregate.winner == null) aggregate.winner = end.candidate();
+            if (!same) aggregate.layoutConflict = true;
+            aggregate.layoutCandidates++;
+            aggregate.nextCandidate++;
             activeLayout = null;
             return;
         }
@@ -229,7 +290,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
             if (!abort.candidate().equals(activeLayout)) throw bad();
             layouts.abort();
             layoutStack.clear();
-            rawFacts[abort.candidate().factOrdinal()].nextCandidate++;
+            rawSourceFacts.get(abort.candidate().source())[abort.candidate().factOrdinal()].nextCandidate++;
             activeLayout = null;
             abortedLayout = abort.candidate();
             return;
@@ -255,9 +316,15 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
                     throw bad();
                 abortedLayout = null;
             }
-            if (rawBtf && (end.source().sourceOrdinal() != 0 ||
-                    (end.state() == SourceState.READY && !formatMatchesDirectBtf(end.format()))
+            if (rawBtf && ((end.state() == SourceState.READY && !formatMatchesDirectBtf(end.format()))
                     || !rawSourceState(end.state()))) throw bad();
+            if (rawBtf && end.state() == SourceState.READY)
+                checkRawSourceEnd(end.source());
+            if (rawBtf && end.state() == SourceState.PARTIAL) {
+                if (end.damageObservations().isEmpty()) throw bad();
+                for (RawFactState state : rawSourceFacts.get(end.source())) state.partial = true;
+                checkRawSourceEnd(end.source());
+            }
             if (codeRange != null && end.state() == SourceState.READY
                     && codeWords != codeRange.wordCount()) throw bad();
             sources.put(end.source(), end.state());
@@ -276,7 +343,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
             if (request == null || !fact(reason.factOrdinal(), reason.query())
                     || factsEnded.contains(reason.factOrdinal())) throw bad();
             if (rawBtf) {
-                if (sources.get(new KernelRecord.SourceRef(0, 0)) != SourceState.READY
+                if (sources.values().stream().noneMatch(state -> state == SourceState.READY)
                         || rawFacts[reason.factOrdinal()].failed
                         || !reason.reason().equals(new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode(
                                 "fact.type_mismatch"))) throw bad();
@@ -306,7 +373,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     }
 
     boolean valid(AnalysisSummary summary) {
-        return codeRange == null && !failed && providerEnded && (!rawBtf || sources.size() == 1)
+        return codeRange == null && !failed && providerEnded && (!rawBtf || !sources.isEmpty())
                 && factsEnded.size() == (request == null ? 0 : request.queries().size())
                 && count == summary.emittedRecordCount() && counts.equals(summary.sourceCounts())
                 && summary.providers().equals(java.util.List.of(new ProviderSummary(
@@ -331,6 +398,8 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
 
     long count() { return count; }
     LayoutTokenStore.Problem layoutProblem() { return layoutProblem; }
+    boolean protocolRejected() { return protocolRejected; }
+    boolean downstreamFailed() { return downstreamFailed; }
 
     private static final class RawFactState {
         FactValue first;
@@ -341,8 +410,16 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         long expectedInvalidCount;
         KernelRecord.SourceProbeState.State probeState;
         boolean failed;
+        boolean partial;
+        boolean authoritative;
+        final List<KernelRecord.CandidateRef> recoveryCandidates = new ArrayList<>();
         long layoutCandidates;
         boolean layoutConflict;
+    }
+
+    private RawFactState[] newRawFactStates() {
+        return java.util.stream.IntStream.range(0, request.queries().size())
+                .mapToObj(ignored -> new RawFactState()).toArray(RawFactState[]::new);
     }
 
     private static final class LayoutFrame {
@@ -375,11 +452,11 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         int ordinal = candidate.candidate().factOrdinal();
         if (request.queries().get(ordinal) instanceof FactQuery.StructLayout) throw bad();
         RawFactState state = rawFacts[ordinal];
-        if (!candidate.candidate().source().equals(new KernelRecord.SourceRef(0, 0))
-                || candidate.candidate().probeOrdinal() != 0
-                || candidate.candidate().candidateOrdinal() != state.nextCandidate
+        RawFactState[] sourceStates = rawSourceFacts.get(candidate.candidate().source());
+        if (sourceStates == null || candidate.candidate().probeOrdinal() != 0
+                || candidate.candidate().candidateOrdinal() != sourceStates[ordinal].nextCandidate
                 || !candidate.method().equals(evidenceMethod(request.queries().get(ordinal), ProviderKind.BTF))
-                || state.probeState != null)
+                || sourceStates[ordinal].probeState != null)
             throw bad();
         FactQuery<?> query = request.queries().get(ordinal);
         boolean valueMatches = query instanceof FactQuery.MemberOffset
@@ -392,6 +469,9 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         if (!valueMatches) {
             state.expectedInvalidCount = Math.addExact(state.expectedInvalidCount, 1);
             state.nextCandidate = Math.addExact(state.nextCandidate, 1);
+            sourceStates[ordinal].expectedInvalidCount = Math.addExact(
+                    sourceStates[ordinal].expectedInvalidCount, 1);
+            sourceStates[ordinal].nextCandidate = Math.addExact(sourceStates[ordinal].nextCandidate, 1);
             return;
         }
         if (state.first == null) state.first = candidate.value();
@@ -400,33 +480,94 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         if (state.winner == null || compare(candidate.candidate(), state.winner) < 0)
             state.winner = candidate.candidate();
         state.nextCandidate = Math.addExact(state.nextCandidate, 1);
+        RawFactState local = sourceStates[ordinal];
+        if (local.first == null) local.first = candidate.value();
+        else if (!local.first.equals(candidate.value()) && local.second == null)
+            local.second = candidate.value();
+        if (local.winner == null || compare(candidate.candidate(), local.winner) < 0)
+            local.winner = candidate.candidate();
+        local.nextCandidate = Math.addExact(local.nextCandidate, 1);
+        state.authoritative = true;
+        local.authoritative = true;
+    }
+
+    private boolean rawValueMatches(FactQuery<?> query, FactValue value) {
+        return query instanceof FactQuery.MemberOffset
+                ? value instanceof FactValue.OffsetValue offset && offset.offsetBase() == OffsetBase.STRUCT_MEMBER
+                : query instanceof FactQuery.TypeSize
+                    ? value instanceof FactValue.OffsetValue offset && offset.offsetBase() == OffsetBase.TYPE_SIZE
+                    : query instanceof FactQuery.StructLayout ? value instanceof FactValue.StructLayoutValue
+                    : value instanceof FactValue.SignedValue;
+    }
+
+    private void acceptRawValue(RawFactState state, FactValue value, KernelRecord.CandidateRef ref) {
+        if (state.first == null) state.first = value;
+        else if (!state.first.equals(value) && state.second == null) state.second = value;
+        if (state.winner == null || compare(ref, state.winner) < 0) state.winner = ref;
     }
 
     private void acceptRawProbeState(KernelRecord.SourceProbeState probe) {
-        RawFactState state = rawFacts[probe.factOrdinal()];
-        if (!probe.source().equals(new KernelRecord.SourceRef(0, 0)) || probe.probeOrdinal() != 0
+        RawFactState[] sourceStates = rawSourceFacts.get(probe.source());
+        if (sourceStates == null || probe.probeOrdinal() != 0
                 || !probe.method().equals(evidenceMethod(request.queries().get(probe.factOrdinal()), ProviderKind.BTF))
-                || state.probeState != null
+                || sourceStates[probe.factOrdinal()].probeState != null
                 || (probe.state() != KernelRecord.SourceProbeState.State.FAILED
-                    && state.nextCandidate != 0)) throw bad();
+                    && sourceStates[probe.factOrdinal()].nextCandidate != 0)) throw bad();
+        RawFactState state = sourceStates[probe.factOrdinal()];
         state.probeState = probe.state();
         state.failed = probe.state() == KernelRecord.SourceProbeState.State.FAILED;
+        if (probe.state() == KernelRecord.SourceProbeState.State.UNAVAILABLE)
+            rawFacts[probe.factOrdinal()].partial = true;
+        if (state.failed) rawFacts[probe.factOrdinal()].failed = true;
     }
 
     private ProviderTerminalState rawTerminal() {
-        SourceState source = sources.get(new KernelRecord.SourceRef(0, 0));
-        if (source == null) throw bad();
-        if (source == SourceState.READY)
+        if (sources.isEmpty()) throw bad();
+        if (sources.values().stream().anyMatch(source -> source == SourceState.BTF_AMBIGUOUS
+                || source == SourceState.SOURCE_CORRUPT
+                || source == SourceState.LIMIT_EXCEEDED)) return ProviderTerminalState.FAILED;
+        if (sources.values().stream().anyMatch(source -> source == SourceState.READ_FAILED
+                || source == SourceState.DENIED || source == SourceState.EMPTY
+                || source == SourceState.NOT_OPENED)) return ProviderTerminalState.NOT_APPLICABLE;
+        if (sources.values().stream().anyMatch(source -> source == SourceState.READY
+                || source == SourceState.PARTIAL || source == SourceState.TARGET_MISMATCH
+                || source == SourceState.BTF_CORRUPT))
             return java.util.Arrays.stream(rawFacts).anyMatch(state -> state.failed)
                     ? ProviderTerminalState.FAILED : ProviderTerminalState.COMPLETED;
-        if (source == SourceState.BTF_CORRUPT || source == SourceState.BTF_AMBIGUOUS
-                || source == SourceState.SOURCE_CORRUPT || source == SourceState.TARGET_MISMATCH
-                || source == SourceState.LIMIT_EXCEEDED) return ProviderTerminalState.FAILED;
         return ProviderTerminalState.NOT_APPLICABLE;
     }
 
+    private boolean rawSourcesReady() {
+        return sources.values().stream().anyMatch(source -> source == SourceState.READY
+                || source == SourceState.PARTIAL)
+                && sources.values().stream().noneMatch(source -> source == SourceState.READ_FAILED
+                || source == SourceState.DENIED || source == SourceState.EMPTY
+                || source == SourceState.NOT_OPENED);
+    }
+
+    private void checkRawSourceEnd(KernelRecord.SourceRef source) {
+        RawFactState[] states = rawSourceFacts.get(source);
+        if (states == null) throw bad();
+        for (int ordinal = 0; ordinal < states.length; ordinal++) {
+            RawFactState state = states[ordinal];
+            boolean layout = request.queries().get(ordinal) instanceof FactQuery.StructLayout;
+            if (state.failed) continue;
+            if (layout ? state.layoutCandidates == 0 && state.probeState == null
+                    : state.first == null && state.probeState == null
+                        && state.recoveryCandidates.isEmpty()) throw bad();
+            if (state.probeState == KernelRecord.SourceProbeState.State.UNAVAILABLE && !state.partial) throw bad();
+            if (state.probeState == KernelRecord.SourceProbeState.State.MISS
+                    && (layout ? state.layoutCandidates != 0 : state.first != null)) throw bad();
+            if (state.probeState == KernelRecord.SourceProbeState.State.MISS) {
+                RawFactState aggregate = rawFacts[ordinal];
+                if (layout ? aggregate.layoutCandidates == 0 : aggregate.first == null)
+                    aggregate.probeState = KernelRecord.SourceProbeState.State.MISS;
+            }
+        }
+    }
+
     private boolean rawSourceState(SourceState state) {
-        return state == SourceState.READY || state == SourceState.BTF_CORRUPT
+        return state == SourceState.READY || state == SourceState.PARTIAL || state == SourceState.BTF_CORRUPT
                 || state == SourceState.BTF_AMBIGUOUS || state == SourceState.SOURCE_CORRUPT
                 || state == SourceState.TARGET_MISMATCH || state == SourceState.LIMIT_EXCEEDED
                 || state == SourceState.BTF_ABSENT || state == SourceState.FORMAT_UNSUPPORTED
@@ -447,28 +588,35 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
 
     private void checkRawFactEnd(KernelRecord.FactEnd end) {
         RawFactState state = rawFacts[end.factOrdinal()];
-        SourceState source = sources.get(new KernelRecord.SourceRef(0, 0));
+        boolean ready = rawSourcesReady();
         if (request.queries().get(end.factOrdinal()) instanceof FactQuery.StructLayout) {
-            checkLayoutFactEnd(end, state, source);
+            checkLayoutFactEnd(end, state, ready);
             return;
         }
-        if (source == SourceState.READY && !state.failed
+        if (ready && !state.failed
                 && state.invalidCount != state.expectedInvalidCount) throw bad();
-        if (source == SourceState.READY && state.first == null && state.probeState == null)
+        if (ready && !state.failed && !state.partial && state.first == null && state.probeState == null
+                && state.recoveryCandidates.isEmpty())
             throw bad();
-        if (source == SourceState.READY && state.probeState == KernelRecord.SourceProbeState.State.UNAVAILABLE)
+        if (state.partial && !state.authoritative && !(end instanceof KernelRecord.FactEnd.Partial)) throw bad();
+        if (state.partial && !state.authoritative && end instanceof KernelRecord.FactEnd.Partial) {
+            if (!((KernelRecord.FactEnd.Partial) end).unresolvedRecoveryCandidates().equals(state.recoveryCandidates))
+                throw bad();
+            return;
+        }
+        if (ready && state.probeState == KernelRecord.SourceProbeState.State.UNAVAILABLE)
             throw bad();
-        if (source != SourceState.READY && state.probeState == KernelRecord.SourceProbeState.State.MISS)
+        if (!ready && state.probeState == KernelRecord.SourceProbeState.State.MISS)
             throw bad();
-        if (source == SourceState.READY && state.failed) {
+        if (ready && state.failed) {
             if (!(end instanceof KernelRecord.FactEnd.Failed)) throw bad();
             return;
         }
-        if (rawTerminal() == ProviderTerminalState.FAILED && source != SourceState.READY) {
+        if (rawTerminal() == ProviderTerminalState.FAILED && !ready) {
             if (!(end instanceof KernelRecord.FactEnd.Failed)) throw bad();
             return;
         }
-        if (source != SourceState.READY) {
+        if (!ready) {
             if (!(end instanceof KernelRecord.FactEnd.Unavailable)) throw bad();
             return;
         }
@@ -487,14 +635,18 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     }
 
     private void checkLayoutFactEnd(KernelRecord.FactEnd end, RawFactState state,
-            SourceState source) {
-        if (source == SourceState.READY && state.layoutCandidates == 0 && state.probeState == null)
+            boolean ready) {
+        if (ready && !state.failed && state.layoutCandidates == 0 && state.probeState == null)
             throw bad();
-        if (source == SourceState.READY && state.failed) {
+        if (state.partial && !state.authoritative && state.layoutCandidates == 0
+                && !(end instanceof KernelRecord.FactEnd.Partial)) throw bad();
+        if (state.partial && !state.authoritative && state.layoutCandidates == 0
+                && end instanceof KernelRecord.FactEnd.Partial) return;
+        if (ready && state.failed) {
             if (!(end instanceof KernelRecord.FactEnd.Failed)) throw bad();
-        } else if (rawTerminal() == ProviderTerminalState.FAILED && source != SourceState.READY) {
+        } else if (rawTerminal() == ProviderTerminalState.FAILED && !ready) {
             if (!(end instanceof KernelRecord.FactEnd.Failed)) throw bad();
-        } else if (source != SourceState.READY) {
+        } else if (!ready) {
             if (!(end instanceof KernelRecord.FactEnd.Unavailable)) throw bad();
         } else if (state.layoutConflict) {
             if (!(end instanceof KernelRecord.FactEnd.Conflict)) throw bad();

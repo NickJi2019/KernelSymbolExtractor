@@ -5,12 +5,21 @@ import io.github.nickji2019.kernelsymbolextractor.api.FactQuery
 import io.github.nickji2019.kernelsymbolextractor.api.LayoutMember
 import io.github.nickji2019.kernelsymbolextractor.api.LayoutType
 import io.github.nickji2019.kernelsymbolextractor.api.LayoutShape
+import io.github.nickji2019.kernelsymbolextractor.api.ProbeSpec
+import io.github.nickji2019.kernelsymbolextractor.api.DamageObservation
+import io.github.nickji2019.kernelsymbolextractor.api.DamageRange
+import io.github.nickji2019.kernelsymbolextractor.api.CheckedInterval
+import io.github.nickji2019.kernelsymbolextractor.api.EvidenceLocation
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64
 import io.github.nickji2019.kernelsymbolextractor.internal.ExtractionLimits
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import java.nio.ByteBuffer
 
-internal class BtfProblem(val code: String) : RuntimeException()
+internal data class BtfByteSpan(val offset: Long, val length: Long)
+
+internal class BtfProblem(val code: String,
+    val checkedRanges: List<BtfByteSpan> = emptyList(),
+    val unknownRanges: List<BtfByteSpan> = emptyList()) : RuntimeException()
 
 /** One parsed BTF blob. All offsets exposed to the provider are relative to this blob. */
 internal class BtfIndex private constructor(
@@ -23,7 +32,67 @@ internal class BtfIndex private constructor(
     private val checkpoints: Array<LongArray?>,
     private val maxDepth: Int,
     private val metrics: BtfScanMetrics?,
+    internal val unknownSuffix: UnknownSuffix?,
+    internal val recordFaults: Map<Int, RecordFault> = emptyMap(),
+    internal var stringFaults: List<StringFault> = emptyList(),
 ) {
+    internal data class UnknownSuffix(val start: Long, val endExclusive: Long, val reason: String)
+    internal data class RecordFault(val recordId: Int, val kind: Int, val name: String?,
+        val offset: Long, val length: Int, val reason: String)
+    internal data class StringFault(val checkedOffset: Long?, val checkedLength: Long,
+        val terminatorOffset: Long?, val unknownOffset: Long?, val unknownLength: Long)
+    private val traversalFaultNames = HashSet<String>()
+    internal val hasDamage: Boolean get() = unknownSuffix != null || recordFaults.isNotEmpty() ||
+        stringFaults.isNotEmpty()
+
+    internal fun damageObservation(): DamageObservation {
+        val reason = unknownSuffix?.reason ?: recordFaults.values.firstOrNull()?.reason
+            ?: if (stringFaults.isNotEmpty()) "btf.malformed_string" else "btf.malformed"
+        val checked = buildList {
+            stringFaults.forEach { fault ->
+                fault.checkedOffset?.let { start ->
+                    val end = Math.addExact(start, fault.checkedLength)
+                    add(DamageRange(CheckedInterval(UInt64.fromBits(start), UInt64.fromBits(end)),
+                        EvidenceLocation.ArtifactByteRange(UInt64.fromBits(start),
+                            UInt64.fromBits(fault.checkedLength))))
+                }
+                fault.terminatorOffset?.let { at -> add(DamageRange(
+                    CheckedInterval(UInt64.fromBits(at), UInt64.fromBits(Math.addExact(at, 1))),
+                    EvidenceLocation.ArtifactByteRange(UInt64.fromBits(at), UInt64.fromBits(1)))) }
+            }
+        } + recordFaults.values.map { fault -> DamageRange(
+            CheckedInterval(UInt64.fromBits(fault.offset), UInt64.fromBits(fault.offset + fault.length)),
+            EvidenceLocation.ArtifactByteRange(UInt64.fromBits(fault.offset),
+                UInt64.fromBits(fault.length.toLong()))) }
+        val unknown = buildList {
+            unknownSuffix?.let { suffix -> add(DamageRange(
+                CheckedInterval(UInt64.fromBits(suffix.start), UInt64.fromBits(suffix.endExclusive)),
+                EvidenceLocation.ArtifactByteRange(UInt64.fromBits(suffix.start),
+                    UInt64.fromBits(suffix.endExclusive - suffix.start)))) }
+            recordFaults.values.forEach { fault ->
+                val record = record(fault.recordId)
+                val recordEnd = record.offset + record.length
+                val fieldEnd = fault.offset + fault.length
+                if (record.offset < fault.offset) add(DamageRange(
+                    CheckedInterval(UInt64.fromBits(record.offset), UInt64.fromBits(fault.offset)),
+                    EvidenceLocation.ArtifactByteRange(UInt64.fromBits(record.offset),
+                        UInt64.fromBits(fault.offset - record.offset))))
+                if (fieldEnd < recordEnd) add(DamageRange(
+                    CheckedInterval(UInt64.fromBits(fieldEnd), UInt64.fromBits(recordEnd)),
+                    EvidenceLocation.ArtifactByteRange(UInt64.fromBits(fieldEnd),
+                        UInt64.fromBits(recordEnd - fieldEnd))))
+            }
+            stringFaults.mapNotNull { fault ->
+                val start = fault.unknownOffset ?: return@mapNotNull null
+                DamageRange(CheckedInterval(UInt64.fromBits(start),
+                    UInt64.fromBits(Math.addExact(start, fault.unknownLength))),
+                    EvidenceLocation.ArtifactByteRange(UInt64.fromBits(start),
+                        UInt64.fromBits(fault.unknownLength)))
+            }.forEach(::add)
+        }
+        return DamageObservation(io.github.nickji2019.kernelsymbolextractor.api.id.StableCode(reason),
+            checked, unknown)
+    }
     internal data class Found(val value: Long, val recordOffset: Long, val recordLength: Int,
         val typeId: Int, val memberIndex: Int)
     internal data class LayoutFound(val layout: LayoutType.StructType,
@@ -310,7 +379,9 @@ internal class BtfIndex private constructor(
 
     fun structLayout(typeName: String, checkpoint: OperationCheckpoint): LayoutFound? {
         checkpoint.check()
-        val matches = allRecords().filter { it.kind == 4 && name(it.nameOffset) == typeName }
+        val target = typeName.toByteArray(Charsets.UTF_8)
+        val matches = allRecords().filter { it.id !in recordFaults && it.kind == 4 &&
+            nameEquals(it.nameOffset, target) }
         if (matches.size > 1) throw BtfProblem("btf.ambiguous")
         val record = matches.singleOrNull() ?: return null
         val layout = layoutOf(record.id, checkpoint) as? LayoutType.StructType
@@ -446,17 +517,102 @@ internal class BtfIndex private constructor(
 
     private data class Record(val id: Int, val offset: Long, val nameOffset: Long,
         val kind: Int, val flag: Boolean, val vlen: Int, val sizeOrType: Long,
-        val extraOffset: Long)
+        val extraOffset: Long, val length: Int)
+
+    /** Verifies the typed closure needed before a prefix candidate can be reported as recovery. */
+    fun validateRecoveryClosure(rootId: Int, checkpoint: OperationCheckpoint) {
+        data class Pending(val id: Int, val exit: Boolean)
+        val active = HashSet<Int>()
+        val visited = HashSet<Int>()
+        val pending = ArrayDeque<Pending>()
+        pending.addLast(Pending(rootId, false))
+        while (pending.isNotEmpty()) {
+            checkpoint.check()
+            val item = pending.removeLast()
+            if (item.exit) {
+                active.remove(item.id)
+                visited.add(item.id)
+                continue
+            }
+            if (item.id in visited) continue
+            if (!active.add(item.id)) throw BtfProblem("btf.type_cycle")
+            if (active.size > maxDepth) throw BtfProblem("btf.depth_limit")
+            recordFaults[item.id]?.let { throw BtfProblem(it.reason) }
+            val node = record(item.id)
+            // Recovery validates only strings actually referenced by this closure.
+            name(node.nameOffset)
+            val namedFields = when (node.kind) {
+                4, 5, 15, 19 -> (0 until node.vlen).map {
+                    reader.u32(node.extraOffset + it.toLong() * 12)
+                }
+                6, 13 -> (0 until node.vlen).map {
+                    reader.u32(node.extraOffset + it.toLong() * 8)
+                }
+                else -> emptyList()
+            }
+            namedFields.forEach(::name)
+            pending.addLast(Pending(item.id, true))
+            val references = when (node.kind) {
+                3 -> listOf(reader.u32(node.extraOffset), reader.u32(node.extraOffset + 4))
+                4, 5 -> (0 until node.vlen).map {
+                    reader.u32(node.extraOffset + it.toLong() * 12 + 4)
+                }
+                12, 14, 17 -> listOf(node.sizeOrType)
+                13 -> (0 until node.vlen).map {
+                    reader.u32(node.extraOffset + it.toLong() * 8 + 4)
+                }
+                15 -> (0 until node.vlen).map {
+                    reader.u32(node.extraOffset + it.toLong() * 12)
+                }
+                8, 9, 10, 11, 18 -> listOf(node.sizeOrType)
+                // Pointers terminate recursive type closure; their target ID was range checked.
+                else -> emptyList()
+            }
+            for (reference in references.asReversed()) {
+                if (reference == 0L) continue
+                if (reference > typeCount.toLong()) throw BtfProblem("btf.malformed")
+                val child = reference.toInt()
+                if (child in active) throw BtfProblem("btf.type_cycle")
+                if (child !in visited) pending.addLast(Pending(child, false))
+            }
+        }
+    }
+
+    internal fun validateRecoveryTypeName(typeName: String, checkpoint: OperationCheckpoint) {
+        val matches = allRecords().filter { it.kind == 4 && nameEquals(it.nameOffset,
+            typeName.toByteArray(Charsets.UTF_8)) }
+        if (matches.size != 1) throw BtfProblem(if (matches.isEmpty()) "btf.malformed" else "btf.ambiguous")
+        validateRecoveryClosure(matches.single().id, checkpoint)
+    }
+
+    internal fun hasRelevantFault(probe: ProbeSpec): Boolean {
+        if (unknownSuffix != null) return true
+        val (typeName, allowedKinds) = when (probe) {
+            is ProbeSpec.MemberOffset -> probe.typeName() to setOf(4, 5)
+            is ProbeSpec.BtfMemberOffset -> probe.typeName() to setOf(4, 5)
+            is ProbeSpec.BtfStructLayout -> probe.typeName() to setOf(4)
+            is ProbeSpec.BtfEnumValue -> probe.typeName() to setOf(6, 19)
+            is ProbeSpec.BtfTypeSize -> probe.typeName() to setOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19)
+            else -> return false
+        }
+        val target = typeName.toByteArray(Charsets.UTF_8)
+        return recordFaults.values.any { fault -> fault.kind in allowedKinds &&
+                (fault.name == typeName || (fault.name == null && runCatching {
+                    val record = record(fault.recordId)
+                    nameEquals(record.nameOffset, target)
+                }.getOrDefault(true))) }
+            || typeName in traversalFaultNames
+    }
 
     fun memberOffsets(typeName: String, path: List<String>, maxResults: Int,
-        checkpoint: OperationCheckpoint): List<Found> {
+        checkpoint: OperationCheckpoint, tolerateRecordFaults: Boolean = false): List<Found> {
         val found = ArrayList<Found>()
-        memberOffsetsTo(typeName, path, maxResults.toLong(), checkpoint) { found += it }
+        memberOffsetsTo(typeName, path, maxResults.toLong(), checkpoint, tolerateRecordFaults) { found += it }
         return found
     }
 
     fun memberOffsetsTo(typeName: String, path: List<String>, maxResults: Long,
-        checkpoint: OperationCheckpoint, emit: (Found) -> Unit) {
+        checkpoint: OperationCheckpoint, tolerateRecordFaults: Boolean = false, emit: (Found) -> Unit) {
         checkpoint.check()
         val target = typeName.toByteArray(Charsets.UTF_8)
         val members = path.map { it.toByteArray(Charsets.UTF_8) }
@@ -468,27 +624,39 @@ internal class BtfIndex private constructor(
         }
         for (record in allRecords()) {
             if ((record.id and 1023) == 1) checkpoint.check()
+            if (record.id in recordFaults) continue
             if ((record.kind == 4 || record.kind == 5) && nameEquals(record.nameOffset, target)) {
-                walkMemberIterative(record, members, checkpoint, accept)
+                try { walkMemberIterative(record, members, checkpoint, accept) }
+                catch (problem: BtfProblem) {
+                    if (!tolerateRecordFaults || problem.code == "btf.limit_exceeded") throw problem
+                    recordName(record)?.let(traversalFaultNames::add)
+                }
             }
         }
     }
 
-    fun typeSizes(typeName: String, maxResults: Int, checkpoint: OperationCheckpoint): List<Found> {
+    fun typeSizes(typeName: String, maxResults: Int, checkpoint: OperationCheckpoint,
+        tolerateRecordFaults: Boolean = false): List<Found> {
         val found = ArrayList<Found>()
-        typeSizesTo(typeName, maxResults.toLong(), checkpoint) { found += it }
+        typeSizesTo(typeName, maxResults.toLong(), checkpoint, tolerateRecordFaults) { found += it }
         return found
     }
 
     fun typeSizesTo(typeName: String, maxResults: Long, checkpoint: OperationCheckpoint,
-        emit: (Found) -> Unit) {
+        tolerateRecordFaults: Boolean = false, emit: (Found) -> Unit) {
         checkpoint.check()
         val target = typeName.toByteArray(Charsets.UTF_8)
         var count = 0L
         for (record in allRecords()) {
             if ((record.id and 1023) == 1) checkpoint.check()
+            if (record.id in recordFaults) continue
             if (!nameEquals(record.nameOffset, target)) continue
-            val size = sizeOfIterative(record.id, checkpoint) ?: continue
+            val size = try { sizeOfIterative(record.id, checkpoint) }
+                catch (problem: BtfProblem) {
+                    if (!tolerateRecordFaults || problem.code == "btf.limit_exceeded") throw problem
+                    recordName(record)?.let(traversalFaultNames::add)
+                    continue
+                } ?: continue
             if (count >= maxResults) throw BtfProblem("btf.limit_exceeded")
             count++
             emit(Found(size, record.offset, 12, record.id, -1))
@@ -496,21 +664,23 @@ internal class BtfIndex private constructor(
     }
 
     fun enumValues(typeName: String, memberName: String, maxResults: Int,
-        checkpoint: OperationCheckpoint): List<Found> {
+        checkpoint: OperationCheckpoint, tolerateRecordFaults: Boolean = false): List<Found> {
         val found = ArrayList<Found>()
-        enumValuesTo(typeName, memberName, maxResults.toLong(), checkpoint) { found += it }
+        enumValuesTo(typeName, memberName, maxResults.toLong(), checkpoint, tolerateRecordFaults) { found += it }
         return found
     }
 
     fun enumValuesTo(typeName: String, memberName: String, maxResults: Long,
-        checkpoint: OperationCheckpoint, emit: (Found) -> Unit) {
+        checkpoint: OperationCheckpoint, tolerateRecordFaults: Boolean = false, emit: (Found) -> Unit) {
         checkpoint.check()
         val target = typeName.toByteArray(Charsets.UTF_8)
         val memberTarget = memberName.toByteArray(Charsets.UTF_8)
         var count = 0L
         for (record in allRecords()) {
             if ((record.id and 1023) == 1) checkpoint.check()
+            if (record.id in recordFaults) continue
             if ((record.kind != 6 && record.kind != 19) || !nameEquals(record.nameOffset, target)) continue
+            try {
             val stride = if (record.kind == 6) 8 else 12
             for (index in 0 until record.vlen) {
                 val offset = record.extraOffset + index.toLong() * stride
@@ -528,6 +698,10 @@ internal class BtfIndex private constructor(
                 if (count >= maxResults) throw BtfProblem("btf.limit_exceeded")
                 count++
                 emit(Found(value, offset, stride, record.id, index))
+            }
+            } catch (problem: BtfProblem) {
+                if (!tolerateRecordFaults || problem.code == "btf.limit_exceeded") throw problem
+                recordName(record)?.let(traversalFaultNames::add)
             }
         }
     }
@@ -576,6 +750,9 @@ internal class BtfIndex private constructor(
         throw BtfProblem("btf.malformed")
     }
 
+    private fun recordName(record: Record): String? = try { name(record.nameOffset) }
+        catch (_: BtfProblem) { null }
+
     private fun nameEquals(offset: Long, target: ByteArray): Boolean {
         if (offset < 0 || offset >= stringLength || target.size.toLong() >= stringLength - offset)
             return false
@@ -611,44 +788,62 @@ internal class BtfIndex private constructor(
         if (value in 0x80..0xbf) throw BtfProblem("btf.malformed")
     }
 
-    private fun validateStringTable(checkpoint: OperationCheckpoint) {
+    private fun validateStringTable(checkpoint: OperationCheckpoint): List<StringFault> {
+        val faults = ArrayList<StringFault>()
         var at = stringStart
         val end = stringStart + stringLength
+        var segment = at
+        while (at < end) {
+            if (((at - stringStart) and 4095L) == 0L) checkpoint.check()
+            if (reader.byte(at) == 0.toByte()) {
+                val malformed = malformedUtf8(segment, at, checkpoint)
+                if (malformed != null) {
+                    val unknownStart = Math.addExact(malformed.first, malformed.second)
+                    faults += StringFault(malformed.first, malformed.second, at,
+                        unknownStart.takeIf { at > it }, at - unknownStart)
+                }
+                at++
+                segment = at
+            } else at++
+        }
+        if (segment < end) faults += StringFault(null, 0, null, segment, end - segment)
+        return faults
+    }
+
+    private fun malformedUtf8(start: Long, end: Long, checkpoint: OperationCheckpoint): Pair<Long, Long>? {
+        var at = start
+        var sequenceStart = start
         var pending = 0
         var codePoint = 0
         var minimum = 0
         while (at < end) {
-            if (((at - stringStart) and 4095L) == 0L) checkpoint.check()
+            if (((at - start) and 4095L) == 0L) checkpoint.check()
             val value = reader.byte(at++).toInt() and 255
-            if (value == 0) {
-                if (pending != 0) throw BtfProblem("btf.malformed")
-                continue
-            }
             if (pending == 0) {
                 when {
                     value < 128 -> Unit
-                    value in 0xc2..0xdf -> { pending = 1; codePoint = value and 31; minimum = 128 }
-                    value in 0xe0..0xef -> { pending = 2; codePoint = value and 15; minimum = 2048 }
-                    value in 0xf0..0xf4 -> { pending = 3; codePoint = value and 7; minimum = 65536 }
-                    else -> throw BtfProblem("btf.malformed")
+                    value in 0xc2..0xdf -> { sequenceStart = at - 1; pending = 1; codePoint = value and 31; minimum = 128 }
+                    value in 0xe0..0xef -> { sequenceStart = at - 1; pending = 2; codePoint = value and 15; minimum = 2048 }
+                    value in 0xf0..0xf4 -> { sequenceStart = at - 1; pending = 3; codePoint = value and 7; minimum = 65536 }
+                    else -> return (at - 1) to 1L
                 }
             } else {
-                if (value !in 0x80..0xbf) throw BtfProblem("btf.malformed")
+                if (value !in 0x80..0xbf) return sequenceStart to (at - sequenceStart)
                 codePoint = (codePoint shl 6) or (value and 63)
                 pending--
                 if (pending == 0 && (codePoint < minimum || codePoint > 0x10ffff ||
                     codePoint in 0xd800..0xdfff || codePoint == 0xfffd))
-                    throw BtfProblem("btf.malformed")
+                    return sequenceStart to (at - sequenceStart)
             }
         }
-        if (pending != 0) throw BtfProblem("btf.malformed")
+        return if (pending == 0) null else sequenceStart to (end - sequenceStart)
     }
 
     companion object {
         internal fun checkpointPageCount(typeLength: Long): Int {
             if (typeLength < 0 || typeLength > 0xffff_ffffL)
                 throw BtfProblem("btf.limit_exceeded")
-            val possibleTypes = typeLength / 12
+            val possibleTypes = Math.addExact(typeLength, 11L) / 12L
             val checkpointCount = (possibleTypes + 127) / 128
             val pages = (checkpointCount + 1023) / 1024
             if (pages > Int.MAX_VALUE) throw BtfProblem("btf.limit_exceeded")
@@ -662,36 +857,58 @@ internal class BtfIndex private constructor(
 
         fun parse(reader: BtfByteReader, endianness: Endianness,
             limits: ExtractionLimits, checkpoint: OperationCheckpoint, streaming: Boolean,
-            metrics: BtfScanMetrics? = null): BtfIndex {
+            metrics: BtfScanMetrics? = null,
+            allowPartialPrefix: Boolean = false): BtfIndex {
             checkpoint.check()
-            if (reader.size < 24 ||
-                (reader.byte(0).toInt() and 255) !=
-                    (if (endianness == Endianness.LITTLE) 0x9f else 0xeb) ||
-                (reader.byte(1).toInt() and 255) !=
-                    (if (endianness == Endianness.LITTLE) 0xeb else 0x9f) ||
-                reader.byte(2).toInt() != 1 || reader.byte(3).toInt() != 0)
-                throw BtfProblem("btf.malformed")
+            fun headerProblem(checked: List<BtfByteSpan>, code: String = "btf.malformed"): BtfProblem {
+                val sorted = checked.sortedBy { it.offset }
+                val unknown = ArrayList<BtfByteSpan>()
+                var cursor = 0L
+                for (span in sorted) {
+                    if (span.offset > cursor) unknown += BtfByteSpan(cursor, span.offset - cursor)
+                    cursor = Math.addExact(span.offset, span.length)
+                }
+                if (cursor < reader.size) unknown += BtfByteSpan(cursor, reader.size - cursor)
+                return BtfProblem(code, sorted, unknown)
+            }
+            if (reader.size < 24) throw headerProblem(emptyList())
+            val magic0 = reader.byte(0).toInt() and 255
+            if (magic0 != if (endianness == Endianness.LITTLE) 0x9f else 0xeb)
+                throw headerProblem(listOf(BtfByteSpan(0, 1)))
+            val magic1 = reader.byte(1).toInt() and 255
+            if (magic1 != if (endianness == Endianness.LITTLE) 0xeb else 0x9f)
+                throw headerProblem(listOf(BtfByteSpan(0, 2)))
+            val version = reader.byte(2).toInt() and 255
+            val flags = reader.byte(3).toInt() and 255
+            if (version != 1 || flags != 0) throw headerProblem(listOf(BtfByteSpan(0, 4)))
             val headerLength = reader.u32(4)
+            val checkedHeader = arrayListOf(BtfByteSpan(0, 4), BtfByteSpan(4, 4))
             val typeOffset = reader.u32(8)
+            checkedHeader += BtfByteSpan(8, 4)
             val typeStart = headerLength + typeOffset
             val typeLength = reader.u32(12)
+            checkedHeader += BtfByteSpan(12, 4)
             val typeEnd = typeStart + typeLength
             val stringStart = headerLength + reader.u32(16)
+            checkedHeader += BtfByteSpan(16, 4)
             val stringLength = reader.u32(20)
+            checkedHeader += BtfByteSpan(20, 4)
             if (headerLength < 24 || typeOffset % 4 != 0L || stringLength < 1 ||
                 typeEnd > stringStart || stringStart + stringLength > reader.size)
-                throw BtfProblem("btf.malformed")
+                throw headerProblem(checkedHeader)
             if (!streaming && (stringLength > limits.maxBtfStringBytes().toBits() ||
                 stringLength > limits.maxTemporaryBytes().toBits() || stringLength > Int.MAX_VALUE))
                 throw BtfProblem("btf.limit_exceeded")
-            if (reader.byte(stringStart) != 0.toByte() ||
-                reader.byte(stringStart + stringLength - 1) != 0.toByte())
-                throw BtfProblem("btf.malformed")
+            if (reader.byte(stringStart) != 0.toByte())
+                throw headerProblem(checkedHeader + BtfByteSpan(stringStart, 1))
+            if (!allowPartialPrefix && reader.byte(stringStart + stringLength - 1) != 0.toByte())
+                throw headerProblem(checkedHeader + BtfByteSpan(stringStart + stringLength - 1, 1))
             val pageCount = checkpointPageCount(typeLength)
             val checkpoints = arrayOfNulls<LongArray>(pageCount)
             var allocatedPages = 0
             var cursor = typeStart
             var id = 1
+            var unknownSuffix: UnknownSuffix? = null
             while (cursor < typeEnd) {
                 if ((id and 1023) == 1) checkpoint.check()
                 if ((id - 1) % 128 == 0) {
@@ -704,8 +921,19 @@ internal class BtfIndex private constructor(
                     }
                     checkpoints[page]!![index % 1024] = cursor
                 }
-                val (record, length) = decode(cursor, id, typeEnd, reader)
-                if (record.nameOffset >= stringLength) throw BtfProblem("btf.malformed")
+                val decoded = try { decode(cursor, id, typeEnd, reader) }
+                catch (problem: BtfProblem) {
+                    if (!allowPartialPrefix || id == 1 || problem.code !in
+                        setOf("btf.malformed", "btf.kind_unsupported")) {
+                        if (allowPartialPrefix && id == 1 && problem.code in
+                            setOf("btf.malformed", "btf.kind_unsupported"))
+                            throw headerProblem(checkedHeader, problem.code)
+                        throw problem
+                    }
+                    unknownSuffix = UnknownSuffix(cursor, typeEnd, problem.code)
+                    break
+                }
+                val (record, length) = decoded
                 if (!streaming && (id > limits.maxBtfTypes() ||
                     stringLength + id.toLong() * 64L > limits.maxTemporaryBytes().toBits()))
                     throw BtfProblem("btf.limit_exceeded")
@@ -713,41 +941,80 @@ internal class BtfIndex private constructor(
                 id++
             }
             val count = id - 1
+            val validatedTypeEnd = unknownSuffix?.start ?: typeEnd
             metrics?.typePass()
-            val index = BtfIndex(reader, stringStart, stringLength, typeStart, typeEnd,
-                count, checkpoints, if (streaming) Int.MAX_VALUE else limits.maxBtfNestingDepth(), metrics)
-            index.validateStringTable(checkpoint)
+            val index = BtfIndex(reader, stringStart, stringLength, typeStart, validatedTypeEnd,
+                count, checkpoints, if (streaming && !allowPartialPrefix) Int.MAX_VALUE else limits.maxBtfNestingDepth(),
+                metrics, unknownSuffix)
+            val stringFaults = index.validateStringTable(checkpoint)
+            if (stringFaults.isNotEmpty() && !allowPartialPrefix) throw BtfProblem("btf.malformed")
+            index.stringFaults = stringFaults
             metrics?.sample()
             fun typeRef(value: Long, allowVoid: Boolean = false) {
                 if (value == 0L && allowVoid) return
                 if (value < 1L || value > count.toLong()) throw BtfProblem("btf.malformed")
             }
+            val faults = LinkedHashMap<Int, RecordFault>()
             for (record in index.allRecords()) {
                 if ((record.id and 1023) == 1) checkpoint.check()
-                index.validateName(record.nameOffset)
-                when (record.kind) {
-                    2, 13, 8, 9, 10, 11, 18 -> typeRef(record.sizeOrType, true)
-                    12, 14, 17 -> typeRef(record.sizeOrType)
-                    3 -> {
-                        typeRef(reader.u32(record.extraOffset))
-                        typeRef(reader.u32(record.extraOffset + 4))
-                    }
-                    4, 5, 15 -> for (member in 0 until record.vlen) {
-                        typeRef(reader.u32(record.extraOffset + member.toLong() * 12 +
-                            if (record.kind == 15) 0 else 4))
-                    }
+                var fault: BtfProblem? = null
+                var faultOffset = record.offset
+                var faultLength = 4
+                val name = try {
+                    faultOffset = record.offset
+                    if (record.nameOffset >= stringLength) throw BtfProblem("btf.malformed")
+                    index.validateName(record.nameOffset)
+                    index.name(record.nameOffset)
+                } catch (problem: BtfProblem) {
+                    fault = problem
+                    null
                 }
-                val stride = when (record.kind) {
-                    4, 5, 15, 19 -> 12
-                    6, 13 -> 8
-                    else -> 0
+                if (fault == null) try {
+                    when (record.kind) {
+                        2, 13, 8, 9, 10, 11, 18 -> {
+                            faultOffset = record.offset + 8
+                            typeRef(record.sizeOrType, true)
+                        }
+                        12, 14, 17 -> {
+                            faultOffset = record.offset + 8
+                            typeRef(record.sizeOrType)
+                        }
+                        3 -> {
+                            faultOffset = record.extraOffset
+                            typeRef(reader.u32(record.extraOffset))
+                            faultOffset = record.extraOffset + 4
+                            typeRef(reader.u32(record.extraOffset + 4))
+                        }
+                        4, 5, 15 -> for (member in 0 until record.vlen) {
+                            val at = record.extraOffset + member.toLong() * 12 +
+                                if (record.kind == 15) 0 else 4
+                            faultOffset = at
+                            typeRef(reader.u32(at))
+                        }
+                    }
+                    val stride = when (record.kind) {
+                        4, 5, 15, 19 -> 12
+                        6, 13 -> 8
+                        else -> 0
+                    }
+                    if (stride != 0) for (member in 0 until record.vlen)
+                        {
+                            val at = record.extraOffset + member.toLong() * stride
+                            faultOffset = at
+                            index.validateName(reader.u32(at))
+                        }
+                } catch (problem: BtfProblem) {
+                    fault = problem
                 }
-                if (stride != 0) for (member in 0 until record.vlen)
-                    index.validateName(reader.u32(record.extraOffset + member.toLong() * stride))
+                fault?.let { problem -> faults[record.id] = RecordFault(record.id, record.kind,
+                    name, faultOffset, faultLength, problem.code) }
             }
             metrics?.typePass()
             checkpoint.check()
-            return index
+            return if (faults.isEmpty()) index else BtfIndex(reader, stringStart, stringLength,
+                typeStart, validatedTypeEnd, count, checkpoints,
+                if (streaming && !allowPartialPrefix) Int.MAX_VALUE else limits.maxBtfNestingDepth(),
+                metrics, unknownSuffix, faults, stringFaults)
         }
 
         private fun decode(cursor: Long, id: Int, end: Long,
@@ -770,7 +1037,7 @@ internal class BtfIndex private constructor(
             val length = 12L + extra
             if (length > end - cursor) throw BtfProblem("btf.malformed")
             return Record(id, cursor, nameOffset, kind, flag, vlen, sizeOrType,
-                cursor + 12) to length
+                cursor + 12, length.toInt()) to length
         }
     }
 }

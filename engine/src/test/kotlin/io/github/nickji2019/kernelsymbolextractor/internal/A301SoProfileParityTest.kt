@@ -1,5 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.internal
 
+import io.github.nickji2019.kernelsymbolextractor.LegacySymbolOracle
+
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
 import io.github.nickji2019.kernelsymbolextractor.internal.session.ExtractionCoordinator
@@ -34,10 +36,10 @@ internal class A301SoProfileParityTest {
         }
         val material = (ExtractionCoordinator.convert(source, SourceKind.ANDROID_BOOT,
             BtfTarget.AARCH64_LE, StandardLimits.btf) as BtfConversionOutcome.Completed).material()
-        val btf = (KernelExtractors.btf().extract(AnalysisRequest(btfQueries), BtfInput.Materials(listOf(material)))
+        val btf = (io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider().extract(AnalysisRequest(btfQueries), BtfInput.Materials(listOf(material)))
             as ExtractionOutcome.Completed).report()
         val symbolAddressQuery = FactQuery.symbol("init_cred", AddressSpace.TEXT_RELATIVE, policy)
-        val symbols = (KernelExtractors.symbols().extract(AnalysisRequest.of(symbolAddressQuery),
+        val symbols = (LegacySymbolOracle.symbols().extract(AnalysisRequest.of(symbolAddressQuery),
             SymbolInput.AndroidBoot(source)) as ExtractionOutcome.Completed).report()
         val base = (symbols.result(symbolAddressQuery).candidates().single().value() as FactValue.AddressValue)
             .value().toBits()
@@ -53,9 +55,9 @@ internal class A301SoProfileParityTest {
         val layoutQuery = FactQuery.structLayout("cred", policy)
         val symbolQuery = FactQuery.symbol("init_cred", AddressSpace.TEXT_RELATIVE, policy)
         val request = AnalysisRequest.of(objectQuery, layoutQuery, symbolQuery)
-        val btfFacts = (KernelExtractors.btf().extract(request, BtfInput.Materials(listOf(material)))
+        val btfFacts = (io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider().extract(request, BtfInput.Materials(listOf(material)))
             as ExtractionOutcome.Completed).report()
-        val symbolFacts = (KernelExtractors.symbols().extract(request, SymbolInput.AndroidBoot(source))
+        val symbolFacts = (LegacySymbolOracle.symbols().extract(request, SymbolInput.AndroidBoot(source))
             as ExtractionOutcome.Completed).report()
         val dependencies = (KernelExtractors.merge(request, listOf(btfFacts, symbolFacts))
             as ExtractionOutcome.Completed).report()
@@ -144,7 +146,7 @@ internal class A301SoProfileParityTest {
         val converted = ExtractionCoordinator.convert(fileSource(image), SourceKind.ANDROID_BOOT,
             BtfTarget.AARCH64_LE, StandardLimits.btf)
         val material = (converted as BtfConversionOutcome.Completed).material()
-        val btfReport = (KernelExtractors.btf().extract(AnalysisRequest(btfQueries),
+        val btfReport = (io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider().extract(AnalysisRequest(btfQueries),
             BtfInput.Materials(listOf(material))) as ExtractionOutcome.Completed).report()
 
         val symbolExpected = linkedMapOf(
@@ -161,7 +163,7 @@ internal class A301SoProfileParityTest {
         val symbolQueries = symbolExpected.values.map { (name, _) ->
             FactQuery.symbol(name, AddressSpace.TEXT_RELATIVE, policy)
         }
-        val symbolReport = (KernelExtractors.symbols().extract(AnalysisRequest(symbolQueries),
+        val symbolReport = (LegacySymbolOracle.symbols().extract(AnalysisRequest(symbolQueries),
             SymbolInput.AndroidBoot(fileSource(image))) as ExtractionOutcome.Completed).report()
 
         val mismatches = ArrayList<String>()
@@ -191,14 +193,14 @@ internal class A301SoProfileParityTest {
         val member = FactQuery.memberOffset("task_struct", listOf("cred"),
             VerificationPolicy.RequireIndependentFamilies(1))
         val btfRequest = AnalysisRequest(listOf(member))
-        val btf = (io.github.nickji2019.kernelsymbolextractor.KernelExtractors.btf()
+        val btf = (io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider()
             .extract(btfRequest, BtfInput.Materials(listOf(material))) as ExtractionOutcome.Completed).report()
         assertEquals(1944L, btf.result(member).candidates().single().value().value().toBits())
 
         val symbol = FactQuery.symbol("init_cred", AddressSpace.TEXT_RELATIVE,
             VerificationPolicy.RequireIndependentFamilies(1))
         val symbolRequest = AnalysisRequest(listOf(symbol))
-        val symbols = (io.github.nickji2019.kernelsymbolextractor.KernelExtractors.symbols()
+        val symbols = (io.github.nickji2019.kernelsymbolextractor.LegacySymbolOracle.symbols()
             .extract(symbolRequest, SymbolInput.AndroidBoot(fileSource(image)))
             as ExtractionOutcome.Completed).report()
         assertEquals(46_126_472L, symbols.result(symbol).candidates().single().value().value().toBits())
@@ -211,7 +213,7 @@ internal class A301SoProfileParityTest {
         val anchors = listOf("remove_waiter", "rt_mutex_adjust_prio_chain")
         val policy = VerificationPolicy.RequireIndependentFamilies(1)
         val queries = anchors.map { FactQuery.symbol(it, AddressSpace.TEXT_RELATIVE, policy) }
-        val symbols = (KernelExtractors.symbols().extract(AnalysisRequest(queries),
+        val symbols = (LegacySymbolOracle.symbols().extract(AnalysisRequest(queries),
             SymbolInput.AndroidBoot(fileSource(image))) as ExtractionOutcome.Completed).report()
         val start = (symbols.result(queries[0]).candidates().single().value() as FactValue.AddressValue)
             .value().toBits()

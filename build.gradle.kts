@@ -24,14 +24,167 @@ import org.gradle.work.DisableCachingByDefault
 import org.w3c.dom.Element
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
 
 plugins {
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.kotlin.jvm) apply false
+}
+
+@DisableCachingByDefault(because = "This task verifies filesystem state immediately before an isolated build or cleanup.")
+abstract class VerifyExternalIsolatedJavaConsumerPathsTask : DefaultTask() {
+    @get:Input
+    abstract val approvedTargetPaths: ListProperty<String>
+
+    @get:Input
+    abstract val actualDeleteTargetPaths: ListProperty<String>
+
+    @TaskAction
+    fun verifyPaths() {
+        val approvedRoot = Path.of("/Users/nickji/.codex/builds/KernelSymbolExtractor")
+            .toAbsolutePath().normalize()
+        val expectedTargets = listOf(
+            approvedRoot.resolve("java-consumer-gradle-home"),
+            approvedRoot.resolve("java-consumer-project-cache"),
+            approvedRoot.resolve("java-consumer-build"),
+        )
+        val configuredTargets = approvedTargetPaths.get().map { Path.of(it).toAbsolutePath().normalize() }
+        check(configuredTargets == expectedTargets) {
+            "Configured external Java consumer paths $configuredTargets do not match $expectedTargets"
+        }
+        expectedTargets.forEach(::verifyNoSymlinksAndContainment)
+
+        val rawDeleteTargets = actualDeleteTargetPaths.get()
+            .map { Path.of(it).toAbsolutePath().normalize() }
+        check(rawDeleteTargets.size == 1 && rawDeleteTargets.single() == expectedTargets.first()) {
+            "cleanIsolatedJavaGradleHome raw targets $rawDeleteTargets do not exactly match ${expectedTargets.first()}"
+        }
+        val canonicalDeleteTargets = rawDeleteTargets.map(::canonicalizedAfterExistingAncestor)
+        check(canonicalDeleteTargets == listOf(canonicalizedAfterExistingAncestor(expectedTargets.first()))) {
+            "cleanIsolatedJavaGradleHome canonical targets $canonicalDeleteTargets do not exactly match the approved Gradle home"
+        }
+        logger.lifecycle(
+            "External Java consumer path preflight passed; " +
+                "projectCacheExists=${Files.exists(expectedTargets[1], LinkOption.NOFOLLOW_LINKS)}, " +
+                "parentDeleteTargets=$canonicalDeleteTargets",
+        )
+    }
+
+    private fun canonicalizedAfterExistingAncestor(path: Path): Path {
+        val normalized = path.toAbsolutePath().normalize()
+        var existing = normalized
+        while (!Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
+            existing = existing.parent ?: error("No existing ancestor for $normalized")
+        }
+        val realExisting = existing.toRealPath()
+        return realExisting.resolve(existing.relativize(normalized)).normalize()
+    }
+
+    private fun verifyNoSymlinksAndContainment(target: Path) {
+        val normalized = target.toAbsolutePath().normalize()
+        check(normalized.startsWith(Path.of("/Users/nickji/.codex/builds/KernelSymbolExtractor"))) {
+            "External Java consumer path escapes its approved root: $normalized"
+        }
+        var cursor = normalized.root ?: error("Path is not absolute: $normalized")
+        for (segment in normalized) {
+            cursor = cursor.resolve(segment)
+            check(!Files.isSymbolicLink(cursor)) { "Symbolic-link path component is not allowed: $cursor" }
+            if (Files.exists(cursor, LinkOption.NOFOLLOW_LINKS) && cursor != normalized) {
+                check(Files.isDirectory(cursor, LinkOption.NOFOLLOW_LINKS)) {
+                    "Non-directory ancestor for external Java consumer path: $cursor"
+                }
+            }
+        }
+        check(canonicalizedAfterExistingAncestor(normalized) == normalized) {
+            "External Java consumer path resolves outside its approved location: $normalized"
+        }
+        if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS)) {
+            check(Files.isDirectory(normalized, LinkOption.NOFOLLOW_LINKS)) {
+                "External Java consumer target must be absent or a directory: $normalized"
+            }
+            val allowedTopLevelEntries = when (normalized.fileName.toString()) {
+                "java-consumer-gradle-home" -> setOf(
+                    ".tmp", "caches", "daemon", "jdks", "kotlin", "native", "notifications", "workers", "wrapper",
+                )
+                "java-consumer-project-cache" -> setOf(
+                    "9.7.0", "buildOutputCleanup", "caches", "checksums", "executionHistory", "fileHashes",
+                    "gc.properties", "kotlin", "taskHistory", "transforms", "vcs-1",
+                )
+                "java-consumer-build" -> setOf(
+                    "classes", "dependency-cache", "generated", "kotlin", "libs", "reports", "resources",
+                    "test-results", "tmp",
+                )
+                else -> error("Unrecognized external Java consumer target: $normalized")
+            }
+            val topLevelEntries = Files.list(normalized).use { entries ->
+                entries.map { it.fileName.toString() }.toList().sorted()
+            }
+            val unexpectedEntries = topLevelEntries.filterNot(allowedTopLevelEntries::contains)
+            check(unexpectedEntries.isEmpty()) {
+                "External Java consumer target contains entries outside the regenerable allowlist: " +
+                    "$normalized -> $unexpectedEntries"
+            }
+            Files.walk(normalized).use { entries ->
+                entries.forEach { entry ->
+                    check(!Files.isSymbolicLink(entry)) { "Nested symbolic link is not allowed: $entry" }
+                }
+            }
+            logger.lifecycle("External Java consumer target inventory: $normalized -> $topLevelEntries")
+        }
+    }
+}
+
+val externalJvmBuildOptIn = gradle.startParameter.projectProperties["kse.externalJvmBuild"]
+require(externalJvmBuildOptIn == null || externalJvmBuildOptIn == "true" || externalJvmBuildOptIn == "false") {
+    "Pass -Pkse.externalJvmBuild=true or -Pkse.externalJvmBuild=false on the Gradle command line."
+}
+val externalAndroidBuildOptIn = gradle.startParameter.projectProperties["kse.externalAndroidBuild"]
+require(externalAndroidBuildOptIn == null || externalAndroidBuildOptIn == "true" || externalAndroidBuildOptIn == "false") {
+    "Pass -Pkse.externalAndroidBuild=true or -Pkse.externalAndroidBuild=false on the Gradle command line."
+}
+val externalIsolatedJavaConsumerBuildOptIn =
+    gradle.startParameter.projectProperties["kse.externalIsolatedJavaConsumerBuild"]
+require(
+    externalIsolatedJavaConsumerBuildOptIn == null ||
+        externalIsolatedJavaConsumerBuildOptIn == "true" ||
+        externalIsolatedJavaConsumerBuildOptIn == "false",
+) {
+    "Pass -Pkse.externalIsolatedJavaConsumerBuild=true or -Pkse.externalIsolatedJavaConsumerBuild=false on the Gradle command line."
+}
+val externalIsolatedJavaConsumerBuild = externalIsolatedJavaConsumerBuildOptIn == "true"
+val approvedKernelSymbolExtractorCheckout =
+    File("/Users/nickji/Documents/Program/Project/KernelSymbolExtractor").canonicalFile
+if (externalIsolatedJavaConsumerBuild) {
+    require(rootDir.canonicalFile == approvedKernelSymbolExtractorCheckout) {
+        "External isolated Java consumer build opt-in is limited to the approved KernelSymbolExtractor checkout."
+    }
+}
+if (externalJvmBuildOptIn == "true") {
+    val approvedCheckout = File("/Users/nickji/Documents/Program/Project/KernelSymbolExtractor").canonicalFile
+    require(rootDir.canonicalFile == approvedCheckout) {
+        "External JVM build opt-in is limited to the approved KernelSymbolExtractor checkout."
+    }
+    val externalBuildRoot = File("/Users/nickji/.codex/builds/KernelSymbolExtractor")
+    layout.buildDirectory.set(File(externalBuildRoot, "root"))
+    project(":engine").layout.buildDirectory.set(File(externalBuildRoot, "engine"))
+}
+if (externalAndroidBuildOptIn == "true") {
+    val approvedCheckout = File("/Users/nickji/Documents/Program/Project/KernelSymbolExtractor").canonicalFile
+    require(rootDir.canonicalFile == approvedCheckout) {
+        "External Android build opt-in is limited to the approved KernelSymbolExtractor checkout."
+    }
+    project(":android").layout.buildDirectory.set(
+        File("/Users/nickji/.codex/builds/KernelSymbolExtractor/android"),
+    )
 }
 
 @DisableCachingByDefault(because = "The identity intentionally observes Git state at execution time.")
@@ -231,6 +384,11 @@ abstract class VerifyNoCliSurfaceTask : DefaultTask() {
             check(!File(repository, obsolete).exists()) { "Obsolete module directory remains: $obsolete" }
             check(!settings.contains("\":$obsolete\"")) { "Obsolete module remains in settings: :$obsolete" }
         }
+        val retiredApiModule = File(repository, "api")
+        check(!File(retiredApiModule, "build.gradle.kts").exists() &&
+            retiredApiModule.resolve("src").walkTopDown().none { it.isFile && it.extension in setOf("java", "kt") }) {
+            "Retired :api production/test source or build script remains."
+        }
 
         val mainEntry = Regex("(?:fun\\s+main\\s*\\(|static\\s+void\\s+main\\s*\\()")
         expectedModules.forEach { module ->
@@ -330,20 +488,13 @@ abstract class VerifyPublicationMetadataTask : DefaultTask() {
     fun verify() {
         val repository = repositoryDirectory.get().asFile
         val version = releaseVersion.get()
-        val expectedDependencies =
-            linkedMapOf(
-                "kernel-symbol-extractor" to emptyMap(),
-                "kernel-symbol-extractor-engine" to mapOf("kernel-symbol-extractor" to version),
-                "kernel-symbol-extractor-android" to
-                    mapOf(
-                        "kernel-symbol-extractor" to version,
-                        "kernel-symbol-extractor-engine" to version,
-                    ),
-            )
+        val expectedDependencies = linkedMapOf(
+            "kernel-symbol-extractor" to emptyMap(),
+            "kernel-symbol-extractor-android" to mapOf("kernel-symbol-extractor" to version),
+        )
         val primaryExtensions =
             mapOf(
                 "kernel-symbol-extractor" to "jar",
-                "kernel-symbol-extractor-engine" to "jar",
                 "kernel-symbol-extractor-android" to "aar",
             )
         val conflictCopy = Regex("(?:^|/)[^/]+ (?:[2-9]|[1-9][0-9]+)(?:\\.[^/]*)?$")
@@ -360,46 +511,116 @@ abstract class VerifyPublicationMetadataTask : DefaultTask() {
         check(actualArtifacts == expectedDependencies.keys) {
             "Staged artifacts are $actualArtifacts, expected ${expectedDependencies.keys}"
         }
+        check(groupDirectory.listFiles().orEmpty().map(File::getName).toSet() == expectedDependencies.keys) {
+            "Staged group contains files or extra GAV entries: ${groupDirectory.listFiles().orEmpty().map(File::getName)}"
+        }
+        check(repository.walkTopDown().filter(File::isFile).all {
+            it.toPath().startsWith(groupDirectory.toPath())
+        }) { "Staging contains content outside the approved Maven group directory." }
+        val expectedDirectories = buildSet {
+            val repositoryPath = repository.absoluteFile.toPath().normalize()
+            var directory = groupDirectory.absoluteFile
+            while (directory.toPath().startsWith(repositoryPath)) {
+                val directoryPath = directory.toPath().normalize()
+                add(directoryPath)
+                if (directoryPath == repositoryPath) break
+                directory = directory.parentFile ?: break
+            }
+            expectedDependencies.keys.forEach { artifactId ->
+                val artifactDirectory = File(groupDirectory, artifactId)
+                add(artifactDirectory.absoluteFile.toPath().normalize())
+                add(File(artifactDirectory, version).absoluteFile.toPath().normalize())
+            }
+        }
+        val unexpectedDirectories = repository.walkTopDown()
+            .filter(File::isDirectory)
+            .map { it.absoluteFile.toPath().normalize() }
+            .filterNot(expectedDirectories::contains)
+            .toList()
+        check(unexpectedDirectories.isEmpty()) {
+            "Staging contains unapproved directories: $unexpectedDirectories"
+        }
 
         val identities = linkedMapOf<String, ByteArray>()
         expectedDependencies.forEach { (artifactId, expectedInternalDependencies) ->
             val versionDirectory = File(groupDirectory, "$artifactId/$version")
             check(versionDirectory.isDirectory) { "Missing version directory for $artifactId:$version" }
-            val files = versionDirectory.listFiles().orEmpty().filter(File::isFile)
+            val artifactDirectory = versionDirectory.parentFile
+            val artifactMetadataNames = setOf("maven-metadata.xml") +
+                setOf("md5", "sha1", "sha256", "sha512").map { "maven-metadata.xml.$it" }
+            val expectedArtifactRootNames = artifactMetadataNames + version
+            check(artifactDirectory.listFiles().orEmpty().map(File::getName).toSet() == expectedArtifactRootNames) {
+                "$artifactId artifact directory contains stale or unexpected entries: ${artifactDirectory.listFiles().orEmpty().map(File::getName)}"
+            }
+            val versionEntries = versionDirectory.listFiles().orEmpty()
+            check(versionEntries.all(File::isFile)) {
+                "$artifactId:$version contains non-file entries: ${versionEntries.filterNot(File::isFile).map(File::getName)}"
+            }
+            val files = versionEntries
             fun singlePayload(predicate: (File) -> Boolean, label: String): File {
                 val matches = files.filter(predicate)
                 check(matches.size == 1) { "$artifactId must have exactly one $label payload; found ${matches.map(File::getName)}" }
                 return matches.single()
             }
 
-            val pom = singlePayload({ it.name.endsWith(".pom") }, "POM")
-            val moduleMetadata = singlePayload({ it.name.endsWith(".module") }, "Gradle Module Metadata")
-            val sources = singlePayload({ it.name.endsWith("-sources.jar") }, "sources JAR")
-            val javadoc = singlePayload({ it.name.endsWith("-javadoc.jar") }, "Javadoc JAR")
             val primaryExtension = primaryExtensions.getValue(artifactId)
-            val primary =
-                singlePayload(
-                    {
-                        it.name.endsWith(".$primaryExtension") &&
-                            !it.name.endsWith("-sources.jar") &&
-                            !it.name.endsWith("-javadoc.jar")
-                    },
-                    "primary artifact",
-                )
+            val snapshotPrefix = if (version.endsWith("-SNAPSHOT")) {
+                "$artifactId-${version.removeSuffix("-SNAPSHOT")}-\\d{8}\\.\\d{6}-\\d+"
+            } else {
+                Regex.escape("$artifactId-$version")
+            }
+            val payloadExtensions = listOf(primaryExtension, "sources.jar", "javadoc.jar", "pom", "module")
+            val payloadsByExtension = payloadExtensions.associateWith { extension ->
+                val classifier = when (extension) {
+                    "sources.jar" -> "-sources"
+                    "javadoc.jar" -> "-javadoc"
+                    else -> ""
+                }
+                val pattern = Regex("^$snapshotPrefix$classifier\\.${Regex.escape(extension.substringAfterLast('.', extension))}$")
+                singlePayload({ pattern.matches(it.name) }, "$extension payload")
+            }
+            val primary = payloadsByExtension.getValue(primaryExtension)
+            val sources = payloadsByExtension.getValue("sources.jar")
+            val javadoc = payloadsByExtension.getValue("javadoc.jar")
+            val pom = payloadsByExtension.getValue("pom")
+            val moduleMetadata = payloadsByExtension.getValue("module")
+            if (artifactId == "kernel-symbol-extractor") {
+                val internalBridgeDoc =
+                    "io/github/nickji2019/kernelsymbolextractor/api/PreparedResourcesAccess.html"
+                check(internalBridgeDoc !in archiveEntryNames(javadoc)) {
+                    "$artifactId Javadoc artifact exposes internal bridge documentation: $internalBridgeDoc"
+                }
+            }
             val conflictEntries = archiveEntryNames(primary).filter(conflictCopy::containsMatchIn)
             check(conflictEntries.isEmpty()) {
                 "$artifactId primary artifact contains filesystem conflict copies: $conflictEntries"
             }
             val requiredPayloads = listOf(pom, moduleMetadata, sources, javadoc, primary)
+            val checksumSuffixes = listOf("md5", "sha1", "sha256", "sha512")
+            val metadataNames = listOf("maven-metadata.xml") +
+                listOf("md5", "sha1", "sha256", "sha512").map { "maven-metadata.xml.$it" }
+            val expectedNames = requiredPayloads.flatMap { payload ->
+                checksumSuffixes.map { "${payload.name}.$it" } +
+                    if (signaturesRequired.get()) listOf("${payload.name}.asc") else emptyList()
+            }.toSet() + requiredPayloads.map(File::getName) + metadataNames
+            check(files.map(File::getName).toSet() == expectedNames) {
+                "$artifactId:$version files are ${files.map(File::getName).toSet()}, expected exactly $expectedNames"
+            }
             requiredPayloads.forEach { payload ->
-                listOf("md5", "sha1").forEach { suffix ->
-                    check(File(payload.parentFile, "${payload.name}.$suffix").isFile) {
-                        "Missing Maven $suffix for ${payload.relativeTo(repository)}"
+                listOf("md5" to "MD5", "sha1" to "SHA-1", "sha256" to "SHA-256", "sha512" to "SHA-512").forEach { (suffix, algorithm) ->
+                    val checksumFile = File(payload.parentFile, "${payload.name}.$suffix")
+                    val expected = MessageDigest.getInstance(algorithm).digest(payload.readBytes())
+                        .joinToString("") { byte -> "%02x".format(byte) }
+                    val tokens = checksumFile.readText().trim().split(Regex("\\s+"))
+                    val actual = tokens.firstOrNull().orEmpty()
+                    check(tokens.size == 1 || (tokens.size == 2 && tokens.last() == payload.name)) {
+                        "Malformed $suffix checksum filename for ${payload.relativeTo(repository)}"
+                    }
+                    check(actual.equals(expected, ignoreCase = true)) {
+                        "Incorrect $suffix checksum for ${payload.relativeTo(repository)}: $actual, expected $expected"
                     }
                 }
-            }
-            if (signaturesRequired.get()) {
-                requiredPayloads.forEach { payload ->
+                if (signaturesRequired.get()) {
                     check(File(payload.parentFile, "${payload.name}.asc").isFile) {
                         "Missing signature for ${payload.relativeTo(repository)}"
                     }
@@ -421,9 +642,6 @@ abstract class VerifyPublicationMetadataTask : DefaultTask() {
                 check(pomText.contains(required)) { "$artifactId POM is missing required metadata: $required" }
             }
             val dependencyNodes = document.getElementsByTagName("dependency")
-            if (artifactId == "kernel-symbol-extractor") {
-                check(dependencyNodes.length == 0) { "The API POM must have zero dependencies." }
-            }
             val pomInternalDependencies = linkedMapOf<String, String>()
             for (index in 0 until dependencyNodes.length) {
                 val dependency = dependencyNodes.item(index) as Element
@@ -447,9 +665,6 @@ abstract class VerifyPublicationMetadataTask : DefaultTask() {
                     val dependency = dependencyValue as? Map<*, *> ?: return@forEach
                     allModuleDependencies += dependency
                 }
-            }
-            if (artifactId == "kernel-symbol-extractor") {
-                check(allModuleDependencies.isEmpty()) { "The API module metadata must have zero dependencies." }
             }
             val internalVersionSets = linkedMapOf<String, MutableSet<String>>()
             allModuleDependencies.filter { it["group"]?.toString() == groupId.get() }.forEach { dependency ->
@@ -569,15 +784,41 @@ abstract class VerifyObjectSourceBoundariesTask : DefaultTask() {
         }
     }
 
+    private fun hasForbiddenApiPersistenceType(sourcePath: String, contents: String): Boolean {
+        val pattern = Regex(
+            "(?:java\\.io\\.File|java\\.nio\\.file\\.Path|java\\.net\\.URI|ParcelFileDescriptor|" +
+                "Parcelable|Serializable|byte\\s*\\[\\]|ByteArray|kotlin\\.|android\\.|com\\.sun\\.jna|capstone)",
+            RegexOption.IGNORE_CASE,
+        )
+        val approvedPath = "engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/FactValue.java"
+        if (sourcePath != approvedPath) return pattern.containsMatchIn(contents)
+
+        val blockRegex = Regex("(?s)    final class DeviceTreePropertyValue implements FactValue \\{.*?\\n    \\}")
+        val block = blockRegex.find(contents)?.value ?: return pattern.containsMatchIn(contents)
+        val arrays = Regex("byte\\s*\\[\\]").findAll(block).count()
+        val approvedArrayUses = listOf(
+            "private final byte[] bytes;",
+            "public DeviceTreePropertyValue(String path, String propertyName, byte[] bytes) {",
+            "public byte[] bytes() { return bytes.clone(); }",
+        )
+        if (arrays != approvedArrayUses.size || approvedArrayUses.any { it !in block })
+            return true
+        val sanitizedBlock = block.replace("byte[]", "ApprovedRawPropertyBytes")
+        val remainder = contents.replaceRange(blockRegex.find(contents)!!.range, sanitizedBlock)
+        return pattern.containsMatchIn(remainder)
+    }
+
     @TaskAction
     fun verify() {
         val repository = repositoryDirectory.get().asFile
-        val apiRoot = File(repository, "api/src/main/java")
+        val apiRoot = File(repository, "engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api")
         val engineRoot = File(repository, "engine/src/main/kotlin")
         val engineJavaRoot = File(repository, "engine/src/main/java")
         val androidRoot = File(repository, "android/src/main")
         val apiSources = productionSources(apiRoot)
-        val engineSources = productionSources(engineRoot) + productionSources(engineJavaRoot)
+        val engineSources = productionSources(engineRoot) + productionSources(engineJavaRoot).filterNot {
+            it.toPath().startsWith(apiRoot.toPath())
+        }
         val allSources = apiSources + engineSources
 
         check(apiSources.isNotEmpty()) { "API source set is empty." }
@@ -596,16 +837,37 @@ abstract class VerifyObjectSourceBoundariesTask : DefaultTask() {
         }
 
         reject(allSources, repository, "CLI entry point", Regex("(?:fun\\s+main\\s*\\(|static\\s+void\\s+main\\s*\\()"))
-        reject(
-            apiSources,
-            repository,
-            "Persistence or platform type in the Java API",
-            Regex(
-                "(?:java\\.io\\.File|java\\.nio\\.file\\.Path|java\\.net\\.URI|ParcelFileDescriptor|" +
-                    "Parcelable|Serializable|byte\\s*\\[\\]|ByteArray|kotlin\\.|android\\.|com\\.sun\\.jna|capstone)",
-                RegexOption.IGNORE_CASE,
-            ),
-        )
+        val apiRootPath = apiRoot.relativeTo(repository).invariantSeparatorsPath
+        check(hasForbiddenApiPersistenceType(
+            "$apiRootPath/Other.java",
+            "public final class Other { public byte[] bytes() { return null; } }",
+        )) { "API boundary guard failed to reject an unapproved byte array accessor." }
+        val mutatedFactValue = """
+            package io.github.nickji2019.kernelsymbolextractor.api;
+            public sealed interface FactValue {
+                final class DeviceTreePropertyValue implements FactValue {
+                    private final String path;
+                    private final String propertyName;
+                    private final byte[] bytes;
+                    public DeviceTreePropertyValue(String path, String propertyName, byte[] bytes) {
+                        this.path = path;
+                        this.propertyName = propertyName;
+                        this.bytes = bytes.clone();
+                    }
+                    public byte[] bytes() { return bytes.clone(); }
+                    private final java.io.File forbidden;
+                }
+            }
+        """.trimIndent()
+        check(hasForbiddenApiPersistenceType(
+            "$apiRootPath/FactValue.java", mutatedFactValue,
+        )) { "API boundary guard failed to reject a forbidden type inside the approved raw-byte value." }
+        apiSources.forEach { source ->
+            val sourcePath = source.relativeTo(repository).invariantSeparatorsPath
+            check(!hasForbiddenApiPersistenceType(sourcePath, source.readText(StandardCharsets.UTF_8))) {
+                "Persistence or platform type in the Java API found in $sourcePath"
+            }
+        }
         reject(
             apiSources,
             repository,
@@ -638,13 +900,19 @@ abstract class VerifyObjectSourceBoundariesTask : DefaultTask() {
             "The blocking Java provider interface is missing or the old extractor remains."
         }
         val bridgeReference = "io.github.nickji2019.kernelsymbolextractor.internal.bridge"
-        val unapprovedBridgeUsers = (apiSources + engineSources.filterNot {
+        val unapprovedBridgeUsers = (apiSources.filterNot {
+            it.invariantSeparatorsPath.endsWith("/api/PreparedResourcesAccess.java") ||
+                it.invariantSeparatorsPath.endsWith("/api/internal/PreparedStaticDataReportValidator.java")
+        } + engineSources.filterNot {
             it.invariantSeparatorsPath.contains("/internal/bridge/") ||
                 it.invariantSeparatorsPath.endsWith("/internal/code/CodeScanCoordinator.kt") ||
+                it.invariantSeparatorsPath.endsWith("/internal/code/CodeCallArgumentCoordinator.kt") ||
                 it.invariantSeparatorsPath.endsWith("/KernelExtractors.java") ||
                 it.invariantSeparatorsPath.endsWith("/KernelAnalyzer.java") ||
                 it.invariantSeparatorsPath.endsWith("/KernelBtfConversions.java") ||
-                it.invariantSeparatorsPath.endsWith("/KernelScan.java")
+                it.invariantSeparatorsPath.endsWith("/KernelScan.java") ||
+                it.invariantSeparatorsPath.endsWith("/KernelResources.java") ||
+                it.invariantSeparatorsPath.endsWith("/api/internal/PreparedStaticDataReportValidator.java")
         } + repository.resolve("samples").walkTopDown().filter {
             it.isFile && it.invariantSeparatorsPath.contains("/src/main/") &&
                 it.extension in setOf("java", "kt")
@@ -666,8 +934,11 @@ abstract class VerifyObjectSourceBoundariesTask : DefaultTask() {
             "Android BTF and Symbol provider facades must delegate to public KernelExtractors factories."
         }
         check(androidSources.single { it.name == "AndroidKernelExtractors.java" }
-            .readText().contains("KernelScan.scanCodeInternal(")) {
-            "Android code scan must enter the shared engine scan owner."
+            .readText().let { source ->
+                source.contains("KernelScan.scanCodeInternal(") ||
+                    source.contains("KernelScan.analyzeCodeCallArgumentInternal(")
+            }) {
+            "Android Code facades must enter the shared engine scan owner."
         }
         listOf("c", "cc", "cpp", "cxx", "h", "hpp").forEach { extension ->
             check(repository.walkTopDown().none { file ->
@@ -700,14 +971,42 @@ abstract class VerifyApiJdepsTask : DefaultTask() {
     @TaskAction
     fun verify() {
         val jar = apiJar.get().asFile
+        val apiClasses =
+            ZipFile(jar).use { archive ->
+                archive.entries().asSequence()
+                    .filter { !it.isDirectory && it.name.startsWith("io/github/nickji2019/kernelsymbolextractor/api/") && it.name.endsWith(".class") }
+                    .map { entry -> entry.name to archive.getInputStream(entry).use { it.readBytes() } }
+                    .toList()
+            }
+        check(apiClasses.isNotEmpty()) { "Main JAR contains no Java API classes: ${jar.name}" }
+        val apiOnlyJar = File(jar.parentFile.parentFile, "tmp/verify-api-jdeps/api-classes.jar")
+        apiOnlyJar.parentFile.mkdirs()
+        JarOutputStream(apiOnlyJar.outputStream()).use { output ->
+            apiClasses.forEach { (name, bytes) ->
+                output.putNextEntry(JarEntry(name))
+                output.write(bytes)
+                output.closeEntry()
+            }
+        }
+        val missingProcess =
+            ProcessBuilder(
+                jdepsExecutable.get().asFile.absolutePath,
+                "--multi-release",
+                "17",
+                "--missing-deps",
+                apiOnlyJar.absolutePath,
+            ).redirectErrorStream(true).start()
+        val missingOutput = missingProcess.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+        check(missingProcess.waitFor() == 0 && missingOutput.isBlank()) {
+            "Public Java API has unresolved class dependencies:\n$missingOutput"
+        }
         val process =
             ProcessBuilder(
                 jdepsExecutable.get().asFile.absolutePath,
                 "--multi-release",
                 "17",
-                "--ignore-missing-deps",
                 "--print-module-deps",
-                jar.absolutePath,
+                apiOnlyJar.absolutePath,
             ).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
         check(process.waitFor() == 0) { "jdeps failed for ${jar.name}:\n$output" }
@@ -719,7 +1018,7 @@ abstract class VerifyApiJdepsTask : DefaultTask() {
                 .filter(String::isNotEmpty)
                 .toSet()
         check(targets == setOf("java.base")) {
-            "The API JAR must depend only on java.base; jdeps targets were $targets:\n$output"
+            "Public Java API classes must depend only on java.base; jdeps targets were $targets:\n$output"
         }
         listOf("kotlin", "coroutines", "android", "jna", "capstone").forEach { forbidden ->
             check(!output.contains(forbidden, ignoreCase = true)) {
@@ -736,12 +1035,14 @@ val groupValue = providers.gradleProperty("GROUP").get()
 val versionValue = providers.gradleProperty("VERSION_NAME").get()
 val releaseBuild = providers.gradleProperty("release").map(String::toBoolean).orElse(false).get()
 val signingRehearsal = providers.gradleProperty("signingRehearsal").map(String::toBoolean).orElse(false).get()
+if (signingRehearsal && versionValue.endsWith("-SNAPSHOT")) {
+    throw GradleException("Signed rehearsal requires a non-SNAPSHOT VERSION_NAME.")
+}
 val signingRequired = releaseBuild || signingRehearsal
 val useGpgSignatory = providers.environmentVariable("KSE_SIGNING_USE_GPG").orNull.equals("true", ignoreCase = true)
 val releaseModuleArtifacts =
     linkedMapOf(
-        "api" to "kernel-symbol-extractor",
-        "engine" to "kernel-symbol-extractor-engine",
+        "engine" to "kernel-symbol-extractor",
         "android" to "kernel-symbol-extractor-android",
     )
 val releaseArtifacts = releaseModuleArtifacts.values.toList()
@@ -763,7 +1064,8 @@ allprojects {
     version = versionValue
 }
 
-val stagingRepository = layout.buildDirectory.dir("staging-deploy")
+val repositoryBuildDirectory = layout.projectDirectory.dir("build")
+val stagingRepository = repositoryBuildDirectory.dir("staging-deploy")
 val generatedBuildIdentity = layout.buildDirectory.dir("generated/build-identity")
 val generatedLegalResources = layout.buildDirectory.dir("generated/legal-resources")
 
@@ -787,7 +1089,7 @@ val generateBuildIdentity = tasks.register<GenerateBuildIdentityTask>("generateB
     groupId.set(groupValue)
     rootArtifactId.set("kernel-symbol-extractor")
     releaseVersion.set(versionValue)
-    releaseMode.set(releaseBuild)
+    releaseMode.set(signingRequired)
     artifactIds.set(releaseArtifacts)
     repositoryDirectory.set(layout.projectDirectory)
     outputDirectory.set(generatedBuildIdentity)
@@ -807,11 +1109,18 @@ subprojects {
         val publishing = extensions.getByType<PublishingExtension>()
         publishing.repositories.maven {
             name = "staging"
-            url = stagingRepository.get().asFile.toURI()
+            url = stagingRepository.asFile.toURI()
         }
         publishing.publications.withType<MavenPublication>().configureEach {
+            val publication = this
             pom {
-                name.set("Kernel Symbol Extractor ${project.name}")
+                name.set(project.provider {
+                    when (publication.artifactId) {
+                        "kernel-symbol-extractor" -> "Kernel Symbol Extractor"
+                        "kernel-symbol-extractor-android" -> "Kernel Symbol Extractor Android"
+                        else -> "Kernel Symbol Extractor ${project.name}"
+                    }
+                })
                 description.set("Object-only kernel symbol evidence extraction components for Java consumers.")
                 url.set("https://github.com/NickJi2019/KernelSymbolExtractor")
                 inceptionYear.set("2026")
@@ -865,8 +1174,11 @@ subprojects {
             signing.sign(this)
         }
 
+        tasks.withType<org.gradle.plugins.signing.Sign>().configureEach {
+            enabled = signingRequired
+        }
         tasks.withType<PublishToMavenRepository>().configureEach {
-            dependsOn(prepareStagingRepository)
+            mustRunAfter(prepareStagingRepository)
         }
     }
 }
@@ -874,6 +1186,7 @@ subprojects {
 val publishAllPublicationsToStagingRepository = tasks.register("publishAllPublicationsToStagingRepository") {
     group = "publishing"
     description = "Publishes the atomic release set to the clean local staging repository."
+    dependsOn(prepareStagingRepository)
     dependsOn(
         subprojects.map { subproject ->
             subproject.tasks.matching { it.name == "publishAllPublicationsToStagingRepository" }
@@ -899,7 +1212,7 @@ val verifyPublicationMetadata = tasks.register<VerifyPublicationMetadataTask>("v
     groupId.set(groupValue)
     releaseVersion.set(versionValue)
     signaturesRequired.set(signingRequired)
-    if (signingRequired && useGpgSignatory) {
+    if (signingRequired) {
         dependsOn(verifyGpgSignatures)
     }
 }
@@ -920,16 +1233,16 @@ val verifyObjectSourceBoundaries = tasks.register<VerifyObjectSourceBoundariesTa
 
 val verifyApiJdeps = tasks.register<VerifyApiJdepsTask>("verifyApiJdeps") {
     group = "verification"
-    description = "Proves the pure Java API JAR has no dependency outside java.base."
+    description = "Proves the public Java API classes in the main JAR have no dependency outside java.base."
     jdepsExecutable.set(
         layout.file(providers.provider { File(System.getProperty("java.home"), "bin/jdeps") }),
     )
 }
-project(":api").pluginManager.withPlugin("java") {
+project(":engine").pluginManager.withPlugin("java") {
     verifyApiJdeps.configure {
-        val apiJarTask = project(":api").tasks.named<Jar>("jar")
-        dependsOn(apiJarTask)
-        apiJar.set(apiJarTask.flatMap(Jar::getArchiveFile))
+        val mainJarTask = project(":engine").tasks.named<Jar>("jar")
+        dependsOn(mainJarTask)
+        apiJar.set(mainJarTask.flatMap(Jar::getArchiveFile))
     }
 }
 
@@ -937,8 +1250,6 @@ tasks.register("verifyK1Contract") {
     group = "verification"
     description = "Runs K1 regression and current object contract and source-boundary checks."
     dependsOn(
-        ":api:test",
-        ":api:javadoc",
         ":engine:test",
         "verifyNoCliSurface",
         verifyObjectSourceBoundaries,
@@ -957,8 +1268,17 @@ val verifyConsumerDefinitions = tasks.register<VerifyConsumerDefinitionsTask>("v
     repositoryDirectory.set(layout.projectDirectory)
 }
 
-val isolatedJavaGradleHome = layout.buildDirectory.dir("isolated-consumer-gradle-home/java")
-val isolatedAndroidGradleHome = layout.buildDirectory.dir("isolated-consumer-gradle-home/android")
+val isolatedJavaGradleHome =
+    if (externalIsolatedJavaConsumerBuild) {
+        File("/Users/nickji/.codex/builds/KernelSymbolExtractor/java-consumer-gradle-home")
+    } else {
+        repositoryBuildDirectory.dir("isolated-consumer-gradle-home/java").asFile
+    }
+val isolatedJavaProjectCache =
+    File("/Users/nickji/.codex/builds/KernelSymbolExtractor/java-consumer-project-cache")
+val isolatedJavaSampleBuildDirectory =
+    File("/Users/nickji/.codex/builds/KernelSymbolExtractor/java-consumer-build")
+val isolatedAndroidGradleHome = repositoryBuildDirectory.dir("isolated-consumer-gradle-home/android")
 val cleanIsolatedJavaGradleHome = tasks.register<Delete>("cleanIsolatedJavaGradleHome") {
     delete(isolatedJavaGradleHome)
 }
@@ -966,19 +1286,52 @@ val cleanIsolatedAndroidGradleHome = tasks.register<Delete>("cleanIsolatedAndroi
     delete(isolatedAndroidGradleHome)
 }
 
+val verifyIsolatedJavaConsumerPaths = tasks.register<VerifyExternalIsolatedJavaConsumerPathsTask>("verifyIsolatedJavaConsumerPaths") {
+    group = "verification"
+    description = "Checks fixed external Java consumer paths and the actual Gradle delete target before cleanup."
+    approvedTargetPaths.set(
+        listOf(
+            isolatedJavaGradleHome.absolutePath,
+            isolatedJavaProjectCache.absolutePath,
+            isolatedJavaSampleBuildDirectory.absolutePath,
+        ),
+    )
+    actualDeleteTargetPaths.set(
+        cleanIsolatedJavaGradleHome.get().targetFiles.files.map { it.absolutePath },
+    )
+    enabled = externalIsolatedJavaConsumerBuild
+}
+if (externalIsolatedJavaConsumerBuild) {
+    cleanIsolatedJavaGradleHome.configure {
+        dependsOn(verifyIsolatedJavaConsumerPaths)
+    }
+}
+
 fun Exec.configureIsolatedConsumer(sample: String, android: Boolean, vararg requestedTasks: String) {
     dependsOn(verifyPublicationMetadata, verifyConsumerDefinitions,
         if (android) cleanIsolatedAndroidGradleHome else cleanIsolatedJavaGradleHome)
     workingDir(layout.projectDirectory.dir("samples/$sample"))
+    val isolatedOptions = if (android) {
+        emptyList()
+    } else if (externalIsolatedJavaConsumerBuild) {
+        listOf(
+            "--project-cache-dir",
+            isolatedJavaProjectCache.absolutePath,
+            "-Pkse.externalIsolatedJavaConsumerBuild=true",
+        )
+    } else {
+        listOf("-Pkse.externalIsolatedJavaConsumerBuild=false")
+    }
     commandLine(
         rootProject.file("gradlew").absolutePath,
         "--no-daemon",
         "--console=plain",
         "--no-configuration-cache",
         "--gradle-user-home",
-        (if (android) isolatedAndroidGradleHome else isolatedJavaGradleHome).get().asFile.absolutePath,
-        "-PstagedRepository=${stagingRepository.get().asFile.absolutePath}",
+        (if (android) isolatedAndroidGradleHome.asFile else isolatedJavaGradleHome).absolutePath,
+        "-PstagedRepository=${stagingRepository.asFile.absolutePath}",
         "-PkseVersion=$versionValue",
+        *isolatedOptions.toTypedArray(),
         *requestedTasks,
     )
 }

@@ -46,7 +46,10 @@ public interface Aarch64Decoder {
         }
     }
 
-    enum Mnemonic { MRS, BL, STP, SUB, ADD, CMP, ADRP, LDR, STR, STLR, MOV, OTHER }
+    enum Mnemonic {
+        MRS, BL, STP, SUB, ADD, CMP, ADRP, LDR, STR, STLR, MOV,
+        B, B_COND, CBZ, CBNZ, TBZ, TBNZ, BR, BLR, RET, CASA, STSET, STCLR, OTHER, MOVZ, MOVN, MOVK
+    }
     enum Width { W32, X64 }
     enum Role { GENERAL, STACK_POINTER, ZERO }
     enum ShiftKind { NONE, LSL, LSR, ASR, ROR }
@@ -72,7 +75,7 @@ public interface Aarch64Decoder {
         public static Extend none() { return new Extend(ExtendKind.NONE, 0); }
     }
 
-    sealed interface Operand permits Register, Immediate, PcTarget, Memory, SystemRegister {}
+    sealed interface Operand permits Register, Immediate, PcTarget, Memory, SystemRegister, MoveWideImmediate {}
 
     record Register(int number, Width width, Role role, Shift shift, Extend extend) implements Operand {
         public Register {
@@ -91,6 +94,12 @@ public interface Aarch64Decoder {
     }
 
     record Immediate(long value) implements Operand {}
+    record MoveWideImmediate(int imm16, int shift) implements Operand {
+        public MoveWideImmediate {
+            if (imm16 < 0 || imm16 > 65535 || shift < 0 || shift > 48 || (shift & 15) != 0)
+                throw new IllegalArgumentException("moveWideImmediate");
+        }
+    }
     record PcTarget(long addressBits) implements Operand {}
     record Memory(Register base, Register index, long displacement, Addressing addressing,
                   boolean writeback) implements Operand {

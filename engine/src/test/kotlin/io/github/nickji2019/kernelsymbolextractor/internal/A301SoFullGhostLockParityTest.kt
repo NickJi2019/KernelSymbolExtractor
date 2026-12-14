@@ -1,5 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.internal
 
+import io.github.nickji2019.kernelsymbolextractor.PreparedAnalyzerTestSupport;
+
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
 import io.github.nickji2019.kernelsymbolextractor.KernelBtfConversions
@@ -120,7 +122,7 @@ internal class A301SoFullGhostLockParityTest {
         val symbolQuery = FactQuery.symbol("init_cred", AddressSpace.TEXT_RELATIVE, policy)
         val request = AnalysisRequest.of(*(queries.values + listOf(layoutQuery, symbolQuery)).toTypedArray())
         val boot = source(image)
-        val outcome = KernelExtractors.analyzer().analyze(request,
+        val outcome = PreparedAnalyzerTestSupport.analyze(request,
             listOf(KernelInput.androidBoot(boot, BtfTarget.AARCH64_LE, UInt64.fromBits(0))), emptyList())
         val report = (outcome as ExtractionOutcome.Completed).report()
         val computed = linkedMapOf<String, String>()

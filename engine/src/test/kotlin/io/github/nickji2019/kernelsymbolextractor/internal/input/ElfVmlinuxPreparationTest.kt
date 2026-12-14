@@ -1,0 +1,205 @@
+package io.github.nickji2019.kernelsymbolextractor.internal.input
+
+import io.github.nickji2019.kernelsymbolextractor.KernelResources
+import io.github.nickji2019.kernelsymbolextractor.api.*
+import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+
+internal class ElfVmlinuxPreparationTest {
+    @Test fun openReadAndCloseFaultsUseElfResourceAndCleanupContracts() {
+        val openFailure = KernelResources.prepare(KernelSource.elfVmlinux(ArtifactSource {
+            throw IOException("open")
+        })) as PreparationOutcome.Failed
+        assertEquals(FailureStage.RESOURCE, openFailure.stage())
+        assertEquals("resource.open_failed", openFailure.failure().code().value())
+
+        val data = tinyElf()
+        val reads = AtomicInteger(); val closes = AtomicInteger()
+        val readAndCloseFailure = source(data, reads, closes, failOffset = 556, failClose = true)
+        val readResult = KernelResources.prepare(KernelSource.elfVmlinux(readAndCloseFailure))
+        val readFailure = assertInstanceOf(PreparationOutcome.Failed::class.java, readResult,
+            "unexpected ELF result: ${describe(readResult)}")
+        assertEquals(FailureStage.CLEANUP, readFailure.stage())
+        assertEquals("resource.cleanup_failed", readFailure.failure().code().value())
+        assertEquals(1, closes.get())
+    }
+
+    @Test fun interruptDuringDirectoryReadClosesRootAndReturnsCancelled() {
+        val data = tinyElf(); val reads = AtomicInteger(); val closes = AtomicInteger()
+        val source = source(data, reads, closes, afterRead = { offset, _ ->
+            if (offset == 64L) Thread.currentThread().interrupt()
+        })
+        try {
+            val outcome = KernelResources.prepare(KernelSource.elfVmlinux(source))
+            assertInstanceOf(PreparationOutcome.Cancelled::class.java, outcome)
+            assertEquals(1, closes.get())
+        } finally { Thread.interrupted() }
+    }
+
+    @Test fun allocationFailureAfterPartialViewConstructionReturnsNoOwnerAndClosesOnce() {
+        val data = tinyElf(); val reads = AtomicInteger(); val closes = AtomicInteger()
+        val source = source(data, reads, closes)
+        val callbackCount = AtomicInteger()
+        val fault = object : DirectResourceFaults {
+            override fun beforeResourceConstruction() {
+                if (callbackCount.incrementAndGet() == 2) throw OutOfMemoryError("injected")
+            }
+        }
+        val result = EngineBridge.prepareResources(KernelSource.elfVmlinux(source), ScratchImageFaults.NONE, fault)
+        val outcome = assertInstanceOf(PreparationOutcome.Failed::class.java, result,
+            "unexpected ELF result: ${describe(result)}")
+        assertEquals(FailureStage.RESOURCE, outcome.stage())
+        assertEquals("resource.allocation_failed", outcome.failure().code().value())
+        assertEquals(1, closes.get())
+    }
+
+    @Test fun readyElfViewMapsLaterSourceIoToIOExceptionAndCloseStillClosesOnce() {
+        val data = tinyElf(); val reads = AtomicInteger(); val closes = AtomicInteger()
+        val source = source(data, reads, closes, failOffset = 606)
+        val result = KernelResources.prepare(KernelSource.elfVmlinux(source))
+        val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, result,
+            "unexpected ELF result: ${describe(result)}")
+        val owner = ready.resources()
+        try {
+            val code = owner.resources().filterIsInstance<ElfCodeRegion>().single()
+            val failure = assertThrows(IOException::class.java) { code.readFully(0, 1) }
+            assertEquals("resource.read_failed", failure.message)
+        } finally { owner.close() }
+        assertEquals(1, closes.get())
+    }
+
+    @Test fun symbolOwnerCompanionRetainsEveryOriginalIndexDescriptorField() {
+        val data = tinyElf(); val reads = AtomicInteger(); val closes = AtomicInteger()
+        val source = source(data, reads, closes)
+        val result = KernelResources.prepare(KernelSource.elfVmlinux(source))
+        val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, result,
+            "unexpected ELF result: ${describe(result)}")
+        val owner = ready.resources()
+        try {
+            val symbols = owner.resources().filterIsInstance<ElfSymbolTable>().single()
+            PreparedResourcesAccess.borrow(listOf(symbols)).use { borrow ->
+                val support = borrow.elfSymbolTableSupport(symbols) as ElfSymbolCompanion
+                assertEquals((0..6).toList(), support.directory.map { it.index })
+                val code = support.directory[5]
+                assertNull(code.name, "unrequested directory names remain explicitly unavailable")
+                assertEquals(32L, code.nameOffset)
+                assertEquals(1L, code.type)
+                assertEquals(6L, code.flags)
+                assertEquals(0x1000L, code.address)
+                assertEquals(606L, code.offset)
+                assertEquals(16L, code.size)
+                assertTrue(code.validRange)
+                val linked = support.stringTable
+                assertEquals(4, linked.index)
+                assertNull(linked.name, "linked companion name is resolved through the bounded name table")
+                assertEquals(3L, linked.type)
+                assertEquals(605L, linked.offset)
+                assertEquals(1L, linked.size)
+            }
+        } finally { owner.close() }
+        assertEquals(1, closes.get())
+    }
+
+    @Test fun btfOriginKeepsFullSectionInputWhileViewAndMappingStopAtEnvelope() {
+        val original = tinyElf()
+        val b = ByteBuffer.wrap(original).order(ByteOrder.LITTLE_ENDIAN)
+        val expanded = ByteArray(original.size + 3)
+        System.arraycopy(original, 0, expanded, 0, 581)
+        System.arraycopy(original, 581, expanded, 584, original.size - 581)
+        val shifted = ByteBuffer.wrap(expanded).order(ByteOrder.LITTLE_ENDIAN)
+        shifted.putLong(64 + 2 * 64 + 32, 28)
+        for (index in 3..6) {
+            val entry = 64 + index * 64
+            shifted.putLong(entry + 24, b.getLong(entry + 24) + 3)
+        }
+        val reads = AtomicInteger(); val closes = AtomicInteger()
+        val source = source(expanded, reads, closes)
+        val result = KernelResources.prepare(KernelSource.elfVmlinux(source))
+        val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, result,
+            "unexpected ELF result: ${describe(result)}")
+        val owner = ready.resources()
+        try {
+            val btf = owner.resources().filterIsInstance<BtfTable>().single()
+            assertEquals(28, btf.origin().sourceLength().toBits())
+            assertEquals(25, btf.size())
+            assertEquals(28, btf.origin().steps().single().inputLength().toBits())
+            assertEquals(25, btf.origin().steps().single().outputByteCount().toBits())
+            val mapping = assertInstanceOf(CoordinateMapping.Exact::class.java, btf.origin().mappings().single())
+            assertEquals(25, mapping.length().toBits())
+            assertThrows(IllegalArgumentException::class.java) { btf.readFully(25, 1) }
+        } finally { owner.close() }
+        assertEquals(1, closes.get())
+    }
+
+    private fun describe(result: PreparationOutcome) = when (result) {
+        is PreparationOutcome.Ready -> "Ready attempts=${result.resources().attempts()} resourceCount=${result.resources().resources().size}"
+        else -> result.toString()
+    }
+
+    private fun source(bytes: ByteArray, reads: AtomicInteger, closes: AtomicInteger,
+            failOffset: Long = -1, failClose: Boolean = false,
+            afterRead: (Long, Int) -> Unit = { _, _ -> }): ArtifactSource = ArtifactSource {
+        object : ArtifactSource.ReadLease {
+            override fun size() = bytes.size.toLong()
+            override fun readFully(offset: Long, length: Int): ByteChunk {
+                reads.incrementAndGet()
+                if (offset == failOffset) throw IOException("read")
+                afterRead(offset, length)
+                return ByteChunk.copyOf(ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
+            }
+            override fun close() {
+                closes.incrementAndGet()
+                if (failClose) throw IOException("close")
+            }
+        }
+    }
+
+    private fun tinyElf(): ByteArray {
+        val names = "\u0000.shstrtab\u0000.BTF\u0000.symtab\u0000.strtab\u0000.text\u0000.data\u0000"
+            .toByteArray(Charsets.ISO_8859_1)
+        val shoff = 64; val count = 7; val nameOffset = shoff + count * 64
+        val btfOffset = nameOffset + names.size; val symOffset = btfOffset + 25
+        val strOffset = symOffset + 24; val textOffset = strOffset + 1; val dataOffset = textOffset + 16
+        val bytes = ByteArray(dataOffset + 16)
+        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        b.put(0,0x7f.toByte()).put(1,'E'.code.toByte()).put(2,'L'.code.toByte()).put(3,'F'.code.toByte())
+        b.put(4,2).put(5,1).put(6,1).putShort(16,3).putShort(18,183).putInt(20,1)
+            .putLong(40,shoff.toLong()).putShort(52,64).putShort(58,64).putShort(60,count.toShort()).putShort(62,1)
+        putSection(b,shoff,1,nameIndex(names,".shstrtab"),names.size,3,0,0,0,0,1,0,nameOffset)
+        putSection(b,shoff,2,nameIndex(names,".BTF"),25,1,2,0,0,0,1,0,btfOffset)
+        putSection(b,shoff,3,nameIndex(names,".symtab"),24,2,0,0,4,0,8,24,symOffset)
+        putSection(b,shoff,4,nameIndex(names,".strtab"),1,3,0,0,0,0,1,0,strOffset)
+        putSection(b,shoff,5,nameIndex(names,".text"),16,1,6,0x1000,0,0,4,0,textOffset)
+        putSection(b,shoff,6,nameIndex(names,".data"),16,1,2,0x2000,0,0,4,0,dataOffset)
+        b.position(nameOffset).put(names)
+        b.put(btfOffset,0x9f.toByte()).put(btfOffset+1,0xeb.toByte()).put(btfOffset+2,1.toByte())
+            .putInt(btfOffset+4,24).putInt(btfOffset+16,0).putInt(btfOffset+20,1)
+        for (index in 0 until 16) {
+            b.put(textOffset+index,(0x7f-index).toByte())
+            b.put(dataOffset+index,(16+index).toByte())
+        }
+        return bytes
+    }
+
+    private fun putSection(b: ByteBuffer, table: Int, index: Int, name: Int, size: Int, type: Int,
+            flags: Long, address: Long, link: Int, info: Int, alignment: Long, entrySize: Long, offset: Int) {
+        val p=table+index*64
+        b.putInt(p,name).putInt(p+4,type).putLong(p+8,flags).putLong(p+16,address)
+            .putLong(p+24,offset.toLong()).putLong(p+32,size.toLong()).putInt(p+40,link).putInt(p+44,info)
+            .putLong(p+48,alignment).putLong(p+56,entrySize)
+    }
+
+    private fun nameIndex(names: ByteArray, value: String): Int {
+        val target = value.toByteArray(Charsets.ISO_8859_1)
+        for (start in names.indices) {
+            if (start + target.size < names.size && target.indices.all { names[start + it] == target[it] } &&
+                names[start + target.size] == 0.toByte()) return start
+        }
+        error("missing section name $value")
+    }
+}

@@ -121,11 +121,12 @@ public final class FactDependencyGraph {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private FactResult<? extends FactValue> mergeNode(FactQuery<?> query,
             List<FactResult<?>> inputs) {
-        LinkedHashMap<FactValue, ArrayList<CandidateEvidence>> groups = new LinkedHashMap<>();
+        LinkedHashMap<FactValue, ArrayList<FactEvidence>> groups = new LinkedHashMap<>();
         ArrayList<FactAttempt> attempts = new ArrayList<>();
         LinkedHashSet<StableCode> diagnostics = new LinkedHashSet<>();
         LinkedHashMap<FactQuery<?>, SupportingFact<?>> supports = new LinkedHashMap<>();
         ArrayList<FactResult<?>> participating = new ArrayList<>();
+        ArrayList<RecoveredCandidate<?>> recovered = new ArrayList<>();
         boolean complete = true;
         for (FactResult<?> input : inputs) {
             if (!applies(input)) continue;
@@ -133,6 +134,7 @@ public final class FactDependencyGraph {
             complete &= input.complete();
             attempts.addAll(input.attempts());
             diagnostics.addAll(input.diagnostics());
+            recovered.addAll(input.recoveredCandidates());
             for (ValueCandidate<?> candidate : input.candidates())
                 groups.computeIfAbsent(candidate.value(), ignored -> new ArrayList<>())
                         .addAll(candidate.evidence());
@@ -143,13 +145,40 @@ public final class FactDependencyGraph {
             complete = false;
             attempts.add(new FactAttempt.NoInput((FactQuery) query, new StableCode("analysis.no_input")));
         }
+        boolean hasAuthoritativeCandidate = participating.stream().flatMap(result -> result.candidates().stream())
+                .flatMap(candidate -> candidate.evidence().stream())
+                .anyMatch(evidence -> evidence instanceof CandidateEvidence
+                        && evidence.source().state() == SourceState.READY);
+        if (hasAuthoritativeCandidate) {
+            groups.clear();
+            for (FactResult<?> result : participating)
+                for (ValueCandidate<?> candidate : result.candidates()) {
+                    List<FactEvidence> authoritative = candidate.evidence().stream()
+                            .filter(evidence -> evidence instanceof CandidateEvidence
+                                    && evidence.source().state() == SourceState.READY).toList();
+                    if (!authoritative.isEmpty()) groups.computeIfAbsent(candidate.value(),
+                            ignored -> new ArrayList<>()).addAll(authoritative);
+                }
+        } else if (participating.stream().anyMatch(result -> result.state() == FactState.PARTIAL)) {
+            groups.clear();
+        }
+        if (hasAuthoritativeCandidate) {
+            complete = true;
+            diagnostics.clear();
+            for (FactResult<?> result : participating) {
+                if (result.state() != FactState.PARTIAL) {
+                    complete &= result.complete();
+                    diagnostics.addAll(result.diagnostics());
+                }
+            }
+        }
         ArrayList<ValueCandidate<?>> candidates = new ArrayList<>();
-        for (Map.Entry<FactValue, ArrayList<CandidateEvidence>> group : groups.entrySet()) {
-            List<CandidateEvidence> evidence = List.copyOf(group.getValue());
+        for (Map.Entry<FactValue, ArrayList<FactEvidence>> group : groups.entrySet()) {
+            List<FactEvidence> evidence = List.copyOf(group.getValue());
             candidates.add(new ValueCandidate<>(group.getKey(), evidenceLevel(evidence),
                     candidatePolicySatisfied(query, evidence), evidence));
         }
-        FactState state = finalState(participating, candidates, diagnostics);
+        FactState state = finalState(participating, candidates, recovered, diagnostics);
         if (query instanceof FactQuery.InitializedObject object) {
             FactResult<?> layout = dependencyResult(object, FactKind.STRUCT_LAYOUT);
             FactResult<?> symbol = dependencyResult(object, FactKind.SYMBOL_LOOKUP);
@@ -172,8 +201,9 @@ public final class FactDependencyGraph {
                     complete = false;
             }
         }
-        return new FactResult(state, complete && state != FactState.INVALID && state != FactState.FAILED,
-                candidates, attempts, List.copyOf(diagnostics), List.copyOf(supports.values()));
+        return new FactResult(state, complete && state != FactState.INVALID
+                && state != FactState.FAILED && state != FactState.PARTIAL,
+                candidates, attempts, List.copyOf(diagnostics), List.copyOf(supports.values()), recovered);
     }
 
     private FactResult<?> dependencyResult(FactQuery.InitializedObject owner, FactKind kind) {
@@ -198,22 +228,32 @@ public final class FactDependencyGraph {
     }
 
     private static FactState finalState(List<FactResult<?>> results,
-            List<ValueCandidate<?>> candidates, LinkedHashSet<StableCode> diagnostics) {
-        if (!diagnostics.isEmpty() || results.stream().anyMatch(result -> result.state() == FactState.INVALID))
+            List<ValueCandidate<?>> candidates, List<RecoveredCandidate<?>> recovered,
+            LinkedHashSet<StableCode> diagnostics) {
+        if (results.stream().anyMatch(result -> result.state() != FactState.PARTIAL
+                && !result.diagnostics().isEmpty())
+                || results.stream().anyMatch(result -> result.state() == FactState.INVALID))
             return FactState.INVALID;
         if (results.stream().anyMatch(result -> result.state() == FactState.FAILED)) return FactState.FAILED;
+        if (results.stream().anyMatch(result -> result.state() == FactState.PARTIAL)
+                && results.stream().flatMap(result -> result.candidates().stream())
+                        .flatMap(candidate -> candidate.evidence().stream())
+                        .noneMatch(evidence -> evidence instanceof CandidateEvidence
+                                && evidence.source().state() == SourceState.READY)) return FactState.PARTIAL;
         if (candidates.size() > 1 || results.stream().anyMatch(result ->
                 result.state() == FactState.CONFLICT && result.candidates().isEmpty())) return FactState.CONFLICT;
         if (candidates.size() == 1) return FactState.VALUE;
+        if (!recovered.isEmpty()) return FactState.PARTIAL;
+        if (results.stream().anyMatch(result -> result.state() == FactState.PARTIAL)) return FactState.PARTIAL;
         if (!results.isEmpty() && results.stream().allMatch(result -> result.state() == FactState.UNSUPPORTED))
             return FactState.UNSUPPORTED;
         return FactState.NO_CANDIDATE;
     }
 
-    private static VerificationLevel evidenceLevel(List<CandidateEvidence> evidence) {
+    private static VerificationLevel evidenceLevel(List<FactEvidence> evidence) {
         LinkedHashSet<EvidenceFamily> families = new LinkedHashSet<>();
         LinkedHashSet<EvidenceRecipe> recipes = new LinkedHashSet<>();
-        for (CandidateEvidence item : evidence) {
+        for (FactEvidence item : evidence) {
             families.add(item.method().family());
             recipes.add(new EvidenceRecipe(item.method().family(), item.method().recipeCode()));
         }
@@ -221,7 +261,12 @@ public final class FactDependencyGraph {
                 : recipes.size() > 1 ? VerificationLevel.SAME_METHOD : VerificationLevel.SINGLE_SOURCE;
     }
 
-    private static boolean candidatePolicySatisfied(FactQuery<?> query, List<CandidateEvidence> evidence) {
+    private static boolean candidatePolicySatisfied(FactQuery<?> query, List<FactEvidence> evidence) {
+        if (query instanceof FactQuery.DeviceTreeNode || query instanceof FactQuery.DeviceTreeProperty
+                || query instanceof FactQuery.DeviceTreeCompatible || query instanceof FactQuery.DeviceTreeMemory
+                || query instanceof FactQuery.DeviceTreeReservedMemory
+                || query instanceof FactQuery.PhysicalRegion || query instanceof FactQuery.KernelPhysicalLoad
+                || query instanceof FactQuery.KernelPhysicalOffset) return !evidence.isEmpty();
         VerificationPolicy policy = verification(query);
         if (policy instanceof VerificationPolicy.RequireIndependentFamilies required)
             return evidence.stream().map(item -> item.method().family()).distinct().count() >= required.minimum();

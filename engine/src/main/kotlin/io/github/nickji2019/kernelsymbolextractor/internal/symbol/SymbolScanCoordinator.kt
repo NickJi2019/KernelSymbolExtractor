@@ -4,7 +4,9 @@ import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider
 import io.github.nickji2019.kernelsymbolextractor.internal.input.PreparedSymbolAccess
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ElfSymbolCompanion
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchImageFaults
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchResourceFailed
 import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolImageAccess
 import io.github.nickji2019.kernelsymbolextractor.internal.session.*
 
@@ -14,10 +16,38 @@ internal object SymbolScanCoordinator {
         NEIGHBOR_LIST_CREATE, NEIGHBOR_TIE_APPEND, NEIGHBOR_TIE_SORT, SYMBOL_RECORD
     }
 
+    fun scanPrepared(resource: KernelResource, selection: SymbolSelection, sink: KernelRecordSink,
+        borrow: PreparedResourcesAccess.CallBorrow,
+        allocationFault: ((AllocationPoint) -> Unit)? = null): ExtractionOutcome<AnalysisSummary> {
+        val root = resource.origin().root()
+        val input = when (resource) {
+            is SymbolText -> when (resource.origin().sourceKind()) {
+                SourceKind.SYSTEM_MAP -> SymbolInput.SystemMap(root)
+                SourceKind.KALLSYMS_TEXT -> SymbolInput.KallsymsText(root, resource.addressSpace())
+                SourceKind.PROC_KALLSYMS -> SymbolInput.ProcKallsyms(root)
+                else -> return ExtractionOutcome.Rejected(RejectionStage.REQUEST_VALIDATION,
+                    ExtractionFailure(StableCode("request.invalid"), StableCode("symbol.input_invalid")))
+            }
+            is ElfSymbolTable -> SymbolInput.Vmlinux(root)
+            is Arm64Image -> when (resource.origin().sourceKind()) {
+                SourceKind.ANDROID_BOOT -> SymbolInput.AndroidBoot(root)
+                SourceKind.ARM64_IMAGE -> SymbolInput.Arm64Image(root)
+                else -> return ExtractionOutcome.Rejected(RejectionStage.REQUEST_VALIDATION,
+                    ExtractionFailure(StableCode("request.invalid"), StableCode("symbol.input_invalid")))
+            }
+            else -> return ExtractionOutcome.Rejected(RejectionStage.REQUEST_VALIDATION,
+                ExtractionFailure(StableCode("request.invalid"), StableCode("symbol.input_invalid")))
+        }
+        return scan(input, selection, sink, allocationFault = allocationFault,
+            preparedResource = resource, preparedBorrow = borrow)
+    }
+
     fun scan(input: SymbolInput, selection: SymbolSelection,
         sink: KernelRecordSink,
         scratchFaults: ScratchImageFaults = ScratchImageFaults.NONE,
-        allocationFault: ((AllocationPoint) -> Unit)? = null): ExtractionOutcome<AnalysisSummary> {
+        allocationFault: ((AllocationPoint) -> Unit)? = null,
+        preparedResource: KernelResource? = null,
+        preparedBorrow: PreparedResourcesAccess.CallBorrow? = null): ExtractionOutcome<AnalysisSummary> {
         val checkpoint = OperationCheckpoint()
         var count = 0L
         var sinkFailure = false
@@ -91,10 +121,11 @@ internal object SymbolScanCoordinator {
                 }
             }
             val data = try {
-                SourceReader.use(input.source(), checkpoint, classifyAccessDenial = true) { source ->
-                    knownSize = source.size
-                    if (source.size == 0L) return@use SymbolSourceData(SourceState.EMPTY,
-                        "input.empty", DetectedFormat.UNKNOWN, 0, kind, space)
+                fun parse(source: SourceReader, direct: KernelResource?): SymbolSourceData {
+                    knownSize = if (direct == null) source.size
+                        else preparedBorrow!!.rootSourceSize(direct)
+                    if (source.size == 0L) return SymbolSourceData(SourceState.EMPTY,
+                        "input.empty", DetectedFormat.UNKNOWN, knownSize, kind, space)
                     fun walkWithAnchor(walk: ((SymbolEntry) -> Unit) -> SymbolSourceData): SymbolSourceData {
                         if (selection is SymbolSelection.Neighbor &&
                             selection.space() == AddressSpace.TEXT_RELATIVE) {
@@ -113,7 +144,47 @@ internal object SymbolScanCoordinator {
                         }
                         return walk(::accept)
                     }
-                    when (input) {
+                    if (direct != null) {
+                        val origin = direct.origin()
+                        val parsed = when (direct) {
+                            is SymbolText -> walkWithAnchor { visitor ->
+                                TextSymbolParser.walkStreaming(source, kind, direct.addressSpace(),
+                                    checkpoint, visitor)
+                            }
+                            is ElfSymbolTable -> walkWithAnchor { visitor ->
+                                ElfSymbolParser.walkPrepared(source, direct,
+                                    preparedBorrow!!.elfSymbolTableSupport(direct) as ElfSymbolCompanion, preparedBorrow,
+                                    checkpoint) { entry ->
+                                        visitor(rootElfEntry(entry, direct))
+                                    }
+                            }
+                            is Arm64Image -> {
+                                if (direct.declaredImageSize()?.toBits() == 0L) {
+                                    SymbolSourceData(SourceState.FORMAT_UNSUPPORTED,
+                                        "symbol.image_size_unavailable", origin.format(), knownSize,
+                                        kind, space, steps = origin.steps())
+                                } else {
+                                    val image = EmbeddedImage(source, direct.size(),
+                                        direct.declaredImageSize()?.toBits() ?: direct.size(),
+                                        direct.endianness(), origin.format(), origin.steps())
+                                    if (selection is SymbolSelection.Neighbor &&
+                                        selection.space() == AddressSpace.TEXT_RELATIVE)
+                                        EmbeddedKallsymsParser.walkTokenStreaming(image, kind, checkpoint,
+                                            ::accept, selection,
+                                            onValidatedTextAnchor = { anchor -> textAnchor = anchor })
+                                    else walkWithAnchor { visitor ->
+                                        EmbeddedKallsymsParser.walkTokenStreaming(image, kind,
+                                            checkpoint, visitor, selection)
+                                    }
+                                }
+                            }
+                            else -> return SymbolSourceData(SourceState.FORMAT_UNSUPPORTED,
+                                "symbol.input_invalid", origin.format(), knownSize, kind, space)
+                        }
+                        return parsed.copy(sourceSize = knownSize, format = origin.format(),
+                            steps = origin.steps())
+                    }
+                    return when (input) {
                         is SymbolInput.SystemMap, is SymbolInput.KallsymsText,
                             is SymbolInput.ProcKallsyms ->
                             walkWithAnchor { visitor ->
@@ -149,6 +220,12 @@ internal object SymbolScanCoordinator {
                             }
                     }
                 }
+                if (preparedResource == null)
+                    SourceReader.use(input.source(), checkpoint, classifyAccessDenial = true) { source ->
+                        parse(source, null)
+                    }
+                else parse(SourceReader.fromPrepared(preparedBorrow!!, preparedResource, checkpoint),
+                    preparedResource)
             } catch (_: OptionalOpenFailed) {
                 SymbolSourceData(SourceState.READ_FAILED, "input.open_failed",
                     DetectedFormat.UNKNOWN, null, kind, space)
@@ -158,9 +235,15 @@ internal object SymbolScanCoordinator {
             } catch (_: OptionalAccessDenied) {
                 SymbolSourceData(SourceState.DENIED, "input.denied",
                     DetectedFormat.UNKNOWN, null, kind, space)
+            } catch (failure: InputFailed) {
+                if (preparedResource == null || failure.detail.value() == "input.source_contract") throw failure
+                SymbolSourceData(SourceState.SOURCE_CORRUPT, failure.detail.value(),
+                    preparedResource?.origin()?.format() ?: DetectedFormat.UNKNOWN,
+                    knownSize, kind, space, steps = preparedResource?.origin()?.steps() ?: emptyList())
             } catch (problem: SymbolProblem) {
-                SymbolSourceData(problem.state, problem.reason, DetectedFormat.UNKNOWN,
-                    knownSize, kind, space)
+                SymbolSourceData(problem.state, problem.reason,
+                    preparedResource?.origin()?.format() ?: DetectedFormat.UNKNOWN,
+                    knownSize, kind, space, steps = preparedResource?.origin()?.steps() ?: emptyList())
             }
             if (data.state == SourceState.READY && selection is SymbolSelection.Neighbor) {
                 try {
@@ -188,8 +271,15 @@ internal object SymbolScanCoordinator {
         } catch (_: InputCleanupFailed) {
             ExtractionOutcome.Failed(FailureStage.CLEANUP,
                 ExtractionFailure(StableCode("scan.failed"), StableCode("resource.cleanup_failed")))
+        } catch (_: ScratchResourceFailed) {
+            ExtractionOutcome.Failed(FailureStage.RESOURCE,
+                ExtractionFailure(StableCode("scan.failed"), StableCode("resource.scratch_failed")))
         } catch (_: SymbolAllocationFailure) {
             resourceAllocationFailure()
+        } catch (allocation: OutOfMemoryError) {
+            if (preparedResource == null) throw allocation
+            if (Thread.currentThread().isInterrupted) ExtractionOutcome.Cancelled(CancellationReason.CALLER_REQUEST)
+            else resourceAllocationFailure()
         } catch (failure: InputFailed) {
             ExtractionOutcome.Failed(if (failure.detail.value().startsWith("scratch."))
                 FailureStage.RESOURCE else FailureStage.COORDINATION,
@@ -206,4 +296,13 @@ internal object SymbolScanCoordinator {
     internal fun resourceAllocationFailure(): ExtractionOutcome<AnalysisSummary> =
         ExtractionOutcome.Failed(FailureStage.RESOURCE,
             ExtractionFailure(StableCode("scan.failed"), StableCode("resource.allocation_failed")))
+
+    private fun rootElfEntry(entry: SymbolEntry, table: ElfSymbolTable): SymbolEntry {
+        val range = entry.location as? EvidenceLocation.ArtifactByteRange ?: return entry
+        val rootOffset = java.math.BigInteger(table.origin().sourceOffset().toUnsignedString())
+            .add(java.math.BigInteger(range.offset().toUnsignedString()))
+        if (rootOffset.bitLength() > 64) throw InputFailed(StableCode("input.source_contract"))
+        return entry.copy(location = EvidenceLocation.ArtifactByteRange(
+            UInt64.fromBits(rootOffset.toLong()), range.length()))
+    }
 }

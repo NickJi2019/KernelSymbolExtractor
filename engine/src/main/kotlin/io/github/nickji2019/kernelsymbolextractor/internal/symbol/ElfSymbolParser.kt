@@ -1,7 +1,11 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.symbol
 
 import io.github.nickji2019.kernelsymbolextractor.api.*
+import io.github.nickji2019.kernelsymbolextractor.api.PreparedResourcesAccess
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ElfBtfLocator
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ElfSymbolCompanion
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ElfSymbolSpan
+import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import io.github.nickji2019.kernelsymbolextractor.internal.session.SourceReader
 import java.nio.ByteBuffer
@@ -35,6 +39,104 @@ internal object ElfSymbolParser {
     fun walkStreaming(source: SourceReader, checkpoint: OperationCheckpoint,
         accept: (SymbolEntry) -> Unit): SymbolSourceData =
         walk(source, checkpoint, true, accept)
+
+    /** Walks the already selected table and only its frozen companion sections. */
+    fun walkPrepared(source: SourceReader, table: ElfSymbolTable,
+        support: ElfSymbolCompanion, borrow: PreparedResourcesAccess.CallBorrow,
+        checkpoint: OperationCheckpoint, accept: (SymbolEntry) -> Unit): SymbolSourceData {
+        val kind = SourceKind.ELF_VMLINUX
+        val space = AddressSpace.STATIC_VIRTUAL
+        val directory = support.directory
+        fun result(state: SourceState, reason: String) = SymbolSourceData(state, reason,
+            DetectedFormat.ELF, source.size, kind, space)
+        try {
+            checkpoint.check()
+            if (source.size == 0L) return result(SourceState.EMPTY, "input.empty")
+            val selectedIndex = table.sectionIndex()
+            if (selectedIndex !in directory.indices) return result(SourceState.SOURCE_CORRUPT,
+                "symbol.elf_corrupt")
+            val selected = directory[selectedIndex]
+            val strings = support.stringTable
+            if (selected.type != 2L || selected.flags and SHF_COMPRESSED != 0L ||
+                selected.entrySize != 24L || selected.size < 24L || selected.size % 24L != 0L ||
+                !selected.validRange || selected.size != source.size || strings.type != 3L ||
+                strings.flags and SHF_COMPRESSED != 0L || !strings.validRange || strings.size < 1L ||
+                strings.index.toLong() != selected.link)
+                return result(if (selected.flags and SHF_COMPRESSED != 0L ||
+                    strings.flags and SHF_COMPRESSED != 0L)
+                    SourceState.FORMAT_UNSUPPORTED else SourceState.SOURCE_CORRUPT,
+                    if (selected.flags and SHF_COMPRESSED != 0L ||
+                        strings.flags and SHF_COMPRESSED != 0L)
+                        "symbol.elf_compressed_unsupported" else "symbol.elf_corrupt")
+            val order = if (table.endianness() == Endianness.LITTLE)
+                ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN
+            val stringReader = companionReader(table, strings, borrow, checkpoint)
+            val names = support.sectionNameTable?.takeIf { it.type == 3L && it.validRange
+                && it.flags and SHF_COMPRESSED == 0L }?.let { companionReader(table, it, borrow, checkpoint) }
+            val symbolCount = selected.size / 24L
+            var cachedTargetIndex = -1
+            var cachedTarget: SectionDescriptor? = null
+            var cachedSectionIndex = -1
+            var cachedSectionName: String? = null
+            val interpreter = RecordInterpreter(directory.size.toLong(), strings.size,
+                extendedIndexValid = {
+                    val companion = support.sectionIndexTables.firstOrNull {
+                        it.link == selectedIndex.toLong()
+                    }
+                    companion != null && companion.entrySize == 4L &&
+                        companion.size == symbolCount * 4L && companion.validRange
+                },
+                readSymbolName = { nameOffset ->
+                    readName(stringReader, 0, strings.size, nameOffset, checkpoint, true)
+                },
+                sectionAt = { sectionIndex ->
+                    if (cachedTargetIndex != sectionIndex) {
+                        val span = directory[sectionIndex]
+                        cachedTarget = SectionDescriptor(sectionIndex, span.type, span.flags, span.nameOffset)
+                        cachedTargetIndex = sectionIndex
+                    }
+                    cachedTarget
+                },
+                sectionName = { section ->
+                    if (names == null) null else {
+                        if (cachedSectionIndex != section.index) {
+                            cachedSectionName = readName(names, 0, names.size,
+                                section.nameOffset, checkpoint, true)
+                            cachedSectionIndex = section.index
+                        }
+                        cachedSectionName
+                    }
+                })
+            var blockStart = -1L
+            var symbolBlock = ByteBuffer.allocate(0)
+            for (index in 1L until symbolCount) {
+                checkpoint.check()
+                val base = Math.multiplyExact(index, 24L)
+                val start = 1L + (index - 1L) / SYMBOLS_PER_BLOCK * SYMBOLS_PER_BLOCK
+                if (start != blockStart) {
+                    val entries = minOf(SYMBOLS_PER_BLOCK.toLong(), symbolCount - start).toInt()
+                    symbolBlock = source.readFully(start * 24L, entries * 24).asReadOnlyBuffer().order(order)
+                    blockStart = start
+                }
+                val tableBytes = symbolBlock.duplicate().order(order)
+                tableBytes.position(((index - blockStart) * 24L).toInt())
+                tableBytes.limit(tableBytes.position() + 24)
+                val entry = tableBytes.slice().order(order)
+                val record = decodeRecord(entry)
+                when (val interpreted = interpreter.interpret(record,
+                    EvidenceLocation.ArtifactByteRange(UInt64.fromBits(base), UInt64.fromBits(24)))) {
+                    RowResult.Skip -> continue
+                    is RowResult.Invalid -> return result(interpreted.state, interpreted.reason)
+                    is RowResult.Entry -> accept(interpreted.value)
+                }
+            }
+            return result(SourceState.READY, "symbol.ready")
+        } catch (_: OutOfMemoryError) { throw SymbolAllocationFailure() }
+    }
+
+    private fun companionReader(table: ElfSymbolTable, span: ElfSymbolSpan,
+        borrow: PreparedResourcesAccess.CallBorrow, checkpoint: OperationCheckpoint): SourceReader =
+        SourceReader.fromPreparedElfCompanion(borrow, table, span.index, span.size, checkpoint)
 
     private fun walk(source: SourceReader, checkpoint: OperationCheckpoint,
         streaming: Boolean = true,
@@ -137,9 +239,45 @@ internal object ElfSymbolParser {
                 ElfBtfLocator.inside(names.offset, names.size, source.size)) names else null
         } else null
         var cachedTargetIndex = -1
-        var cachedTargetSection: ElfBtfLocator.Section? = null
+        var cachedTargetSection: SectionDescriptor? = null
         var cachedSectionIndex = -1
         var cachedSectionName: String? = null
+        val interpreter = RecordInterpreter(count, strtab.size,
+            extendedIndexValid = {
+                var associated: ElfBtfLocator.Section? = null
+                var associatedIndex = 1L
+                while (associatedIndex < count && associated == null) {
+                    val candidate = sectionAt(associatedIndex)
+                    if (candidate.type == 18L && candidate.link == symtabIndex)
+                        associated = candidate
+                    associatedIndex++
+                }
+                associated != null && associated.entrySize == 4L &&
+                    associated.size == symbolCount * 4L &&
+                    ElfBtfLocator.inside(associated.offset, associated.size, source.size)
+            },
+            readSymbolName = { nameOffset ->
+                readName(source, strtab.offset, strtab.size, nameOffset, checkpoint, streaming)
+            },
+            sectionAt = { sectionIndex ->
+                if (cachedTargetIndex != sectionIndex) {
+                    val section = sectionAt(sectionIndex.toLong())
+                    cachedTargetSection = SectionDescriptor(sectionIndex, section.type,
+                        section.flags, section.name)
+                    cachedTargetIndex = sectionIndex
+                }
+                cachedTargetSection
+            },
+            sectionName = { section ->
+                if (sectionNames == null) null else {
+                    if (cachedSectionIndex != section.index) {
+                        cachedSectionName = readName(source, sectionNames.offset, sectionNames.size,
+                            section.nameOffset, checkpoint, streaming)
+                        cachedSectionIndex = section.index
+                    }
+                    cachedSectionName
+                }
+            })
         var blockStart = -1L
         var symbolBlock = ByteBuffer.allocate(0)
         for (index in 1L until symbolCount) {
@@ -156,70 +294,14 @@ internal object ElfSymbolParser {
             table.position(((index - blockStart) * 24L).toInt())
             table.limit(table.position() + 24)
             val entry = table.slice().order(order)
-            val nameOffset = ElfBtfLocator.unsignedInt(entry, 0)
-            val info = ElfBtfLocator.unsignedByte(entry, 4)
-            val type = info and 0xf
-            val binding = info ushr 4
-            val sectionIndex = ElfBtfLocator.unsignedShort(entry, 6)
-            val address = entry.getLong(8)
-            val size = entry.getLong(16)
-            if (sectionIndex == 0xffff) {
-                var associated: ElfBtfLocator.Section? = null
-                var associatedIndex = 1L
-                while (associatedIndex < count && associated == null) {
-                    val candidate = sectionAt(associatedIndex)
-                    if (candidate.type == 18L && candidate.link == symtabIndex)
-                        associated = candidate
-                    associatedIndex++
-                }
-                if (associated == null || associated.entrySize != 4L ||
-                    associated.size != symbolCount * 4L ||
-                    !ElfBtfLocator.inside(associated.offset, associated.size, source.size))
-                    return result(SourceState.SOURCE_CORRUPT, "symbol.elf_corrupt")
-                return result(SourceState.FORMAT_UNSUPPORTED, "symbol.elf_extended_index_unsupported")
+            val record = decodeRecord(entry)
+            when (val interpreted = interpreter.interpret(record,
+                EvidenceLocation.ArtifactByteRange(UInt64.fromBits(selected.offset + base),
+                    UInt64.fromBits(24)))) {
+                RowResult.Skip -> continue
+                is RowResult.Invalid -> return result(interpreted.state, interpreted.reason)
+                is RowResult.Entry -> accept(interpreted.value)
             }
-            if (sectionIndex in 0xff00..0xffef || sectionIndex in 0xfff3..0xfffe ||
-                (sectionIndex !in setOf(0, 0xfff1, 0xfff2) && sectionIndex.toLong() >= count))
-                return result(SourceState.SOURCE_CORRUPT, "symbol.elf_corrupt")
-            if (nameOffset == 0L) continue
-            if (nameOffset >= strtab.size) return result(SourceState.SOURCE_CORRUPT,
-                "symbol.elf_corrupt")
-            val name = readName(source, strtab.offset, strtab.size, nameOffset, checkpoint,
-                streaming)
-                ?: return result(SourceState.SOURCE_CORRUPT, "symbol.elf_corrupt")
-            if (name.isEmpty() || name.any { it.isISOControl() })
-                return result(SourceState.SOURCE_CORRUPT, "symbol.elf_corrupt")
-            if (sectionIndex == 0) continue
-            val targetSection = if (sectionIndex.toLong() < count) {
-                if (cachedTargetIndex != sectionIndex) {
-                    cachedTargetSection = sectionAt(sectionIndex.toLong())
-                    cachedTargetIndex = sectionIndex
-                }
-                cachedTargetSection
-            } else null
-            if (targetSection != null && targetSection.flags and SHF_ALLOC == 0L) continue
-            val sectionName = if (targetSection != null && sectionNames != null) {
-                if (cachedSectionIndex != sectionIndex) {
-                    cachedSectionName = readName(source, sectionNames.offset, sectionNames.size,
-                        targetSection.name, checkpoint, streaming)
-                    cachedSectionIndex = sectionIndex
-                }
-                cachedSectionName
-            } else null
-            val category = when {
-                sectionIndex == 0xfff1 -> SymbolCategory.ABSOLUTE
-                sectionName == ".data..percpu" || sectionName?.startsWith(".data..percpu.") == true ->
-                    SymbolCategory.PERCPU
-                type == 2 -> SymbolCategory.FUNCTION
-                type == 1 -> SymbolCategory.DATA
-                type == 0 -> SymbolCategory.UNKNOWN
-                else -> SymbolCategory.OTHER
-            }
-            accept(SymbolEntry(name, address, '?', EvidenceLocation.ArtifactByteRange(
-                UInt64.fromBits(selected.offset + base), UInt64.fromBits(24)),
-                absolute = category == SymbolCategory.ABSOLUTE || category == SymbolCategory.PERCPU,
-                category = category, binding = binding.toString(), section = sectionName,
-                size = size, rawType = null, elfType = type, elfSectionIndex = sectionIndex))
         }
         return result(SourceState.READY, "symbol.ready")
         } catch (_: OutOfMemoryError) {
@@ -227,7 +309,7 @@ internal object ElfSymbolParser {
         }
     }
 
-    private fun readName(source: SourceReader, base: Long, size: Long,
+    private fun readName(source: BoundedReader, base: Long, size: Long,
         offset: Long, checkpoint: OperationCheckpoint, streaming: Boolean): String? {
         if (offset < 0 || offset >= size) return null
         val bytes = java.io.ByteArrayOutputStream()
@@ -257,5 +339,73 @@ internal object ElfSymbolParser {
             cursor += length
         }
         return null
+    }
+
+    private data class ParsedRecord(val nameOffset: Long, val type: Int, val binding: Int,
+        val sectionIndex: Int, val address: Long, val size: Long)
+
+    private data class SectionDescriptor(val index: Int, val type: Long, val flags: Long,
+        val nameOffset: Long)
+
+    private sealed interface RowResult {
+        data object Skip : RowResult
+        data class Entry(val value: SymbolEntry) : RowResult
+        data class Invalid(val state: SourceState, val reason: String) : RowResult
+    }
+
+    /** Shared per-record name, section-index, allocation and SymbolEntry interpretation. */
+    private class RecordInterpreter(
+        private val sectionCount: Long,
+        private val stringSize: Long,
+        private val extendedIndexValid: () -> Boolean,
+        private val readSymbolName: (Long) -> String?,
+        private val sectionAt: (Int) -> SectionDescriptor?,
+        private val sectionName: (SectionDescriptor) -> String?) {
+
+        fun interpret(record: ParsedRecord, location: EvidenceLocation): RowResult {
+            val sectionIndex = record.sectionIndex
+            if (sectionIndex == 0xffff) {
+                return if (extendedIndexValid()) RowResult.Invalid(SourceState.FORMAT_UNSUPPORTED,
+                    "symbol.elf_extended_index_unsupported")
+                else RowResult.Invalid(SourceState.SOURCE_CORRUPT, "symbol.elf_corrupt")
+            }
+            if (sectionIndex in 0xff00..0xffef || sectionIndex in 0xfff3..0xfffe ||
+                (sectionIndex !in setOf(0, 0xfff1, 0xfff2) && sectionIndex.toLong() >= sectionCount))
+                return RowResult.Invalid(SourceState.SOURCE_CORRUPT, "symbol.elf_corrupt")
+            if (record.nameOffset == 0L) return RowResult.Skip
+            if (record.nameOffset >= stringSize)
+                return RowResult.Invalid(SourceState.SOURCE_CORRUPT, "symbol.elf_corrupt")
+            val name = readSymbolName(record.nameOffset)
+                ?: return RowResult.Invalid(SourceState.SOURCE_CORRUPT, "symbol.elf_corrupt")
+            if (name.isEmpty() || name.any { it.isISOControl() })
+                return RowResult.Invalid(SourceState.SOURCE_CORRUPT, "symbol.elf_corrupt")
+            if (sectionIndex == 0) return RowResult.Skip
+            val target = if (sectionIndex.toLong() < sectionCount) sectionAt(sectionIndex) else null
+            if (target != null && target.flags and SHF_ALLOC == 0L) return RowResult.Skip
+            val resolvedName = target?.let(sectionName)
+            val category = classifySection(sectionIndex, record.type, resolvedName)
+            return RowResult.Entry(SymbolEntry(name, record.address, '?', location,
+                absolute = category == SymbolCategory.ABSOLUTE || category == SymbolCategory.PERCPU,
+                category = category, binding = record.binding.toString(), section = resolvedName,
+                size = record.size, rawType = null, elfType = record.type,
+                elfSectionIndex = sectionIndex))
+        }
+    }
+
+    /** Shared ELF symbol-record interpretation for the prepared and legacy directory walkers. */
+    private fun decodeRecord(entry: ByteBuffer): ParsedRecord {
+        val info = ElfBtfLocator.unsignedByte(entry, 4)
+        return ParsedRecord(ElfBtfLocator.unsignedInt(entry, 0), info and 0xf, info ushr 4,
+            ElfBtfLocator.unsignedShort(entry, 6), entry.getLong(8), entry.getLong(16))
+    }
+
+    private fun classifySection(sectionIndex: Int, type: Int, sectionName: String?): SymbolCategory = when {
+        sectionIndex == 0xfff1 -> SymbolCategory.ABSOLUTE
+        sectionName == ".data..percpu" || sectionName?.startsWith(".data..percpu.") == true ->
+            SymbolCategory.PERCPU
+        type == 2 -> SymbolCategory.FUNCTION
+        type == 1 -> SymbolCategory.DATA
+        type == 0 -> SymbolCategory.UNKNOWN
+        else -> SymbolCategory.OTHER
     }
 }

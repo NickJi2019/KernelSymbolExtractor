@@ -1,10 +1,16 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.btf
 
 import io.github.nickji2019.kernelsymbolextractor.KernelBtfConversions
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
+import io.github.nickji2019.kernelsymbolextractor.KernelResources
+import io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess
 import io.github.nickji2019.kernelsymbolextractor.api.*
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ProviderReportContractValidator
 import io.github.nickji2019.kernelsymbolextractor.internal.TestFixtures
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchImageFaults
 import io.github.nickji2019.kernelsymbolextractor.internal.session.InputFailed
+import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
+import io.github.nickji2019.kernelsymbolextractor.internal.session.RequestedProbe
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -13,6 +19,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.io.RandomAccessFile
 import java.io.IOException
+import java.nio.file.AccessDeniedException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPOutputStream
 import org.junit.jupiter.api.Assertions.*
@@ -80,6 +88,405 @@ internal class BtfContainerScanTest {
             assertEquals(1, closes.get())
             if (kind == SourceKind.SYSFS_BTF_VMLINUX) assertTrue(end.conversionSteps().isEmpty())
             else assertTrue(end.conversionSteps().isNotEmpty())
+        }
+    }
+
+    @Test fun damagedImageOccurrencesArePartialAndDoNotPoisonReadySiblingInEitherOrder() {
+        val good = TestFixtures.btf()
+        val bad = good.copyOf().also {
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(4, 0)
+        }
+        fun image(tables: List<ByteArray>): ByteArray {
+            val size = 128 + tables.sumOf { it.size + 8 }
+            return ByteArray(size).also { bytes ->
+                "ARMd".toByteArray().copyInto(bytes, 56)
+                var offset = 128
+                for (table in tables) {
+                    table.copyInto(bytes, offset)
+                    offset += table.size + 8
+                }
+            }
+        }
+        for (tables in listOf(listOf(good, bad), listOf(bad, good))) {
+            val records = ArrayList<KernelRecord>()
+            val outcome = KernelBtfConversions.scanFromArm64Image(request,
+                TestFixtures.source(image(tables)), BtfTarget.AARCH64_LE, records::add)
+            assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
+            val ends = records.filterIsInstance<KernelRecord.SourceEnd>()
+            assertEquals(1, ends.count { it.state() == SourceState.READY })
+            assertEquals(1, ends.count { it.state() == SourceState.PARTIAL })
+            assertEquals(1, ends.count { it.damageObservations().isNotEmpty() })
+            assertEquals(2, records.filterIsInstance<KernelRecord.FactEnd.Value>().size)
+        }
+    }
+
+    @Test fun malformedEnvelopeSkipsNestedFakeBtfMagicAndDamageOnlyScanCompletes() {
+        val nested = TestFixtures.btf()
+        val types = ByteBuffer.wrap(nested).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+        val stringsOffset = ByteBuffer.wrap(nested).order(ByteOrder.LITTLE_ENDIAN).getInt(16)
+        val strings = nested.copyOfRange(24 + stringsOffset, nested.size)
+        val outerHeader = nested.copyOfRange(0, 24).also {
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(12, nested.size).putInt(16, nested.size)
+        }
+        val malformedEnvelope = outerHeader + nested + strings
+        malformedEnvelope[malformedEnvelope.lastIndex] = 1
+        assertTrue(types > 0)
+        val records = ArrayList<KernelRecord>()
+        val outcome = KernelBtfConversions.scanFromArm64Image(request,
+            TestFixtures.source(TestFixtures.image(malformedEnvelope)), BtfTarget.AARCH64_LE, records::add)
+        assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
+        val ends = records.filterIsInstance<KernelRecord.SourceEnd>()
+        assertEquals(1, ends.size, "the embedded table-shaped bytes are inside one malformed envelope")
+        assertEquals(SourceState.PARTIAL, ends.single().state())
+        assertTrue(ends.single().damageObservations().single().checkedRanges().isNotEmpty())
+        assertTrue(ends.single().damageObservations().single().unknownRanges().isNotEmpty())
+        assertEquals(ProviderTerminalState.COMPLETED,
+            records.filterIsInstance<KernelRecord.ProviderEnd>().single().terminal())
+    }
+
+    @Test fun directImageStreamEmitsCheckedRecoveryCandidatesForPartialBtfTable() {
+        val complete = TestFixtures.btf()
+        val header = ByteBuffer.wrap(complete).order(ByteOrder.LITTLE_ENDIAN)
+        val typeLength = header.getInt(12)
+        val stringsOffset = header.getInt(16)
+        val types = complete.copyOfRange(24, 24 + typeLength)
+        val strings = complete.copyOfRange(24 + stringsOffset, complete.size)
+        val damagedRecord = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0).putInt(31 shl 24).putInt(0).array()
+        val partial = ByteArray(24).also {
+            complete.copyInto(it, 0, 0, 24)
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(12, typeLength + damagedRecord.size)
+                .putInt(16, typeLength + damagedRecord.size)
+        } + types + damagedRecord + strings
+        val records = ArrayList<KernelRecord>()
+        val outcome = KernelBtfConversions.scanFromArm64Image(request,
+            TestFixtures.source(TestFixtures.image(partial)), BtfTarget.AARCH64_LE, records::add)
+        assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
+        val source = records.filterIsInstance<KernelRecord.SourceEnd>().single()
+        assertEquals(SourceState.PARTIAL, source.state())
+        assertEquals(1, source.damageObservations().size)
+        val recovered = records.filterIsInstance<KernelRecord.RecoveryCandidate>()
+        assertEquals(2, recovered.size)
+        assertTrue(recovered.all { it.status() == RecoveryStatus.UNIQUENESS_UNRESOLVED })
+        assertEquals(setOf(4L, 16L), recovered.map { (it.value() as FactValue.OffsetValue)
+            .value().toBits() }.toSet())
+        assertEquals(2, records.filterIsInstance<KernelRecord.FactEnd.Partial>().size)
+    }
+
+    @Test fun partialImageRecoveryMatchesEagerAndPreparedFields() {
+        val complete = TestFixtures.btf()
+        val header = ByteBuffer.wrap(complete).order(ByteOrder.LITTLE_ENDIAN)
+        val typeLength = header.getInt(12)
+        val stringsOffset = header.getInt(16)
+        val damagedRecord = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0).putInt(31 shl 24).putInt(0).array()
+        val partial = ByteArray(24).also {
+            complete.copyInto(it, 0, 0, 24)
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(12, typeLength + damagedRecord.size)
+                .putInt(16, typeLength + damagedRecord.size)
+        } + complete.copyOfRange(24, 24 + typeLength) + damagedRecord +
+            complete.copyOfRange(24 + stringsOffset, complete.size)
+        val image = TestFixtures.image(partial)
+
+        val directRecords = ArrayList<KernelRecord>()
+        assertInstanceOf(ExtractionOutcome.Completed::class.java,
+            KernelBtfConversions.scanFromArm64Image(request, TestFixtures.source(image),
+                BtfTarget.AARCH64_LE, directRecords::add))
+        val directRecoveries = directRecords.filterIsInstance<KernelRecord.RecoveryCandidate>()
+        assertEquals(2, directRecoveries.size)
+
+        val converted = assertInstanceOf(BtfConversionOutcome.Completed::class.java,
+            KernelBtfConversions.fromArm64Image(TestFixtures.source(image), BtfTarget.AARCH64_LE))
+            .material()
+        val rawProvider = BtfEvidenceProvider.collect(listOf(converted), listOf(
+            RequestedProbe("member", ProbeSpec.BtfMemberOffset("foo", listOf("bar"))),
+            RequestedProbe("size", ProbeSpec.BtfTypeSize("foo"))),
+            io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits.btf,
+            OperationCheckpoint(), TestFixtures.producer)
+        val rawRequest = ExtractionRequestSet(listOf(
+            FactRequirement("member", FactValueType.OffsetType(OffsetBase.STRUCT_MEMBER), true,
+                listOf(ProbeSpec.BtfMemberOffset("foo", listOf("bar"))), emptyList(),
+                VerificationPolicy.RequireIndependentFamilies(1)),
+            FactRequirement("size", FactValueType.OffsetType(OffsetBase.TYPE_SIZE), true,
+                listOf(ProbeSpec.BtfTypeSize("foo")), emptyList(),
+                VerificationPolicy.RequireIndependentFamilies(1))))
+        assertTrue(ProviderReportContractValidator.valid(rawRequest, rawProvider), rawProvider.toString())
+        val eagerOutcome = LegacyBtfTestAccess.provider().extract(request, BtfInput.Materials(listOf(converted)))
+        val eager = assertInstanceOf(ExtractionOutcome.Completed::class.java, eagerOutcome,
+            if (eagerOutcome is ExtractionOutcome.Failed) eagerOutcome.failure().detailCode().value()
+            else eagerOutcome.toString())
+            .report() as ProviderFactReport
+        assertEquals(SourceState.PARTIAL, eager.sources().single().state())
+
+        val prepared = assertInstanceOf(PreparationOutcome.Ready::class.java,
+            KernelResources.prepare(KernelSource.arm64Image(TestFixtures.source(image)))).resources()
+        try {
+            val resource = prepared.resources().single()
+            val preparedRecords = ArrayList<KernelRecord>()
+            assertInstanceOf(ExtractionOutcome.Completed::class.java,
+                KernelExtractors.btf().scan(request, resource, preparedRecords::add))
+            val preparedRecoveries = preparedRecords.filterIsInstance<KernelRecord.RecoveryCandidate>()
+            assertEquals(2, preparedRecoveries.size)
+            assertEquals(SourceState.PARTIAL,
+                preparedRecords.filterIsInstance<KernelRecord.SourceEnd>().single().state())
+
+            for ((ordinal, query) in request.queries().withIndex()) {
+                val direct = directRecoveries.single { it.query() == query }
+                val preparedRecovery = preparedRecoveries.single { it.query() == query }
+                val eagerRecovery = eager.result(query).recoveredCandidates().single()
+                assertEquals(direct.value(), eagerRecovery.value())
+                assertEquals(direct.value(), preparedRecovery.value())
+                assertEquals(direct.status(), eagerRecovery.evidence().status())
+                assertEquals(direct.status(), preparedRecovery.status())
+                val eagerLocation = assertInstanceOf(EvidenceLocation.ViewAndLeaf::class.java,
+                    eagerRecovery.evidence().location())
+                assertEquals(direct.location(), eagerLocation.viewLocation())
+                val directRange = direct.location() as EvidenceLocation.ArtifactByteRange
+                assertEquals(EvidenceLocation.ArtifactByteRange(
+                    UInt64.fromBits(128 + directRange.offset().toBits()), directRange.length()),
+                    eagerLocation.leafLocation())
+                assertEquals(direct.location(), preparedRecovery.location())
+                assertEquals(ordinal, direct.candidate().factOrdinal())
+                assertEquals(ordinal, preparedRecovery.candidate().factOrdinal())
+                assertEquals(direct.damage().unknownRanges().map { it.logicalRange() },
+                    eagerRecovery.damage().unknownRanges().map { it.logicalRange() })
+                assertTrue(eagerRecovery.damage().unknownRanges().all {
+                    it.sourceLocation() is EvidenceLocation.ViewAndLeaf
+                })
+                assertEquals(direct.damage(), preparedRecovery.damage())
+                assertEquals(FactState.PARTIAL, eager.result(query).state())
+                assertInstanceOf(KernelRecord.FactEnd.Partial::class.java,
+                    directRecords.filterIsInstance<KernelRecord.FactEnd>()
+                        .single { it.query() == query })
+                assertInstanceOf(KernelRecord.FactEnd.Partial::class.java,
+                    preparedRecords.filterIsInstance<KernelRecord.FactEnd>()
+                        .single { it.query() == query })
+            }
+            val directSource = directRecords.filterIsInstance<KernelRecord.SourceEnd>().single()
+            val preparedSource = preparedRecords.filterIsInstance<KernelRecord.SourceEnd>().single()
+            assertEquals(directSource.damageObservations(), preparedSource.damageObservations())
+        } finally {
+            prepared.close()
+        }
+
+    }
+
+    @Test fun firstRecordDamageMatchesDirectEagerAndPreparedImagePaths() {
+        val damaged = ByteBuffer.allocate(37).order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(0xeb9f.toShort()).put(1).put(0).putInt(24).putInt(0)
+            .putInt(12).putInt(12).putInt(1).putInt(0).putInt(31 shl 24).putInt(0).put(0).array()
+        val image = TestFixtures.image(damaged)
+        val query = request.queries().first()
+        val memberQuery = query as FactQuery.MemberOffset
+
+        val coordinatorRecords = ArrayList<KernelRecord>()
+        val coordinatorOutcome = BtfScanCoordinator.scanSource(AnalysisRequest(listOf(query)),
+            TestFixtures.source(image), SourceKind.ARM64_IMAGE, BtfTarget.AARCH64_LE,
+            coordinatorRecords::add)
+        assertInstanceOf(ExtractionOutcome.Completed::class.java, coordinatorOutcome,
+            if (coordinatorOutcome is ExtractionOutcome.Failed)
+                "${coordinatorOutcome.failure().detailCode().value()} records=$coordinatorRecords"
+            else coordinatorOutcome.toString())
+
+        val directRecords = ArrayList<KernelRecord>()
+        val directOutcome = KernelBtfConversions.scanFromArm64Image(AnalysisRequest(listOf(query)),
+            TestFixtures.source(image), BtfTarget.AARCH64_LE, directRecords::add)
+        assertInstanceOf(ExtractionOutcome.Completed::class.java, directOutcome,
+            if (directOutcome is ExtractionOutcome.Failed) directOutcome.failure().detailCode().value()
+            else directOutcome.toString())
+        val directEnd = directRecords.filterIsInstance<KernelRecord.SourceEnd>().single()
+        assertEquals(SourceState.BTF_CORRUPT, directEnd.state())
+        assertEquals(ProviderTerminalState.COMPLETED,
+            directRecords.filterIsInstance<KernelRecord.ProviderEnd>().single().terminal())
+        assertInstanceOf(KernelRecord.FactEnd.Partial::class.java,
+            directRecords.filterIsInstance<KernelRecord.FactEnd>().single())
+
+        val material = assertInstanceOf(BtfConversionOutcome.Completed::class.java,
+            KernelBtfConversions.fromArm64Image(TestFixtures.source(image), BtfTarget.AARCH64_LE)).material()
+        val eagerOutcome = LegacyBtfTestAccess.provider().extract(AnalysisRequest(listOf(query)),
+            BtfInput.Materials(listOf(material)))
+        val eager = assertInstanceOf(ExtractionOutcome.Completed::class.java, eagerOutcome,
+            eagerOutcome.toString()).report() as ProviderFactReport
+        assertEquals(FactState.PARTIAL, eager.result(query).state())
+        assertEquals(SourceState.BTF_CORRUPT, eager.sources().single().state())
+        val rawProvider = BtfEvidenceProvider.collect(listOf(material), listOf(
+            RequestedProbe("member", ProbeSpec.BtfMemberOffset(memberQuery.typeName(),
+                memberQuery.memberPath()))),
+            io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits.btf,
+            OperationCheckpoint(), TestFixtures.producer)
+
+        val prepared = assertInstanceOf(PreparationOutcome.Ready::class.java,
+            KernelResources.prepare(KernelSource.arm64Image(TestFixtures.source(image)))).resources()
+        try {
+            val preparedRecords = ArrayList<KernelRecord>()
+            val preparedOutcome = KernelExtractors.btf().scan(AnalysisRequest(listOf(query)),
+                prepared.resources().single(), preparedRecords::add)
+            assertInstanceOf(ExtractionOutcome.Completed::class.java, preparedOutcome)
+            assertEquals(SourceState.BTF_CORRUPT,
+                preparedRecords.filterIsInstance<KernelRecord.SourceEnd>().single().state())
+            assertEquals(ProviderTerminalState.COMPLETED,
+                preparedRecords.filterIsInstance<KernelRecord.ProviderEnd>().single().terminal())
+            assertInstanceOf(KernelRecord.FactEnd.Partial::class.java,
+                preparedRecords.filterIsInstance<KernelRecord.FactEnd>().single())
+            assertEquals(directEnd.damageObservations().single().checkedRanges().map { it.logicalRange() },
+                rawProvider.sources().single().damageObservations().single().checkedRanges()
+                    .map { it.logicalRange() })
+            assertEquals(directEnd.damageObservations().single().unknownRanges().map { it.logicalRange() },
+                rawProvider.sources().single().damageObservations().single().unknownRanges()
+                    .map { it.logicalRange() })
+            assertEquals(directEnd.damageObservations().single().checkedRanges().map { it.logicalRange() },
+                preparedRecords.filterIsInstance<KernelRecord.SourceEnd>().single()
+                    .damageObservations().single().checkedRanges().map { it.logicalRange() })
+            assertEquals(directEnd.damageObservations().single().unknownRanges().map { it.logicalRange() },
+                preparedRecords.filterIsInstance<KernelRecord.SourceEnd>().single()
+                    .damageObservations().single().unknownRanges().map { it.logicalRange() })
+        } finally {
+            prepared.close()
+        }
+    }
+
+    @Test fun firstRecordDamageAndReadySiblingMatchInBothImageOrders() {
+        val damaged = ByteBuffer.allocate(37).order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(0xeb9f.toShort()).put(1).put(0).putInt(24).putInt(0)
+            .putInt(12).putInt(12).putInt(1).putInt(0).putInt(31 shl 24).putInt(0).put(0).array()
+        val ready = TestFixtures.btf()
+        val query = request.queries().first()
+        for (tables in listOf(listOf(damaged, ready), listOf(ready, damaged))) {
+            val multiImage = ByteArray(128 + tables.sumOf { it.size + 8 }).also { bytes ->
+                "ARMd".toByteArray().copyInto(bytes, 56)
+                var offset = 128
+                for (table in tables) {
+                    table.copyInto(bytes, offset)
+                    offset += table.size + 8
+                }
+            }
+            val expectedStates = tables.map { table ->
+                if (table === damaged) SourceState.BTF_CORRUPT else SourceState.READY
+            }
+
+            val directRecords = ArrayList<KernelRecord>()
+            val directOutcome = KernelBtfConversions.scanFromArm64Image(AnalysisRequest(listOf(query)),
+                TestFixtures.source(multiImage), BtfTarget.AARCH64_LE, directRecords::add)
+            assertInstanceOf(ExtractionOutcome.Completed::class.java, directOutcome)
+            assertEquals(expectedStates, directRecords.filterIsInstance<KernelRecord.SourceEnd>()
+                .map { it.state() })
+            assertEquals(ProviderTerminalState.COMPLETED,
+                directRecords.filterIsInstance<KernelRecord.ProviderEnd>().single().terminal())
+            val directDamagedSource = directRecords.filterIsInstance<KernelRecord.SourceEnd>()
+                .single { it.state() == SourceState.BTF_CORRUPT }
+            val directFact = assertInstanceOf(KernelRecord.FactEnd.Value::class.java,
+                directRecords.filterIsInstance<KernelRecord.FactEnd>().single())
+            val directCandidate = directRecords.filterIsInstance<KernelRecord.ScalarCandidate>()
+                .single()
+
+            val materials = tables.map { table -> assertInstanceOf(BtfConversionOutcome.Completed::class.java,
+                KernelBtfConversions.fromArm64Image(TestFixtures.source(TestFixtures.image(table)),
+                    BtfTarget.AARCH64_LE)).material() }
+            val eagerOutcome = LegacyBtfTestAccess.provider().extract(AnalysisRequest(listOf(query)),
+                BtfInput.Materials(materials))
+            val eager = assertInstanceOf(ExtractionOutcome.Completed::class.java, eagerOutcome,
+                eagerOutcome.toString()).report() as ProviderFactReport
+            val memberQuery = query as FactQuery.MemberOffset
+            val rawProvider = BtfEvidenceProvider.collect(materials, listOf(RequestedProbe("member",
+                ProbeSpec.BtfMemberOffset(memberQuery.typeName(), memberQuery.memberPath()))),
+                io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits.btf,
+                OperationCheckpoint(), TestFixtures.producer)
+            assertEquals(expectedStates, eager.sources().map { it.state() })
+            assertEquals(FactState.VALUE, eager.result(query).state())
+            assertTrue(eager.result(query).complete())
+            assertTrue(eager.result(query).usable())
+            assertEquals(directCandidate.value(), eager.result(query).candidates().single().value())
+            val eagerDamage = rawProvider.sources().single { it.state() == SourceState.BTF_CORRUPT }
+                .damageObservations().single()
+            assertEquals(directDamagedSource.damageObservations().single().checkedRanges()
+                .map { it.logicalRange() }, eagerDamage.checkedRanges().map { it.logicalRange() })
+            assertEquals(directDamagedSource.damageObservations().single().unknownRanges()
+                .map { it.logicalRange() }, eagerDamage.unknownRanges().map { it.logicalRange() })
+
+            val prepared = assertInstanceOf(PreparationOutcome.Ready::class.java,
+                KernelResources.prepare(KernelSource.arm64Image(TestFixtures.source(multiImage))))
+                .resources()
+            try {
+                val preparedRecords = ArrayList<KernelRecord>()
+                val preparedOutcome = KernelExtractors.btf().scan(AnalysisRequest(listOf(query)),
+                    prepared.resources().single(), preparedRecords::add)
+                assertInstanceOf(ExtractionOutcome.Completed::class.java, preparedOutcome)
+                assertEquals(expectedStates, preparedRecords.filterIsInstance<KernelRecord.SourceEnd>()
+                    .map { it.state() })
+                assertEquals(ProviderTerminalState.COMPLETED,
+                    preparedRecords.filterIsInstance<KernelRecord.ProviderEnd>().single().terminal())
+                val preparedFact = assertInstanceOf(KernelRecord.FactEnd.Value::class.java,
+                    preparedRecords.filterIsInstance<KernelRecord.FactEnd>().single())
+                val preparedDamagedSource = preparedRecords.filterIsInstance<KernelRecord.SourceEnd>()
+                    .single { it.state() == SourceState.BTF_CORRUPT }
+                val preparedCandidate = preparedRecords.filterIsInstance<KernelRecord.ScalarCandidate>()
+                    .single()
+                assertEquals(directFact.winner(), preparedFact.winner())
+                assertEquals(directCandidate.value(), preparedCandidate.value())
+                assertEquals(directDamagedSource.damageObservations().single().checkedRanges()
+                    .map { it.logicalRange() }, preparedDamagedSource.damageObservations().single()
+                    .checkedRanges().map { it.logicalRange() })
+                assertEquals(directDamagedSource.damageObservations().single().unknownRanges()
+                    .map { it.logicalRange() }, preparedDamagedSource.damageObservations().single()
+                    .unknownRanges().map { it.logicalRange() })
+            } finally {
+                prepared.close()
+            }
+        }
+    }
+
+    @Test fun relevantPartialStateSurvivesLaterProvableMissDamageInEitherOrder() {
+        val relevantUnknown = run {
+            val complete = TestFixtures.btf()
+            val header = ByteBuffer.wrap(complete).order(ByteOrder.LITTLE_ENDIAN)
+            val typeLength = header.getInt(12)
+            val stringsOffset = header.getInt(16)
+            val damagedRecord = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(0).putInt(31 shl 24).putInt(0).array()
+            ByteArray(24).also {
+                complete.copyInto(it, 0, 0, 24)
+                ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(12, typeLength + damagedRecord.size)
+                    .putInt(16, typeLength + damagedRecord.size)
+            } + complete.copyOfRange(24, 24 + typeLength) + damagedRecord +
+                complete.copyOfRange(24 + stringsOffset, complete.size)
+        }
+        val provableMissDamage = run {
+            val strings = byteArrayOf(0) + "valid\u0000value\u0000bad\u0000".toByteArray()
+            val types = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(1).putInt((6 shl 24) or 1).putInt(4).putInt(7).putInt(1)
+                .putInt(13).putInt((6 shl 24) or 1).putInt(4).putInt(999).putInt(2).array()
+            ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+                .putShort(0xeb9f.toShort()).put(1).put(0).putInt(24).putInt(0)
+                .putInt(types.size).putInt(types.size).putInt(strings.size).array() + types + strings
+        }
+        val query = FactQuery.enumValue("missing", "value",
+            VerificationPolicy.RequireIndependentFamilies(1))
+        for (tables in listOf(listOf(relevantUnknown, provableMissDamage),
+            listOf(provableMissDamage, relevantUnknown))) {
+            val image = ByteArray(128 + tables.sumOf { it.size + 8 }).also { bytes ->
+                "ARMd".toByteArray().copyInto(bytes, 56)
+                var offset = 128
+                for (table in tables) {
+                    table.copyInto(bytes, offset)
+                    offset += table.size + 8
+                }
+            }
+            val records = ArrayList<KernelRecord>()
+            val outcome = KernelBtfConversions.scanFromArm64Image(AnalysisRequest(listOf(query)),
+                TestFixtures.source(image), BtfTarget.AARCH64_LE, records::add)
+            assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
+            assertEquals(2, records.filterIsInstance<KernelRecord.SourceEnd>().size)
+            assertEquals(tables.map { table ->
+                if (table.contentEquals(relevantUnknown)) KernelRecord.SourceProbeState.State.UNAVAILABLE
+                else KernelRecord.SourceProbeState.State.MISS
+            }, records.filterIsInstance<KernelRecord.SourceProbeState>()
+                .sortedBy { it.source().sourceOrdinal() }.map { it.state() })
+            assertEquals(1, records.filterIsInstance<KernelRecord.FactEnd.Partial>().size)
+            assertEquals(0, records.filterIsInstance<KernelRecord.FactEnd.Missing>().size)
         }
     }
 
@@ -431,6 +838,61 @@ internal class BtfContainerScanTest {
             assertEquals(1, interruptClose.get())
             assertTrue(Thread.currentThread().isInterrupted)
         } finally { Thread.interrupted() }
+    }
+
+    @Test fun secondImageTableReadFailureEndsEveryBegunSourceAfterCleanup() {
+        val table = TestFixtures.btf()
+        val secondOffset = 128 + table.size + 16
+        val image = ByteArray(secondOffset + table.size)
+        TestFixtures.image(table).copyInto(image)
+        ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).putLong(16, image.size.toLong())
+        table.copyInto(image, secondOffset)
+        val query = FactQuery.memberOffset("foo", "bar",
+            VerificationPolicy.RequireIndependentFamilies(1))
+        val request = AnalysisRequest.of(query)
+        for ((denied, expectedState) in listOf(
+            false to SourceState.READ_FAILED,
+            true to SourceState.DENIED)) {
+            val failSecondTable = AtomicBoolean(false)
+            val source = ArtifactSource {
+                object : ArtifactSource.ReadLease {
+                    override fun size() = image.size.toLong()
+                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                        if (failSecondTable.get()) {
+                            if (denied) throw AccessDeniedException("second table denied")
+                            throw IOException("second table read failed")
+                        }
+                        return ByteChunk.copyOf(ByteBuffer.wrap(image, offset.toInt(), length)
+                            .slice().asReadOnlyBuffer())
+                    }
+                    override fun close() = Unit
+                }
+            }
+            val records = ArrayList<KernelRecord>()
+            val result = KernelBtfConversions.scanFromArm64Image(request, source,
+                BtfTarget.AARCH64_LE, KernelRecordSink { record ->
+                    records += record
+                    if (record is KernelRecord.SourceBegin && record.source().sourceOrdinal() == 1)
+                        failSecondTable.set(true)
+                })
+            val summary = assertInstanceOf(ExtractionOutcome.Completed::class.java, result).report()
+                as AnalysisSummary
+            val begins = records.filterIsInstance<KernelRecord.SourceBegin>()
+            val ends = records.filterIsInstance<KernelRecord.SourceEnd>()
+            assertEquals(listOf(0, 1), begins.map { it.source().sourceOrdinal() })
+            assertEquals(listOf(0, 1), ends.map { it.source().sourceOrdinal() })
+            assertEquals(listOf(SourceState.READY, expectedState), ends.map { it.state() })
+            val secondBegin = records.indexOfFirst {
+                it is KernelRecord.SourceBegin && it.source().sourceOrdinal() == 1
+            }
+            val firstEnd = records.indexOfFirst { it is KernelRecord.SourceEnd }
+            val providerEnd = records.indexOfFirst { it is KernelRecord.ProviderEnd }
+            assertTrue(secondBegin >= 0 && firstEnd > secondBegin)
+            assertTrue(providerEnd > records.indexOfLast { it is KernelRecord.SourceEnd })
+            assertEquals(mapOf(SourceState.READY to 1L, expectedState to 1L), summary.sourceCounts())
+            assertInstanceOf(KernelRecord.FactEnd.Unavailable::class.java,
+                records.filterIsInstance<KernelRecord.FactEnd>().single())
+        }
     }
 
     private fun fileSource(path: Path): ArtifactSource = ArtifactSource {

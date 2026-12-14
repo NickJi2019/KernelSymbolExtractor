@@ -6,6 +6,7 @@ import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.TaskAction
 import java.security.MessageDigest
+import java.io.File
 import java.util.Properties
 import java.util.zip.ZipFile
 
@@ -13,6 +14,8 @@ plugins {
     alias(libs.plugins.android.library)
     `maven-publish`
 }
+
+val externalAndroidBuildOptIn = gradle.startParameter.projectProperties["kse.externalAndroidBuild"]
 
 abstract class VerifyCapstoneProvenanceTask : DefaultTask() {
     @get:InputFile abstract val archive: RegularFileProperty
@@ -79,6 +82,17 @@ android {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
             version = "3.22.1"
+            if (externalAndroidBuildOptIn == "true") {
+                val approvedCheckout = File(
+                    "/Users/nickji/Documents/Program/Project/KernelSymbolExtractor",
+                ).canonicalFile
+                require(rootProject.rootDir.canonicalFile == approvedCheckout) {
+                    "External Android CMake staging is limited to the approved KernelSymbolExtractor checkout."
+                }
+                buildStagingDirectory = File(
+                    "/Users/nickji/.codex/builds/KernelSymbolExtractor/android-cxx",
+                )
+            }
         }
     }
 
@@ -143,7 +157,6 @@ val androidJavadocJar = tasks.register<Jar>("androidJavadocJar") {
 }
 
 dependencies {
-    api(project(":api"))
     api(project(":engine"))
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")

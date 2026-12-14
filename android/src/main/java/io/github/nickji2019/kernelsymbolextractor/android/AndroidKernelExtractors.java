@@ -12,9 +12,33 @@ public final class AndroidKernelExtractors {
 
     public static KernelAnalyzer analyzer() { return KernelExtractors.analyzer(); }
 
+    /** Blocks until the selected prepared FDT, owner borrow, and record sink have terminated. */
+    public static ExtractionOutcome<AnalysisSummary> scanDeviceTree(FdtBlob base, DeviceTreeRecordSink sink) {
+        return KernelExtractors.scanDeviceTree(base, sink);
+    }
+
+    /** Blocks while scanning the prepared base and caller-ordered overlays. */
+    public static ExtractionOutcome<AnalysisSummary> scanDeviceTree(FdtBlob base,
+            java.util.List<FdtBlob> overlays, DeviceTreeRecordSink sink) {
+        return KernelExtractors.scanDeviceTree(base, overlays, sink);
+    }
+
     /** Blocks until the decoder, image lease, and record sink have all terminated. */
     public static ExtractionOutcome<CodeScanSummary> scanCode(CodeInput input,
             CodeRange range, KernelRecordSink sink) {
         return KernelScan.scanCodeInternal(input, range, sink, new AndroidDecoderFactory());
+    }
+
+    /** Blocks until the decoder and prepared Image borrow have both terminated. */
+    public static ExtractionOutcome<CodeCallArgumentReport> analyzeCodeCallArgument(
+            Arm64Image image, CodeCallArgumentQuery query) {
+        return KernelScan.analyzeCodeCallArgumentInternal(image, query, new AndroidDecoderFactory());
+    }
+
+    /** Blocks until decoder analysis and the prepared Image borrow have both terminated. */
+    public static ExtractionOutcome<CodeMemberRelationReport> analyzeCodeMemberRelations(
+            Arm64Image image, CodeMemberRelationQuery query) {
+        return KernelScan.analyzeCodeMemberRelationsInternal(image, query,
+                new AndroidDecoderFactory());
     }
 }

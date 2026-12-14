@@ -10,8 +10,9 @@ import android.os.Bundle;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
-import io.github.nickji2019.kernelsymbolextractor.api.ProviderCall;
+import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.internal.btf.BtfScanCoordinator;
 import io.github.nickji2019.kernelsymbolextractor.internal.btf.BtfScanMetrics;
 import java.io.File;
@@ -19,8 +20,12 @@ import java.io.ByteArrayOutputStream;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPOutputStream;
 import org.junit.Test;
@@ -31,7 +36,7 @@ public final class RawBtfScanInstrumentedTest {
     private static final VerificationPolicy POLICY =
             new VerificationPolicy.RequireIndependentFamilies(1);
 
-    @Test public void smallRawBtfTargetOnArm64Art() {
+    @Test public void smallRawBtfTargetOnArm64Art() throws Exception {
         String fixtureDigest = sha256(virtualBtf(1, 8, new Measurements(true), true));
         assertEquals(fixtureDigest, requireArg("fixtureSha256"));
         runStart("btf-raw-small", fixtureDigest, "btf-type-size-target-v1");
@@ -91,7 +96,7 @@ public final class RawBtfScanInstrumentedTest {
         }
     }
 
-    @Test public void valid129MiBStringFindsTailTypeOnArm64Art() {
+    @Test public void valid129MiBStringFindsTailTypeOnArm64Art() throws Exception {
         String fixtureDigest = sha256(virtualBtf(1, 129 * 1024 * 1024,
                 new Measurements(true), true));
         assertEquals(fixtureDigest, requireArg("fixtureSha256"));
@@ -105,7 +110,7 @@ public final class RawBtfScanInstrumentedTest {
         runEnd("btf-string-129m", measure);
     }
 
-    @Test public void validMillionAndOneTypesFindsTailTypeOnArm64Art() {
+    @Test public void validMillionAndOneTypesFindsTailTypeOnArm64Art() throws Exception {
         String fixtureDigest = sha256(virtualBtf(1_000_001, 11,
                 new Measurements(true), true));
         assertEquals(fixtureDigest, requireArg("fixtureSha256"));
@@ -147,7 +152,7 @@ public final class RawBtfScanInstrumentedTest {
         runEnd("pixel5-live-btf", metrics);
     }
 
-    @Test public void realA301BootPublicObjectHandoffOnArm64Art() {
+    @Test public void realA301BootPublicObjectHandoffOnArm64Art() throws Exception {
         File boot = stagedFixture();
         String digest = requireArg("fixtureSha256");
         runStart("a301-public-object-handoff", digest, "a301-init-cred-object-v1");
@@ -159,16 +164,28 @@ public final class RawBtfScanInstrumentedTest {
                 FactQuery.structLayout(object.scope(), object.typeName(), object.verification()),
                 FactQuery.symbol(object.scope(), object.symbolName(), AddressSpace.TEXT_RELATIVE,
                         object.verification())));
-        BtfConversionOutcome conversion = AndroidBtfConversions.fromAndroidBoot(source,
-                BtfTarget.AARCH64_LE);
-        assertTrue(conversion instanceof BtfConversionOutcome.Completed);
-        metrics.mark("boot-btf-conversion-complete");
-        BtfMaterial material = ((BtfConversionOutcome.Completed) conversion).material();
-        ProviderFactReport btf = completed(KernelExtractors.btf().extract(request,
-                new BtfInput.Materials(List.of(material))));
+        PreparationOutcome preparation = KernelResources.prepare(KernelSource.androidBoot(source));
+        assertTrue(preparation instanceof PreparationOutcome.Ready);
+        metrics.mark("boot-btf-resource-preparation-complete");
+        PreparedResources owner = ((PreparationOutcome.Ready) preparation).resources();
+        ProviderFactReport btf;
+        try {
+            Arm64Image image = (Arm64Image) owner.resources().get(0);
+            btf = completed(KernelExtractors.btf().extract(request, image));
+        } finally {
+            owner.close();
+        }
         metrics.mark("direct-btf-provider-complete");
-        ProviderFactReport symbols = completed(KernelExtractors.symbols().extract(request,
-                new SymbolInput.AndroidBoot(source)));
+        PreparationOutcome symbolPreparation = KernelResources.prepare(KernelSource.androidBoot(source));
+        assertTrue(symbolPreparation instanceof PreparationOutcome.Ready);
+        PreparedResources symbolOwner = ((PreparationOutcome.Ready) symbolPreparation).resources();
+        ProviderFactReport symbols;
+        try {
+            Arm64Image symbolImage = (Arm64Image) symbolOwner.resources().get(0);
+            symbols = completed(KernelExtractors.symbols().extract(request, symbolImage));
+        } finally {
+            symbolOwner.close();
+        }
         metrics.mark("direct-symbol-provider-complete");
         CombinedFactReport dependencies = completed(KernelExtractors.merge(request,
                 List.of(btf, symbols)));
@@ -179,17 +196,32 @@ public final class RawBtfScanInstrumentedTest {
         CombinedFactReport direct = completed(KernelExtractors.merge(request,
                 List.of(btf, symbols, data)));
         metrics.mark("direct-report-merge-complete");
-        CombinedFactReport analyzed = completed(KernelExtractors.analyzer().analyze(request,
-                KernelInput.androidBoot(source, BtfTarget.AARCH64_LE, UInt64.fromBits(0))));
+        PreparationOutcome analysisPreparation = KernelResources.prepare(KernelSource.androidBoot(source));
+        assertTrue(String.valueOf(analysisPreparation), analysisPreparation instanceof PreparationOutcome.Ready);
+        CombinedFactReport analyzed;
+        try (PreparedResources analysisOwner =
+                ((PreparationOutcome.Ready) analysisPreparation).resources()) {
+            List<KernelResource> resources = analysisOwner.resources();
+            var offsets = resources.stream().filter(Arm64Image.class::isInstance)
+                    .map(Arm64Image.class::cast).collect(java.util.stream.Collectors.toMap(
+                            image -> image, image -> UInt64.fromBits(0)));
+            analyzed = completed(KernelExtractors.analyzer().analyzePrepared(
+                    request, resources, offsets, List.of()));
+        }
         metrics.mark("analyzer-complete");
         assertTrue(direct.result(object).usable());
         FactValue.InitializedObjectValue value = (FactValue.InitializedObjectValue)
                 direct.result(object).candidates().get(0).value();
         assertEquals(176L, value.value().byteSize().toBits());
-        assertEquals(direct.attempts(), analyzed.attempts());
-        assertEquals(direct.sources(), analyzed.sources());
+        assertEquals(List.of(ProviderKind.BTF, ProviderKind.STATIC_DATA, ProviderKind.SYMBOL),
+                orderedProviderKinds(direct.attempts()));
+        assertEquals(3, direct.attempts().size());
+        assertEquals("provider attempts", attemptParity(direct), attemptParity(analyzed));
+        assertEquals(3, direct.sources().size());
+        assertEquals("source attempts", sourceParity(direct), sourceParity(analyzed));
         for (FactQuery<?> query : request.queries())
-            assertEquals(query.toString(), direct.result(query), analyzed.result(query));
+            assertEquals("fact semantics for " + query, factParity(direct.result(query)),
+                    factParity(analyzed.result(query)));
         logProducer(direct.producer());
         assertTrue(metrics.opens.get() > 0);
         assertEquals(metrics.opens.get(), metrics.closes.get());
@@ -309,15 +341,15 @@ public final class RawBtfScanInstrumentedTest {
         return file;
     }
 
-    private static void assertTailType(ArtifactSource source, Measurements measure, long expectedOffset) {
+    private static void assertTailType(ArtifactSource source, Measurements measure, long expectedOffset)
+            throws Exception {
         measure.mark("before-scan");
         AnalysisRequest request = AnalysisRequest.of(FactQuery.typeSize("target", POLICY));
         final KernelRecord.FactEnd[] fact = new KernelRecord.FactEnd[1];
         final KernelRecord.ScalarCandidate[] candidate = new KernelRecord.ScalarCandidate[1];
         final SourceState[] state = new SourceState[1];
         final ProviderTerminalState[] provider = new ProviderTerminalState[1];
-        ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scan(request,
-                new ProviderCall<>(KernelExtractors.btf(), new BtfInput.Raw(source, BtfTarget.AARCH64_LE)), record -> {
+        ExtractionOutcome<AnalysisSummary> outcome = scanPreparedRaw(request, source, record -> {
                     measure.mark(record.getClass().getSimpleName());
                     if (record instanceof KernelRecord.FactEnd end) fact[0] = end;
                     if (record instanceof KernelRecord.ScalarCandidate found) candidate[0] = found;
@@ -461,7 +493,7 @@ public final class RawBtfScanInstrumentedTest {
         } catch (Exception failure) { throw new AssertionError("cannot hash virtual fixture", failure); }
     }
 
-    @Test public void smallAndRealBtfHaveReadyFacts() {
+    @Test public void smallAndRealBtfHaveReadyFacts() throws Exception {
         Measurements small = new Measurements();
         scan(virtualBtf(1, 5, small), "int", small, true);
         File live = new File("/data/local/tmp/kse-pixel5-vmlinux.btf");
@@ -512,7 +544,7 @@ public final class RawBtfScanInstrumentedTest {
                 + " max_source_read=" + metrics.maxRead);
     }
 
-    @Test public void validInputsOverOldParserLimitsCompleteOnArm64Art() {
+    @Test public void validInputsOverOldParserLimitsCompleteOnArm64Art() throws Exception {
         Measurements longStrings = new Measurements();
         scan(virtualBtf(1, 129 * 1024 * 1024, longStrings), "absent", longStrings, false);
         Measurements manyTypes = new Measurements();
@@ -729,18 +761,40 @@ public final class RawBtfScanInstrumentedTest {
                 + " type_passes=" + metrics.getCompleteTypePasses());
     }
 
+    private static ExtractionOutcome<AnalysisSummary> scanPreparedRaw(AnalysisRequest request,
+            ArtifactSource source, KernelRecordSink sink) throws Exception {
+        PreparationOutcome prepared = KernelResources.prepare(KernelSource.rawBtf(source,
+                BtfTarget.AARCH64_LE));
+        assertTrue(prepared instanceof PreparationOutcome.Ready);
+        PreparedResources owner = ((PreparationOutcome.Ready) prepared).resources();
+        try {
+            BtfTable table = (BtfTable) owner.resources().get(0);
+            return KernelExtractors.btf().scan(request, table, sink);
+        } finally {
+            owner.close();
+        }
+    }
+
     private static void scan(ArtifactSource source, String typeName, Measurements measure,
-            boolean expectValue) {
+            boolean expectValue) throws Exception {
         AnalysisRequest request = AnalysisRequest.of(FactQuery.typeSize(typeName, POLICY));
         final KernelRecord.FactEnd[] fact = new KernelRecord.FactEnd[1];
         final SourceState[] state = new SourceState[1];
-        ExtractionOutcome<AnalysisSummary> result = KernelExtractors.scan(request,
-                new ProviderCall<>(KernelExtractors.btf(),
-                        new BtfInput.Raw(source, BtfTarget.AARCH64_LE)), record -> {
+        PreparationOutcome preparation = KernelResources.prepare(KernelSource.rawBtf(
+                source, BtfTarget.AARCH64_LE));
+        assertTrue(preparation instanceof PreparationOutcome.Ready);
+        PreparedResources owner = ((PreparationOutcome.Ready) preparation).resources();
+        ExtractionOutcome<AnalysisSummary> result;
+        try {
+            BtfTable table = (BtfTable) owner.resources().get(0);
+            result = KernelExtractors.btf().scan(request, table, record -> {
                     measure.sample();
                     if (record instanceof KernelRecord.SourceEnd end) state[0] = end.state();
                     if (record instanceof KernelRecord.FactEnd end) fact[0] = end;
                 });
+        } finally {
+            owner.close();
+        }
         measure.sample();
         assertTrue(result instanceof ExtractionOutcome.Completed<?>);
         assertEquals(SourceState.READY, state[0]);
@@ -754,6 +808,152 @@ public final class RawBtfScanInstrumentedTest {
         System.out.println("KSE_E1_AVD heap_high_water=" + measure.heapHighWater
                 + " native_high_water=" + measure.nativeHighWater
                 + " max_read=" + measure.maxRead);
+    }
+
+    private record ProducerParity(DistributionKind distributionKind, String rootCoordinate,
+            String version, String sourceCommit, SourceTreeState sourceTreeState) {}
+    private record ProviderParity(ProviderKind kind, ProviderTerminalState terminal, StableCode reason,
+            ProducerParity producer, List<ExtractionDiagnostic> diagnostics) {}
+    private record SourceParity(ProviderParity provider, FactScope scope, SourceKind sourceKind,
+            DetectedFormat detectedFormat, SourceState state, StableCode reason, UInt64 sourceByteCount) {}
+    private record ContributionParity(ContributionRole role, ViewParity input, SourceParity source) {}
+    private record ViewParity(ViewTerminal terminal, SourceParity root, SourceParity source,
+            List<ViewProvenance.Conversion> steps, StableCode operation,
+            List<ContributionParity> contributions) {}
+    private record LocationParity(EvidenceLocation viewLocation, EvidenceLocation leafLocation,
+            ViewParity provenance, SourceParity source) {}
+    private record DependencyParity(FactQuery<?> query, CandidateParity candidate) {}
+    private record SupportParity(FactQuery<?> query, FactValue value, EvidenceMethod method,
+            LocationParity location, SourceParity source, Map<SupportParity, Integer> supports,
+            DependencyParity dependency) {}
+    private record EvidenceParity(String evidenceType, FactKind factKind, EvidenceMethod method,
+            SourceParity source, LocationParity location, RecoveryStatus recoveryStatus,
+            Map<SupportParity, Integer> supports) {}
+    private record CandidateParity(FactValue value, VerificationLevel evidenceLevel,
+            boolean policySatisfied, Map<EvidenceParity, Integer> evidence) {}
+    private record FactAttemptParity(FactQuery<?> query, FactAttempt.State state, StableCode reason,
+            ProviderKind providerKind, ProviderParity provider, SourceParity source, ViewParity provenance) {}
+    private record SupportingFactParity(FactQuery<?> query, FactParity result) {}
+    private record FactParity(FactState state, boolean complete, Map<CandidateParity, Integer> candidates,
+            Map<FactAttemptParity, Integer> attempts, List<StableCode> diagnostics,
+            Map<SupportingFactParity, Integer> supportingFacts) {}
+
+    private static List<ProviderKind> orderedProviderKinds(List<ProviderAttempt> attempts) {
+        ArrayList<ProviderKind> kinds = new ArrayList<>();
+        for (ProviderAttempt attempt : attempts) kinds.add(attempt.kind());
+        return sorted(kinds, Comparator.comparing(ProviderKind::name));
+    }
+
+    private static Map<ProviderParity, Integer> attemptParity(FactReport report) {
+        ArrayList<ProviderParity> result = new ArrayList<>();
+        for (ProviderAttempt attempt : report.attempts()) result.add(providerParity(attempt));
+        return multiset(result);
+    }
+
+    private static Map<SourceParity, Integer> sourceParity(FactReport report) {
+        ArrayList<SourceParity> result = new ArrayList<>();
+        for (SourceAttempt source : report.sources()) result.add(sourceParity(source));
+        return multiset(result);
+    }
+
+    private static ProviderParity providerParity(ProviderAttempt attempt) {
+        ExtractorBuildIdentity producer = attempt.producer();
+        return new ProviderParity(attempt.kind(), attempt.terminal(), attempt.reason(),
+                new ProducerParity(producer.distributionKind(), producer.rootCoordinate(), producer.version(),
+                        producer.sourceCommit(), producer.sourceTreeState()), attempt.diagnostics());
+    }
+
+    private static SourceParity sourceParity(SourceAttempt source) {
+        return new SourceParity(providerParity(source.providerAttempt()), source.scope(), source.sourceKind(),
+                source.detectedFormat(), source.state(), source.reason(), source.sourceByteCount());
+    }
+
+    private static ViewParity viewParity(ViewProvenance provenance) {
+        if (provenance instanceof ViewProvenance.SingleSourcePath path)
+            return new ViewParity(path.terminal(), sourceParity(path.root()), sourceParity(path.source()),
+                    path.steps(), null, List.of());
+        ViewProvenance.CompositeView composite = (ViewProvenance.CompositeView) provenance;
+        ArrayList<ContributionParity> contributions = new ArrayList<>();
+        for (ViewProvenance.Contribution contribution : composite.contributions())
+            contributions.add(new ContributionParity(contribution.role(), viewParity(contribution.inputProvenance()),
+                    contribution.source().map(RawBtfScanInstrumentedTest::sourceParity).orElse(null)));
+        return new ViewParity(composite.terminal(), null, null, List.of(), composite.operation(), contributions);
+    }
+
+    private static LocationParity locationParity(EvidenceLocation location) {
+        if (location instanceof EvidenceLocation.ViewAndLeaf view)
+            return new LocationParity(view.viewLocation(), view.leafLocation(), viewParity(view.provenance()),
+                    sourceParity(view.source()));
+        return new LocationParity(location, location, null, null);
+    }
+
+    private static Map<EvidenceParity, Integer> evidenceParity(List<FactEvidence> evidence) {
+        ArrayList<EvidenceParity> result = new ArrayList<>();
+        for (FactEvidence item : evidence) {
+            if (item instanceof CandidateEvidence candidate) {
+                ArrayList<SupportParity> supports = new ArrayList<>();
+                for (SupportObservation support : candidate.supports()) supports.add(supportParity(support));
+                result.add(new EvidenceParity("CANDIDATE", candidate.factKind(), candidate.method(),
+                        sourceParity(candidate.source()), locationParity(candidate.location()), null,
+                        multiset(supports)));
+            } else if (item instanceof RecoveryEvidence recovery) {
+                result.add(new EvidenceParity("RECOVERY", null, recovery.method(),
+                        sourceParity(recovery.source()), locationParity(recovery.location()), recovery.status(),
+                        Map.of()));
+            } else {
+                throw new AssertionError("Unhandled fact evidence type: " + item.getClass().getName());
+            }
+        }
+        return multiset(result);
+    }
+
+    private static SupportParity supportParity(SupportObservation support) {
+        DependencyParity dependency = support.dependencyLink().map(link ->
+                new DependencyParity(link.query(), candidateParity(link.candidate()))).orElse(null);
+        return new SupportParity(support.query(), support.value(), support.method(),
+                locationParity(support.location()), support.source().map(
+                        RawBtfScanInstrumentedTest::sourceParity).orElse(null),
+                multiset(support.supports().stream()
+                        .map(RawBtfScanInstrumentedTest::supportParity).toList()), dependency);
+    }
+
+    private static CandidateParity candidateParity(ValueCandidate<?> candidate) {
+        return new CandidateParity(candidate.value(), candidate.evidenceLevel(), candidate.policySatisfied(),
+                evidenceParity(candidate.evidence()));
+    }
+
+    private static FactAttemptParity factAttemptParity(FactAttempt attempt) {
+        if (attempt instanceof FactAttempt.FromProvider fromProvider)
+            return new FactAttemptParity(attempt.query(), attempt.state(), attempt.reason(),
+                    fromProvider.provider().kind(), providerParity(fromProvider.provider()), null, null);
+        if (attempt instanceof FactAttempt.FromSource fromSource)
+            return new FactAttemptParity(attempt.query(), attempt.state(), attempt.reason(),
+                    fromSource.source().providerAttempt().kind(), null, sourceParity(fromSource.source()),
+                    fromSource.viewProvenance().map(RawBtfScanInstrumentedTest::viewParity).orElse(null));
+        return new FactAttemptParity(attempt.query(), attempt.state(), attempt.reason(), null, null, null, null);
+    }
+
+    private static FactParity factParity(FactResult<?> result) {
+        ArrayList<CandidateParity> candidates = new ArrayList<>();
+        for (ValueCandidate<?> candidate : result.candidates()) candidates.add(candidateParity(candidate));
+        ArrayList<FactAttemptParity> attempts = new ArrayList<>();
+        for (FactAttempt attempt : result.attempts()) attempts.add(factAttemptParity(attempt));
+        Map<SupportingFactParity, Integer> supporting = multiset(result.supportingFacts().stream()
+                .map(item -> new SupportingFactParity(item.query(), factParity(item.result()))).toList());
+        return new FactParity(result.state(), result.complete(), multiset(candidates), multiset(attempts),
+                result.diagnostics(), supporting);
+    }
+
+    private static <T> Map<T, Integer> multiset(Iterable<T> values) {
+        HashMap<T, Integer> counts = new HashMap<>();
+        for (T value : values) counts.merge(value, 1, Integer::sum);
+        return Map.copyOf(counts);
+    }
+
+    private static <T> List<T> sorted(List<T> values, Comparator<? super T> comparator) {
+        ArrayList<T> result = new ArrayList<>(values);
+        result.sort(comparator);
+        return List.copyOf(result);
     }
 
     private static ArtifactSource fileSource(File path, Measurements measure) {

@@ -21,7 +21,8 @@ internal object EmbeddedKallsymsParser {
     private const val MAX_SINGLE_OBJECT_BYTES = Int.MAX_VALUE - 8
     private const val MAX_WORK = 67_108_864L
     private const val MARKER_WINDOW = 4 * 1024 * 1024L
-    private const val NAME_SEARCH = 0x40000L
+    private const val MAX_ENCODED_NAME_GROUP = 256L * (0x3fffL + 2L)
+    private const val COUNT_HEADER_BYTES = 8L
     private val types = "aAbBcCdDeEfFgGiInNpPrRsStTuUvVwW?-".toSet()
     private val digitRun = (0..9).flatMap { listOf(('0'.code + it).toByte(), 0.toByte()) }
         .toByteArray()
@@ -92,25 +93,49 @@ internal object EmbeddedKallsymsParser {
             var markerAt = align(lower)
             while (token.start >= 4 && markerAt <= token.start - 4) {
                 work.tick()
-                val markers = readMarkers(bytes, size, markerAt, token.start, order,
-                    streamingTokens, checkpoint)
-                if (markers != null) {
-                    val minimum = (markers.count - 1L) * 256L + 1L
-                    val maximum = markers.count * 256L
-                    val lastMarkerAt = checkedAdd(markers.start,
-                        Math.multiplyExact(markers.count - 1L, 4L))
-                    val lastMarker = u32(bytes, size, lastMarkerAt, order) ?: continue
-                    val approximate = markerAt - lastMarker
-                    if (approximate >= 8) {
-                        var countAt = approximate and -ALIGN.toLong()
-                        val floor = if (streamingTokens) 0L else
-                            maxOf(0L, approximate - NAME_SEARCH)
+                val markerPrefix = readMarkers(bytes, size, markerAt, token.start,
+                    order, streamingTokens, checkpoint)
+                if (markerPrefix != null && possibleSuffix(markerAt, token.start,
+                    markerPrefix.count)) {
+                    val markers = markerPrefix
+                    var lowestApproximate = markerAt
+                    var prefix = 1L
+                    while (prefix <= markers.count) {
+                        val prefixAt = checkedAdd(markers.start,
+                            Math.multiplyExact(prefix - 1L, 4L))
+                        val prefixOffset = u32(bytes, size, prefixAt, order) ?: break
+                        lowestApproximate = minOf(lowestApproximate, markerAt - prefixOffset)
+                        prefix++
+                    }
+                    if (markerAt >= 8) {
+                        var countAt = markerAt and -ALIGN.toLong()
+                        // The final marker offset ends before the last group. Recovering
+                        // countAt from that geometry must also account for the 8-byte
+                        // count/base header and up to 7 bytes of marker alignment.
+                        val floor = maxOf(0L, lowestApproximate -
+                            MAX_ENCODED_NAME_GROUP - COUNT_HEADER_BYTES - (ALIGN - 1L))
                         while (countAt >= floor) {
                             work.tick()
                             val count = u32(bytes, size, countAt, order)
                             val countEnd = checkedAdd(countAt, 8)
-                            if (count != null && count in minimum..maximum &&
+                            if (count != null && count in 1L..0x1000000L &&
                                 zero(bytes, size, checkedAdd(countAt, 4), countEnd)) {
+                                val requiredMarkers = (count + 255L) / 256L
+                                val candidateMarkerAt = checkedAdd(markerAt,
+                                    Math.multiplyExact(requiredMarkers - 1L, 4L))
+                                val markerOffset = u32(bytes, size, candidateMarkerAt, order)
+                                val approximate = if (markerOffset != null &&
+                                    requiredMarkers <= markers.count) markerAt - markerOffset else -1L
+                                val inNameRange = approximate >= countAt &&
+                                    approximate - countAt <= MAX_ENCODED_NAME_GROUP +
+                                        COUNT_HEADER_BYTES + ALIGN - 1L
+                                if (!inNameRange || count < (requiredMarkers - 1L) * 256L + 1L ||
+                                    count > requiredMarkers * 256L) {
+                                    countAt -= ALIGN
+                                    continue
+                                }
+                                val candidateMarkers = Markers(markers.start,
+                                    requiredMarkers, order)
                                 val countForNames = if (streamingTokens) count else try {
                                     checkedCompactSymbolCount(count).toLong()
                                 } catch (_: SymbolProblem) {
@@ -118,16 +143,21 @@ internal object EmbeddedKallsymsParser {
                                     countAt -= ALIGN
                                     continue
                                 }
+                                if (!validMarkerSuffix(bytes, size, candidateMarkers,
+                                    token.start, countForNames, checkpoint)) {
+                                    countAt -= ALIGN
+                                    continue
+                                }
                                 var ordinaryNamesSeen = false
                                 for (uleb in listOf(false, true)) {
                                     val facts = parseNames(bytes, size, countAt + 8,
-                                        countForNames, markerAt, markers, token.values, uleb, work,
+                                        countForNames, markerAt, candidateMarkers, token.values, uleb, work,
                                         streamingTokens) ?: continue
                                     if (uleb && !facts.extension && ordinaryNamesSeen) continue
                                     if (!uleb) ordinaryNamesSeen = true
                                     var hadAddressLayout = false
                                     val block = Names(countAt, countForNames, countAt + 8,
-                                        markerAt, markers, token.values, token.start,
+                                        markerAt, candidateMarkers, token.values, token.start,
                                         token.index, uleb)
                                     for (mode in listOf("old-absolute", "old-relative",
                                         "old-percpu", "new-absolute", "new-relative",
@@ -322,11 +352,11 @@ internal object EmbeddedKallsymsParser {
         return Tokens(start, indexAt, values)
     }
 
-    private fun readMarkers(bytes: IndexedImageBytes, size: Long, start: Long, limit: Long,
-        order: Endianness, streamingTokens: Boolean,
+    private fun readMarkers(bytes: IndexedImageBytes, size: Long, start: Long,
+        limit: Long, order: Endianness, streamingTokens: Boolean,
         checkpoint: OperationCheckpoint): Markers? {
-        if (start and 7 != 0L || limit < 4 || start > limit - 4) return null
-        if (u32(bytes, size, start, order) != 0L) return null
+        if (start and 7 != 0L || limit < 4 || start > limit - 4 ||
+            u32(bytes, size, start, order) != 0L) return null
         var count = 1L
         var previous = 0L
         var cursor = start + 4L
@@ -339,9 +369,90 @@ internal object EmbeddedKallsymsParser {
             count++
             cursor = checkedAdd(cursor, 4)
         }
-        if (align(cursor) != limit || !zero(bytes, size, cursor, limit)) return null
         return Markers(start, count, order)
     }
+
+    private fun possibleSuffix(markerStart: Long, tokenStart: Long,
+        maxMarkerCount: Long): Boolean {
+        val gap = tokenStart - markerStart
+        if (gap < 4) return false
+
+        // Legacy tables have only the marker array and its alignment padding.
+        val legacyFirst = maxOf(1L, (gap - 7L) / 4L)
+        val legacyLast = gap / 4L
+        var markerCount = legacyFirst
+        while (markerCount <= legacyLast && markerCount <= maxMarkerCount) {
+            if (align(checkedAdd(markerStart, Math.multiplyExact(markerCount, 4L))) == tokenStart)
+                return true
+            markerCount++
+        }
+
+        // BE24 sequences contribute three bytes per symbol and four marker bytes
+        // per 256 symbols. The geometry bounds marker count to a few values.
+        val estimate = gap / (4L + 3L * 256L)
+        markerCount = maxOf(1L, estimate - 2L)
+        val last = minOf(maxMarkerCount, estimate + 2L)
+        while (markerCount <= last) {
+            val markerEnd = checkedAdd(markerStart,
+                Math.multiplyExact(markerCount, 4L))
+            val seqStart = align(markerEnd)
+            if (seqStart <= tokenStart) {
+                val seqGap = tokenStart - seqStart
+                var count = maxOf(1L, (seqGap - 7L) / 3L)
+                val countLast = minOf(0x1000000L, seqGap / 3L)
+                while (count <= countLast) {
+                    if ((count + 255L) / 256L == markerCount &&
+                        align(checkedAdd(seqStart, Math.multiplyExact(count, 3L))) == tokenStart)
+                        return true
+                    count++
+                }
+            }
+            markerCount++
+        }
+        return false
+    }
+
+    private fun validMarkerSuffix(bytes: IndexedImageBytes, size: Long,
+        markers: Markers, tokenStart: Long, symbolCount: Long,
+        checkpoint: OperationCheckpoint): Boolean {
+        if (symbolCount !in 1L..0x1000000L ||
+            markers.count != (symbolCount + 255L) / 256L) return false
+        val markerEnd = checkedAdd(markers.start, Math.multiplyExact(markers.count, 4L))
+        val seqStart = align(markerEnd)
+        if (seqStart > tokenStart || !zero(bytes, size, markerEnd, seqStart)) return false
+
+        // Legacy kernels place token strings immediately after the padded marker table.
+        if (seqStart == tokenStart) return true
+
+        val seqBytes = Math.multiplyExact(symbolCount, 3L)
+        val seqEnd = checkedAdd(seqStart, seqBytes)
+        if (align(seqEnd) != tokenStart || !zero(bytes, size, seqEnd, tokenStart))
+            return false
+        val bitmapBytes = Math.addExact(symbolCount, 7L) / 8L
+        val seen = try { ByteArray(bitmapBytes.toInt()) }
+            catch (_: OutOfMemoryError) { throw SymbolAllocationFailure() }
+        var index = 0L
+        while (index < symbolCount) {
+            if (index and 0xfffL == 0L) checkpoint.check()
+            val at = checkedAdd(seqStart, Math.multiplyExact(index, 3L))
+            val value = ((bytes[at].toInt() and 0xff) shl 16) or
+                ((bytes[at + 1].toInt() and 0xff) shl 8) or
+                (bytes[at + 2].toInt() and 0xff)
+            if (value.toLong() >= symbolCount) return false
+            val slot = value ushr 3
+            val bit = 1 shl (value and 7)
+            if (seen[slot].toInt() and bit != 0) return false
+            seen[slot] = (seen[slot].toInt() or bit).toByte()
+            index++
+        }
+        return true
+    }
+
+    internal fun validateSequenceSuffix(reader: BoundedReader, size: Long,
+        markerStart: Long, markerCount: Long, tokenStart: Long, symbolCount: Long,
+        checkpoint: OperationCheckpoint): Boolean = validMarkerSuffix(
+        IndexedImageBytes(reader, size), size, Markers(markerStart, markerCount,
+            Endianness.LITTLE), tokenStart, symbolCount, checkpoint)
 
     internal fun markerDeltaAllowed(previous: Long, next: Long, streamingTokens: Boolean): Boolean {
         val maximumDelta = if (streamingTokens) 0x400100L else 0x40000L

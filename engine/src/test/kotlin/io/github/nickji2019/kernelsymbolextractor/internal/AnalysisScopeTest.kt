@@ -2,59 +2,10 @@ package io.github.nickji2019.kernelsymbolextractor.internal
 
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.internal.session.QueryPlanner
-import io.github.nickji2019.kernelsymbolextractor.internal.session.MaterialGraph
-import io.github.nickji2019.kernelsymbolextractor.internal.session.MaterialChildKey
-import io.github.nickji2019.kernelsymbolextractor.internal.session.MaterialChildTerminal
-import io.github.nickji2019.kernelsymbolextractor.internal.session.ImagePreparer
-import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchImageFaults
-import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class AnalysisScopeTest {
-    @Test fun materialGraphSharesOneRootLeaseAndKeepsSiblingChildrenSeparate() {
-        var opens = 0
-        var closes = 0
-        val source = ArtifactSource {
-            opens++
-            object : ArtifactSource.ReadLease {
-                override fun size() = 0L
-                override fun readFully(offset: Long, length: Int): ByteChunk = error("empty source")
-                override fun close() { closes++ }
-            }
-        }
-        val rawBtf = KernelInput.rawBtf(source, BtfTarget.AARCH64_LE)
-        val symbolMap = KernelInput.systemMap(source)
-        val graph = MaterialGraph(listOf(rawBtf, symbolMap), ScratchImageFaults.NONE,
-            ImagePreparer { _, _, _, _ -> error("no image in this fixture") })
-        assertEquals(1, graph.rootsInCallerOrder().size)
-        val root = graph.rootsInCallerOrder().single()
-        assertEquals(listOf(rawBtf, symbolMap), root.inputs())
-
-        assertTrue(root.beginBtfConversion(SourceKind.RAW_BTF, BtfTarget.AARCH64_LE))
-        assertFalse(root.beginBtfConversion(SourceKind.RAW_BTF, BtfTarget.AARCH64_LE))
-        val symbolInput = SymbolInput.SystemMap(source)
-        assertTrue(root.beginSymbol(symbolInput))
-        assertFalse(root.beginSymbol(symbolInput))
-        root.recordBtfTerminal(SourceKind.RAW_BTF, BtfTarget.AARCH64_LE,
-            MaterialChildTerminal(SourceState.READY, "fixture.btf_ready"))
-        root.recordSymbolTerminal(symbolInput, SourceState.EMPTY, "fixture.empty")
-        assertEquals(SourceState.READY, root.terminal(
-            MaterialChildKey.Btf(SourceKind.RAW_BTF, BtfTarget.AARCH64_LE))?.state)
-        assertEquals(SourceState.EMPTY, root.terminal(
-            MaterialChildKey.Symbol(symbolInput))?.state)
-
-        val result = graph.withOpenRoots({ source, callback -> EngineBridge.withSource(source, callback) },
-            java.util.function.Function { roots ->
-                assertEquals(1, roots.size)
-                assertSame(root, roots.single())
-                "done"
-            })
-        assertEquals("done", result)
-        assertEquals(1, opens)
-        assertEquals(1, closes)
-    }
-
     @Test fun plannerKeepsCallerOrderAndAddsExactDeduplicatedDependencies() {
         val scope = FactScope.kernelModule("vendor")
         val policy = VerificationPolicy.RequireIndependentFamilies(1)
@@ -86,5 +37,42 @@ class AnalysisScopeTest {
 
         assertEquals(4, graph.hiddenQueries.size)
         assertEquals(4, graph.edges.map { it.nodeKey }.distinct().size)
+    }
+
+    @Test fun physicalLayoutQueriesPreplanOneHiddenPayloadQueryPerDistinctView() {
+        val source = ArtifactSource { error("planning must not open a source") }
+        val input = KernelInput.rawFdt(source)
+        val view = DeviceTreeView.base(DeviceTreeChild.index(input, 0))
+        val region = FactQuery.physicalRegion(view, "Kernel")
+        val load = FactQuery.kernelPhysicalLoad(view)
+        val offset = FactQuery.kernelPhysicalOffset(view)
+        val payload = FactQuery.deviceTreeProperty(view, "/sw/uefi/uefiplat", "payload")
+
+        val graph = QueryPlanner.plan(AnalysisRequest.of(region, load, offset))
+
+        assertEquals(listOf(region, load, offset, payload), graph.plannedRequest.queries())
+        assertEquals(listOf(payload), graph.hiddenQueries)
+        assertSame(graph.plannedRequest.queries().last(), graph.hiddenQueries.single())
+        assertEquals(listOf(region, load, offset), graph.callerQueries)
+    }
+
+    @Test fun physicalLayoutReusesExplicitCallerPayloadQueryAndKeepsDistinctViewsSeparate() {
+        val source = ArtifactSource { error("planning must not open a source") }
+        val input = KernelInput.rawFdt(source)
+        val firstView = DeviceTreeView.base(DeviceTreeChild.index(input, 0))
+        val secondView = DeviceTreeView.base(DeviceTreeChild.index(input, 1))
+        val payload = FactQuery.deviceTreeProperty(firstView, "/sw/uefi/uefiplat", "payload")
+        val region = FactQuery.physicalRegion(firstView, "Kernel")
+        val load = FactQuery.kernelPhysicalLoad(firstView)
+        val otherLoad = FactQuery.kernelPhysicalLoad(secondView)
+
+        val graph = QueryPlanner.plan(AnalysisRequest.of(region, payload, load, otherLoad))
+
+        assertEquals(listOf(region, payload, load, otherLoad,
+            FactQuery.deviceTreeProperty(secondView, "/sw/uefi/uefiplat", "payload")),
+            graph.plannedRequest.queries())
+        assertEquals(listOf(graph.plannedRequest.queries().last()), graph.hiddenQueries)
+        assertSame(payload, graph.plannedRequest.queries()[1])
+        assertEquals(0, graph.hiddenQueries.count { it == payload })
     }
 }

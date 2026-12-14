@@ -3,10 +3,6 @@ package io.github.nickji2019.kernelsymbolextractor.internal.symbol
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import io.github.nickji2019.kernelsymbolextractor.internal.session.SourceReader
-import java.nio.ByteBuffer
-import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
-import java.nio.charset.StandardCharsets
 
 internal class SymbolAllocationFailure : RuntimeException()
 
@@ -53,46 +49,29 @@ internal object TextSymbolParser {
             checkpoint.check()
             if (!streaming && lineLength > EAGER_MAX_LINE)
                 throw SymbolProblem(SourceState.LIMIT_EXCEEDED, "symbol.line_limit")
-            val length = if (lineLength > 0 && bytes[lineLength - 1] == 13.toByte())
-                lineLength - 1 else lineLength
-            val line = try {
-                StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(bytes, 0, length)).toString().trim(' ', '\t')
-            } catch (_: CharacterCodingException) {
-                throw SymbolProblem(SourceState.SOURCE_CORRUPT, "symbol.text_malformed")
-            }
-            if (line.isNotEmpty()) {
-                val parts = line.split(Regex("[ \\t]+"))
-                if (parts.size !in 3..4 || parts[0].length !in 1..16 ||
-                    !parts[0].all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' } ||
-                    parts[1].length != 1 || parts[2].isEmpty() || parts[2].any {
-                        it.isWhitespace() || it.isISOControl()
-                    } ||
-                    (parts.size == 4 && (kind == SourceKind.SYSTEM_MAP ||
-                        parts[3].length < 3 || !parts[3].startsWith('[') ||
-                        !parts[3].endsWith(']'))))
+            val parsed = when (val result = SymbolTextRecordSyntax.parse(bytes, lineLength, kind)) {
+                SymbolTextRecordSyntax.ParsedLine.Empty -> null
+                is SymbolTextRecordSyntax.ParsedLine.Valid -> result.record
+                SymbolTextRecordSyntax.ParsedLine.Malformed ->
                     throw SymbolProblem(SourceState.SOURCE_CORRUPT, "symbol.text_malformed")
-                val address = try { java.lang.Long.parseUnsignedLong(parts[0], 16) }
-                    catch (_: NumberFormatException) {
-                        throw SymbolProblem(SourceState.SOURCE_CORRUPT, "symbol.text_malformed")
-                    }
+            }
+            if (parsed != null) {
                 if (!streaming && records == EAGER_MAX_RECORDS) throw SymbolProblem(
                     SourceState.LIMIT_EXCEEDED, "symbol.record_limit")
                 if (records == Long.MAX_VALUE) throw SymbolProblem(SourceState.LIMIT_EXCEEDED,
                     "symbol.record_unrepresentable")
                 records++
-                if (parts.size == 3) {
-                    val absolute = parts[1] == "A" || parts[1] == "a"
+                if (parsed.module == null) {
+                    val absolute = parsed.type == 'A' || parsed.type == 'a'
                     if (!absolute) {
                         ordinaryRecords++
-                        if (address != 0L) ordinaryNonZero++
+                        if (parsed.address != 0L) ordinaryNonZero++
                     }
                     val location = if (kind == SourceKind.PROC_KALLSYMS)
                         EvidenceLocation.LiveRecord(UInt64.fromBits(lineNumber))
                     else EvidenceLocation.ArtifactByteRange(UInt64.fromBits(lineStart),
                         UInt64.fromBits(end - lineStart))
-                    accept(SymbolEntry(parts[2], address, parts[1][0], location,
+                    accept(SymbolEntry(parsed.name, parsed.address, parsed.type, location,
                         absolute = absolute))
                 }
             }

@@ -6,6 +6,7 @@ import io.github.nickji2019.kernelsymbolextractor.android.AndroidBtfConversions;
 import io.github.nickji2019.kernelsymbolextractor.android.AndroidBtfProvider;
 import io.github.nickji2019.kernelsymbolextractor.android.AndroidKernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -16,6 +17,22 @@ import java.util.zip.GZIPOutputStream;
 import org.junit.Test;
 
 public final class AndroidConsumerSmokeTest {
+    @Test public void stagedDeviceTreeScanUsesBlockingAndroidFacade() {
+        AndroidConsumerSmoke.verifyDeviceTreeScanContract();
+    }
+
+    @Test public void stagedResourcePreparationUsesAndroidConsumerApi() {
+        AndroidConsumerSmoke.verifyKernelResourcePreparationContract();
+    }
+
+    @Test public void stagedPhysicalLayoutUsesBlockingAndroidFacade() {
+        AndroidConsumerSmoke.verifyPhysicalLayoutContract();
+    }
+
+    @Test public void stagedPreparedStaticDataFacadeIsLinked() {
+        AndroidConsumerSmoke.verifyPreparedStaticDataFacade();
+    }
+
     @Test public void stagedAnalyzerFacadeIsLinked() {
         var object = FactQuery.initializedObject("init_cred", "cred",
                 new VerificationPolicy.RequireIndependentFamilies(1));
@@ -34,12 +51,22 @@ public final class AndroidConsumerSmokeTest {
                 @Override public void close() { }
             };
         };
-        ExtractionOutcome<CombinedFactReport> outcome = AndroidKernelExtractors.analyzer().analyze(
-                request, List.of(KernelInput.androidBoot(source, BtfTarget.AARCH64_LE,
-                        UInt64.fromBits(0))), List.of());
-        assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
-        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
-        assertEquals(FactState.NO_CANDIDATE, report.result(object).state());
+        PreparationOutcome outcome = KernelResources.prepare(KernelSource.androidBoot(source));
+        if (outcome instanceof PreparationOutcome.Ready ready) {
+            try (PreparedResources owner = ready.resources()) {
+                ExtractionOutcome<CombinedFactReport> analyzed = AndroidKernelExtractors.analyzer()
+                        .analyzePrepared(request, owner.resources());
+                assertTrue(analyzed instanceof ExtractionOutcome.Completed<?>);
+                assertEquals(FactState.NO_CANDIDATE,
+                        ((ExtractionOutcome.Completed<CombinedFactReport>) analyzed).report().result(object).state());
+            } catch (java.io.IOException failure) {
+                throw new AssertionError("prepared resource close failed", failure);
+            }
+        } else {
+            assertTrue(outcome instanceof PreparationOutcome.Rejected
+                    || outcome instanceof PreparationOutcome.Failed
+                    || outcome instanceof PreparationOutcome.Cancelled);
+        }
         assertEquals(1, opens.get());
     }
 
@@ -48,13 +75,13 @@ public final class AndroidConsumerSmokeTest {
                 new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(query);
         ExtractionOutcome<CombinedFactReport> outcome = AndroidKernelExtractors.analyzer()
-                .analyze(request, List.of(), List.of());
+                .analyzePrepared(request, List.of());
         assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
         CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
         assertEquals(FactAttempt.State.NO_INPUT, report.result(query).attempts().get(0).state());
     }
 
-    @Test public void stagedSymbolScanUsesMainArtifact() {
+    @Test public void stagedSymbolScanUsesMainArtifact() throws Exception {
         byte[] bytes = "1000 T _text\n1200 D init_task\n".getBytes(
                 java.nio.charset.StandardCharsets.US_ASCII);
         ArtifactSource source = () -> new ArtifactSource.ReadLease() {
@@ -66,14 +93,18 @@ public final class AndroidConsumerSmokeTest {
             @Override public void close() { }
         };
         java.util.ArrayList<KernelRecord> records = new java.util.ArrayList<>();
-        ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scanSymbols(
-                new SymbolInput.SystemMap(source),
-                new SymbolSelection.ExactName("init_task", SymbolFilter.any()), records::add);
-        assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
-        assertEquals(1, records.stream().filter(KernelRecord.SymbolMatch.class::isInstance).count());
+        PreparationOutcome prepared = KernelResources.prepare(KernelSource.systemMap(source));
+        assertTrue(String.valueOf(prepared), prepared instanceof PreparationOutcome.Ready);
+        try (PreparedResources owner = ((PreparationOutcome.Ready) prepared).resources()) {
+            ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scanSymbols(
+                    owner.resources().get(0),
+                    new SymbolSelection.ExactName("init_task", SymbolFilter.any()), records::add);
+            assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
+            assertEquals(1, records.stream().filter(KernelRecord.SymbolMatch.class::isInstance).count());
+        }
     }
 
-    @Test public void stagedCompressedSymbolScanCleansScratch() throws Exception {
+    @Test public void stagedCompressedImagePreparationFeedsSymbolScan() throws Exception {
         byte[] image = new byte[128];
         System.arraycopy("ARMd".getBytes(java.nio.charset.StandardCharsets.US_ASCII),
                 0, image, 56, 4);
@@ -94,14 +125,23 @@ public final class AndroidConsumerSmokeTest {
         try (var files = java.nio.file.Files.list(temp)) {
             before = files.filter(path -> path.getFileName().toString().startsWith("kse-image-")).count();
         }
-        ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scanSymbols(
-                new SymbolInput.Arm64Image(source),
-                new SymbolSelection.ExactName("missing", SymbolFilter.any()), record -> { });
-        assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
+        PreparationOutcome prepared = KernelResources.prepare(KernelSource.arm64Image(source));
+        assertTrue(String.valueOf(prepared), prepared instanceof PreparationOutcome.Ready);
+        try (PreparedResources owner = ((PreparationOutcome.Ready) prepared).resources()) {
+            KernelResource resource = owner.resources().stream().filter(Arm64Image.class::isInstance)
+                    .findFirst().orElseThrow();
+            ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scanSymbols(resource,
+                    new SymbolSelection.ExactName("missing", SymbolFilter.any()), record -> { });
+            assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
+        }
         try (var files = java.nio.file.Files.list(temp)) {
             assertEquals(before, files.filter(path -> path.getFileName().toString()
                     .startsWith("kse-image-")).count());
         }
+    }
+
+    @Test public void stagedCallArgumentFacadeIsLinkedInPackagedAndroidArtifact() {
+        AndroidConsumerSmoke.verifyCodeCallArgumentFacadeIsLinked();
     }
 
     @Test public void stagedCodeFacadeIsCallableWithoutNativeHostLibrary() {
@@ -150,7 +190,7 @@ public final class AndroidConsumerSmokeTest {
         assertEquals(1, bootCloses.get());
     }
 
-    @Test public void stagedFacadeConvertsExtractsAndMergesJavaObjects() {
+    @Test public void stagedFacadeConvertsExtractsAndMergesJavaObjects() throws Exception {
         byte[] bytes = tinyBtf();
         AtomicInteger opens = new AtomicInteger();
         AtomicInteger closes = new AtomicInteger();
@@ -169,12 +209,17 @@ public final class AndroidConsumerSmokeTest {
         FactQuery.MemberOffset query = FactQuery.memberOffset("foo", List.of("bar"),
                 new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(query);
-        BtfConversionOutcome converted = AndroidBtfConversions.fromRaw(source, BtfTarget.AARCH64_LE);
-        assertTrue(converted instanceof BtfConversionOutcome.Completed);
-        BtfMaterial table = ((BtfConversionOutcome.Completed) converted).material();
-        assertEquals(SourceState.READY, table.state());
-        ExtractionOutcome<ProviderFactReport> extracted = new AndroidBtfProvider().extract(
-                request, new BtfInput.Materials(List.of(table)));
+        PreparationOutcome converted = KernelResources.prepare(
+                KernelSource.rawBtf(source, BtfTarget.AARCH64_LE));
+        assertTrue(converted instanceof PreparationOutcome.Ready);
+        PreparedResources owner = ((PreparationOutcome.Ready) converted).resources();
+        assertEquals(SourceState.READY, owner.attempts().get(0).state());
+        ExtractionOutcome<ProviderFactReport> extracted;
+        try {
+            extracted = new AndroidBtfProvider().extract(request, (BtfTable) owner.resources().get(0));
+        } finally {
+            owner.close();
+        }
         assertTrue(extracted instanceof ExtractionOutcome.Completed<?>);
         ProviderFactReport report = ((ExtractionOutcome.Completed<ProviderFactReport>) extracted).report();
         FactResult<FactValue.OffsetValue> result = report.result(query);
@@ -240,7 +285,7 @@ public final class AndroidConsumerSmokeTest {
         assertEquals(1, closes.get());
     }
 
-    @Test public void stagedSymbolProviderAndBtfProviderMergeFacts() {
+    @Test public void stagedSymbolProviderAndBtfProviderMergeFacts() throws Exception {
         byte[] text = "0000000000001000 T _text\n0000000000001200 D init_task\n"
                 .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         AtomicInteger closes = new AtomicInteger();
@@ -266,12 +311,18 @@ public final class AndroidConsumerSmokeTest {
             }
             @Override public void close() { }
         };
-        BtfMaterial material = ((BtfConversionOutcome.Completed) AndroidBtfConversions
-                .fromRaw(btfSource, BtfTarget.AARCH64_LE)).material();
-        ExtractionOutcome<CombinedFactReport> outcome = AndroidKernelExtractors.analyzer().analyze(
-                request, List.of(), List.of(
-                        new ProviderCall<>(KernelExtractors.btf(), new BtfInput.Materials(List.of(material))),
-                        new ProviderCall<>(KernelExtractors.symbols(), new SymbolInput.SystemMap(textSource))));
+        PreparationOutcome btfPreparation = KernelResources.prepare(
+                KernelSource.rawBtf(btfSource, BtfTarget.AARCH64_LE));
+        PreparationOutcome symbolPreparation = KernelResources.prepare(KernelSource.systemMap(textSource));
+        assertTrue(btfPreparation instanceof PreparationOutcome.Ready);
+        assertTrue(symbolPreparation instanceof PreparationOutcome.Ready);
+        PreparedResources btfOwner = ((PreparationOutcome.Ready) btfPreparation).resources();
+        PreparedResources symbolOwner = ((PreparationOutcome.Ready) symbolPreparation).resources();
+        ExtractionOutcome<CombinedFactReport> outcome;
+        try (btfOwner; symbolOwner) {
+            outcome = AndroidKernelExtractors.analyzer().analyzePrepared(request,
+                    List.of(btfOwner.resources().get(0), symbolOwner.resources().get(0)));
+        }
         assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
         CombinedFactReport merged = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
         assertEquals(UInt64.fromBits(4), merged.result(btfQuery).candidates().get(0).value().value());

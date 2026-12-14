@@ -94,9 +94,17 @@ public final class ObservationBatch {
             if (local && attempt instanceof FactAttempt.FromSource from
                     && !sourceAttempts.contains(from.source()))
                 throw new IllegalArgumentException("fact attempt source closure");
+            if (attempt instanceof FactAttempt.FromSource from && from.viewProvenance().isPresent()) {
+                Set<SourceAttempt> lineage = identitySet();
+                collectProvenanceSources(from.viewProvenance().get(), lineage);
+                for (SourceAttempt source : lineage)
+                    if (local ? !sourceAttempts.contains(source)
+                            : !sourceAttempts.contains(source) && !permittedExternalSources.contains(source))
+                        throw new IllegalArgumentException("fact attempt view source closure");
+            }
         }
         for (ValueCandidate<?> candidate : result.candidates())
-            for (CandidateEvidence evidence : candidate.evidence())
+            for (FactEvidence evidence : candidate.evidence())
                 validateEvidence(kind, query, evidence, sourceAttempts, permittedExternalSources,
                         local, identitySet());
         for (SupportingFact<?> support : result.supportingFacts())
@@ -118,7 +126,7 @@ public final class ObservationBatch {
         for (ValueCandidate<?> candidate : result.candidates()) {
             if (!query.valueClass().isInstance(candidate.value()))
                 throw new IllegalArgumentException("supporting candidate value");
-            for (CandidateEvidence evidence : candidate.evidence())
+            for (FactEvidence evidence : candidate.evidence())
                 prevalidateEvidence(query, evidence, activeSupports);
         }
         for (SupportingFact<?> support : result.supportingFacts())
@@ -127,13 +135,21 @@ public final class ObservationBatch {
         done.add(result);
     }
 
-    private static void prevalidateEvidence(FactQuery<?> query, CandidateEvidence evidence,
+    private static void prevalidateEvidence(FactQuery<?> query, FactEvidence evidence,
             Set<SupportObservation> activeSupports) {
-        if (evidence.factKind() != query.factKind() || !evidence.method().supports(query)
+        if (!evidence.method().supports(query)
                 || !evidence.source().scope().equals(query.scope())
-                || evidence.source().state() != SourceState.READY
                 || evidence.providerKind() != evidence.source().providerAttempt().kind())
             throw new IllegalArgumentException("supporting evidence identity");
+        if (evidence instanceof CandidateEvidence ordinary) {
+            if (ordinary.factKind() != query.factKind() || evidence.source().state() != SourceState.READY)
+                throw new IllegalArgumentException("supporting evidence identity");
+        } else if (!(evidence instanceof RecoveryEvidence recovered)
+                || recovered.source().state() != SourceState.PARTIAL
+                || recovered.status() != RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE
+                || evidence.providerKind() != ProviderKind.BTF) {
+            throw new IllegalArgumentException("supporting recovery identity");
+        }
         if (evidence.location() instanceof EvidenceLocation.ViewAndLeaf view
                 && view.source() != evidence.source())
             throw new IllegalArgumentException("view leaf source binding");
@@ -163,7 +179,7 @@ public final class ObservationBatch {
                             && support.source().orElse(null) == evidence.source()
                             && evidence.supports().equals(support.supports()));
             if (!bound) throw new IllegalArgumentException("dependency link provenance binding");
-            for (CandidateEvidence evidence : link.candidate().evidence())
+            for (FactEvidence evidence : link.candidate().evidence())
                 prevalidateEvidence(link.query(), evidence, activeSupports);
         }
         for (SupportObservation child : support.supports())
@@ -177,10 +193,13 @@ public final class ObservationBatch {
         for (SupportingFact<?> supporting : result.supportingFacts()) {
             FactResult<?> nested = supporting.result();
             for (FactAttempt attempt : nested.attempts()) {
-                if (attempt instanceof FactAttempt.FromSource from) sources.add(from.source());
+                if (attempt instanceof FactAttempt.FromSource from) {
+                    sources.add(from.source());
+                    from.viewProvenance().ifPresent(path -> collectProvenanceSources(path, sources));
+                }
             }
             for (ValueCandidate<?> candidate : nested.candidates())
-                for (CandidateEvidence evidence : candidate.evidence()) {
+                for (FactEvidence evidence : candidate.evidence()) {
                     sources.add(evidence.source());
                     collectProvenanceSources(evidence.location(), sources);
                 }
@@ -188,12 +207,16 @@ public final class ObservationBatch {
         }
     }
 
-    private static void validateEvidence(ProviderKind kind, FactQuery<?> query, CandidateEvidence evidence,
+    private static void validateEvidence(ProviderKind kind, FactQuery<?> query, FactEvidence evidence,
             Set<SourceAttempt> localSources, Set<SourceAttempt> permittedExternalSources,
             boolean local, Set<SupportObservation> active) {
-        if (evidence.factKind() != query.factKind() || !evidence.method().supports(query)
+        boolean validEvidence = evidence instanceof CandidateEvidence ordinary
+                ? ordinary.factKind() == query.factKind() && evidence.source().state() == SourceState.READY
+                : evidence instanceof RecoveryEvidence recovered
+                    && recovered.status() == RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE
+                    && evidence.source().state() == SourceState.PARTIAL && kind == ProviderKind.BTF;
+        if (!validEvidence || !evidence.method().supports(query)
                 || !evidence.source().scope().equals(query.scope())
-                || evidence.source().state() != SourceState.READY
                 || evidence.providerKind() != evidence.source().providerAttempt().kind()
                 || local && (evidence.providerKind() != kind || !localSources.contains(evidence.source()))
                 || !local && !permittedExternalSources.contains(evidence.source()))
@@ -219,9 +242,11 @@ public final class ObservationBatch {
                             && support.source().orElse(null) == evidence.source()
                             && evidence.supports().equals(support.supports()));
             if (!boundEvidence) throw new IllegalArgumentException("dependency link provenance binding");
-            for (CandidateEvidence evidence : link.candidate().evidence()) {
+            for (FactEvidence evidence : link.candidate().evidence()) {
                 FactQuery<?> query = link.query();
-                if (evidence.factKind() != query.factKind() || !evidence.method().supports(query)
+                if (evidence instanceof CandidateEvidence ordinary
+                        && ordinary.factKind() != query.factKind() || !evidence.method().supports(query)
+                        || evidence instanceof RecoveryEvidence
                         || !evidence.source().scope().equals(query.scope())
                         || evidence.source().state() != SourceState.READY
                         || evidence.providerKind() != evidence.source().providerAttempt().kind())

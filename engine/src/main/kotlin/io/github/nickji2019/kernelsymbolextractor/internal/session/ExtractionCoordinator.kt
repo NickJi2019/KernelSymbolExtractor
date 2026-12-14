@@ -8,7 +8,9 @@ import io.github.nickji2019.kernelsymbolextractor.internal.btf.BtfEvidenceProvid
 import io.github.nickji2019.kernelsymbolextractor.internal.btf.UnrepresentableBtfCount
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactResolver
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ResolvedBtfOccurrence
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchResourceFailed
+import io.github.nickji2019.kernelsymbolextractor.api.PreparedResourcesAccess
 import io.github.nickji2019.kernelsymbolextractor.internal.reconcile.EvidenceReconciler
 
 internal object ExtractionCoordinator {
@@ -108,21 +110,29 @@ internal object ExtractionCoordinator {
     fun extractBtf(request: ExtractionRequestSet?, submitted: List<BtfMaterial>?,
         limits: ExtractionLimits,
         producer: () -> ExtractorBuildIdentity = { BuildIdentityProvider.current() },
-    ): ExtractionOutcome<ProviderReport> {
+    ): ExtractionOutcome<ProviderReport> = extractBtfOccurrences(request,
+        submitted?.map(::ResolvedBtfOccurrence), limits, producer, enforceOccurrenceCount = true)
+
+    private fun extractBtfOccurrences(request: ExtractionRequestSet?,
+        submitted: List<ResolvedBtfOccurrence>?, limits: ExtractionLimits,
+        producer: () -> ExtractorBuildIdentity, enforceOccurrenceCount: Boolean):
+        ExtractionOutcome<ProviderReport> {
         if (request == null || submitted == null) return rejected("object.null")
         val checkpoint = OperationCheckpoint()
         return try {
             checkpoint.check()
-            val materials = try { java.util.List.copyOf(submitted) }
+            val occurrences = try { java.util.List.copyOf(submitted) }
                 catch (_: Exception) { return rejected("object.invalid") }
             RequestValidator.validate(request, limits)?.let { return rejected(it.value()) }
             val probes = RequestValidator.expected(request, ProviderKind.BTF)
             if (probes.isEmpty()) return rejected("provider.no_requested_probes")
-            if (materials.isEmpty()) return rejected("input.empty")
-            if (materials.size > limits.maxRootArtifacts()) return rejected("object.limit")
+            if (occurrences.isEmpty()) return rejected("input.empty")
+            if (enforceOccurrenceCount && occurrences.size > limits.maxRootArtifacts())
+                return rejected("object.limit")
             var total = 0L
-            for (material in materials) {
+            for (occurrence in occurrences) {
                 checkpoint.check()
+                val material = occurrence.material
                 if (material.state() in setOf(SourceState.SYMBOL_ABSENT,
                     SourceState.SYMBOL_AMBIGUOUS, SourceState.REDACTED, SourceState.DENIED))
                     return rejected("provider.contract_violation")
@@ -132,7 +142,8 @@ internal object ExtractionCoordinator {
                 total += size
             }
             val built = producer()
-            val provider = BtfEvidenceProvider.collect(materials, probes, limits, checkpoint, built)
+            val provider = BtfEvidenceProvider.collectOccurrences(occurrences, probes, limits,
+                checkpoint, built)
             checkpoint.check()
             if (!MergeValidationBridge.validateProvider(request, provider)) rejected("provider.contract_violation")
             else ExtractionOutcome.Completed(provider)
@@ -154,6 +165,74 @@ internal object ExtractionCoordinator {
             ExtractionOutcome.Failed<ProviderReport>(FailureStage.INTERNAL_INVARIANT,
                 ExtractionFailure(StableCode("internal.invariant"), StableCode("extract.exception")))
         }
+    }
+
+    /** Converts already-selected BTF/Image resources under one caller-held multi-owner borrow. */
+    fun extractPreparedBtf(request: ExtractionRequestSet?, submitted: List<KernelResource>?,
+        borrow: PreparedResourcesAccess.CallBorrow?, limits: ExtractionLimits,
+        producer: () -> ExtractorBuildIdentity = { BuildIdentityProvider.current() }):
+        ExtractionOutcome<ProviderReport> {
+        if (request == null || submitted == null || borrow == null) return rejected("object.null")
+        val checkpoint = OperationCheckpoint()
+        return try {
+            checkpoint.check()
+            val resources = try { java.util.List.copyOf(submitted) }
+                catch (_: Exception) { return rejected("object.invalid") }
+            if (resources.isEmpty()) return rejected("input.empty")
+            if (resources.size > limits.maxRootArtifacts()) return rejected("object.limit")
+            val materials = ArrayList<ResolvedBtfOccurrence>(resources.size)
+            for (resource in resources) {
+                checkpoint.check()
+                if (resource !is BtfTable && resource !is Arm64Image)
+                    return rejected("btf.input_invalid")
+                val reader = SourceReader.fromPrepared(borrow, resource, checkpoint)
+                val rootSize = borrow.rootSourceSize(resource)
+                try {
+                    materials += ArtifactResolver.convertPreparedOccurrences(resource, reader, rootSize, checkpoint)
+                } catch (_: OptionalReadFailed) {
+                    materials += ResolvedBtfOccurrence(preparedReadFailure(resource, rootSize,
+                        "input.read_failed"))
+                } catch (_: OptionalAccessDenied) {
+                    materials += ResolvedBtfOccurrence(preparedReadFailure(resource, rootSize,
+                        "input.read_failed"))
+                }
+            }
+            checkpoint.check()
+            extractBtfOccurrences(request, materials, limits, producer, enforceOccurrenceCount = false)
+        } catch (stopped: OperationStop) {
+            ExtractionOutcome.Cancelled(stopped.reason)
+        } catch (_: InputCleanupFailed) {
+            ExtractionOutcome.Failed(FailureStage.CLEANUP,
+                ExtractionFailure(StableCode("resource.failed"), StableCode("resource.cleanup_failed")))
+        } catch (_: ScratchResourceFailed) {
+            resourceFailure("resource.scratch_failed")
+        } catch (failure: InputFailed) {
+            ExtractionOutcome.Failed(FailureStage.COORDINATION,
+                ExtractionFailure(StableCode("input.failed"), failure.detail))
+        } catch (_: OutOfMemoryError) {
+            try { checkpoint.check() } catch (stopped: OperationStop) {
+                return ExtractionOutcome.Cancelled(stopped.reason)
+            }
+            resourceFailure("resource.allocation_failed")
+        } catch (_: Exception) {
+            try { checkpoint.check() } catch (stopped: OperationStop) {
+                return ExtractionOutcome.Cancelled(stopped.reason)
+            }
+            ExtractionOutcome.Failed(FailureStage.INTERNAL_INVARIANT,
+                ExtractionFailure(StableCode("internal.invariant"), StableCode("extract.exception")))
+        }
+    }
+
+    private fun preparedReadFailure(resource: KernelResource, rootSize: Long, reason: String): BtfMaterial {
+        val origin = resource.origin()
+        val target = when (resource) {
+            is BtfTable -> resource.target()
+            is Arm64Image -> if (resource.endianness() == Endianness.LITTLE)
+                BtfTarget.AARCH64_LE else BtfTarget.AARCH64_BE
+            else -> BtfTarget.AARCH64_LE
+        }
+        return BtfMaterial(origin.sourceKind(), origin.format(), target, SourceState.READ_FAILED,
+            StableCode(reason), UInt64.fromBits(rootSize), origin.steps(), null)
     }
 
     private fun conversionRejected(detail: String): BtfConversionOutcome.Rejected =

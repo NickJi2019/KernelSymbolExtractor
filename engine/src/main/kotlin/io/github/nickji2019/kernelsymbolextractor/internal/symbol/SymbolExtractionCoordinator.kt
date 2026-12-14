@@ -6,6 +6,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
 import io.github.nickji2019.kernelsymbolextractor.internal.ExtractionLimits
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactResolver
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ElfSymbolCompanion
 import io.github.nickji2019.kernelsymbolextractor.internal.input.PreparedSymbolImage
 import io.github.nickji2019.kernelsymbolextractor.internal.input.PreparedSymbolAccess
 import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolImageAccess
@@ -15,6 +16,62 @@ import io.github.nickji2019.kernelsymbolextractor.internal.reconcile.EvidenceRec
 import io.github.nickji2019.kernelsymbolextractor.internal.session.*
 
 internal object SymbolExtractionCoordinator {
+    fun extractPrepared(request: ExtractionRequestSet?, resource: KernelResource,
+        admittedBorrow: PreparedResourcesAccess.CallBorrow? = null): ExtractionOutcome<ProviderReport> {
+        if (request == null || resource !is SymbolText && resource !is ElfSymbolTable &&
+            resource !is Arm64Image) return rejected("symbol.input_invalid")
+        val checkpoint = OperationCheckpoint()
+        try { checkpoint.check() } catch (stopped: OperationStop) {
+            return ExtractionOutcome.Cancelled(stopped.reason)
+        }
+        val limits = limitsFor(io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits.btf)
+        RequestValidator.validate(request, limits)?.let { return rejected(it.value()) }
+        if (RequestValidator.expected(request, ProviderKind.SYMBOL).isEmpty())
+            return rejected("provider.no_requested_probes")
+        val borrow = admittedBorrow ?: try { PreparedResourcesAccess.borrow(listOf(resource)) }
+            catch (_: IllegalStateException) {
+                return ExtractionOutcome.Rejected(RejectionStage.INPUT_ACQUISITION,
+                    ExtractionFailure(StableCode("input.invalid"), StableCode("resource.closed")))
+            } catch (_: IllegalArgumentException) { return rejected("symbol.input_invalid") }
+        try {
+            val origin = resource.origin()
+            val reader = SourceReader.fromPrepared(borrow, resource, checkpoint)
+            val input = when (resource) {
+                is SymbolText -> when (origin.sourceKind()) {
+                    SourceKind.SYSTEM_MAP -> SymbolInput.SystemMap(origin.root())
+                    SourceKind.KALLSYMS_TEXT -> SymbolInput.KallsymsText(origin.root(), resource.addressSpace())
+                    SourceKind.PROC_KALLSYMS -> SymbolInput.ProcKallsyms(origin.root())
+                    else -> return rejected("symbol.input_invalid")
+                }
+                is ElfSymbolTable -> SymbolInput.Vmlinux(origin.root())
+                is Arm64Image -> when (origin.sourceKind()) {
+                    SourceKind.ANDROID_BOOT -> SymbolInput.AndroidBoot(origin.root())
+                    SourceKind.ARM64_IMAGE -> SymbolInput.Arm64Image(origin.root())
+                    else -> return rejected("symbol.input_invalid")
+                }
+                else -> return rejected("symbol.input_invalid")
+            }
+            val rootSize = borrow.rootSourceSize(resource)
+            val view = (resource as? Arm64Image)?.let {
+                val declaredImageSize = it.declaredImageSize()?.toBits() ?: it.size()
+                val imageSizeUnavailable = it.declaredImageSize()?.toBits() == 0L
+                MaterialView(reader, origin.sourceKind(), origin.format(), rootSize, origin.steps(),
+                    declaredImageSize, it.endianness(),
+                    terminal = if (imageSizeUnavailable) SourceState.FORMAT_UNSUPPORTED else SourceState.READY,
+                    reason = if (imageSizeUnavailable) "symbol.image_size_unavailable" else "")
+            }
+            return extractBorrowed(request, input, reader, view,
+                io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits.btf,
+                checkpoint, preparedElfTable = resource as? ElfSymbolTable,
+                preparedBorrow = borrow, reportedSourceSize = rootSize,
+                preparedFormat = origin.format(), preparedSteps = origin.steps())
+        } catch (_: OutOfMemoryError) {
+            if (Thread.currentThread().isInterrupted) return ExtractionOutcome.Cancelled(CancellationReason.CALLER_REQUEST)
+            return ExtractionOutcome.Failed(FailureStage.RESOURCE,
+                ExtractionFailure(StableCode("resource.failed"), StableCode("resource.allocation_failed")))
+        } finally { if (admittedBorrow == null) borrow.close() }
+    }
+
     fun extract(request: ExtractionRequestSet?, input: SymbolInput?, limits: ExtractionLimits,
         scratchFaults: ScratchImageFaults = ScratchImageFaults.NONE,
         producer: () -> ExtractorBuildIdentity = { BuildIdentityProvider.current() },
@@ -155,12 +212,17 @@ internal object SymbolExtractionCoordinator {
         }
     }
 
-    /** Analyzer-only synchronous borrow of an Image material owned by AnalysisScope. */
+    /** Synchronous extraction over an explicitly borrowed prepared image view. */
     fun extractBorrowed(request: ExtractionRequestSet?, input: SymbolInput?, reader: SourceReader?,
         view: MaterialView?,
         limits: ExtractionLimits,
         operationCheckpoint: OperationCheckpoint = OperationCheckpoint(),
         producer: () -> ExtractorBuildIdentity = { BuildIdentityProvider.current() },
+        preparedElfTable: ElfSymbolTable? = null,
+        preparedBorrow: PreparedResourcesAccess.CallBorrow? = null,
+        reportedSourceSize: Long? = null,
+        preparedFormat: DetectedFormat? = null,
+        preparedSteps: List<ArtifactConversionStep>? = null,
     ): ExtractionOutcome<ProviderReport> {
         if (request == null || input == null) return rejected("object.null")
         val checkpoint = operationCheckpoint
@@ -210,6 +272,10 @@ internal object SymbolExtractionCoordinator {
                     checkpoint.check()
                     SymbolSourceData(SourceState.READ_FAILED, "input.read_failed", detected,
                         knownSize, kind, space, steps = steps)
+                } catch (_: OptionalAccessDenied) {
+                    checkpoint.check()
+                    SymbolSourceData(SourceState.DENIED, "input.denied", detected,
+                        knownSize, kind, space, steps = steps)
                 }
                 else -> {
                     val source = reader!!
@@ -236,8 +302,15 @@ internal object SymbolExtractionCoordinator {
                                 }
                             }
                             is SymbolInput.Vmlinux -> {
+                                val walk: ((SymbolEntry) -> Unit) -> SymbolSourceData = { accept ->
+                                    if (preparedElfTable != null && preparedBorrow != null)
+                                        ElfSymbolParser.walkPrepared(source, preparedElfTable,
+                                            preparedBorrow.elfSymbolTableSupport(preparedElfTable) as ElfSymbolCompanion,
+                                            preparedBorrow, checkpoint, accept)
+                                    else ElfSymbolParser.walkStreaming(source, checkpoint, accept)
+                                }
                                 val anchorScan = textAnchorIfNeeded(probes, source, checkpoint) { accept ->
-                                    ElfSymbolParser.walkStreaming(source, checkpoint, accept)
+                                    walk(accept)
                                 }
                                 if (anchorScan.terminal != null) {
                                     detected = anchorScan.terminal.format
@@ -245,8 +318,7 @@ internal object SymbolExtractionCoordinator {
                                 } else {
                                     val collector = SymbolQueryCollector(probes.map { it.probe },
                                         space, anchorScan.anchor)
-                                    val parsed = ElfSymbolParser.walkStreaming(source, checkpoint,
-                                        collector::accept).copy(entries = collector.entries())
+                                    val parsed = walk(collector::accept).copy(entries = collector.entries())
                                     detected = parsed.format
                                     parsed
                                 }
@@ -259,11 +331,17 @@ internal object SymbolExtractionCoordinator {
                         checkpoint.check()
                         SymbolSourceData(SourceState.READ_FAILED, "input.read_failed", detected,
                             knownSize, kind, space, steps = steps)
+                    } catch (_: OptionalAccessDenied) {
+                        checkpoint.check()
+                        SymbolSourceData(SourceState.DENIED, "input.denied", detected,
+                            knownSize, kind, space, steps = steps)
                     }
                 }
             }
             checkpoint.check()
-            val provider = SymbolEvidenceProvider.collect(data, probes, effectiveLimits,
+            val projectedData = data.copy(sourceSize = reportedSourceSize ?: data.sourceSize,
+                format = preparedFormat ?: data.format, steps = preparedSteps ?: data.steps)
+            val provider = SymbolEvidenceProvider.collect(projectedData, probes, effectiveLimits,
                 checkpoint, producer())
             if (!MergeValidationBridge.validateProvider(request, provider)) rejected("provider.contract_violation")
             else ExtractionOutcome.Completed(provider)

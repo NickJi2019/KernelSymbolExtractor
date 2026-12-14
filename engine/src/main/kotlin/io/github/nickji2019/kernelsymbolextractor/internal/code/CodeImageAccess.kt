@@ -66,6 +66,20 @@ internal object CodeImageAccess {
         return PreparedCodeImage(payloadOffset, payloadSize, effective, format, steps)
     }
 
+    fun prepare(image: Arm64Image): PreparedCodeImage {
+        val format = image.origin().format()
+        val declared = image.declaredImageSize().toBits()
+        if (declared < 0L || declared in 1L..63L)
+            throw CodeImageProblem(SourceState.SOURCE_CORRUPT, "code.image_size", format)
+        if (image.endianness() == Endianness.BIG)
+            throw CodeImageProblem(SourceState.TARGET_MISMATCH, "code.big_endian", format)
+        if (declared != 0L && java.lang.Long.compareUnsigned(declared, image.size()) > 0 &&
+            image.origin().sourceKind() != SourceKind.ANDROID_BOOT)
+            throw CodeImageProblem(SourceState.SOURCE_CORRUPT, "code.image_size", format)
+        val effective = if (declared == 0L) image.size() else minOf(declared, image.size())
+        return PreparedCodeImage(0L, image.size(), effective, format, image.origin().steps())
+    }
+
     fun mappedOffset(image: PreparedCodeImage, textImageOffset: Long, range: CodeRange): Long? {
         val start = textImageOffset + range.start().toBits()
         val end = textImageOffset + range.end().toBits()

@@ -6,6 +6,7 @@ import io.github.nickji2019.kernelsymbolextractor.internal.bridge.Aarch64Decoder
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.CodeDecoderProjection
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider
 import io.github.nickji2019.kernelsymbolextractor.internal.session.*
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchResourceFailed
 import java.io.IOException
 import java.nio.ByteOrder
 
@@ -17,33 +18,52 @@ internal object CodeScanCoordinator {
     private data object ReadCompleted
 
     fun scan(input: CodeInput?, range: CodeRange?, factory: Aarch64Decoder.Factory,
+        sink: KernelRecordSink?): ExtractionOutcome<CodeScanSummary> =
+        scanInternal(input, null, null, null, range, factory, sink)
+
+    fun scanPrepared(image: Arm64Image?, textImageOffset: UInt64?, range: CodeRange?,
+        factory: Aarch64Decoder.Factory, sink: KernelRecordSink?,
+        borrow: PreparedResourcesAccess.CallBorrow): ExtractionOutcome<CodeScanSummary> =
+        scanInternal(null, image, textImageOffset?.toBits(), borrow, range, factory, sink)
+
+    private fun scanInternal(input: CodeInput?, preparedImage: Arm64Image?, preparedMapping: Long?,
+        borrow: PreparedResourcesAccess.CallBorrow?, range: CodeRange?, factory: Aarch64Decoder.Factory,
         sink: KernelRecordSink?): ExtractionOutcome<CodeScanSummary> {
-        if (input == null || range == null || sink == null)
+        if ((input == null && preparedImage == null) || range == null || sink == null)
             return rejected(RejectionStage.REQUEST_VALIDATION, "request.invalid", "code.null")
         val checkpoint = OperationCheckpoint()
-        val boot = input is CodeInput.AndroidBoot
-        val source = when (input) {
+        val boot = input is CodeInput.AndroidBoot || preparedImage?.origin()?.sourceKind() == SourceKind.ANDROID_BOOT
+        val source = preparedImage?.origin()?.root() ?: when (input) {
             is CodeInput.Arm64Image -> input.source()
             is CodeInput.AndroidBoot -> input.source()
+            null -> error("input or prepared image required")
         }
-        val exactSource = ArtifactSource {
+        val exactSource = if (preparedImage == null) ArtifactSource {
             val lease = source.openRead()
             object : ArtifactSource.ReadLease {
                 override fun size(): Long = lease.size()
                 override fun readFully(offset: Long, length: Int): ByteChunk {
                     val block = lease.readFully(offset, length)
-                    if (block == null || block.size() != length)
-                        throw IOException("short read")
+                    if (block == null || block.size() != length) throw IOException("short read")
                     return block
                 }
                 override fun close() = lease.close()
             }
+        } else ArtifactSource {
+            object : ArtifactSource.ReadLease {
+                override fun size(): Long = preparedImage.size()
+                override fun readFully(offset: Long, length: Int): ByteChunk =
+                    borrow!!.readFully(preparedImage, offset, length)
+                override fun close() = Unit
+            }
         }
-        val mapping = when (input) {
+        val mapping = preparedMapping ?: when (input) {
             is CodeInput.Arm64Image -> input.textImageOffset().toBits()
             is CodeInput.AndroidBoot -> input.textImageOffset().toBits()
+            null -> error("prepared mapping required")
         }
-        val kind = if (boot) SourceKind.ANDROID_BOOT else SourceKind.ARM64_IMAGE
+        val kind = preparedImage?.origin()?.sourceKind() ?:
+            if (boot) SourceKind.ANDROID_BOOT else SourceKind.ARM64_IMAGE
         val ref = KernelRecord.SourceRef(0, 0)
         var sourceSize: Long? = null
         var image: PreparedCodeImage? = null
@@ -55,7 +75,16 @@ internal object CodeScanCoordinator {
         var undecoded = 0L
         fun emit(record: KernelRecord) {
             checkpoint.check()
-            try { sink.accept(record) } catch (_: Exception) { throw SinkFault() }
+            try { sink.accept(record) } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw OperationStop(CancellationReason.CALLER_REQUEST)
+            } catch (interrupted: Exception) {
+                if (interrupted is InterruptedException || Thread.currentThread().isInterrupted) {
+                    Thread.currentThread().interrupt()
+                    throw OperationStop(CancellationReason.CALLER_REQUEST)
+                }
+                throw SinkFault()
+            }
             records = Math.addExact(records, 1)
         }
         fun end(state: SourceState, detail: String, format: DetectedFormat):
@@ -76,6 +105,7 @@ internal object CodeScanCoordinator {
                 sourceSize?.let(UInt64::fromBits), if (ready) image!!.steps else emptyList(),
                 reason))
             emit(KernelRecord.ProviderEnd(0, terminal, reason))
+            checkpoint.check()
             val analysis = AnalysisSummary(BuildIdentityProvider.current(),
                 listOf(ProviderSummary(ProviderKind.ARM64_DISASSEMBLY, terminal, reason)),
                 mapOf(state to 1L), records, false)
@@ -86,8 +116,9 @@ internal object CodeScanCoordinator {
             checkpoint.check()
             val result = try {
                 SourceReader.use(exactSource, checkpoint, classifyAccessDenial = true) { reader ->
-                    sourceSize = reader.size
-                    image = CodeImageAccess.prepare(reader, boot)
+                    sourceSize = if (preparedImage != null) borrow!!.rootSourceSize(preparedImage) else reader.size
+                    image = if (preparedImage != null) CodeImageAccess.prepare(preparedImage)
+                        else CodeImageAccess.prepare(reader, boot)
                     val prepared = image!!
                     val mapped = CodeImageAccess.mappedOffset(prepared, mapping, range)
                         ?: return@use rejected(RejectionStage.INPUT_ACQUISITION,
@@ -177,6 +208,8 @@ internal object CodeScanCoordinator {
             failed(FailureStage.COORDINATION, "scan.sink_failed")
         } catch (_: InputFailed) {
             failed(FailureStage.COORDINATION, "input.source_contract")
+        } catch (_: ScratchResourceFailed) {
+            failed(FailureStage.RESOURCE, "resource.scratch_failed")
         } catch (_: Exception) {
             if (Thread.currentThread().isInterrupted)
                 ExtractionOutcome.Cancelled(CancellationReason.CALLER_REQUEST)
