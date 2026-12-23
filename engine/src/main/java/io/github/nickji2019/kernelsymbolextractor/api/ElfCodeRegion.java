@@ -19,4 +19,7 @@ public final class ElfCodeRegion implements KernelResource {
     public int elfMachine() { return elfMachine; } public Endianness endianness() { return endianness; }
     public UInt64 sectionVirtualAddress() { return sectionVirtualAddress; }
     public ByteChunk readFully(long offset, int length) throws IOException { return owner.readResource(sourceOffset, size, offset, length); }
+    PreparedResources owner() { return owner; }
+    long sourceOffset() { return sourceOffset; }
+
 }

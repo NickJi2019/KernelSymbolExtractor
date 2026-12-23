@@ -56,8 +56,6 @@ internal object CodeImageAccess {
                 else SourceState.FORMAT_UNSUPPORTED, "code.image_flags", format)
         if (flags and 1L != 0L)
             throw CodeImageProblem(SourceState.TARGET_MISMATCH, "code.big_endian", format)
-        if (!boot && declared != 0L && java.lang.Long.compareUnsigned(declared, source.size) > 0)
-            throw CodeImageProblem(SourceState.SOURCE_CORRUPT, "code.image_size", format)
         val effective = if (declared == 0L) payloadSize else minOf(declared, payloadSize)
         val steps = if (boot) listOf(ArtifactConversionStep(
             ArtifactConversionOperation.BOOT_KERNEL_SLICE,
@@ -73,9 +71,6 @@ internal object CodeImageAccess {
             throw CodeImageProblem(SourceState.SOURCE_CORRUPT, "code.image_size", format)
         if (image.endianness() == Endianness.BIG)
             throw CodeImageProblem(SourceState.TARGET_MISMATCH, "code.big_endian", format)
-        if (declared != 0L && java.lang.Long.compareUnsigned(declared, image.size()) > 0 &&
-            image.origin().sourceKind() != SourceKind.ANDROID_BOOT)
-            throw CodeImageProblem(SourceState.SOURCE_CORRUPT, "code.image_size", format)
         val effective = if (declared == 0L) image.size() else minOf(declared, image.size())
         return PreparedCodeImage(0L, image.size(), effective, format, image.origin().steps())
     }

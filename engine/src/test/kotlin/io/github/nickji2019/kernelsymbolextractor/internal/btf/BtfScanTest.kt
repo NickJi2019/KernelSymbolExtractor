@@ -4,6 +4,7 @@ import io.github.nickji2019.kernelsymbolextractor.PreparedAnalyzerTestSupport;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
 import io.github.nickji2019.kernelsymbolextractor.KernelResources
+import io.github.nickji2019.kernelsymbolextractor.PreparedCloseProbe
 import io.github.nickji2019.kernelsymbolextractor.PreparedBtfScanTestAccess
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
@@ -613,23 +614,19 @@ internal class BtfScanTest {
                 })
             } catch (failure: Throwable) { scannerFailure.set(failure) }
         }
+        val closer = PreparedCloseProbe(owner)
         scanner.start()
-        assertTrue(enteredSink.await(5, TimeUnit.SECONDS))
-        val closer = Thread { owner.close() }
-        closer.start()
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        var closingPublished = false
-        while (!closingPublished && System.nanoTime() < deadline) {
-            try { table.readFully(0, 1) }
-            catch (_: IllegalStateException) { closingPublished = true }
-            catch (_: IllegalArgumentException) { Thread.yield() }
+        try {
+            assertTrue(enteredSink.await(5, TimeUnit.SECONDS))
+            closer.startAndAwaitWait()
+            assertThrows(IllegalStateException::class.java) { table.readFully(0, 1) }
+            assertEquals(0, closes.get())
+        } finally {
+            releaseSink.countDown()
+            scanner.join(5000)
+            closer.awaitCompletion()
         }
-        assertTrue(closingPublished, "owner close must reject new public reads before waiting for admitted scan")
-        assertTrue(closer.isAlive, "close must wait while the admitted direct scan is in its sink")
-        assertEquals(0, closes.get())
-        releaseSink.countDown()
-        scanner.join(5000); closer.join(5000)
-        assertFalse(scanner.isAlive); assertFalse(closer.isAlive)
+        assertFalse(scanner.isAlive)
         assertNull(scannerFailure.get())
         assertInstanceOf(ExtractionOutcome.Completed::class.java, scannerOutcome.get())
         assertEquals(1, opens.get())
@@ -1242,15 +1239,16 @@ internal class BtfScanTest {
         val btfSource = analyzed.sources().single { it.providerAttempt() === btfCall }
         val staticSource = analyzed.sources().single { it.providerAttempt() === staticCall }
         assertEquals(SourceState.READY, btfSource.state())
-        assertEquals(SourceState.NOT_OPENED, staticSource.state())
-        // The bridge never opened static input because the symbol dependency was unusable.
-        assertEquals("static.not_opened", staticSource.reason().value())
+        // This Image has no kallsyms table. Its absence is not a competing Symbol search;
+        // the independent System.map dependency remains complete and permits the read.
+        assertEquals(SourceState.READY, staticSource.state())
+        assertEquals("provider.completed", staticSource.reason().value())
         assertEquals(FactState.PARTIAL, analyzed.result(queries.first()).state())
         assertEquals(FactState.PARTIAL, analyzed.result(queries[65_536]).state())
         val objectResult = analyzed.result(objectQuery)
-        assertEquals(FactState.NO_CANDIDATE, objectResult.state())
-        assertFalse(objectResult.complete())
-        assertFalse(objectResult.usable())
+        assertEquals(FactState.VALUE, objectResult.state())
+        assertTrue(objectResult.complete())
+        assertTrue(objectResult.usable())
         val layoutQuery = FactQuery.structLayout(objectQuery.scope(), objectQuery.typeName(), policy)
         val symbolQuery = FactQuery.symbol(objectQuery.scope(), objectQuery.symbolName(),
             AddressSpace.TEXT_RELATIVE, policy)
@@ -1260,14 +1258,27 @@ internal class BtfScanTest {
         assertTrue(layoutSupport.complete())
         assertTrue(layoutSupport.usable())
         assertEquals(FactState.VALUE, symbolSupport.state())
-        assertFalse(symbolSupport.complete())
-        assertFalse(symbolSupport.usable())
+        assertTrue(symbolSupport.complete())
+        assertTrue(symbolSupport.usable())
+        assertTrue(symbolSupport.candidates().single().evidence().all {
+            it.source().sourceKind() == SourceKind.SYSTEM_MAP
+        })
+        assertTrue(symbolSupport.attempts().any {
+            it is FactAttempt.FromSource && it.source().state() == SourceState.SYMBOL_ABSENT
+        })
         assertEquals(1, symbolSupport.candidates().size)
         assertEquals(listOf(
             FactQuery.structLayout(objectQuery.scope(), objectQuery.typeName(), policy),
             FactQuery.symbol(objectQuery.scope(), objectQuery.symbolName(), AddressSpace.TEXT_RELATIVE, policy)),
             objectResult.supportingFacts().map { it.query() })
-        assertTrue(objectResult.candidates().isEmpty())
+        assertEquals(1, objectResult.candidates().size)
+        val objectValue = objectResult.candidates().single().value() as FactValue.InitializedObjectValue
+        assertEquals("init_small", objectValue.symbolName())
+        assertEquals("foo", objectValue.typeName())
+        assertEquals(64L, objectValue.textRelativeOffset().toBits())
+        assertTrue(objectResult.candidates().single().evidence().all {
+            it.providerKind() == ProviderKind.STATIC_DATA
+        })
         val directMiss = direct.result(queries[65_536])
         val analyzedMiss = analyzed.result(queries[65_536])
         assertEquals(FactState.NO_CANDIDATE, directMiss.state())

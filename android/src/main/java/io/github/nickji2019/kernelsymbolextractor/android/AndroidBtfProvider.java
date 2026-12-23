@@ -9,7 +9,11 @@ import io.github.nickji2019.kernelsymbolextractor.api.ProviderFactReport;
 import io.github.nickji2019.kernelsymbolextractor.api.ProviderKind;
 import io.github.nickji2019.kernelsymbolextractor.api.FactQuery;
 
-/** Queries only caller supplied BTF tables. */
+/**
+ * Queries a prepared {@code BtfTable} or {@code Arm64Image}.
+ * The caller keeps the resource's {@code PreparedResources} owner open
+ * until the blocking call returns.
+ */
 public final class AndroidBtfProvider implements KernelEvidenceProvider<KernelResource> {
     private final KernelEvidenceProvider<KernelResource> delegate = KernelExtractors.btf();
 

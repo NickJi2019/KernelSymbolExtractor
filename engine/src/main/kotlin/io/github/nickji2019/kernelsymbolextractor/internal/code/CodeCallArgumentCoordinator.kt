@@ -155,6 +155,14 @@ internal object CodeCallArgumentCoordinator {
         while (java.lang.Long.compareUnsigned(pc, start) >= 0) {
             val insn = decoded[pc] ?: return null to "decode_gap"
             if (insn.mnemonic() == Aarch64Decoder.Mnemonic.OTHER) return null to "unknown_instruction_effect"
+            if (insn.mnemonic() == Aarch64Decoder.Mnemonic.BRK) return null to "control_flow_frontier"
+            if (insn.mnemonic() in setOf(Aarch64Decoder.Mnemonic.PACIASP,
+                    Aarch64Decoder.Mnemonic.AUTIASP, Aarch64Decoder.Mnemonic.PRFM,
+                    Aarch64Decoder.Mnemonic.LDXR, Aarch64Decoder.Mnemonic.STXR,
+                    Aarch64Decoder.Mnemonic.DMB, Aarch64Decoder.Mnemonic.LDP,
+                    Aarch64Decoder.Mnemonic.BICS, Aarch64Decoder.Mnemonic.ORR,
+                    Aarch64Decoder.Mnemonic.STLXR))
+                return null to "unknown_instruction_effect"
             if (insn.operands().filterIsInstance<Aarch64Decoder.Memory>().any { memory ->
                     memory.writeback() && (memory.base().number() == reg || memory.index()?.number() == reg)
                 }) return null to "writeback_alias_unmodeled"

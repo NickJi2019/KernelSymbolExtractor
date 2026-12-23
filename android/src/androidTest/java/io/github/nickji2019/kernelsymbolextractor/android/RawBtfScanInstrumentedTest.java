@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import java.util.zip.GZIPOutputStream;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -914,7 +915,8 @@ public final class RawBtfScanInstrumentedTest {
                 locationParity(support.location()), support.source().map(
                         RawBtfScanInstrumentedTest::sourceParity).orElse(null),
                 multiset(support.supports().stream()
-                        .map(RawBtfScanInstrumentedTest::supportParity).toList()), dependency);
+                        .map(RawBtfScanInstrumentedTest::supportParity)
+                        .collect(Collectors.toList())), dependency);
     }
 
     private static CandidateParity candidateParity(ValueCandidate<?> candidate) {
@@ -939,7 +941,8 @@ public final class RawBtfScanInstrumentedTest {
         ArrayList<FactAttemptParity> attempts = new ArrayList<>();
         for (FactAttempt attempt : result.attempts()) attempts.add(factAttemptParity(attempt));
         Map<SupportingFactParity, Integer> supporting = multiset(result.supportingFacts().stream()
-                .map(item -> new SupportingFactParity(item.query(), factParity(item.result()))).toList());
+                .map(item -> new SupportingFactParity(item.query(), factParity(item.result())))
+                .collect(Collectors.toList()));
         return new FactParity(result.state(), result.complete(), multiset(candidates), multiset(attempts),
                 result.diagnostics(), supporting);
     }

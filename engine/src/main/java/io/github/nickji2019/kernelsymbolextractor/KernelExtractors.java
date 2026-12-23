@@ -5,21 +5,204 @@ import io.github.nickji2019.kernelsymbolextractor.api.internal.PreparedStaticDat
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
+import io.github.nickji2019.kernelsymbolextractor.internal.session.ExtractionResourceScope;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.stream.Collectors;
 
-/** Built-in pure JVM providers and stateless report combination. */
+/**
+ * Blocking JVM extraction, synchronous scan, and report-combination entry points.
+ * Resources prepared by {@link #extract(KernelSource, FactQuery[])} are owned and closed by that
+ * call; prepared-resource methods borrow views and require the caller to keep their owner open.
+ */
 public final class KernelExtractors {
     private KernelExtractors() {}
 
+    /**
+     * Prepares one caller-selected source, analyzes the requested facts, and closes all resources
+     * acquired by this call before returning.
+     */
+    public static CombinedFactReport extract(KernelSource source, FactQuery<?>... queries) {
+        return extract(java.util.Collections.singletonList(source), queries);
+    }
+
+    /**
+     * Prepares caller-selected source roots in order and analyzes them as one blocking call.
+     * Each distinct source object is prepared once; ownership of its acquired resources remains
+     * with this method until the final report or exception is produced.
+     */
+    public static CombinedFactReport extract(List<? extends KernelSource> sources,
+            FactQuery<?>... queries) {
+        return extractConfigured(CodeRules.builtin(), sources, queries);
+    }
+
+    /**
+     * Creates a configuration using only the supplied code proof descriptions.
+     * A description is a structural analysis rule, not a claim that a kernel implements it.
+     *
+     * @param rules ordered descriptions to use
+     * @return an immutable configuration snapshot
+     */
+    public static KernelExtractor withCodeRules(CodeRule... rules) {
+        return withCodeRules(new CodeRuleSet(List.of()), rules);
+    }
+
+    /**
+     * Creates a configuration by appending descriptions to an immutable base snapshot.
+     *
+     * @param base starting ordered rule snapshot
+     * @param additional descriptions appended in argument order
+     * @return a new immutable configuration snapshot
+     */
+    public static KernelExtractor withCodeRules(CodeRuleSet base, CodeRule... additional) {
+        if (base == null || additional == null) throw new ModelConstructionException(
+                ModelConstructionException.Reason.NULL_FIELD, "rules");
+        ArrayList<CodeRule> copied = new ArrayList<>(base.rules());
+        for (CodeRule rule : additional) {
+            if (rule == null) throw new ModelConstructionException(ModelConstructionException.Reason.NULL_ELEMENT, "rule");
+            copied.add(rule);
+        }
+        return new KernelExtractor(new CodeRuleSet(copied));
+    }
+
+    static CombinedFactReport extractConfigured(CodeRuleSet rules, List<? extends KernelSource> sources,
+            FactQuery<?>... queries) {
+        if (sources == null) throw new ModelConstructionException(
+                ModelConstructionException.Reason.NULL_FIELD, "sources");
+        if (queries == null) throw new ModelConstructionException(
+                ModelConstructionException.Reason.NULL_FIELD, "queries");
+        if (sources.isEmpty()) throw new ModelConstructionException(
+                ModelConstructionException.Reason.INVALID_VALUE, "sources");
+        if (queries.length == 0) throw new ModelConstructionException(
+                ModelConstructionException.Reason.INVALID_VALUE, "queries");
+        ArrayList<KernelSource> rootSnapshot = new ArrayList<>(sources.size());
+        for (Object source : sources) {
+            if (!(source instanceof KernelSource typed)) throw new ModelConstructionException(
+                    ModelConstructionException.Reason.NULL_ELEMENT, "source");
+            rootSnapshot.add(typed);
+        }
+        ArrayList<FactQuery<?>> querySnapshot = new ArrayList<>(queries.length);
+        for (Object query : queries) {
+            if (!(query instanceof FactQuery<?> typed)) throw new ModelConstructionException(
+                    ModelConstructionException.Reason.NULL_ELEMENT, "query");
+            if (!querySnapshot.contains(typed)) querySnapshot.add(typed);
+        }
+        if (querySnapshot.isEmpty()) throw new ModelConstructionException(
+                ModelConstructionException.Reason.INVALID_VALUE, "queries");
+        if (Thread.currentThread().isInterrupted()) throw new KernelExtractionCancelledException(
+                KernelExtractionPhase.PREPARATION, CancellationReason.CALLER_REQUEST);
+
+        CombinedFactReport report = null;
+        RuntimeException terminal = null;
+        ExtractionResourceScope scope = new ExtractionResourceScope();
+        try (scope) {
+            AnalysisRequest request = new AnalysisRequest(querySnapshot);
+            ArrayList<KernelResource> resources = new ArrayList<>();
+            ArrayList<ResourceAttempt> emptyRootAttempts = new ArrayList<>();
+            IdentityHashMap<KernelSource, Boolean> preparedRoots = new IdentityHashMap<>();
+            for (KernelSource root : rootSnapshot) {
+                if (preparedRoots.put(root, Boolean.TRUE) != null) continue;
+                PreparationOutcome prepared = KernelResources.prepare(root);
+                if (prepared instanceof PreparationOutcome.Ready ready) {
+                    scope.own(ready.resources());
+                    resources.addAll(ready.resources().resources());
+                    if (ready.resources().resources().isEmpty())
+                        emptyRootAttempts.addAll(ready.resources().attempts());
+                } else if (prepared instanceof PreparationOutcome.Rejected rejected) {
+                    terminal = new KernelExtractionException(KernelExtractionPhase.PREPARATION,
+                            KernelExtractionTerminalKind.REJECTED, rejected.failure().code().value(),
+                            rejected.failure().detailCode().value(), rejected.stage().name(), null);
+                    break;
+                } else if (prepared instanceof PreparationOutcome.Failed failed) {
+                    terminal = new KernelExtractionException(failed.stage() == FailureStage.CLEANUP
+                                    ? KernelExtractionPhase.CLEANUP : KernelExtractionPhase.PREPARATION,
+                            KernelExtractionTerminalKind.FAILED, failed.failure().code().value(),
+                            failed.failure().detailCode().value(), failed.stage().name(), null);
+                    break;
+                } else if (prepared instanceof PreparationOutcome.Cancelled cancelled) {
+                    terminal = new KernelExtractionCancelledException(KernelExtractionPhase.PREPARATION,
+                            cancelled.reason());
+                    break;
+                }
+            }
+            if (terminal == null) {
+                ExtractionOutcome<CombinedFactReport> analyzed = analyzer().analyzePrepared(request, resources, java.util.Map.of(), java.util.Map.of(),
+                        List.of(), emptyRootAttempts, rules);
+                if (analyzed instanceof ExtractionOutcome.Completed<CombinedFactReport> completed) {
+                    report = completed.report();
+                } else if (analyzed instanceof ExtractionOutcome.Rejected<CombinedFactReport> rejected) {
+                    terminal = new KernelExtractionException(KernelExtractionPhase.ANALYSIS,
+                            KernelExtractionTerminalKind.REJECTED, rejected.failure().code().value(),
+                            rejected.failure().detailCode().value(), rejected.stage().name(), null);
+                } else if (analyzed instanceof ExtractionOutcome.Failed<CombinedFactReport> failed) {
+                    terminal = new KernelExtractionException(failed.stage() == FailureStage.CLEANUP
+                                    ? KernelExtractionPhase.CLEANUP : KernelExtractionPhase.ANALYSIS,
+                            KernelExtractionTerminalKind.FAILED, failed.failure().code().value(),
+                            failed.failure().detailCode().value(), failed.stage().name(), null);
+                } else if (analyzed instanceof ExtractionOutcome.Cancelled<CombinedFactReport> cancelled) {
+                    terminal = new KernelExtractionCancelledException(KernelExtractionPhase.ANALYSIS,
+                            cancelled.reason());
+                }
+            }
+        }
+        catch (Error fatal) {
+            for (Throwable cleanup : scope.closeFailures()) if (cleanup != fatal) fatal.addSuppressed(cleanup);
+            throw fatal;
+        }
+        catch (RuntimeException failure) {
+            terminal = failure instanceof KernelExtractionException
+                    || failure instanceof KernelExtractionCancelledException ? failure
+                    : new KernelExtractionException(KernelExtractionPhase.ANALYSIS,
+                            KernelExtractionTerminalKind.FAILED, "analysis.failed",
+                            "analysis.unexpected_failure", FailureStage.COORDINATION.name(), failure);
+        }
+        // try-with-resources has completed before either report or hard terminal is exposed.
+        // Scope cleanup records all owner failures so cleanup retains the library's established
+        // cleanup-priority behavior instead of JLS body-exception priority.
+        if (!scope.closeFailures().isEmpty()) {
+            Throwable first = scope.closeFailures().get(0);
+            KernelExtractionException cleanup = new KernelExtractionException(
+                    KernelExtractionPhase.CLEANUP, KernelExtractionTerminalKind.FAILED,
+                    "cleanup.failed", "resource.cleanup_failed", FailureStage.CLEANUP.name(), first);
+            for (int index = 1; index < scope.closeFailures().size(); index++)
+                cleanup.addSuppressed(scope.closeFailures().get(index));
+            if (terminal != null) cleanup.addSuppressed(terminal);
+            throw cleanup;
+        }
+        if (terminal != null) throw terminal;
+        return report;
+    }
+
+    /** @return a new blocking analyzer for caller-selected prepared resources */
     public static KernelAnalyzer analyzer() { return new KernelAnalyzer(); }
 
+    /**
+     * Runs a provider call and synchronously delivers its records to the sink.
+     * Inspect the returned terminal outcome before treating delivered records as a completed scan.
+     *
+     * @param request facts and verification policies for this call
+     * @param call explicitly selected provider and its input
+     * @param sink synchronous record recipient
+     * @param <I> provider input type
+     * @return terminal scan outcome, with coverage summary only on completion
+     */
     public static <I> ExtractionOutcome<AnalysisSummary> scan(
             AnalysisRequest request, ProviderCall<I> call, KernelRecordSink sink) {
         return KernelScan.scan(request, call, sink);
     }
 
+    /**
+     * Scans one caller-selected prepared resource for selected symbol records.
+     * Keep its {@link PreparedResources} owner open until this blocking call returns.
+     * Records are delivered synchronously; use the terminal outcome to determine whether the scan
+     * completed.
+     *
+     * @param input prepared resource view
+     * @param selection symbols and selection rules for this scan
+     * @param sink synchronous recipient of symbol records
+     * @return terminal scan outcome, with coverage summary only on completion
+     */
     public static ExtractionOutcome<AnalysisSummary> scanSymbols(
             KernelResource input, SymbolSelection selection, KernelRecordSink sink) {
         return KernelScan.scanSymbols(input, selection, sink);
@@ -78,6 +261,7 @@ public final class KernelExtractors {
             }
         };
 
+    /** @return the built-in streaming BTF provider for supported prepared resources */
     public static KernelStreamingProvider<KernelResource> btf() { return BTF_PROVIDER; }
 
     static ExtractionOutcome<ProviderReport> extractPreparedBtfBorrowed(
@@ -92,7 +276,15 @@ public final class KernelExtractors {
                 AnalysisRequestAdapter.toLegacy(request), resource, borrow);
     }
 
-    /** Single-ledger eager extraction over a caller-ordered set of prepared BTF tables. */
+    /**
+     * Extracts provider observations from caller-selected prepared BTF tables in list order.
+     * The caller retains ownership of each table and must keep every owning lease open until this
+     * blocking call returns.
+     *
+     * @param request requested facts and verification policies
+     * @param tables prepared BTF tables to inspect
+     * @return provider report on completion, or a rejected, failed, or cancelled terminal outcome
+     */
     public static ExtractionOutcome<ProviderFactReport> extractBtf(
             AnalysisRequest request, List<BtfTable> tables) {
         if (request == null || tables == null) return new ExtractionOutcome.Rejected<>(
@@ -167,7 +359,7 @@ public final class KernelExtractors {
         @Override public boolean supports(FactQuery<?> query, KernelResource resource) {
             return KernelExtractors.supports(kind(), query, resource)
                     && (resource instanceof SymbolText || resource instanceof ElfSymbolTable
-                            || resource instanceof Arm64Image);
+                            || resource instanceof Arm64Image || resource instanceof EmbeddedKallsymsTable);
         }
         @Override public ExtractionOutcome<ProviderFactReport> extract(
                 AnalysisRequest request, KernelResource resource) {
@@ -181,7 +373,7 @@ public final class KernelExtractors {
                         new ExtractionFailure(new StableCode("request.invalid"),
                                 new StableCode("provider.no_requested_probes")));
             if (resource == null || !(resource instanceof SymbolText || resource instanceof ElfSymbolTable
-                    || resource instanceof Arm64Image)) return new ExtractionOutcome.Rejected<>(
+                    || resource instanceof Arm64Image || resource instanceof EmbeddedKallsymsTable)) return new ExtractionOutcome.Rejected<>(
                             RejectionStage.REQUEST_VALIDATION, new ExtractionFailure(
                                     new StableCode("request.invalid"), new StableCode("symbol.input_invalid")));
             if (Thread.currentThread().isInterrupted())
@@ -214,6 +406,7 @@ public final class KernelExtractors {
         }
     };
 
+    /** @return the built-in symbol evidence provider for caller-selected prepared resources */
     public static KernelEvidenceProvider<KernelResource> symbols() { return SYMBOL_PROVIDER; }
 
     /** Package-private legacy input bridge for the analyzer and test oracle. */
@@ -231,6 +424,7 @@ public final class KernelExtractors {
         };
     }
 
+    /** @return the built-in static-data evidence provider for explicit static-data inputs */
     public static KernelEvidenceProvider<StaticDataInput> staticData() {
         return new KernelEvidenceProvider<>() {
             @Override public ProviderKind kind() { return ProviderKind.STATIC_DATA; }
@@ -253,6 +447,13 @@ public final class KernelExtractors {
      * {@code dependencies} must contain the Image-scoped layout and TEXT_RELATIVE symbol facts
      * for each requested initialized object, using that object's type, symbol, and verification policy.
      * {@code textImageOffset} is the byte offset of the kernel {@code _text} address in this Image view.
+     * This is a byte coordinate in the selected Image, not a runtime virtual address.
+     *
+     * @param request requested kernel-image initialized-object facts
+     * @param image prepared ARM64 image view; its owner must remain open through return
+     * @param dependencies caller-supplied layout and text-relative symbol facts used by the query
+     * @param textImageOffset byte offset of {@code _text} within {@code image}
+     * @return provider report on completion, or a rejected, failed, or cancelled terminal outcome
      */
     public static ExtractionOutcome<ProviderFactReport> extractStaticData(
             AnalysisRequest request, Arm64Image image, FactReport dependencies, UInt64 textImageOffset) {
@@ -266,7 +467,7 @@ public final class KernelExtractors {
             List<FactQuery<?>> supported = request.queries().stream()
                     .filter(query -> query instanceof FactQuery.InitializedObject
                             && query.scope().equals(FactScope.kernelImage()))
-                    .toList();
+                    .collect(Collectors.toList());
             if (supported.isEmpty()) return staticDataRejected("static.dependency_invalid");
             AnalysisRequest preparedRequest = new AnalysisRequest(supported);
             if (dependencies.attempts().stream().anyMatch(attempt -> attempt.kind() == ProviderKind.STATIC_DATA))
@@ -402,7 +603,8 @@ public final class KernelExtractors {
         List<SupportingFact<?>> supporting = List.of(supporting(layout, dependencies.result(layout)),
                 supporting(symbol, dependencies.result(symbol)));
         ArrayList<io.github.nickji2019.kernelsymbolextractor.api.id.StableCode> diagnostics =
-                new ArrayList<>(provider.diagnostics().stream().map(ExtractionDiagnostic::detailCode).toList());
+                provider.diagnostics().stream().map(ExtractionDiagnostic::detailCode)
+                        .collect(Collectors.toCollection(ArrayList::new));
         ArrayList<ValueCandidate<T>> candidates = new ArrayList<>();
         FactAttempt.State attemptState;
         io.github.nickji2019.kernelsymbolextractor.api.id.StableCode attemptReason;
@@ -539,56 +741,48 @@ public final class KernelExtractors {
                 new ExtractionFailure(new StableCode("request.invalid"), new StableCode(detail)));
     }
 
+    /**
+     * Reprojects only supplied observations to the caller's requested fact and verification
+     * semantics. This method does not invoke providers or infer observations absent from the input
+     * reports.
+     *
+     * @param request requested facts and verification policies
+     * @param reports provider reports to combine, each from the same producer build
+     * @return completed combined report, or a rejected, failed, or cancelled terminal outcome
+     */
     public static ExtractionOutcome<CombinedFactReport> merge(
-            AnalysisRequest request, List<ProviderFactReport> reports) {
+            AnalysisRequest request, List<? extends FactReport> reports) {
         try {
-            if (request == null || reports == null || reports.isEmpty()) return rejected("request.invalid");
+            if (request == null || reports == null) return rejected("request.invalid");
             checkMergeInterrupted();
-            java.util.ArrayList<ProviderFactReport> copied = new java.util.ArrayList<>(reports.size());
-            for (int index = 0; index < reports.size(); index++) {
-                checkMergeInterrupted();
-                ProviderFactReport report = reports.get(index);
-                if (report == null) return rejected("request.invalid");
-                copied.add(report);
+            List<FactReport> snapshot = List.copyOf(reports);
+            IdentityHashMap<FactReport, Boolean> seen = new IdentityHashMap<>();
+            ExtractorBuildIdentity producer = snapshot.isEmpty()
+                    ? io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider.INSTANCE
+                            .current(KernelExtractors.class.getClassLoader()) : snapshot.get(0).producer();
+            for (FactReport report : snapshot) {
+                if (seen.put(report, true) != null) return rejected("report.duplicate");
+                if (!producer.equals(report.producer())) return rejected("producer.mismatch");
             }
-            List<ProviderFactReport> owned = List.copyOf(copied);
-            IdentityHashMap<ProviderFactReport, Boolean> seen = new IdentityHashMap<>();
-            for (ProviderFactReport report : owned) {
-                checkMergeInterrupted();
-                if (seen.put(report, true) != null)
-                    return rejected("report.duplicate");
-                if (!request.equals(report.request())) return rejected("request.mismatch");
-                if (!owned.get(0).producer().equals(report.producer())) return rejected("producer.mismatch");
-            }
-            checkMergeInterrupted();
-            CombinedFactReport report = CombinedFactReport.merge(
-                    request, owned.get(0).producer(), owned);
-            checkMergeInterrupted();
-            return new ExtractionOutcome.Completed<>(report);
+            return new ExtractionOutcome.Completed<>(FactTargetProjection.project(request, producer, snapshot));
+        } catch (FactTargetProjection.VerificationUnavailable unavailable) {
+            return rejected("merge.verification_unavailable");
         } catch (java.util.concurrent.CancellationException cancelled) {
             return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
-        } catch (ModelConstructionException invalid) {
-            try { checkMergeInterrupted(); }
-            catch (java.util.concurrent.CancellationException cancelled) {
-                return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
-            }
+        } catch (ModelConstructionException | NullPointerException invalid) {
             return rejected("report.invalid");
         } catch (RuntimeException failure) {
-            try { checkMergeInterrupted(); }
-            catch (java.util.concurrent.CancellationException cancelled) {
-                return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
-            }
             return failed("projection.failed");
         }
     }
 
-    private static void checkMergeInterrupted() {
+    static void checkMergeInterrupted() {
         if (Thread.currentThread().isInterrupted())
             throw new java.util.concurrent.CancellationException("typed report merge cancelled");
     }
 
     private static boolean supports(ProviderKind kind, FactQuery<?> query) {
-        if (query == null) return false;
+        if (query == null || !query.providers().allows(kind)) return false;
         return switch (kind) {
             case BTF -> query.factKind() == FactKind.MEMBER_OFFSET || query.factKind() == FactKind.TYPE_SIZE
                     || query.factKind() == FactKind.STRUCT_LAYOUT || query.factKind() == FactKind.ENUM_VALUE;
@@ -683,6 +877,9 @@ public final class KernelExtractors {
             java.util.IdentityHashMap<SourceReport, KernelResource> resourceByRaw,
             FactReport dependencies, Object input) {
         FactQuery<T> query = (FactQuery<T>) untyped;
+        if (!query.providers().allows(report.kind()))
+            return new FactEntry<>(query, new FactResult<>(FactState.UNSUPPORTED, false,
+                    List.of(), List.of(), List.of()));
         var request = AnalysisRequestAdapter.toLegacy(AnalysisRequest.of(query));
         ProbeSpec probe = request.facts().get(0).probes().get(0);
         boolean applicable = supports(report.kind(), query, input)
@@ -701,7 +898,8 @@ public final class KernelExtractors {
             for (SourceReport raw : report.sources()) {
                 SourceAttempt source = byRaw.get(raw).get(query.scope());
                 List<ProviderObservation> matched = raw.observations().stream()
-                        .filter(item -> item.factKey().equals(factKey) && item.probe().equals(probe)).toList();
+                        .filter(item -> item.factKey().equals(factKey) && item.probe().equals(probe))
+                        .collect(Collectors.toList());
                 FactAttempt.State state;
                 io.github.nickji2019.kernelsymbolextractor.api.id.StableCode reason = raw.reasonCode();
                 if (!matched.isEmpty() && matched.stream().allMatch(item ->
@@ -826,7 +1024,7 @@ public final class KernelExtractors {
     private static List<DamageRange> bindDamageRanges(List<DamageRange> ranges, SourceReport raw,
             SourceAttempt source, KernelResource resource) {
         return ranges.stream().map(range -> new DamageRange(range.logicalRange(),
-                bindLocation(range.sourceLocation(), raw, source, resource))).toList();
+                bindLocation(range.sourceLocation(), raw, source, resource))).collect(Collectors.toList());
     }
 
     private static EvidenceLocation bindLocation(EvidenceLocation location, SourceReport raw,
@@ -953,44 +1151,13 @@ public final class KernelExtractors {
     }
 
     private static VerificationLevel evidenceLevel(List<? extends FactEvidence> evidence) {
-        long families = evidence.stream().map(item -> item.method().family()).distinct().count();
-        long recipes = evidence.stream().map(item -> List.of(item.method().family(), item.method().recipeCode()))
-                .distinct().count();
-        return families > 1 ? VerificationLevel.CROSS_METHOD
-                : recipes > 1 ? VerificationLevel.SAME_METHOD : VerificationLevel.SINGLE_SOURCE;
+        return io.github.nickji2019.kernelsymbolextractor.api.internal.EvidenceIndependence.level(evidence);
     }
 
     static boolean policySatisfied(FactQuery<?> query, List<? extends FactEvidence> evidence) {
-        if (query instanceof FactQuery.DeviceTreeNode || query instanceof FactQuery.DeviceTreeProperty
-                || query instanceof FactQuery.DeviceTreeCompatible || query instanceof FactQuery.DeviceTreeMemory
-                || query instanceof FactQuery.DeviceTreeReservedMemory
-                || query instanceof FactQuery.PhysicalRegion || query instanceof FactQuery.KernelPhysicalLoad
-                || query instanceof FactQuery.KernelPhysicalOffset) return !evidence.isEmpty();
-        VerificationPolicy policy;
-        if (query instanceof FactQuery.MemberOffset item) policy = item.verification();
-        else if (query instanceof FactQuery.TypeSize item) policy = item.verification();
-        else if (query instanceof FactQuery.StructLayout item) policy = item.verification();
-        else if (query instanceof FactQuery.EnumValue item) policy = item.verification();
-        else if (query instanceof FactQuery.SymbolLookup item) policy = item.verification();
-        else if (query instanceof FactQuery.SymbolNeighbor item) policy = item.verification();
-        else policy = ((FactQuery.InitializedObject) query).verification();
-        java.util.Set<EvidenceFamily> families = new java.util.HashSet<>();
-        java.util.Set<EvidenceRecipe> recipes = new java.util.HashSet<>();
-        for (FactEvidence item : evidence) {
-            families.add(item.method().family());
-            recipes.add(new EvidenceRecipe(item.method().family(), item.method().recipeCode()));
-        }
-        if (policy instanceof VerificationPolicy.RequireIndependentFamilies required)
-            return families.size() >= required.minimum();
-        VerificationPolicy.AllowIndependentRecipes required =
-                (VerificationPolicy.AllowIndependentRecipes) policy;
-        return required.family() != EvidenceFamily.DERIVED
-                && recipes.stream().filter(recipe -> recipe.family() == required.family()).count()
-                        >= required.minimum();
+        return io.github.nickji2019.kernelsymbolextractor.api.internal.EvidenceIndependence.satisfies(query, evidence);
     }
 
-    private record EvidenceRecipe(EvidenceFamily family,
-            io.github.nickji2019.kernelsymbolextractor.api.id.StableCode recipeCode) {}
 
     private static ExtractionOutcome<ProviderFactReport> direct(
             AnalysisRequest request, ExtractionOutcome<ProviderReport> outcome) {

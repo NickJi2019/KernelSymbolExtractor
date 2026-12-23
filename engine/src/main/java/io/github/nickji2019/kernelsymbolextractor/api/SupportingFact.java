@@ -7,7 +7,15 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 
-/** A typed explanation edge to a result used to derive another fact. */
+/**
+ * A query and its result used to explain another fact. Follow {@link #result()}
+ * to inspect this dependency even if it was not requested as a top-level query.
+ * An incomplete supporting result makes the enclosing result incomplete.
+ *
+ * @param <T> the supporting query's value type
+ * @param query the supporting query
+ * @param result the corresponding result, including its own attempts and evidence
+ */
 public record SupportingFact<T extends FactValue>(FactQuery<T> query, FactResult<T> result) {
     public SupportingFact {
         ModelSupport.require(query, "query");

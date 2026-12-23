@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.nio.ByteBuffer;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 /**
  * Same-version bridge for the preparation implementation; not part of the consumer API.
@@ -45,7 +46,7 @@ public final class PreparedResourcesAccess {
                     try { release.close(); }
                     catch (IOException error) { throw error; }
                     catch (Exception error) { throw new IOException("resource.cleanup_failed", error); }
-                }).toList(), rootSourceSize);
+                }).collect(Collectors.toList()), rootSourceSize);
     }
 
     /** One synchronous call admission across the distinct owners of its selected views. */
@@ -287,10 +288,14 @@ public final class PreparedResourcesAccess {
         PreparedResources owner;
         long sourceOffset;
         CallBorrow.ElfSupport elfSupport = null;
-        if (resource instanceof Arm64Image image) {
+        if (resource instanceof EmbeddedKallsymsTable table) {
+            owner = table.image().owner(); sourceOffset = table.image().sourceOffset();
+        } else if (resource instanceof Arm64Image image) {
             owner = image.owner(); sourceOffset = image.sourceOffset();
         } else if (resource instanceof BtfTable table && !table.composite()) {
             owner = table.owner(); sourceOffset = table.sourceOffset();
+        } else if (resource instanceof IomemText text) {
+            owner = text.owner(); sourceOffset = 0;
         } else if (resource instanceof SymbolText text) {
             owner = text.owner(); sourceOffset = text.sourceOffset();
         } else if (resource instanceof ElfSymbolTable table) {
@@ -299,6 +304,10 @@ public final class PreparedResourcesAccess {
             if (!(support instanceof CallBorrow.ElfSupport frozen))
                 throw new IllegalArgumentException("missing ELF companion metadata");
             elfSupport = frozen;
+        } else if (resource instanceof ElfCodeRegion code) {
+            owner = code.owner(); sourceOffset = code.sourceOffset();
+        } else if (resource instanceof ElfDataRegion data) {
+            owner = data.owner(); sourceOffset = data.sourceOffset();
         } else if (resource instanceof FdtBlob blob) {
             owner = blob.owner(); sourceOffset = blob.sourceOffset();
         } else throw new IllegalArgumentException("unsupported borrowed resource");
@@ -335,6 +344,23 @@ public final class PreparedResourcesAccess {
         return ModelSupport.require(blob, "blob").sourceOffset();
     }
     @InternalEngineApi
+    public static List<EmbeddedKallsymsTable> embeddedKallsymsTables(Arm64Image image) {
+        return List.copyOf(image.owner().resources().stream().filter(resource -> resource instanceof EmbeddedKallsymsTable table
+                && table.image() == image).map(resource -> (EmbeddedKallsymsTable) resource)
+                .collect(java.util.stream.Collectors.toList()));
+    }
+    @InternalEngineApi
+    public static Object embeddedKallsymsIndex(Arm64Image image) { return image.embeddedKallsymsIndex(); }
+    @InternalEngineApi
+    public static void setEmbeddedKallsymsIndex(Arm64Image image, Object index) { image.embeddedKallsymsIndex(index); }
+    @InternalEngineApi
+    public static Object embeddedKallsymsMetadata(EmbeddedKallsymsTable table) { return table.parserMetadata(); }
+    @InternalEngineApi
+    public static EmbeddedKallsymsTable addEmbeddedKallsymsTable(PreparedResources owner, Arm64Image image,
+            long count, EmbeddedKallsymsTable.Encoding encoding, List<EvidenceLocation.ArtifactByteRange> regions, Object metadata) {
+        return owner.addEmbeddedKallsymsTable(image, count, encoding, regions, metadata);
+    }
+    @InternalEngineApi
     public static Arm64Image addArm64Image(PreparedResources owner, ResourceOrigin origin,
             long size, UInt64 declaredImageSize, Endianness endianness, long sourceOffset) {
         return owner.addArm64Image(origin, size, declaredImageSize, endianness, sourceOffset);
@@ -348,6 +374,10 @@ public final class PreparedResourcesAccess {
     public static BtfTable addElfBtfTable(PreparedResources owner, ResourceOrigin origin,
             long size, BtfTarget target, Endianness endianness, long sourceOffset, int sectionIndex) {
         return owner.addBtfTable(origin, size, target, endianness, sourceOffset, sectionIndex);
+    }
+    @InternalEngineApi
+    public static IomemText addIomemText(PreparedResources owner, ResourceOrigin origin, long size) {
+        return owner.addIomemText(origin, size);
     }
     @InternalEngineApi
     public static SymbolText addSymbolText(PreparedResources owner, ResourceOrigin origin,

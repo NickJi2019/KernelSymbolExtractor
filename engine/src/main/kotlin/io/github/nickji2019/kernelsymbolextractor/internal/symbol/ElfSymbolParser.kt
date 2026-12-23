@@ -2,7 +2,7 @@ package io.github.nickji2019.kernelsymbolextractor.internal.symbol
 
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.api.PreparedResourcesAccess
-import io.github.nickji2019.kernelsymbolextractor.internal.input.ElfBtfLocator
+import io.github.nickji2019.kernelsymbolextractor.internal.input.elf.ElfSectionCodec
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ElfSymbolCompanion
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ElfSymbolSpan
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
@@ -155,29 +155,29 @@ internal object ElfSymbolParser {
         fun result(state: SourceState, reason: String, entries: List<SymbolEntry> = emptyList()) =
             SymbolSourceData(state, reason, DetectedFormat.ELF, source.size, kind, space, entries)
         if (prefix.remaining() < 64) return result(SourceState.SOURCE_CORRUPT, "input.elf_corrupt")
-        val encoding = ElfBtfLocator.unsignedByte(prefix, 5)
-        if (ElfBtfLocator.unsignedByte(prefix, 4) != 2 || encoding !in 1..2 ||
-            ElfBtfLocator.unsignedByte(prefix, 6) != 1)
+        val encoding = ElfSectionCodec.unsignedByte(prefix, 5)
+        if (ElfSectionCodec.unsignedByte(prefix, 4) != 2 || encoding !in 1..2 ||
+            ElfSectionCodec.unsignedByte(prefix, 6) != 1)
             return result(SourceState.FORMAT_UNSUPPORTED, "input.format_unsupported")
         val order = if (encoding == 1) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN
         val header = prefix.duplicate().order(order)
-        if (ElfBtfLocator.unsignedShort(header, 16) !in 2..3 ||
-            ElfBtfLocator.unsignedShort(header, 18) != 183 ||
-            ElfBtfLocator.unsignedInt(header, 20) != 1L ||
-            ElfBtfLocator.unsignedInt(header, 48) != 0L)
+        if (ElfSectionCodec.unsignedShort(header, 16) !in 2..3 ||
+            ElfSectionCodec.unsignedShort(header, 18) != 183 ||
+            ElfSectionCodec.unsignedInt(header, 20) != 1L ||
+            ElfSectionCodec.unsignedInt(header, 48) != 0L)
             return result(SourceState.FORMAT_UNSUPPORTED, "input.format_unsupported")
-        if (ElfBtfLocator.unsignedShort(header, 52) != 64)
+        if (ElfSectionCodec.unsignedShort(header, 52) != 64)
             return result(SourceState.SOURCE_CORRUPT, "input.elf_corrupt")
         val sectionOffset = header.getLong(40)
-        val entrySize = ElfBtfLocator.unsignedShort(header, 58)
-        val encodedCount = ElfBtfLocator.unsignedShort(header, 60)
+        val entrySize = ElfSectionCodec.unsignedShort(header, 58)
+        val encodedCount = ElfSectionCodec.unsignedShort(header, 60)
         if (sectionOffset == 0L && encodedCount == 0)
             return result(SourceState.SYMBOL_ABSENT, "symbol.no_table")
-        if (sectionOffset <= 0 || !ElfBtfLocator.inside(sectionOffset, 64, source.size))
+        if (sectionOffset <= 0 || !ElfSectionCodec.inside(sectionOffset, 64, source.size))
             return result(SourceState.SOURCE_CORRUPT, "input.elf_corrupt")
-        if (entrySize != ElfBtfLocator.SECTION_BYTES)
+        if (entrySize != ElfSectionCodec.SECTION_BYTES)
             return result(SourceState.FORMAT_UNSUPPORTED, "symbol.elf_section_unsupported")
-        val first = ElfBtfLocator.section(source.readFully(sectionOffset, 64).asReadOnlyBuffer(),
+        val first = ElfSectionCodec.section(source.readFully(sectionOffset, 64).asReadOnlyBuffer(),
             0, order)
         if (first.name != 0L || first.type != 0L || first.flags != 0L ||
             first.address != 0L || first.offset != 0L || first.alignment != 0L ||
@@ -190,13 +190,13 @@ internal object ElfSymbolParser {
             (encodedCount != 0 && first.size != 0L) ||
             count > (source.size - sectionOffset) / 64L)
             return result(SourceState.SOURCE_CORRUPT, "input.elf_corrupt")
-        fun sectionAt(index: Long): ElfBtfLocator.Section {
+        fun sectionAt(index: Long): ElfSectionCodec.Section {
             checkpoint.check()
-            return ElfBtfLocator.section(source.readFully(sectionOffset + index * 64L,
+            return ElfSectionCodec.section(source.readFully(sectionOffset + index * 64L,
                 64).asReadOnlyBuffer(), 0, order)
         }
         var symtabIndex = -1L
-        var symtab: ElfBtfLocator.Section? = null
+        var symtab: ElfSectionCodec.Section? = null
         var sectionCursor = 1L
         while (sectionCursor < count) {
             val candidate = sectionAt(sectionCursor)
@@ -212,14 +212,14 @@ internal object ElfSymbolParser {
         if (selected.flags and SHF_COMPRESSED != 0L)
             return result(SourceState.FORMAT_UNSUPPORTED, "symbol.elf_compressed_unsupported")
         if (selected.entrySize != 24L || selected.size < 24L || selected.size % 24L != 0L ||
-            !ElfBtfLocator.inside(selected.offset, selected.size, source.size) ||
+            !ElfSectionCodec.inside(selected.offset, selected.size, source.size) ||
             selected.link <= 0 || selected.link >= count)
             return result(SourceState.SOURCE_CORRUPT, "symbol.elf_corrupt")
         val symbolCount = selected.size / 24L
         if (!streaming && symbolCount > EAGER_MAX_SYMBOLS)
             return result(SourceState.LIMIT_EXCEEDED, "symbol.elf_symbol_limit")
         val strtab = sectionAt(selected.link)
-        if (strtab.type != 3L || !ElfBtfLocator.inside(strtab.offset, strtab.size, source.size) ||
+        if (strtab.type != 3L || !ElfSectionCodec.inside(strtab.offset, strtab.size, source.size) ||
             strtab.size < 1L)
             return result(SourceState.SOURCE_CORRUPT, "symbol.elf_corrupt")
         if (strtab.flags and SHF_COMPRESSED != 0L)
@@ -232,11 +232,11 @@ internal object ElfSymbolParser {
                 source.readFully(selected.offset + it, 1).asReadOnlyBuffer().get(0) != 0.toByte()
             })
             return result(SourceState.SOURCE_CORRUPT, "symbol.elf_corrupt")
-        val nameIndex = ElfBtfLocator.unsignedShort(header, 62)
+        val nameIndex = ElfSectionCodec.unsignedShort(header, 62)
         val sectionNames = if (nameIndex > 0 && nameIndex.toLong() < count) {
             val names = sectionAt(nameIndex.toLong())
             if (names.type == 3L && names.flags and SHF_COMPRESSED == 0L &&
-                ElfBtfLocator.inside(names.offset, names.size, source.size)) names else null
+                ElfSectionCodec.inside(names.offset, names.size, source.size)) names else null
         } else null
         var cachedTargetIndex = -1
         var cachedTargetSection: SectionDescriptor? = null
@@ -244,7 +244,7 @@ internal object ElfSymbolParser {
         var cachedSectionName: String? = null
         val interpreter = RecordInterpreter(count, strtab.size,
             extendedIndexValid = {
-                var associated: ElfBtfLocator.Section? = null
+                var associated: ElfSectionCodec.Section? = null
                 var associatedIndex = 1L
                 while (associatedIndex < count && associated == null) {
                     val candidate = sectionAt(associatedIndex)
@@ -254,7 +254,7 @@ internal object ElfSymbolParser {
                 }
                 associated != null && associated.entrySize == 4L &&
                     associated.size == symbolCount * 4L &&
-                    ElfBtfLocator.inside(associated.offset, associated.size, source.size)
+                    ElfSectionCodec.inside(associated.offset, associated.size, source.size)
             },
             readSymbolName = { nameOffset ->
                 readName(source, strtab.offset, strtab.size, nameOffset, checkpoint, streaming)
@@ -394,9 +394,9 @@ internal object ElfSymbolParser {
 
     /** Shared ELF symbol-record interpretation for the prepared and legacy directory walkers. */
     private fun decodeRecord(entry: ByteBuffer): ParsedRecord {
-        val info = ElfBtfLocator.unsignedByte(entry, 4)
-        return ParsedRecord(ElfBtfLocator.unsignedInt(entry, 0), info and 0xf, info ushr 4,
-            ElfBtfLocator.unsignedShort(entry, 6), entry.getLong(8), entry.getLong(16))
+        val info = ElfSectionCodec.unsignedByte(entry, 4)
+        return ParsedRecord(ElfSectionCodec.unsignedInt(entry, 0), info and 0xf, info ushr 4,
+            ElfSectionCodec.unsignedShort(entry, 6), entry.getLong(8), entry.getLong(16))
     }
 
     private fun classifySection(sectionIndex: Int, type: Int, sectionName: String?): SymbolCategory = when {

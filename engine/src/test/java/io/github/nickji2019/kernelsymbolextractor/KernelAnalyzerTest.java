@@ -21,6 +21,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class KernelAnalyzerTest {
@@ -435,6 +438,10 @@ final class KernelAnalyzerTest {
         return result.toString();
     }
 
+    private static CombinedFactReport remerge(CombinedFactReport report) {
+        return CombinedFactReport.merge(report.request(), report.producer(), List.of(report));
+    }
+
     @Test void rawFdtAnalyzerProjectsExactNodePropertyAndCompatibleWithSourceLocations() {
         byte[] bytes = rawFdtFixture();
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(bytes));
@@ -463,6 +470,12 @@ final class KernelAnalyzerTest {
         assertEquals(List.of("vendor,board", "vendor,soc"),
                 report.result(compatible).candidates().get(0).value().values());
         assertEquals(FactState.NO_CANDIDATE, report.result(absent).state());
+        var merged = remerge(report);
+        assertEquals(report.result(node), merged.result(node));
+        assertEquals(report.result(property), merged.result(property));
+        assertEquals(report.result(compatible), merged.result(compatible));
+        assertEquals(FactState.NO_CANDIDATE, merged.result(absent).state());
+        assertFalse(merged.result(absent).usable());
         assertTrue(report.sources().stream().allMatch(source -> source.sourceKind() == SourceKind.RAW_FDT
                 && source.detectedFormat() == DetectedFormat.FDT));
         EvidenceLocation.ViewAndLeaf location = (EvidenceLocation.ViewAndLeaf) report
@@ -690,21 +703,18 @@ final class KernelAnalyzerTest {
         blockReads.set(true);
         java.util.concurrent.atomic.AtomicReference<ExtractionOutcome<AnalysisSummary>> outcome =
                 new java.util.concurrent.atomic.AtomicReference<>();
+        var closer = new PreparedCloseProbe(owner);
         Thread scanner = new Thread(() -> outcome.set(KernelExtractors.scanDeviceTree(blob, record -> {})));
         scanner.start();
-        assertTrue(readEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
-        java.util.concurrent.CountDownLatch closing = new java.util.concurrent.CountDownLatch(1);
-        Thread closer = new Thread(() -> {
-            closing.countDown();
-            try { owner.close(); } catch (java.io.IOException failure) { throw new AssertionError(failure); }
-        });
-        closer.start();
-        assertTrue(closing.await(5, java.util.concurrent.TimeUnit.SECONDS));
-        Thread.sleep(30);
-        assertTrue(closer.isAlive());
-        allowRead.countDown();
-        scanner.join(5000); closer.join(5000);
-        assertFalse(scanner.isAlive()); assertFalse(closer.isAlive());
+        try {
+            assertTrue(readEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            closer.startAndAwaitWait();
+        } finally {
+            allowRead.countDown();
+            scanner.join(5000);
+            closer.awaitCompletion();
+        }
+        assertFalse(scanner.isAlive());
         assertInstanceOf(ExtractionOutcome.Completed.class, outcome.get());
 
         PreparedResources reentrantOwner = prepared(SourceKind.RAW_FDT, tree);
@@ -1953,6 +1963,9 @@ final class KernelAnalyzerTest {
         assertEquals(FactState.VALUE, report.result(reserved).state());
         assertEquals(List.of(new FactValue.DeviceTreeRange("/reserved-memory/static@0", UInt64.fromBits(0x3000),
                 UInt64.fromBits(0))), report.result(reserved).candidates().get(0).value().ranges());
+        var merged = remerge(report);
+        assertEquals(report.result(memory), merged.result(memory));
+        assertEquals(report.result(reserved), merged.result(reserved));
     }
 
     @Test void malformedRegIsStructuredInvalidButRawPropertyRemainsQueryable() {
@@ -2179,6 +2192,14 @@ final class KernelAnalyzerTest {
         assertEquals(2, result.candidates().get(0).evidence().size());
         assertEquals("2818572288", result.candidates().get(0).value().range().base().toUnsignedString());
         assertEquals("268435456", result.candidates().get(0).value().range().size().toUnsignedString());
+        var merged = remerge(report);
+        assertEquals(result, merged.result(region));
+        assertEquals(FactState.NO_CANDIDATE, merged.result(load).state());
+        assertEquals(FactState.NO_CANDIDATE, merged.result(offset).state());
+        var mergedSupport = merged.result(region).supportingFacts().get(0);
+        assertEquals(FactKind.DEVICE_TREE_PROPERTY, mergedSupport.query().factKind());
+        assertArrayEquals(payload, ((FactValue.DeviceTreePropertyValue)
+                mergedSupport.result().candidates().get(0).value()).bytes());
         assertEquals(FactState.NO_CANDIDATE, report.result(load).state());
         assertEquals(FactState.NO_CANDIDATE, report.result(offset).state());
         assertTrue(report.result(load).complete());
@@ -2213,6 +2234,42 @@ final class KernelAnalyzerTest {
             assertEquals(rowView.offset(), rowLeaf.offset());
             assertEquals(rowLength, rowView.length().toBits());
             assertEquals(rowView.length(), rowLeaf.length());
+        }
+    }
+
+    @Test void conflictingHiddenPropertiesMakeAnAgreedRegionUnusableAfterClose() throws Exception {
+        var input = KernelInput.rawFdt(() -> { throw new AssertionError("unexpected source open"); });
+        var child = DeviceTreeChild.index(input, 0);
+        var region = FactQuery.physicalRegion(DeviceTreeView.base(child), "Kernel");
+        var request = AnalysisRequest.of(region);
+        var reports = new java.util.ArrayList<CombinedFactReport>();
+        String row = "[MemoryMap]\n0x1000, 0x1000, \"Kernel\", A, B, C, D, E\n";
+        for (String text : List.of(row, row + "\n")) {
+            byte[] payload = text.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            byte[] tree = fdtImage(fdtNode("", Map.of(), fdtNode("sw", Map.of(),
+                    fdtNode("uefi", Map.of(), fdtNode("uefiplat", Map.of("payload", payload))))));
+            var ready = assertInstanceOf(PreparationOutcome.Ready.class,
+                    KernelResources.prepare(KernelSource.rawFdt(byteSource(tree))));
+            try (var owner = ready.resources()) {
+                var blob = (FdtBlob) owner.resources().get(0);
+                var outcome = KernelExtractors.analyzer().analyzePrepared(
+                        request, List.of(), Map.of(), Map.of(child, blob), List.of());
+                if (!(outcome instanceof ExtractionOutcome.Completed<CombinedFactReport> completed))
+                    throw new AssertionError(outcomeDetail(outcome));
+                assertTrue(completed.report().result(region).usable());
+                reports.add(completed.report());
+            }
+        }
+        for (var pair : List.of(reports, List.of(reports.get(1), reports.get(0)))) {
+            var merged = CombinedFactReport.merge(request, pair.get(0).producer(), pair);
+            var result = merged.result(region);
+            assertEquals(1, result.candidates().size());
+            assertEquals(2, result.candidates().get(0).evidence().size());
+            var support = result.supportingFacts().get(0).result();
+            assertEquals(2, support.candidates().size());
+            assertEquals(FactState.CONFLICT, support.state());
+            assertEquals(FactState.CONFLICT, result.state());
+            assertFalse(result.usable());
         }
     }
 
@@ -2263,6 +2320,13 @@ final class KernelAnalyzerTest {
         owner.close();
         assertEquals(memoryMap.trim(), new String(((FactValue.DeviceTreePropertyValue)
                 propertyResult.candidates().get(0).value()).bytes(), java.nio.charset.StandardCharsets.US_ASCII).trim());
+        var merged = remerge(report);
+        var mergedSupport = merged.result(region).supportingFacts().get(0);
+        assertSame(property, mergedSupport.query());
+        assertEquals(merged.result(property), mergedSupport.result());
+        assertSame(propertyResult.candidates().get(0).evidence().get(0).source(),
+                mergedSupport.result().candidates().get(0).evidence().get(0).source());
+        assertEquals(1, opens.get());
         assertEquals("2818572288", report.result(region).candidates().get(0).value().range().base().toUnsignedString());
     }
 
@@ -3157,39 +3221,108 @@ final class KernelAnalyzerTest {
                 ProviderKind.BTF, List.of(new FactEntry(equalButDistinct, result)), List.of(), List.of()));
     }
 
-    @Test void analyzerRecomputesVerificationFromMergedCandidateEvidenceLikePublicMerge() {
-        VerificationPolicy policy = new VerificationPolicy.RequireIndependentFamilies(2);
-        FactQuery.TypeSize query = FactQuery.typeSize("foo", policy);
-        AnalysisRequest request = AnalysisRequest.of(query);
-        ExtractorBuildIdentity producer = BuildIdentityProvider.INSTANCE.current(
-                KernelAnalyzerTest.class.getClassLoader());
-        ProviderFactReport first = typeSizeReport(request, producer, query,
-                EvidenceFamily.TYPE_INFO, "fixture.btf.type_size");
-        ProviderFactReport second = typeSizeReport(request, producer, query,
-                EvidenceFamily.SYMBOL_TABLE, "fixture.independent.type_size");
+    private static EvidenceMethod sizeMethod(EvidenceFamily family, String recipe) {
+        return new EvidenceMethod(ProviderKind.BTF, family, new StableCode(recipe),
+                java.util.Set.of(FactKind.TYPE_SIZE));
+    }
 
-        CombinedFactReport singleSource = ((ExtractionOutcome.Completed<CombinedFactReport>)
-                KernelExtractors.merge(request, List.of(first))).report();
-        assertFalse(singleSource.result(query).candidates().get(0).policySatisfied());
-        CombinedFactReport analyzerSingle = ((ExtractionOutcome.Completed<CombinedFactReport>)
-                PreparedAnalyzerTestSupport.analyze(request, List.of(),
-                        List.of(providerCall(query, first)))).report();
-        assertFalse(analyzerSingle.result(query).candidates().get(0).policySatisfied());
+    private static List<Arguments> verificationCases() {
+        var a = sizeMethod(EvidenceFamily.TYPE_INFO, "fixture.a");
+        var b = sizeMethod(EvidenceFamily.TYPE_INFO, "fixture.b");
+        var c = sizeMethod(EvidenceFamily.TYPE_INFO, "fixture.c");
+        var symbol = sizeMethod(EvidenceFamily.SYMBOL_TABLE, "fixture.a");
+        var otherSymbol = sizeMethod(EvidenceFamily.SYMBOL_TABLE, "fixture.b");
+        var metadata = sizeMethod(EvidenceFamily.IMAGE_METADATA, "fixture.a");
+        var data = sizeMethod(EvidenceFamily.IMAGE_DATA, "fixture.a");
+        var runtime = sizeMethod(EvidenceFamily.RUNTIME_OBSERVATION, "fixture.a");
+        var one = new VerificationPolicy.RequireIndependentFamilies(1);
+        var two = new VerificationPolicy.RequireIndependentFamilies(2);
+        var five = new VerificationPolicy.RequireIndependentFamilies(5);
+        var recipes = new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.TYPE_INFO, 2);
+        var three = new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.TYPE_INFO, 3);
+        return List.of(
+                Arguments.of("one family", one, List.of(a), VerificationLevel.SINGLE_SOURCE, true),
+                Arguments.of("one short", two, List.of(a), VerificationLevel.SINGLE_SOURCE, false),
+                Arguments.of("same method on two sources", two, List.of(a, a), VerificationLevel.SINGLE_SOURCE, false),
+                Arguments.of("two recipes, one family", two, List.of(a, b), VerificationLevel.SAME_METHOD, false),
+                Arguments.of("two independent families", two, List.of(a, otherSymbol), VerificationLevel.CROSS_METHOD, true),
+                Arguments.of("same code across families", two, List.of(a, symbol), VerificationLevel.CROSS_METHOD, true),
+                Arguments.of("four of five", five, List.of(a, symbol, metadata, data),
+                        VerificationLevel.CROSS_METHOD, false),
+                Arguments.of("five of five", five, List.of(a, symbol, metadata, data, runtime),
+                        VerificationLevel.CROSS_METHOD, true),
+                Arguments.of("repeated recipe", recipes, List.of(a, a), VerificationLevel.SINGLE_SOURCE, false),
+                Arguments.of("two recipes", recipes, List.of(a, b), VerificationLevel.SAME_METHOD, true),
+                Arguments.of("wrong family only", recipes, List.of(symbol, otherSymbol), VerificationLevel.SAME_METHOD, false),
+                Arguments.of("foreign recipe cannot help", recipes, List.of(a, otherSymbol),
+                        VerificationLevel.CROSS_METHOD, false),
+                Arguments.of("mixed with two matching", recipes, List.of(b, symbol, a),
+                        VerificationLevel.CROSS_METHOD, true),
+                Arguments.of("duplicate cannot be third", three, List.of(a, b, a),
+                        VerificationLevel.SAME_METHOD, false),
+                Arguments.of("three recipes", three, List.of(a, b, c), VerificationLevel.SAME_METHOD, true),
+                Arguments.of("maximum recipe minimum", new VerificationPolicy.AllowIndependentRecipes(
+                        EvidenceFamily.TYPE_INFO, Integer.MAX_VALUE), List.of(a, b), VerificationLevel.SAME_METHOD, false));
+    }
 
-        CombinedFactReport publicMerged = ((ExtractionOutcome.Completed<CombinedFactReport>)
-                KernelExtractors.merge(request, List.of(first, second))).report();
-        CombinedFactReport analyzed = ((ExtractionOutcome.Completed<CombinedFactReport>)
-                PreparedAnalyzerTestSupport.analyze(request, List.of(),
-                        List.of(providerCall(query, first), providerCall(query, second)))).report();
-        assertEquals(1, publicMerged.result(query).candidates().size());
-        assertEquals(1, analyzed.result(query).candidates().size());
-        assertEquals(publicMerged.result(query).candidates().get(0).policySatisfied(),
-                analyzed.result(query).candidates().get(0).policySatisfied());
-        assertTrue(analyzed.result(query).candidates().get(0).policySatisfied());
-        assertEquals(publicMerged.result(query).candidates().get(0).evidence().stream()
-                        .map(FactEvidence::family).sorted().toList(),
-                analyzed.result(query).candidates().get(0).evidence().stream()
-                        .map(FactEvidence::family).sorted().toList());
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("verificationCases")
+    void analyzerRecomputesVerificationFromMergedCandidateEvidenceLikePublicMerge(String name,
+            VerificationPolicy policy, List<EvidenceMethod> methods, VerificationLevel level, boolean satisfied) {
+        var query = FactQuery.typeSize("foo", policy);
+        var producer = BuildIdentityProvider.INSTANCE.current(KernelAnalyzerTest.class.getClassLoader());
+        var pooled = typeSizeReport(producer, query, methods, level, satisfied);
+        var evidence = pooled.result(query).candidates().get(0).evidence();
+        assertEquals(satisfied, KernelExtractors.policySatisfied(query, evidence));
+        assertEquals("entries", assertThrows(ModelConstructionException.class,
+                () -> typeSizeReport(producer, query, methods, level, !satisfied)).fieldName());
+        var wrongLevel = level == VerificationLevel.SINGLE_SOURCE
+                ? VerificationLevel.SAME_METHOD : VerificationLevel.SINGLE_SOURCE;
+        assertEquals("entries", assertThrows(ModelConstructionException.class,
+                () -> typeSizeReport(producer, query, methods, wrongLevel, satisfied)).fieldName());
+
+        // Each separate report carries one source and one recipe, regardless of the pooled result.
+        boolean singleSatisfied = policy.equals(new VerificationPolicy.RequireIndependentFamilies(1));
+        var reports = methods.stream().map(method -> typeSizeReport(producer, query,
+                List.of(method), VerificationLevel.SINGLE_SOURCE, singleSatisfied)).toList();
+        var calls = reports.stream().map(report -> providerCall(query, report)).toList();
+        var request = pooled.request();
+        var merged = KernelExtractors.merge(request, reports);
+        var analyzed = KernelExtractors.analyzer().analyzePrepared(request, List.of(), calls);
+        for (var outcome : List.of(merged, analyzed)) {
+            String path = outcome == merged ? "merge" : "analyzePrepared";
+            if (!(outcome instanceof ExtractionOutcome.Completed<CombinedFactReport> completed))
+                throw new AssertionError(path + " " + outcomeDetail(outcome));
+            var result = completed.report().result(query);
+            assertEquals(FactState.VALUE, result.state(), path);
+            assertTrue(result.complete(), path);
+            assertEquals(satisfied, result.usable(), path);
+            assertEquals(1, result.candidates().size(), path);
+            var candidate = result.candidates().get(0);
+            assertEquals(pooled.result(query).candidates().get(0).value(), candidate.value(), path);
+            assertEquals(level, candidate.evidenceLevel(), path);
+            assertEquals(satisfied, candidate.policySatisfied(), path);
+            assertEquals(reports.size(), candidate.evidence().size(), path);
+            for (var report : reports) {
+                var original = report.result(query).candidates().get(0).evidence().get(0);
+                assertTrue(candidate.evidence().stream().anyMatch(item -> item.source() == original.source()
+                        && item.method().equals(original.method())), path);
+            }
+        }
+    }
+
+    @Test void recipePolicyRejectsMinimumBelowTwo() {
+        for (int minimum : List.of(0, 1))
+            assertThrows(ModelConstructionException.class,
+                    () -> new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.TYPE_INFO, minimum));
+    }
+
+    @Test void emptyEvidenceCannotProduceAValueCandidate() {
+        var query = FactQuery.typeSize("foo");
+        assertFalse(KernelExtractors.policySatisfied(query, List.of()));
+        var value = new FactValue.OffsetValue(UInt64.fromBits(8), OffsetBase.TYPE_SIZE);
+        assertEquals("evidence", assertThrows(ModelConstructionException.class,
+                () -> new ValueCandidate<>(value, VerificationLevel.SINGLE_SOURCE, false, List.of())).fieldName());
     }
 
     @Test void syntheticLayoutConflictMakesObjectConflictWithoutOpeningAnImage() {
@@ -3311,28 +3444,22 @@ final class KernelAnalyzerTest {
         return new ProviderCall<>(provider, "fixture");
     }
 
-    private static ProviderFactReport typeSizeReport(AnalysisRequest request,
-            ExtractorBuildIdentity producer, FactQuery.TypeSize query,
-            EvidenceFamily family, String recipe) {
-        ProviderAttempt attempt = new ProviderAttempt(ProviderKind.BTF,
-                ProviderTerminalState.COMPLETED, new StableCode("fixture.provider_completed"),
-                producer, List.of());
-        SourceAttempt source = new SourceAttempt(query.scope(), SourceKind.RAW_BTF,
-                DetectedFormat.RAW_BTF, SourceState.READY, new StableCode("fixture.source_ready"),
-                UInt64.fromBits(64), attempt);
-        EvidenceMethod method = new EvidenceMethod(ProviderKind.BTF, family,
-                new StableCode(recipe), java.util.Set.of(FactKind.TYPE_SIZE));
-        CandidateEvidence evidence = new CandidateEvidence(FactKind.TYPE_SIZE, method, source,
-                new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(16), UInt64.fromBits(4)),
-                List.of());
-        FactValue.OffsetValue value = new FactValue.OffsetValue(UInt64.fromBits(8), OffsetBase.TYPE_SIZE);
-        ValueCandidate<FactValue.OffsetValue> candidate = new ValueCandidate<>(value,
-                VerificationLevel.SINGLE_SOURCE, KernelExtractors.policySatisfied(query, List.of(evidence)),
-                List.of(evidence));
-        FactResult<FactValue.OffsetValue> result = new FactResult<>(FactState.VALUE, true,
-                List.of(candidate), List.of(), List.of());
-        return new ProviderFactReport(request, producer, ProviderKind.BTF,
-                List.of(new FactEntry<>(query, result)), List.of(source), attempt);
+    private static ProviderFactReport typeSizeReport(ExtractorBuildIdentity producer, FactQuery.TypeSize query,
+            List<EvidenceMethod> methods, VerificationLevel level, boolean satisfied) {
+        var attempt = new ProviderAttempt(ProviderKind.BTF, ProviderTerminalState.COMPLETED,
+                new StableCode("fixture.provider_completed"), producer, List.of());
+        var evidence = new ArrayList<FactEvidence>();
+        for (var method : methods) {
+            var source = new SourceAttempt(query.scope(), SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
+                    SourceState.READY, new StableCode("fixture.source_ready"), UInt64.fromBits(64), attempt);
+            evidence.add(new CandidateEvidence(FactKind.TYPE_SIZE, method, source,
+                    new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(16), UInt64.fromBits(4)), List.of()));
+        }
+        var value = new FactValue.OffsetValue(UInt64.fromBits(8), OffsetBase.TYPE_SIZE);
+        var candidate = new ValueCandidate<>(value, level, satisfied, evidence);
+        var result = new FactResult<>(FactState.VALUE, true, List.of(candidate), List.of(), List.of());
+        return new ProviderFactReport(AnalysisRequest.of(query), producer, ProviderKind.BTF,
+                List.of(new FactEntry<>(query, result)), evidence.stream().map(FactEvidence::source).toList(), attempt);
     }
 
     @Test void failedApplicableProviderDoesNotContaminateUnsupportedFact() {
@@ -3859,10 +3986,10 @@ final class KernelAnalyzerTest {
         ExtractionOutcome<CombinedFactReport> outcome = KernelExtractors.analyzer()
                 .analyzePrepared(request(), List.of());
         CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
-        assertTrue(report.attempts().isEmpty());
-        assertEquals(FactState.NO_CANDIDATE, report.result(memberQuery()).state());
+        assertUnsupportedCodeAttempt(report);
+        assertEquals(FactState.UNSUPPORTED, report.result(memberQuery()).state());
         assertEquals(1, report.result(memberQuery()).attempts().size());
-        assertEquals(FactAttempt.State.NO_INPUT, report.result(memberQuery()).attempts().get(0).state());
+        assertEquals(FactAttempt.State.UNAVAILABLE, report.result(memberQuery()).attempts().get(0).state());
         assertFalse(report.result(memberQuery()).usable());
     }
 
@@ -3882,10 +4009,11 @@ final class KernelAnalyzerTest {
                 List.of(), List.of(new ProviderCall<>(unavailable, "first"),
                         new ProviderCall<>(unavailable, "second")));
         CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
-        assertEquals(2, report.attempts().size());
-        assertNotSame(report.attempts().get(0), report.attempts().get(1));
-        assertEquals(ProviderTerminalState.FAILED, report.attempts().get(0).terminal());
-        assertEquals(ProviderTerminalState.FAILED, report.attempts().get(1).terminal());
+        assertUnsupportedCodeAttempt(report);
+            assertEquals(2, nonCodeAttempts(report).size());
+        assertNotSame(nonCodeAttempts(report).get(0), nonCodeAttempts(report).get(1));
+        assertEquals(ProviderTerminalState.FAILED, nonCodeAttempts(report).get(0).terminal());
+        assertEquals(ProviderTerminalState.FAILED, nonCodeAttempts(report).get(1).terminal());
         assertEquals(FactState.FAILED, report.result(memberQuery()).state());
     }
 
@@ -3981,10 +4109,11 @@ final class KernelAnalyzerTest {
                 ((ExtractionOutcome.Completed<CombinedFactReport>) result.get()).report();
         assertEquals(List.of("open:1", "close:1", "open:2", "close:2"), events);
         assertEquals(1, maximum.get());
-        assertEquals(2, report.attempts().size());
-        assertNotSame(report.attempts().get(0), report.attempts().get(1));
-        assertSame(report.attempts().get(0), report.sources().get(0).providerAttempt());
-        assertSame(report.attempts().get(1), report.sources().get(1).providerAttempt());
+        assertUnsupportedCodeAttempt(report);
+            assertEquals(2, nonCodeAttempts(report).size());
+        assertNotSame(nonCodeAttempts(report).get(0), nonCodeAttempts(report).get(1));
+        assertSame(nonCodeAttempts(report).get(0), report.sources().get(0).providerAttempt());
+        assertSame(nonCodeAttempts(report).get(1), report.sources().get(1).providerAttempt());
         assertEquals(SourceState.READY, report.sources().get(0).state());
         assertEquals(SourceState.READY, report.sources().get(1).state());
         assertTrue(report.result(offsetQuery).usable(), report.result(offsetQuery).toString());
@@ -4235,4 +4364,14 @@ final class KernelAnalyzerTest {
                 List.of(), List.of(new ProviderCall<>(cleanupFailed, "input")));
         assertEquals(FailureStage.CLEANUP, ((ExtractionOutcome.Failed<CombinedFactReport>) outcome).stage());
     }
+    private static List<ProviderAttempt> nonCodeAttempts(FactReport report) {
+        return report.attempts().stream().filter(attempt -> attempt.kind() != ProviderKind.ARM64_DISASSEMBLY).toList();
+    }
+    private static void assertUnsupportedCodeAttempt(FactReport report) {
+        var code = report.attempts().stream().filter(attempt -> attempt.kind() == ProviderKind.ARM64_DISASSEMBLY).toList();
+        assertEquals(1, code.size());
+        assertEquals(ProviderTerminalState.NOT_APPLICABLE, code.get(0).terminal());
+        assertEquals("code.rule_unsupported", code.get(0).reason().value());
+    }
+
 }

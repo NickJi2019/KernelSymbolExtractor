@@ -48,7 +48,9 @@ public interface Aarch64Decoder {
 
     enum Mnemonic {
         MRS, BL, STP, SUB, ADD, CMP, ADRP, LDR, STR, STLR, MOV,
-        B, B_COND, CBZ, CBNZ, TBZ, TBNZ, BR, BLR, RET, CASA, STSET, STCLR, OTHER, MOVZ, MOVN, MOVK
+        B, B_COND, CBZ, CBNZ, TBZ, TBNZ, BR, BLR, RET, CASA, STSET, STCLR, OTHER, MOVZ, MOVN, MOVK,
+        PACIASP, AUTIASP, BRK, PRFM, LDXR, STXR, DMB, LDP, BICS, ORR, STLXR, LDRSW, AND, BTI,
+        LDAR
     }
     enum Width { W32, X64 }
     enum Role { GENERAL, STACK_POINTER, ZERO }

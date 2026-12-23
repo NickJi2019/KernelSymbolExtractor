@@ -91,7 +91,7 @@ final class KernelResourcesElfVmlinuxTest {
         assertTrue(selected.btfTarget().isEmpty());
         assertTrue(selected.addressSpace().isEmpty());
         assertArrayEquals(new Class<?>[] { Arm64Image.class, BtfTable.class, SymbolText.class,
-                ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class },
+                ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class },
                 KernelResource.class.getPermittedSubclasses());
         assertEquals(0, ElfSymbolTable.class.getConstructors().length);
         assertEquals(0, ElfCodeRegion.class.getConstructors().length);

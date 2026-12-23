@@ -53,7 +53,7 @@ final class KernelResourcesDirectSourcesTest {
                 () -> KernelSource.kallsymsText(source, AddressSpace.PHYSICAL));
         assertThrows(ModelConstructionException.class, () -> KernelSource.rawBtf(null, BtfTarget.AARCH64_LE));
         assertArrayEquals(new Class<?>[] { Arm64Image.class, BtfTable.class, SymbolText.class,
-                ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class },
+                ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class },
                 KernelResource.class.getPermittedSubclasses());
         assertEquals(0, BtfTable.class.getConstructors().length);
         assertEquals(0, SymbolText.class.getConstructors().length);

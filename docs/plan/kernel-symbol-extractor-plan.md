@@ -753,7 +753,7 @@ flowchart LR
 
 **设计前调查。** Capstone `cs_disasm_iter` 分别接收有界 bytes、起始 address 与 iterator cache；表明源坐标与 decoder handle 由不同层拥有。CLE `Blob` 区分文件 offset 和映射地址；LLVM `SectionRef` 分开访问内容、大小、地址，支持把 ELF 的静态虚拟地址留给后继型别。Oracle JNI 规范说明装载与 JNI 声明类的 ClassLoader 相关，支持由兼容版本的库内部托管装载。主体继续复用现有 typed decoder、bounded scanner 和 `Arm64Image`，无需引入 CLE loader、LLVM SDK 或新反汇编逻辑。 [Capstone iterator](https://www.capstone-engine.org/iteration.html) · [CLE Blob](https://github.com/angr/cle/blob/master/cle/backends/blob.py) · [LLVM SectionRef](https://llvm.org/doxygen/classllvm_1_1object_1_1SectionRef.html) · [JNI library management](https://docs.oracle.com/en/java/javase/11/docs/specs/jni/invocation.html#library-and-version-management)
 
-**坐标、准备差异与验证顺序。** `CodeRange` 仍为 4-byte aligned、非空的 `TEXT_RELATIVE` 半开范围，长度必须能以正 `long` 表示。`textImageOffset` 仍为 caller 声明的 Image 局部映射，起始偏移必须 4-byte aligned。校验开头/末尾的 unsigned 加法与有效视图上界；`CodeWordRecord.textRelativePc` 仍为请求坐标，`imageOffset` 仍指已解码 Image 内字节位置。P1 不重读 Image 头或容器目录，通过 `Arm64Image` 元数据实现既有 declared-size 约束：位 63 为 1，或 declared size 为 1..63 时 `SOURCE_CORRUPT/code.image_size`，先于 endian。BE 为 `TARGET_MISMATCH/code.big_endian`。直接 Image 来源（`SourceKind.ARM64_IMAGE`）非零 declared size 超过解码 view 为 `SOURCE_CORRUPT/code.image_size`；AndroidBoot 来源对非零值继续取 declared size 与 decoded view 的较小值；零值使用 decoded view 大小。A1 拒绝并只留 attempt 的 Image/container 错误（例如无完整 header 或非法 flags）不会有可传的 view，继续由 prepare 报告。gzip／legacy LZ4 由 prepare 解压一次，prepared Code 用同一 Image 规则；它们是旧 uncompressed Code 入口之外的准备能力，值和 Image 局部位置与同 bytes 的 raw 对拍，root metadata 单独核实。传入的 `Arm64Image` 来自哪类输入由 `ResourceOrigin` 决定，不能根据压缩种类或文件路径猜测来源。
+**坐标、准备差异与验证顺序。** `CodeRange` 仍为 4-byte aligned、非空的 `TEXT_RELATIVE` 半开范围，长度必须能以正 `long` 表示。`textImageOffset` 仍为 caller 声明的 Image 局部映射，起始偏移必须 4-byte aligned。校验开头/末尾的 unsigned 加法与有效视图上界；`CodeWordRecord.textRelativePc` 仍为请求坐标，`imageOffset` 仍指已解码 Image 内字节位置。P1 不重读 Image 头或容器目录，通过 `Arm64Image` 元数据实现既有 declared-size 约束：位 63 为 1，或 declared size 为 1..63 时 `SOURCE_CORRUPT/code.image_size`，先于 endian。BE 为 `TARGET_MISMATCH/code.big_endian`。原 P1 将直接 Image 来源（`SourceKind.ARM64_IMAGE`）的非零 declared size 超过 decoded view 判为 `SOURCE_CORRUPT/code.image_size`；此项真实输入判据由 R2-F1 修订取代，现行目标对 raw Image、AndroidBoot 均以 declared size 与实际 decoded view 的较小值限定可读窗口，零值使用 decoded view 大小。A1 拒绝并只留 attempt 的 Image/container 错误（例如无完整 header 或非法 flags）不会有可传的 view，继续由 prepare 报告。gzip／legacy LZ4 由 prepare 解压一次，prepared Code 用同一 Image 规则；它们是旧 uncompressed Code 入口之外的准备能力，值和 Image 局部位置与同 bytes 的 raw 对拍，root metadata 单独核实。传入的 `Arm64Image` 来自哪类输入由 `ResourceOrigin` 决定，不能根据压缩种类或文件路径猜测来源。
 
 **Owner 与协议。** `PreparedResourcesAccess.borrow` 准入一个 `Arm64Image`，在读取和任意事件前完成。用已准入 reader 扫 cursor，每块读取上限 16 KiB；decoder factory 在有效窗口检查之后惰性打开，Java/native handle 由本次调用线程唯一持有并关闭。保留 `ProviderBegin → SourceBegin → CodeWord* → SourceEnd → ProviderEnd`，保持 word、PC、Image 局部位置和各 decode 类别的原顺序。统一由现有 `RecordProtocolSink` 校验一次；callback 与 parser 不持 owner lock。decoder 清理先于 `SourceEnd`／`ProviderEnd`，call token 持有至 events、summary 与最终 interrupt 检查结束，始终在 `finally` 释放。caller 关闭 root 和准备 scratch，后续关闭异常不改写已完成的 Code outcome。输出对象不保留 token、reader 或 native handle。`SourceBegin` 使用 `ResourceOrigin.sourceKind`；`SourceEnd` 使用 prepared 来源 format、token 保存的 root byte count，沿旧事件合同只在 `READY` 发 conversion steps。压缩的 file 位置证据仍按 `Arm64Image.origin()` 的 container-only mapping 表达，记录中的 `imageOffset` 含义不变。
 
@@ -3622,7 +3622,7 @@ flowchart LR
 
 Source-relative mapping uses checked unsigned arithmetic and rejects out-of-range windows before reading. The caller supplies the window and coordinate mapping; the library does not infer function boundaries or combine application-specific predicates. A negative match means only that no matching instruction occurred in the fully scanned declared window.
 
-**来源和 owner。** 本批只接受未压缩 raw Image；gzip、legacy LZ4、Android boot、ELF、未知格式均 `FORMAT_UNSUPPORTED`。沿现有 Image header 判据：至少64字节、offset56为 `ARMd`、LE offset16的 image_size 不在1..63、offset24 flags 的 bits4+ 为零、offset32/40/48保留字均零；flags bit0标记 BE 时拒绝为 `TARGET_MISMATCH`，不得传 LE decoder。image_size=0 使用 source size，非零时不得超过 source size。复用 `SourceKind.ARM64_IMAGE`、`DetectedFormat.ARM64_IMAGE`、`ProviderKind.ARM64_DISASSEMBLY`。每次调用拥有一个来源 lease 和一个 decoder handle，返回前按 decoder→lease 顺序关闭；无公开异步、轮询或隐式 Symbol/BTF 调用。
+**来源和 owner。** 本批只接受未压缩 raw Image；gzip、legacy LZ4、Android boot、ELF、未知格式均 `FORMAT_UNSUPPORTED`。沿现有 Image header 判据：至少64字节、offset56为 `ARMd`、LE offset16的 image_size 不在1..63、offset24 flags 的 bits4+ 为零、offset32/40/48保留字均零；flags bit0标记 BE 时拒绝为 `TARGET_MISMATCH`，不得传 LE decoder。原 K5-C1 的“非零 image_size 不得超过 source size”判据由 R2-F1 取代；现行目标对零值使用 source size，非零值只用来收窄实际可读范围。复用 `SourceKind.ARM64_IMAGE`、`DetectedFormat.ARM64_IMAGE`、`ProviderKind.ARM64_DISASSEMBLY`。每次调用拥有一个来源 lease 和一个 decoder handle，返回前按 decoder→lease 顺序关闭；无公开异步、轮询或隐式 Symbol/BTF 调用。
 
 **报告与终态。** 完整扫描返回有界的类型化观察和来源位置；失败、取消、拒绝和部分结果保持可区分。报告校验器检查窗口、坐标换算、指令位置、支持证据与终态的一致性。读取、解码或清理失败不会生成成功结果；清理失败优先于临时分析结果。
 
@@ -3721,7 +3721,7 @@ flowchart LR
 
 ### K6：Maven staging、isolated consumers 与首个 release
 
-- repository 与发布集合中没有CLI。Java和Android样例只从staging Maven repository解析各自声明的坐标，并使用空白Gradle缓存验证。样例禁止project dependency、composite build或local substitution。Android样例须真实调用来源专用BTF转换、`AndroidBtfProvider.extract`及`AndroidKernelReports.merge`入口；K3-R后无公开`ReportVerifier`。
+- 仓库与发布集合中没有 CLI。Java 和 Android 样例只从 staging Maven repository 解析各自声明的坐标，并使用空白 Gradle 缓存验证。样例禁止 project dependency、composite build 或 local substitution。Android 样例须实际调用来源专用 BTF 转换、`AndroidBtfProvider.extract` 和 `KernelExtractors.merge`。按 F0a-R 已完成的报告迁移核对类型化合并入口，K3-R 后无公开 `ReportVerifier`。
 - 将 fingerprint `C69DF4389839222BDC89891D2431E67A03D11018` 的公钥分发到 Maven Central 支持的 keyserver，并从独立查询路径取回；不得上传私钥、口令或吊销证书。
 - 验证 §3.1 的同版本原子发布集合、POM/metadata、sources/API docs、签名、Apache/Capstone notice、平台必需checksums 与空缓存 resolution；不新增publication-set或自建payload摘要清单。
 - 首个 release 使用获批的 `0.x` version；release tag/commit/coordinates/bytes 一一对应，同版本不可覆盖。Maven Central release 完成仍只证明 library 可发布，不证明 downstream consumer 已集成或任何 kernel supported。
@@ -4967,3 +4967,3200 @@ The caller retains ownership of the prepared image. The blocking call borrows it
 ### Design boundary
 
 The generic implementation keeps image identity, coordinate mapping, typed instruction evidence, bounded analysis, and result status explicit. Application-specific meanings, kernel-specific layouts, caller-owned result mapping, and downstream actions are outside this API contract. Any extension to the public report, decoder vocabulary, or completeness semantics requires its own reviewed change and corresponding tests.
+
+## MEMBER-QUERY-BOUNDARY-001
+
+### 现状与目标（2026-12-14，基线 `9d4a777`）
+
+调用者要为普通结构体增加查询，是否必须修改核心或传入完整执行逻辑？先区分查询身份、运行时能力与证据性质。本节不取代 §CODE-MEMBER-RELATION-001，不改变其验收和历史结果。
+
+| 真实入口 | 数据流、责任和限制 |
+|---|---|
+| Java 隔离样例 `JavaConsumerSmoke.verifyExternalProviderAnalyzerContract` | 已用 TypeSize 覆盖声明成功和越界报告拒绝。`FactQuery.MemberOffset` 的相等性包括 scope、类型、成员路径和验证策略，单靠成员名不足以索引结果。Android 隔离样例 `AndroidConsumerSmokeTest.stagedFacadeConvertsExtractsAndMergesJavaObjects` 已覆盖直接 BTF 查询。 |
+| `KernelAnalyzer.analyzePrepared` | caller 选择 `ProviderCall<I>` 和输入。先规划依赖，再按 `supports` 筛选，阻塞调用 `extract`，校验报告和能力，之后借用选定的内建资源，归并时保留来源。能力校验可再次调用 `supports`，调用者不能假设它只执行一次。无匹配不调用提取；取消终止，清理失败不可作为可用值返回。 |
+| `AndroidKernelExtractors.analyzeCodeMemberRelations` | 独立枚举查询和独立报告。`KernelScan` 校验、检查中断、借用、最终归还，coordinator 负责关闭 decoder，清理失败优先。非空请求可能在逐项检查前因输入或 decoder 失败；空集也经过输入准备。caller 持有 prepared owner。 |
+| `ProviderProbeCatalog.accepts`、`KernelExtractors.supports` | 内建 Code 未接收通用 MemberOffset。旧 probe 合同的限制不能外推为禁止外部 provider。独立 Code 报告缺少 FactReport 的请求、producer 和 attempt 图，不能据数值相同直接提升为已验证布局。 |
+
+### M 批 · 现有扩展入口的合同测试
+
+**调查。** [drgn 类型查找](https://drgn.readthedocs.io/en/latest/api_reference.html#drgn.Program.register_type_finder) 将类型请求与查找者分开，查找者的注册和启用由 Program 管理。[Volatility 3 配置接口](https://volatility3.readthedocs.io/en/latest/volatility3.framework.interfaces.configuration.html#volatility3.framework.interfaces.configuration.ConfigurableInterface.unsatisfied) 将未满足的要求作为可检查结果。两者的 Python 运行环境及长寿命 Program／配置上下文都不适合作为 Java 和 Android 的按次资源 owner，不新增依赖。
+
+**设计与反查。** 复用按次传入的 provider 和能力声明，沿用既有合成 `foo.bar` BTF，不引入长期注册表、配置树或新的类型解析器。与前者相同，查询与实现可以分离，KSE 仍须保存不同来源和冲突。与后者相同，缺少能力须与查询结果分开，按原合同检查筛选后的实际请求，不把未参与的 provider 当作成员不存在。以两种入口提供同一证据族，专门检验扩展途径没有增加独立证据族。
+
+仅修改 `engine/src/test/java/io/github/nickji2019/kernelsymbolextractor/PreparedAnalyzerContractTest.java` 和本计划及索引。对照外部与内建两份合成表，断言筛选、同值保留两份证据但不满足双族策略、异值冲突、取消停止及 caller 释放。期望来自夹具声明，禁止以被测返回值反推。不改生产、API、JNI、发布或设备行为。
+
+**M 批验证。** JDK 21.0.11、Gradle 9.7.0，基线加本批工作树改动。运行 `./gradlew -Pkse.externalJvmBuild=true :engine:test --offline --no-daemon --no-configuration-cache --no-watch-fs --no-build-cache --max-workers=1 --console=plain --tests 'io.github.nickji2019.kernelsymbolextractor.PreparedAnalyzerContractTest.externalMember*'`，exit 0，JUnit XML 3 通过／0 失败／0 错误／0 跳过。补强来源身份、证据族和取消后同一 owner 再用断言后，去掉过滤器末尾 `.externalMember*` 运行整类，exit 0，23／0／0／0（含新增三项）。合成 32 bit 成员位置给出 4 字节，另一表分别为 32 或 64 bit；同值不满足双族策略，异值保留 4 与 8。外部调用仅筛选、委托原 BTF provider，未验证新算法或无类型信息的布局恢复。
+
+### L 批 · 分开报告能力缺失与证据不足（实施完成，本地适用门 CLOSED）
+
+**目标与非目标。** 现有 provider 能让 caller 在请求范围内扩展，暂不引入第二个 SPI、模块或 registry。基线中 Android 调用者读取 `diagnostics().get(i).code().value()` 时，未实现关系、暂未支持的绑定输入和证据不全均为 `code_member_relation.incomplete`，只有 message 区分。Android 诊断摘要仅读 code 和位置，原先无法可靠分类。目标是让调用者决定能否用当前能力回答这一次请求，不要求解析文本。禁止由此断言成员不存在、改动取值、成功率或证据等级。枚举迁移、领域实现和统一投影均不在本批。
+
+**设计前对照。** 沿用上节对查找能力与未满足要求的调查。另查 [Java 21 Diagnostic](https://docs.oracle.com/en/java/javase/21/docs/api/java.compiler/javax/tools/Diagnostic.html#getCode())，诊断对象分别持有类别码和可本地化文本。Java 编译器允许实现自定或缺失码；KSE 已有非空 StableCode，API 只依赖 java.base，不引入 java.compiler。调用者按报告读码，资源仍由原阻塞调用收束。
+
+**数据与控制流。** 只在现有逐项分支构造诊断时选择 code，不加预检和额外读取。下图只表示分类时机，调用级错误沿原路径优先于报告。
+
+```mermaid
+flowchart TD
+  A["Android 阻塞调用"] --> B["校验、借用与原有准备"]
+  B --> C{"进入逐项分支"}
+  C --> D["缺少关系实现"]
+  C --> E["已有实现但绑定输入暂不支持"]
+  C --> F["其余分析与证据判断"]
+  D --> G["沿用原状态和候选，只细分诊断码"]
+  E --> G
+  F --> H["原结果"]
+  G --> I["关闭已取得的 decoder，归还借用"]
+  H --> I
+  B -->|"空集或提前终止"| I
+  I --> J["终态，清理错误优先"]
+```
+
+| 触发条件（按既有顺序） | 新 `StableCode.value()` | 保持不变 |
+|---|---|---|
+| 当前 ID 没有实现，含同时带 bindings 的情况 | `code_member_relation.recipe_not_implemented` | 原 message、单条诊断、无位置、无候选、不可用 |
+| 已有实现且本次 query 的 symbolBindings 非空 | `code_member_relation.symbol_binding_pending` | 同上。当前判断针对整份 query 的非空列表，不新增按 ID 筛选 |
+| 已支持但观测不足 | `code_member_relation.incomplete` | 原因、顺序、数量上限和可选位置均保留 |
+
+前两项由原分支直接传入具名常量，构造时复用该常量作为原 message，禁止依据 message 反解类别。三类仍返回逐项 `INSUFFICIENT_EVIDENCE`，整份报告 `PARTIAL`。缺少明确新码时不能推断能力存在。其余状态、空集、混合请求顺序及汇总、取消、输入拒绝和清理优先级均不变。某个 ID 不支持不能遮蔽调用级失败，也不抹除其他 ID 的结果。
+
+**兼容和恢复。** 保留 Java 签名、record 组件、枚举与诊断条数。两处稳定码替换为 0.x 行为不兼容变更，旧 caller 若只判旧码会漏判。跨版本 caller 先判 status 和 usable，仅用新码细分原因，旧码或未知码保留未细分状态。下一不可变新版本须列出映射，不能覆盖旧版本。未获批准保留原行为；若验收失败停批查因，不设静默回退或双写。
+
+**批准后文件范围与验证矩阵。** 生产和测试路径均相对模块标准包 `io/github/nickji2019/kernelsymbolextractor/`。
+
+| 文件 | 变更及可观察验收 |
+|---|---|
+| `engine/src/main/kotlin/…/internal/code/CodeMemberRelationCoordinator.kt` | 仅上述两处原因及其私有构造逻辑，其他观测不足路径仍用通用码。 |
+| `engine/src/main/java/…/api/CodeRelationDiagnostic.java`、`README.md`、`docs/release-notes/unreleased-0.x.md` | Javadoc 定义代码含义，README 指向合同，发布说明记录兼容差异。无新增公共方法或类型。 |
+| `engine/src/test/kotlin/…/internal/code/CodeMemberRelationCoordinatorTest.kt` | 复用合成输入和受控 decoder，覆盖空集、单个缺失、绑定不支持、混合两类及已有的普通证据不足场景；断言 code、message、位置、顺序、可用性和终态。现有 secondIdQuery 重复同一 ID，不算缺失项覆盖。另验打开失败、取消、关闭失败不产生伪报告及已打开 decoder 只关一次。 |
+| `samples/android-consumer/src/test/java/…/sample/android/AndroidConsumerSmokeTest.java` | 从 staging 依赖调用公开 facade 的空输入拒绝路径，使用合成 DTO 验证仅按稳定码读取、未知码保守处理。仅证明入口和消费合同，实际产码由 engine 合成测试证明。 |
+| `docs/plan/MASTER-PLAN.md` 和本节 | 记录审批、实施及适用门。先定向再 engine 全量、Android host、source boundaries、no CLI、API jdeps、publication metadata、隔离 Java/Android consumers。遵循外置目录及清理前检查纪律。无正式发布、真实镜像或设备支持声明。 |
+
+**设计后反查与作者自检。** 对照类型查找者，不建立持久 registry，分类 owner 在现有判定分支；对照未满足要求，保留逐项原因但不把能力检查提前至资源校验前；对照 Java 诊断，允许显示文本独立演进，机器只依赖明确的码。保留一条诊断避免双计数，不新增状态枚举或第二份能力表。沿 Android facade → KernelScan → EngineBridge → coordinator 回查，借用和 decoder 终结顺序不变，报告不持有借用；调用者保留同源责任和序列化。该方案只解释已返回报告的能力缺口，无法预报输入是否可分析。后续若有独立领域实现提出同一事实的异类证据需求，由 engine 合同 owner 另议证据验证及公共身份，禁止把推断值直接并入布局查询。
+
+**进度。** 2026-12-14 M 批完成。非作者只读 design-critic 已审 L 批诊断分类及参考双向对照，阻断 0。新增 Mermaid 经 mmdc 渲染和 SVG 解析通过。用户明确批准 L 批诊断分类、测试、文档及适用门，进入实施；未扩大至新分析能力、发布、真实镜像或设备验证。
+
+**L 批实施与本地验收（2026-12-14）。** 按上述范围实施。作者复核两分支直接选定 StableCode，原 message 由同一值生成。保留其余不完整路径和外层调用终态。JDK 21.0.11、Gradle 9.7.0。根命令统一使用 `./gradlew -Pkse.externalJvmBuild=true --offline --no-daemon --no-configuration-cache --no-watch-fs --no-build-cache --max-workers=1 --console=plain`。除定向外另加 `-Pkse.externalAndroidBuild=true -Pkse.externalIsolatedJavaConsumerBuild=true`。子构建由原任务启动，独立解析依赖。
+
+| 任务 | 本次结果（通过／失败／错误／跳过） |
+|---|---|
+| `:engine:test --tests 'io.github.nickji2019.kernelsymbolextractor.internal.code.CodeMemberRelationCoordinatorTest'` | 首次 exit 1，11／1／0／0，测试使用 assertEquals 检查可空 Integer 触发拆箱 NPE。改为 assertNull，复跑 exit 0，12／0／0／0。 |
+| `:engine:test :android:testDebugUnitTest verifyObjectSourceBoundaries verifyNoCliSurface verifyApiJdeps verifyIsolatedJavaConsumerPaths` | exit 0，engine 69 suites 共 778 项，736／0／0／42（含定向 12 项）。Android host 6 suites 共 17 项，14／0／0／3。168 API 与 68 engine 文件边界、无 CLI、API 仅 java.base 和父目录预检均通过。 |
+| `verifyPublicationMetadata verifyIsolatedConsumers` | dry-run 与正式运行各 exit 0。元数据、Java 隔离样例的外部 provider 合同执行和解析检查通过。Android 隔离样例 assembleDebug、解析检查通过，JUnit 16／0／0／0，含空输入拒绝及合成诊断消费两项。真实产码由 engine 合成测试覆盖。 |
+
+清理前核对生成物、祖先、canonical containment 和 nested symlink，无链接或特殊文件。子样例 `verifyExternalIsolatedJavaConsumerLayout` 预检 exit 0。执行前 Java home／project cache／sample build 文件数为 928／15／13，父子预检均验证实际 Delete 原始及 canonical 目标，仅 home 和 sample build 被清理，project cache 保留。staging-deploy、Android 隔离 home 与 sample build 分别为 150、8836、299 个生成文件。只用既有任务清理，未执行 root、engine 或 Android 库 clean。
+
+本地坐标 `io.github.nickji2019`、`0.1.0-SNAPSHOT`，staging `20261214.055359-1`。JAR 与 AAR 内 build identity 同为 `LOCAL / 9d4a7778bff8a386428d6b369f8192d7b9c4d7b3 / DIRTY`。JAR SHA-256 `8e2f9c754eba7aef797ca1daf6623e62f489822e93163a85329ad8b92cc434d8`，AAR SHA-256 `944a930c10101a3f341ccb2d1854ab3cd32c981603ee124d555dca15a4275957`。Java 隔离缓存 JAR、Android 隔离缓存 JAR/AAR 均与 staging 逐字节一致。生成的 Javadoc 含三个诊断码。正式发布、目标镜像诊断验证和设备 instrumentation 均 NOT_RUN。
+
+## QUERY-BOUNDARY-R1
+
+### 现状与决定（2026-12-14）
+
+基线为 `main 9d4a777` 加 §MEMBER-QUERY-BOUNDARY-001 的工作树变更。R1 调查通用查询、验证和复用。获批的 R1-A 只修复设备树候选的纯合并，运行证据见本节末尾。保留 §A4d 入口裁定、上一批诊断合同和所有未关闭的真实输入目标。
+
+**建议。** 保留含策略的公共查询身份和按次传入的 provider。没有证据支持新增领域注册表、执行回调、全局缓存或 Maven 制品。先修同一类查询在不同投影入口的验证差异。是否共享底层遍历取决于后续计数、损坏表语义和资源成本，不作为修复前置。
+
+### 真实调用链和能力矩阵
+
+下列定位相对标准包 `io/github/nickji2019/kernelsymbolextractor`。Java 样例 `JavaConsumerSmoke.main` 调用外部能力合同及 `PhysicalLayoutSmoke.verify`，Android 样例 `AndroidConsumerSmoke.analyzePrepared` 委托同一 analyzer。图只画与本次决策有关的路径，独立 scan 和 Code 报告不经过该归并链。
+
+```mermaid
+flowchart TD
+    Q["有序 AnalysisRequest"] --> P["QueryPlanner 规划精确依赖"]
+    P --> X["外部 ProviderCall 筛选、执行、验报告"]
+    X --> G["FactDependencyGraph"]
+    X --> B["选中内建资源，按次借用"]
+    B --> O["BTF / Symbol 与绑定的设备树观测"]
+    O --> G
+    G --> S["阶段快照，按需读取已初始化对象"]
+    S --> H["同一依赖图最终归并"]
+    H --> C["caller 查询投影及 CombinedFactReport"]
+    Q --> D["直接 provider 调用"]
+    D --> R["ProviderFactReport"]
+    R --> M["纯合并，检查请求和 producer"]
+    C --> M
+    M --> T["重算顶层和 supporting fact 候选策略"]
+    T -.-> V["ProviderFactReport.policySatisfied"]
+    R -.->|"构造期重验"| V
+    T --> F["新 CombinedFactReport"]
+```
+
+| 路径 | 类型与输入适用性 | owner、失败和复用边界 |
+|---|---|---|
+| BTF | MemberOffset、TypeSize、StructLayout、EnumValue；`KernelExtractors.java:51–80` 接 BtfTable 或 Arm64Image | 同一 prepared step 共享资源解析。没有显式 KernelImage 限制，scope 是 caller 声明，不能据此宣称模块解析能力或跨 scope 合并。 |
+| Symbol | SymbolLookup、SymbolNeighbor；SymbolText、ElfSymbolTable 或 Arm64Image | `KernelExtractors:165–170,610–630` 还检查 prepared scope 和地址空间。仅按 fact kind 不能判断单个输入可用。 |
+| StaticData | InitializedObject；prepared Image 路径要求映射、同 scope 和策略的布局及符号依赖 | `AnalysisScope.kt:14–25` 保留 owner 边；`KernelAnalyzer:214–250` 先取阶段快照，`KernelExtractors:249–288` 直接调用由 caller 提供依赖。不能把严格策略的依赖换成宽松结果。 |
+| DeviceTree | Node、Property、Compatible、Memory、ReservedMemory；明确 child 与 prepared FdtBlob 绑定 | `KernelAnalyzer:348–425` 校验视图并分组。类型化 analyzer 路径独立于旧 probe 表。缺少绑定、无匹配、输入失败分开处理。 |
+| PhysicalLayout | PhysicalRegion、KernelPhysicalLoad、KernelPhysicalOffset；依赖特定视图属性 | `AnalysisScope.kt:26–40` 规划属性，已有显式查询优先。某个区域命中不能推出另外两个值。 |
+| 独立 Code | 单独查询与报告，当前内建 ARM64_DISASSEMBLY 不接受通用 FactQuery | 资源和终态沿用 §MEMBER-QUERY-BOUNDARY-001。缺少通用 request、producer、attempt 及验证等价性，继续保持独立。 |
+| 外部与纯合并 | `ProviderCall<I>` 传入选定 provider 和输入。既有 FactQuery 为 sealed，ProviderKind 为有限枚举 | 可在现有合同内提供实现，无法动态增加值类型或更改验证规则。`KernelExtractors.merge` 接 ProviderFactReport，检查同对象重复；`CombinedFactReport.merge` 接 FactReport，含综合报告。两入口均检查完整请求和 producer，拒绝行为和中断合同须分别保留。 |
+
+`KernelAnalyzer:118–210,1241–1316,1502–1527` 在借用内建资源前执行外部调用，可能再次询问 supports。不能以缓存替代对外部报告的复核。无匹配跳过提取，已选调用的取消停止后续工作，清理和内部不变量失败可终止全次调用。caller 在阻塞返回后关闭 prepared owner；报告只留不可变证据。纯合并不重开来源，不取得 decoder 或借用。
+
+### 两项策略能复用到哪里
+
+以同 scope 的普通 `foo.bar` 分别要求 1 和 2 个独立证据族为例，假设只有一份完整 BTF、唯一值和有效证据。预期两个结果都保留候选，仅第一项 usable。以下区分请求、解析、匹配和最终判断。
+
+1. `FactQuery.java:138–149` 的 record 值包括 scope、类型、完整成员路径和 verification。`AnalysisRequest:7–16` 拒绝完全相等的重复项，允许不同策略。`QueryPlanner` 按完整值保留已有引用；`FactDependencyGraph.record:54–64` 要求已规划对象的引用身份，`ObservationBatch:17–45` 检查条目顺序与引用，查找结果用值相等。修改 equals 会破坏请求及依赖语义。
+2. `KernelAnalyzer:145–188` 每个选中资源出现位置、每种适用 provider 建一个 step。BTF eager 经过 `AnalysisRequestAdapter:28–74` 按查询索引产生临时 handle；`RequestContractValidator:42–49` 只在单项内查重复，`RequestValidator.kt:48–59` 保留两份 requested probe。handle 不跨调用复用。
+3. `ExtractionCoordinator.kt:171–205` 按资源转换，`BtfEvidenceProvider.kt:23–49,104–165` 每个可解析 occurrence 建索引，再逐 probe 查找。`BtfIndex.kt:607–636` 每次 memberOffsetsTo 都遍历 allRecords。正常完成的单表双策略查询会走两次匹配循环，不能推导源文件打开两次或 I/O 字节数翻倍。
+4. `BtfScanCoordinator.kt:212–236,317–339` 的正常 scan 走 `BtfIndex.scanQueries:108–155`，按类型名共享一次记录筛选，逐 ordinal 走成员路径。损坏分支另行逐项处理。不能将正常 scan 的复用结论推广到 eager 或恢复路径。
+5. `KernelExtractors:662–705` 以 handle 和 probe 同时匹配，`FactDependencyGraph:98–118` 按查询聚合，`FactResult:63–65` 结合状态、完整性和策略判定 usable。多个来源不等于多个证据族。纯 merge 不能用不同 policy 的异请求报告做重评。
+
+**后续触发。** 先用固定合成表分别计 source open、解析次数、匹配次数和最终证据，不用耗时推测。若重复匹配值得优化，只考察同次调用、同 occurrence、同输入视图、同 scope、同类型及路径、同限制和恢复条件下的原始观测。异常、取消和预算仍逐项守约，保留两个 handle 和原始顺序。索引存在 traversalFaultNames 等可变损坏状态，尚不能假定遍历可交换。未证明等价前不引入缓存。另有 `ObservationBatch.resultOrNull` 逐次线性找值，属于投影成本，不能混入输入读取统计。
+
+### 重复判断和校验边界
+
+| 判断 | 结论与处置 |
+|---|---|
+| `KernelExtractors.supports(kind,query)` 与 `ProviderProbeCatalog.accepts` | 前者看 typed kind，后者看迁移中的 ProbeSpec。BTF、Symbol、StaticData 的交集有漂移风险；旧表对设备树和物理布局返回 false 符合其表示范围。保留桥接校验，后续用交集矩阵对拍，不把旧表升级为新权威。 |
+| `KernelEvidenceProvider.supports`、`supportedPreparedRequest`、`validateCapabilities` | 分别是本次输入声明、筛选和返回后的合同检查。后两者调用声明而非重新定义能力。精确请求、返回 kind、证据来源和 scope 仍独立核验。 |
+| `EvidenceMethod.supports`、`ProviderFactReport`、`ObservationBatch` | 证据声明及结构验证，不能只信 provider 的布尔值。检查 producer、attempt 归属、事实类型和 policySatisfied 的职责保留。 |
+| `KernelExtractors:955–989`、`ProviderFactReport:213–245`、`FactDependencyGraph:253–287`、`CombinedFactReport:118–119,236–237` | 基线中最后一处遗漏五种 DeviceTree 查询。R1-A 删除旧 280–298 行的重复判定，纯合并与报告校验共享包内规则。跨包投影仍各自判定，流式 record 的顺序、预算及临时性仍属独立合同。 |
+
+### 参考调查与架构选型
+
+设计前按输入 owner、扩展位置、复用范围、失败及终结对照一手资料。这里只借鉴职责，不移植实现，不引依赖。
+
+| 来源 | 机制、可取之处和直接复用限制 |
+|---|---|
+| [drgn 类型查找](https://drgn.readthedocs.io/en/latest/api_reference.html#drgn.Program.register_type_finder) 与 [helpers](https://drgn.readthedocs.io/en/latest/helpers.html) | Program 分开注册与启用查找者，领域 helper 与 validator 分工。Python 回调随 Program 存活，KSE Java 调用按次结束。 |
+| [Volatility 3 PluginInterface](https://volatility3.readthedocs.io/en/latest/volatility3.framework.interfaces.plugins.html) | context 和 requirements 表示前置条件，未满足要求可单独查询。Python 配置树和渲染用 TreeGrid 不满足本库类型化不可变结果合同。 |
+| [CLE 装载](https://docs.angr.io/en/latest/core-concepts/loading.html) 与 [angr 分析](https://docs.angr.io/en/latest/core-concepts/analyses.html) | loader 管理对象，Project 上执行分析，分析可保留错误。Python 项目状态和容错日志不能替代显式资源终结和类型化失败。 |
+| [Ghidra Analyzer](https://ghidra.re/ghidra_docs/api/ghidra/app/services/Analyzer.html) 与 [DataTypeManager](https://ghidra.re/ghidra_docs/api/ghidra/program/model/data/DataTypeManager.html) | canAnalyze、带监控器的执行及类型冲突处理分离。依赖可变 Program 与管理器；KSE 不持有程序数据库或替 caller 解决冲突。 |
+| [LLVM New Pass Manager](https://llvm.org/docs/NewPassManager.html) | 按 IR 单元复用分析，删除对象和依赖变化需失效。现有 Java 引擎没有 LLVM IR owner，引入原生 pass manager 会增加平台和生命周期依赖。 |
+| [IDA 类型引用](https://python.docs.hex-rays.com/ida_typeinf/index.html) 与 [扩展实例](https://cpp.docs.hex-rays.com/structplugmod__t.html) | 关联类型的改变能反映到宿主类型库，扩展实例有自己的执行和析构。IDB、原生 SDK 与本库独立 JVM/Android 资源模型不兼容。 |
+
+| 方案 | 完整请求与兼容性 | 成本与风险 | 选择 |
+|---|---|---|---|
+| A 保留公共查询，先统一已漂移的规则 | 保持有序请求、scope、策略、依赖和结果引用 | 小范围可用现有夹具对拍，暂不降低匹配次数 | 推荐 |
+| B 将验证移出公共查询，按成员身份合并 | 必须同时迁移重复检测、依赖边、结果查找、合并及调用者 | 可能共用工作，但同一请求的两个策略会失去现有区分；仍需重建投影身份 | 不采纳 |
+| C 保持公共身份，仅在 provider 内共享匹配 | 可保留两份投影，前提是验证等价 | 需处理损坏状态、重复 occurrence、取消及候选上限，不能修复现有策略差异 | 待计数和独立需求 |
+
+**公共入口去留。** 保留 AnalysisRequest、FactQuery、ProviderCall、FactReport、验证模型以及 Code 专用报告，当前不删除固定枚举，也不把它用作通用查询键。普通 caller 只传查询、输入、策略；自带实现可走已有 provider 合同。尚无第二个独立领域实现需要共同维护的证据，不增加领域模块。若未来要将异构证据投影到同一事实，须由报告 owner 先解决来源、证据等级和同源依赖的验证，另案审批。未授权将推断自动提升为布局事实。
+
+### R1-A · 纯合并的 DeviceTree 策略一致性（L 级，本地适用门 CLOSED）
+
+**基线缺陷。** 将成功报告以原 request、producer 交给 `CombinedFactReport.merge`，旧实现的 `mergeOne` 和 `mergeSupports → mergeSupportNode` 对保留的候选调用本类私有 `policySatisfied`。其末尾把未覆盖的五类设备树查询强转为 InitializedObject，无候选时不走此分支。外层 `KernelExtractors.merge` 仅接收 provider 报告，按源码会将该运行时异常映射为 `projection.failed`。基线实测限直接合并入口。
+
+**目标和数据流差异。** 仅让图中最后的候选策略重算和同包报告校验使用同一规则。适用于已有合法报告的顶层、依赖和经 merge 的 append，不改变任一 provider 的产出或调用方式。先用合成案例确认路径；若旧基线无法复现预期异常，停止受影响实现、重新定位并更新本节。单个报告成功重合并，来源、候选和策略须与对应输入一致，不能靠捕获异常、跳过候选、放宽证据或提前返回单个报告过关。
+
+**批准后文件闭包。** 下表省略标准包前缀，样例列出包尾路径。
+
+| 文件 | 动作 |
+|---|---|
+| `engine/src/main/java/…/api/ProviderFactReport.java` | 将已有静态 policySatisfied 从 private 改为同包可见，保持规则和构造期独立重验，沿用同包共享 evidenceLevel 的方式。 |
+| `engine/src/main/java/…/api/CombinedFactReport.java` | 顶层与 supporting 合并均调用前述方法，删除本类重复方法。五类设备树按已有非空证据规则计算；既有物理布局和七类带策略查询行为不变。 |
+| `engine/src/test/java/…/KernelAnalyzerTest.java` | 复用上述 raw FDT、memory、reserved memory 与物理布局夹具，分别覆盖只含顶层候选、只含隐藏属性依赖、显式与隐藏共用、无命中、冲突及 owner 关闭后重合并。 |
+| `engine/src/test/java/…/api/FactReportMergeContractTest.java` | 公共模型合成报告覆盖 merge、append、同请求不同策略、producer/request 不符及中断语义。分别断言对象 API 与阻塞封装的原有失败方式。 |
+| `samples/java-consumer/src/main/java/…/sample/PhysicalLayoutSmoke.java`、`samples/android-consumer/src/main/java/…/sample/android/PhysicalLayoutSmoke.java` | 使用隔离样例现有公开报告，在 owner 关闭后以原 request、producer 重合并，按夹具字节核对属性依赖和来源。 |
+| `docs/release-notes/unreleased-0.x.md`、本节和索引 | 记录行为修复、基线复现、门和证据。无新版发布动作。 |
+
+**验收与失败恢复。** 合成夹具用声明的节点路径、属性字节、兼容序列及内存元组作独立预期。五类均需有非空候选；验证单条与多条报告、两种顺序的同值保留证据与异值冲突，含未命中、隐藏依赖层级和来源引用。冲突必须不可用。普通成员用同一来源 1／2 族策略分别断言 true／false。原 `CombinedFactReport.merge` 非法参数异常、原中断标志、`KernelExtractors.merge` 拒绝、取消及重复对象检查均保持。纯合并不打开输入、不依赖活 owner，不新增线程、native 或状态。覆盖 15 类 FactKind 的策略分支，沿用已有负例，必要补测限上述文件。运行两类定向测试、engine 全量、Android host、源码边界、no CLI、API jdeps、metadata 和隔离 Java／Android consumers，遵守外置路径检查；按 XML 分列 pass／fail／error／skip。生产只改两处包内实现，无签名、坐标、ABI、JNI、序列化变化。失败停批定位，不引 fallback，不改其他投影路径。余下跨包重复由报告 owner 在下一次独立设计中评估，不能为共享私有方法先扩公共桥。
+
+**设计后双向反查及作者自检。** drgn 的查找者与验证职责分别对应外部 provider 与重验，保留验证，不注册常驻回调。Volatility 3 对应能力前置条件，不能用支持声明替代结果校验。CLE 对应显式准备，合并不再次装载；angr 的错误记录不替代终态。Ghidra 对应筛选与冲突处理分离，保留全部候选和原中断行为。LLVM 的失效风险支持本批零缓存；IDA 的宿主引用风险要求关 owner 后仍能读取。沿公开调用复核，原始、派生和恢复证据仍走既有归并与验证；只共享策略真值判定，不共用上游计算出的布尔值。两处包内复用足以覆盖已定位差异，无需改动 API 层依赖方向。
+
+**进度。** 2026-12-14 R1 调查和作者自检完成。非作者只读 design-critic 已审 R1 架构结论、参考项目双向对照及 R1-A 设计，阻断 0。计划索引、拟改文件路径、Mermaid 渲染及 SVG 解析、git diff --check 通过。
+
+**批准沿革。** 2026-12-14 用户修订 AGENTS.md §2，L 级实施批准改由非作者 agent 按调用体验审查，取代此前等待用户逐批确认的入口，保留独立设计审查。非作者 r1a_approval 核对 Java／Android 调用及资源边界，确认无需新接口或重开输入，无过度设计，批准按本节范围实施，阻断 0。用户补充源码可理解性要求后，非作者 r1a_source_review 复核两个样例、两处合并调用和构造期重验，确认职责清晰，批准继续，阻断 0。
+
+**复现与修复。** 修改生产代码前，在 `KernelAnalyzerTest` 中对以下四个既有案例增加单报告重合并。首轮 XML 为 0 通过、4 失败、0 错误、0 跳过，均在旧 `CombinedFactReport.java:290` 抛出 `ClassCastException`。前两例来自顶层 :119，后两例来自依赖 :237。删除重复方法、将已有校验改为包内共享后，同选四例为 4／0／0／0。每次合并均按归并后的证据重新计算，保留构造期重验。
+
+- `rawFdtAnalyzerProjectsExactNodePropertyAndCompatibleWithSourceLocations`
+- `memoryFactsSelectRootNodesAndOnlyExplicitReservedRegWhileKeepingZeroSize`
+- `physicalLayoutUsesF1PropertyAndOwnsItsEvidenceGraph`
+- `preparedRawFdtProjectsTypedPropertyAndPhysicalLayoutAfterOwnerClose`
+
+**作者复核与定向验证。** `:engine:test` 分别用 `--tests` 选中 KernelAnalyzerTest 和 FactReportMergeContractTest，最终 XML 按通过／失败／错误／跳过计为 90／0／0／9 和 7／0／0／0。五类 DeviceTree 均验证非空候选，15 种 FactKind 均验证空证据不满足策略。相同成员和来源在一族与两族策略下可用性分别为真和假。两种顺序均检验同值多来源及异值冲突，覆盖直接合并、append 和阻塞入口。两份已关闭资源的报告即使区域值相同，底层属性字节不同仍保留两个依赖候选，冲突向上使区域不可用。非法请求、重复对象、producer 不符及中断行为保持原合同。两个隔离样例均在资源关闭后重合并，并核对属性字节、来源引用与另两项无候选结果。
+
+**本地验证（2026-12-14）。** JDK 21.0.11，Gradle 9.7.0。根构建使用 `--offline --no-daemon --no-configuration-cache --no-watch-fs --no-build-cache --max-workers=1 --console=plain`，定向仅开 `-Pkse.externalJvmBuild=true`，全量和隔离另开 `-Pkse.externalAndroidBuild=true -Pkse.externalIsolatedJavaConsumerBuild=true`。根项目离线参数不传入隔离子构建。下表取自本轮 JUnit XML，定向计数已包含在 engine 内。
+
+| 任务 | 套件 | 通过 | 失败 | 错误 | 跳过 |
+|---|---:|---:|---:|---:|---:|
+| `:engine:test` | 69 | 741 | 0 | 0 | 42 |
+| `:android:testDebugUnitTest --rerun` | 6 | 14 | 0 | 0 | 3 |
+| 隔离 Android `testDebugUnitTest`（含 `stagedPhysicalLayoutUsesBlockingAndroidFacade`） | 1 | 16 | 0 | 0 | 0 |
+
+- `verifyObjectSourceBoundaries`（168 API、68 engine 文件）、`verifyNoCliSurface`、`verifyApiJdeps`（仅 java.base）通过。AGP 9.1.0 对 compile SDK 37.0 及本机 SDK XML 版本有兼容性警告。
+- 清理前检查生成物、祖先和嵌套链接、规范路径与任务图。父 `verifyIsolatedJavaConsumerPaths`、子 `verifyExternalIsolatedJavaConsumerLayout` 实测原始和规范 Delete 目标仅为各自批准的 Java 隔离 home、样例 build。未清理 project cache、根及库模块。根目录复跑 `--dry-run` 核对 staging 与隔离任务后执行 `verifyPublicationMetadata verifyIsolatedConsumers` 通过。Java 隔离 `verifyExternalProviderAnalyzerContract` 是 JavaExec，按进程成功记录。两端 `verifyResolvedKseArtifacts` 通过。
+- 暂存 `io.github.nickji2019` 两模块 `0.1.0-SNAPSHOT`，时间戳 `20261214.062328-1`。JAR 和 AAR 内 classes.jar 的身份均为 `LOCAL`、`9d4a7778bff8a386428d6b369f8192d7b9c4d7b3`、`DIRTY`。两个样例解析的 JAR 及 Android 解析的 AAR 与暂存对应文件逐字节一致。sources JAR 中两份改动的生产源码与工作树一致。实算 SHA-256 与暂存校验文件一致。
+  - `kernel-symbol-extractor` JAR `9246047041ec91ec4a162ba21fa1afe61356b989cc7901862e8aaa57f6d1b6e3`
+  - `kernel-symbol-extractor-android` AAR `944a930c10101a3f341ccb2d1854ab3cd32c981603ee124d555dca15a4275957`
+- 本批未发布、未跑设备或下游生产集成，未增加真实镜像支持结论。跳过项不计通过。
+
+## QUERY-BOUNDARY-R1-B
+
+### 候选验证规则一致性调查（2026-12-14，M 级）
+
+**动机与范围。** 基于 R1-A 工作树。已有 `KernelAnalyzerTest.analyzerRecomputesVerificationFromMergedCandidateEvidenceLikePublicMerge` 只对照一族不足和两族达标，夹具还使用生产判定填写单份报告。多条路径同时出错时，互相比较不足以证明正确。本批只改 `engine/src/test/java/…/KernelAnalyzerTest.java` 中该测试及其私有夹具、本节和索引。冻结生产实现、公共合同、构建和发布。用最小的 TypeSize 合成值隔离证据计数，不将合成方法声明视为内建 provider 的真实能力。
+
+**设计前对照。** 沿用 R1 的 drgn 查找与验证分工，分别检验生成时判定和接收时重验。沿用 Ghidra 对分析和冲突处理的区分，固定唯一值，独立判断候选等级、策略与可用性。两者的宿主、语言或可变数据库均不适合嵌入本库测试。按 [JUnit 6.0.0 MethodSource](https://docs.junit.org/6.0.0/api/org.junit.jupiter.params/org/junit/jupiter/params/provider/MethodSource.html) 的工厂逐行提供参数，复用已声明的 Jupiter，失败定位到用例名称。预期真值由测试表给出，避免再实现一次计数算法。
+
+**设计和判据。** 外部调用者提供同值的独立报告。用 `KernelExtractors.policySatisfied` 直接判定汇总证据，再把相同方法声明置于同一 provider 的不同来源，由 `ProviderFactReport` 检验指定等级和真值。拆分时各报告只含一份证据，分别走 `KernelExtractors.merge → CombinedFactReport` 和 `analyzePrepared → FactDependencyGraph`。对照单份不足、重复 recipe、同族不同 recipe、跨族同名、目标族过滤、混合、族数上限及 recipe 高阈值。检查 VALUE、完整性、候选数量、来源、等级、策略与可用性。分别篡改布尔值和等级须被构造期拒绝。空证据和阈值非法值沿用 R1-A 与 ModelConstructionTest 并补缺。无新增输入、异步、所有权或取消路径。差异先定位到判定、投影或校验，另案决定生产变更。
+
+**设计反查与自检。** 保留 drgn 所对应的独立验证职责，错误声明不能绕过报告校验。按 Ghidra 所对应的职责边界，同值不足仍保留候选，异值冲突另由 R1-A 覆盖。JUnit 每行独立构造请求、来源和报告，不引入共享状态或新的框架。现有包内判定和公开调用足够验证，避免反射、扩大可见性或新建公共桥。执行矩阵及受影响的 analyzer、模型、合并、依赖图测试，检查 XML、计划索引和 diff。结论限已测路径，不以合成计数推断真实输入支持。
+
+### 实测与裁定（本批 CLOSED）
+
+`KernelAnalyzerTest.verificationCases` 取代单一两族对照，保留此前的单份不足及两份达标案例。各行同时检查方法与原来源引用的对应关系，不要求外部调用顺序。两项负例分别反转策略真值、替换证据等级，16 行共 32 次均在构造报告时以 `entries` 拒绝。
+
+| 实测组 | 行数 | 独立预期和结果 |
+|---|---:|---|
+| RequireIndependentFamilies | 8 | 一族阈值 1 可用。两份同方法或同族不同方法不能满足 2。不同族同名或异名均满足 2。阈值 5 时四族不足、五族满足。 |
+| AllowIndependentRecipes | 8 | 按目标族内不同 recipe 计数。重复、非目标族和跨族凑数均不能达标。两种、三种及混合达标样例均可用。两种方法不满足 Integer.MAX_VALUE。 |
+| 边界 | 2 | 空证据判定为假且不能构造候选。recipe 最小数 0 和 1 均拒绝。 |
+
+**本轮证据。** 沿用 R1-A 定向 JVM 参数，使用 Gradle `:engine:test --tests`。先运行上述三种测试方法，XML 为 18／0／0／0。再选取下表五类并运行 `verifyObjectSourceBoundaries`，168 个 API 文件和 68 个 engine 文件通过边界检查。定向结果已包含在下表中。
+
+| JUnit XML | 通过 | 失败 | 错误 | 跳过 |
+|---|---:|---:|---:|---:|
+| KernelAnalyzerTest | 107 | 0 | 0 | 9 |
+| PreparedAnalyzerContractTest | 23 | 0 | 0 | 0 |
+| FactReportMergeContractTest | 7 | 0 | 0 | 0 |
+| ModelConstructionTest | 8 | 0 | 0 | 0 |
+| FactDependencyGraphRecoveryTest | 3 | 0 | 0 | 0 |
+| 合计 | 148 | 0 | 0 | 9 |
+
+**取舍。** 已测 TypeSize 同值候选的策略判定一致。单族多方法可获得 SAME_METHOD，但不满足两族策略。跨族可获得 CROSS_METHOD，但不保证目标族 recipe 达标。保留等级和策略两个独立维度。KernelExtractors 使用集合去重，ProviderFactReport 和 FactDependencyGraph 用流或集合计数，CombinedFactReport 沿用 R1-A 同包实现。跨包共享需要处理 API 的依赖方向和可见性，目前没有行为偏差或性能证据支持引入新的公共桥。今后更改证据族、recipe 或策略规则时，先扩展该表再评估共享位置。
+
+**边界。** 直接测到 KernelExtractors 的包内策略函数，未直接调用其私有等级函数。等级由报告构造重验、纯合并和公开 analyzer 的外部 provider 路径对照。没有对 15 种查询逐一做多族交叉测试。9 项既有外部样本测试跳过。生产源码未改，本批未重跑全量、Android、隔离构建或设备验证。
+
+## KSE-ROADMAP
+
+### 远期目标与优先级（2026-12-14，仅规划）
+
+目标是让 Java 和 Android 开发者在厂商材料不完整时，也能用同一套公开调用判断哪些问题已有可靠答案、哪些仅有候选、哪些缺少必要输入，并能从报告返回来源。首个 0.x 的范围按可重现的能力确定，不承诺覆盖任意镜像或查询全集。
+
+本节只排优先级。各批的设计、批准及运行证据仍以原章节为准。时间按依赖排列，不指定发行日期。R1-A、R1-B 的本地结论保留，未执行的门不发生状态变化。规划只改本节及 MASTER-PLAN 索引，不改变架构、接口、生命周期、发布身份或验收要求。
+
+### 首项工作 · R1-C 查询计数（[实测完成](#query-boundary-r1-c)）
+
+**要回答的问题。** 相同事实采用两种验证策略时，额外工作发生在读取、解析、匹配、生成证据还是最后的投影？由查询规划与 provider 测试维护者负责。沿用 [R1](#query-boundary-r1) 的复用边界和 [R1-B](#query-boundary-r1-b) 的独立预期，先确认现有测试能否观察各阶段。
+
+1. 用固定合成表和同一个 TypeSize 事实，对比单策略、双策略与逆序双策略。另设不同查询和两次独立调用作为对照。准备资源与分析分开计数，记录每次操作的分母和计数位置。
+2. 分列打开、解析、匹配、证据生成、结果投影五项。不能直接观察的项标明未知，不从耗时、输出数或一次打开推断遍历次数。同步核对请求顺序、候选、来源引用、完整性、策略真值及关闭行为。
+3. 交付一张可重复运行的计数表及取舍。只有投影增加且语义正确时结束调查。若结果随顺序变化，先独立复现正确性问题。若原始工作重复，记录影响范围，在能保留损坏输入、取消和预算语义的前提下再评估局部优化。证据不足时保留现状，继续下一阶段。
+
+R1-C 不引入生产计数器、缓存或新公共接口，不重启 E3b 已停止的性能优化。若需修改生产代码才能观察，先记录缺口和最小设计。后续优化不作为调用体验或发布准备的前置。
+
+### 从调用体验到可验证交付
+
+| 顺序与责任方 | 触发条件和待解问题 | 交付与退出条件 |
+|---|---|---|
+| 近期 · Java／Android 样例维护者 | R1-C 有结论或记录观测缺口后，确认缺 BTF、未命中、输入损坏和证据不足是否能被调用者区分 | 用现有公开入口对照含元数据、缺元数据、损坏材料和混合请求。按准备终态、逐项状态、候选与 usable 分列预期，验证无关结果在合同允许时仍可读取。两端均检查关闭后读报告。发现无法表达的情况先给最小复现。 |
+| 近期 · 请求规划与报告维护者 | 样例暴露能力声明与实际返回不一致，或准备增加一种 provider 时，检查现有扩展边界 | 复核 R1 已列的 typed query 与旧 probe 交集。用已有外部 provider 样例验证筛选、报告重验和失败归属。明确库内通用能力与调用者业务选择。没有具体缺口就保留现有接口。 |
+| 中期 · 测试与 Android 维护者 | 候选支持范围明确后，确定哪些结论只有合成证据，哪些可由独立材料复核 | 按 §14 将跳过项分为缺夹具、缺平台及其他条件。优先补与拟声明能力相关的可再生用例和合法样本。真实输入绑定指纹、库版本、请求修订和完整终态。设备依赖另验取消、关闭与重复调用。无证据的范围明确列为未验证。 |
+| 首个 0.x · 发布维护者 | 有明确候选版本、兼容变化清单和可复现的发布输入后，按 F、K6 检查两制品能否独立交付 | 在同一候选提交复跑适用门，核对 JAR／AAR、来源、文档、许可、元数据、签名与隔离解析。干净工作树的非 SNAPSHOT 签名演练与正式发布分开。未授权不提交、不打标签、不上传。 |
+| 发布后 · 下游维护者与库维护者 | 下游选择采用固定发行版，或出现第二个独立调用场景 | 按 K7–K9 单独验证集成、升级与设备行为。将可复现的通用问题回流为库测试。待公开调用、失败语义、资源终结和迁移成本有实际证据后，再评估长期兼容承诺。 |
+
+### 2026-12-14 复盘后的执行顺序
+
+**原始需求仍未验证。** 在厂商未提供 BTF 和布局文档的条件下，仅凭同一份真实 boot.img 得到调用者指定的 15 项结果，这一目标仍为 OPEN。[成员查询边界](#member-query-boundary-001)保留了已有的证据不足结论。当前记录缺少覆盖整组请求的可用终态，无法据此给出已验证项数。具体清单仍由调用者维护。
+
+**如何读下表。** [外部 provider 样例](#provider-sample-boundary)验证请求筛选和报告校验，[缺表对照](#report-lookup-boundaries)验证没有相应材料时如何报告不可用。[Android 样例的 15 次通过](#staged-resource-art)来自 3 个测试方法乘以 5 套模拟环境。三组结果都不能证明原始 15 项已取得。后续状态更新分别记录通用框架、真实输入、下游消费和设备行为，不用其他层次的测试次数换算成员覆盖率。
+
+[R1-C](#query-boundary-r1-c) 已完成计数，[两端样例](#metadata-availability) 已区分缺表与未命中。现有调用场景沿用公开接口。后续按以下证据决定支持范围和交付顺序。
+
+| 工作 | 当前证据与下一项交付 | 何时转向 |
+|---|---|---|
+| Android 运行兼容性 | [库仪器包](#report-caller-javadoc)的 19 个方法共 95 次通过，[更新的隔离样例测试包](#staged-resource-art)的 3 个方法共 15 次通过。[另一个方法在 API 31 失败](#art-operand-parity)，其余 11 个库方法未运行。[最低平台声明复核](#candidate-sdk-31)列明静态证据与运行证据。 | 优先复核已失败的断言，区分 Debug 仪器包与 release AAR 的验证范围。新制品先核对归档内容、摘要和平台调用集合。全量仪器、真机和外部输入仍独立验收。 |
+| 离线资源合同 | [合成 boot](#android-boot-fixtures)、[文件边界](#boot-file-boundaries)、[独立租约](#boot-lease-isolation)、[并发关闭](#prepared-concurrent-close)、[等待](#prepared-close-wait) 与 [读取互斥](#prepared-reader-contention) 已有定向测试。 | 转到支持范围复核。新增场景要能说明尚未覆盖的失败或生命周期行为。 |
+| 材料与支持范围 | [全量主机复核](#support-scope) 793 项通过、45 项跳过。逐项核对前置条件，单列 12 项通过的外部材料检查。 | 按现有证据进入候选评估。保留缺失对照，出现新的独立材料时复核相应调用。 |
+| 0.x 候选评估 | 已核对[先前快照的重复打包](#candidate-package-recheck)、[公共报告说明及当前快照](#report-caller-javadoc)和[Java 17、21、25 调用与 Android 构建要求](#candidate-runtime-check)。 | 正式候选仍需干净修订和获批版本。按 F 与 K6 分别核实签名、发布与设备证据。每项下游结论独立验收。 |
+
+如有第二个独立调用场景需要新能力，先用现有公开入口复现缺口，再回到上表之前的扩展边界评估。当前没有改动公共合同、增加依赖或启动发布的决定。
+
+### 条件性工作与取舍
+
+- **扩展方式。** 保留现有类型化请求和按次传入的 provider。[隔离样例](#provider-sample-boundary)已验证同类事实的扩展和限制。只有独立调用场景反复遇到同一表达缺口时，才比较内建能力、外部实现和公共合同修订。禁止把具体调用者的字段选择或序列化带入通用引擎。
+- **多来源材料。** BTF-MULTI-001 Composite Batch 2 仍有来源终态时序修订待审。存在明确的拆分材料需求时回到该章处理。它无法解决材料本身缺失的问题，不占用缺 BTF 样例的前置位置。
+- **参考与复核。** 沿用 R1 已核对的一手资料。LLVM 的分析复用依赖对象生命周期和失效条件，仅借鉴其判断复用范围的方式。drgn 的查找与校验分工、Ghidra 的能力筛选与冲突处理分工分别对应现有 provider、报告重验和调用者选择。保留按次资源所有权，不引入常驻宿主、外部数据库或新运行时。每项新设计再按实际问题做双向对照。
+- **执行边界。** 每批开始前复核对应章节、当前代码和可用证据，按工程分级细化当批。涉及 L 级变更时执行当前 AGENTS.md §2–3 的独立设计审查和非作者审批。后续条目不构成实施授权。
+
+## QUERY-BOUNDARY-R1-C
+
+### 固定合成表的调用计数（2026-12-14，M 级）
+
+**范围。** 落实路线图的五项计数。仅在 engine 的 Java 测试包新增 `PreparedQueryCountTest.java`，将 `PreparedAnalyzerContractTest` 的 countedBytes 和 tinyFooBtf 两个夹具改为测试包可见，更新本节与索引。冻结生产、构建、公共合同及真实输入判据。
+
+**设计前核查。** 既有 BtfScanMetrics 记录 scan 容量，不能代表 eager。沿用 R1 的 LLVM 分析生命周期对照，固定同一 owner 和相同内容，独立调用不混成一个分母。仓内 TypedMergeCancellationTest 与 engine 构建已使用 JDK 调试接口。按 [JDK 21 MethodEntryRequest](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/request/MethodEntryRequest.html) 限定类和方法，按 [EventQueue](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/event/EventQueue.html) 消费事件并恢复线程。直接复用 JDK 设施，不引入性能分析依赖或修改被测代码。
+
+**设计与反查。** 单个独立子 JVM 只处理合成值。子进程用夹具检查开关次数、原始请求顺序、来源引用、类型大小、完整性、策略与关闭后可读性。父测试按阶段界标统计 reader 版 parse、typeSizesTo、CandidateEvidence 构造、mergeNode。每种情形重新准备一次，另在同一 owner 下发出两次独立请求。比较单策略、正逆序双策略、不同事实与独立调用，每轮都须有可核对的事件。只数方法进入，不推算读取字节、CPU 或缓存收益。事件等待有超时上限，异常时释放虚拟机并终结子进程。与 LLVM 的差异在于这里只做观察，不引入 pass 或缓存。调试事件只用于测试，不进入发布物。先运行定向测试，再复跑相关 analyzer 与原 JDI 测试，逐项核对 XML 和两次计数。
+
+**结果（本批 CLOSED）。** 每行一张相同内容的合成表、一个 prepared owner。所有行准备阶段均打开一次，以下四个被观测的方法在准备阶段进入次数均为 0。所有行分析阶段新增打开为 0，结束时累计关闭一次。最后一行以两次调用合计，每次均为 1／1／1／1。
+
+| TypeSize 情形 | 打开 | 分析时解析 | 匹配 | 证据构造 | 结果节点投影 |
+|---|---:|---:|---:|---:|---:|
+| foo，要求一族 | 1 | 1 | 1 | 1 | 1 |
+| foo，同次一族、两族 | 1 | 1 | 2 | 2 | 2 |
+| foo，同次两族、一族 | 1 | 1 | 2 | 2 | 2 |
+| foo 和 int | 1 | 1 | 2 | 2 | 2 |
+| foo 和不存在的类型 | 1 | 1 | 2 | 1 | 2 |
+| foo，一族、两族各调用一次 | 1 | 2 | 2 | 2 | 2 |
+
+双策略均保留 foo 的 16 字节结果，一族可用、两族不可用。未命中对照仍完成匹配与投影但少一份证据。重复发生于匹配入口，单次分析共享本例的索引解析。两次独立调用即使不重开输入也会重新解析。本表是当前 eager 实现的回归基线，不规定优化后必须重复工作。样本不足以判断实际资源收益，保留实现，优先调查无元数据调用体验。
+
+使用 R1-A 的 JVM 参数执行 `:engine:test --tests '*.PreparedQueryCountTest'`。最终六组对照定向 1／0／0／0，再同选 PreparedAnalyzerContractTest、KernelAnalyzerTest、TypedMergeCancellationTest，XML 合计 137／0／0／9（通过／失败／错误／跳过）。两轮 XML 的 13 个阶段计数一致。源码边界 168 API、68 engine 通过。未外推到 scan、损坏表或真实镜像。
+
+## METADATA-AVAILABILITY
+
+### Java 与 Android 隔离调用体验（2026-12-14，M 级）
+
+**动机与范围。** 两端已有损坏 raw BTF 的空 Ready 检查，仍缺少无表、表中无命中及策略不足的并列示例。README 首例将两个不同的单查询报告传给双查询的 merge，违反 KernelExtractors 对完整请求相等的检查。修订该例，使用一次 analyzePrepared。仅修改 README、隔离样例 JavaConsumerSmoke、AndroidConsumerSmoke、AndroidConsumerSmokeTest、本节及索引。不更改接口、报告语义或依赖。
+
+**设计前对照。** 复用 R1 查阅的 CLE 显式装载与 Volatility 3 前置条件区分。前者对应 prepare 返回并由 caller 持有的 owner，后者对应在每项尝试中查看缺少的输入。两套 Python 宿主都不适合直接作为独立 Maven 调用者依赖，使用已有合成 source 和阻塞 facade。
+
+**设计与自检。** 分别在两端用单个已知大小的合成类型对照命中、同值严格策略和缺失类型。无表 Image 联合独立合成文本验证部分可用，另查空输入。复用损坏 raw BTF 的现有 ResourceAttempt 检查。准备与分析各自保留终态，逐项检查 complete、usable、候选、来源及原因。先关闭资源再读报告。对照 CLE，只由样例管理资源；对照 Volatility 3，只使用现有结构化状态，不新设全局能力表。两个隔离工程各自只依赖暂存制品，沿用现有构建验证及清理预检。遇到差异先定位到夹具、准备或报告层，保留实测结果。JavaExec、Android host 和设备结论分列。
+
+**首轮定位。** Java 隔离进程在混合样例的 usable 预期失败，Android 尚未执行。原夹具误将静态地址查询视为只匹配文本。KernelExtractors 对 Image 和 System.map 都声明适用，FactDependencyGraph 保留参与来源的不完整性。保留双来源案例，验证候选仍在、缺失尝试可追溯、结果不完整。另用同一合成标签的独立文本地址空间验证只有文本适用时的正例。先运行 Java 子工程定位，再复核完整隔离门。
+
+**二次失败停批定位。** 子工程记录了 UNAVAILABLE / symbol.image_size_unavailable 与 CANDIDATE 同时存在，原 SYMBOL_ABSENT 假设不成立。两端 resourceImage 的声明长度均为 0。SymbolExtractionCoordinator.kt:55–61 对该输入在枚举前返回 FORMAT_UNSUPPORTED，未得出无符号表的结论。另一路 BTF 才是 BTF_ABSENT。保留原始夹具，改为同时验证来源类别、终态、原因和候选，不修改生产行为或删除失败案例。
+
+**复测（本批 CLOSED）。** Java 子工程单独复跑 JavaExec 与 verifyResolvedKseArtifacts 成功。再次检查固定生成目录、祖先和嵌套链接、父子删除目标与 dry-run 任务图，按 R1-A 隔离参数执行 verifyPublicationMetadata、verifyIsolatedConsumers。JavaExec 和两端制品解析通过。Android 隔离测试 XML 为 17／0／0／0，包含 stagedMetadataAvailabilityDistinguishesMissingInputsAfterClose。两端均在资源关闭后读取报告。未进行设备测试。
+
+| 合成情形 | 实际结果 |
+|---|---|
+| 未传资源 | NO_INPUT，analysis.no_input，无候选且不完整 |
+| 损坏的直接 raw BTF | 准备返回 Ready，无资源，ResourceAttempt 为 BTF_CORRUPT / btf.malformed |
+| Image 无 BTF | NO_CANDIDATE，UNAVAILABLE，BTF_ABSENT / btf.no_table，不完整 |
+| 完整表缺失类型 | NO_CANDIDATE，MISS / btf.not_found，完整 |
+| 同一个已知类型 | 两份请求项都保留 4 字节候选，要求两族的结果不可用 |
+| 混合请求中另两项 | 静态查询保留文本候选但 Image 尝试不可用，整体不完整。仅独立文本适用的查询完整且可用 |
+
+本地暂存时间戳 `20261214.064403-1`，身份与 R1-A 同为 LOCAL、0.1.0-SNAPSHOT、9d4a777、DIRTY。实算 JAR 和 AAR 的 SHA-256 分别与 R1-A 记录及本次暂存校验文件相等。隔离解析的两个 JAR 和一个 AAR 均与暂存文件逐字节一致。README 首例改用一次完整的阻塞调用，说明准备尝试与查询尝试及相同请求的合并要求。
+
+## HOST-COVERAGE
+
+### 主机验证覆盖范围（2026-12-14）
+
+本次复核只记录现有源码与测试证据，沿用 §14 及工程规范 §7，不变更验收判据。沿 R1 的 Ghidra 能力筛选与执行区分核对混合输入，按 Gradle 产生的 JUnit XML 和测试本身的前置条件分类。只观察已有测试，不补造外部样本或设定环境路径。复核范围为本节及索引。先确认本次实际执行的任务，再按每项跳过的具体方法核对源代码。不能定位的保留未知，不从套件名猜测环境缺项。真实支持、主机与设备结论独立。
+
+**适用范围复核。** `KernelExtractors` 对普通类型、符号与静态数据的查询种类，分别对应 `ProviderProbeCatalog` 的四类 BTF、两类符号与一类静态数据 probe。类型化设备树和物理布局不经过旧 probe 表。上述映射仅为代码核对。元数据样例证明同一资源是否参加分析还取决于请求的地址空间。已有实现能够区分来源不可用、无候选和策略不足，当前场景未要求增加公共接口或更改 provider。
+
+**当轮实测。** 2026-12-14 UTC 06:45–06:52，全量采用 R1-A 的 JDK、Gradle、外置与离线参数。执行 `:engine:test :android:testDebugUnitTest --rerun verifyObjectSourceBoundaries verifyNoCliSurface verifyApiJdeps verifyIsolatedJavaConsumerPaths`。两个 test task 均实际执行。四项检查通过，源码覆盖 168 API 和 68 engine 文件，jdeps 仅 java.base。保留 AGP / SDK 版本及 Gradle 弃用警告。R1-C 在全量测试中的 13 个阶段计数与定向、相关回归一致。
+
+| 范围 | 套件 | 总计 | 通过 | 失败 | 错误 | 跳过 |
+|---|---:|---:|---:|---:|---:|---:|
+| Engine | 70 | 801 | 759 | 0 | 0 | 42 |
+| Android 主机 | 6 | 17 | 14 | 0 | 0 | 3 |
+
+**跳过项逐方法核对。** 将 XML 中带 skipped 的每个 testcase 映射到源码中的 assumeTrue 或该方法调用的统一检查。以下按前置条件归类，一项仅计一次。指向外部材料的条件未满足，不能据此判定文件在系统中不存在。
+
+| 前置条件 | 涉及的测试与跳过数 | 数量 |
+|---|---|---:|
+| 外部夹具目录或其内容 | KernelAnalyzerTest 3、ApiSurfaceTest 1、BtfScanTest 1、SymbolProviderTest 1 | 6 |
+| 文件、文件组或环境输入，直接检查 | KernelAnalyzerTest 6、KernelResourcesContractTest 2、两组 A301So 对照 1 与 4、BtfContainerScanTest 1、BtfEvidenceProviderTest 4、BtfScanTest 2、ElfBtfLocatorTest 1、SymbolProviderTest 10 | 31 |
+| 通过共用方法检查文件 | SymbolRecordQueryTest 5 | 5 |
+| Android 主机的外部文件 | AndroidFactAnalyzerTest 2、AndroidKernelExtractorsTest 1 | 3 |
+
+本轮无单纯按平台跳过或原因未定位的项目。隔离 Android 样例的 17 项另列于 [METADATA-AVAILABILITY](#metadata-availability)，不并入库主机数。未声称上述 45 项通过。下一轮按拟声明的能力区分可由合成材料补测的行为和必须保留的外部对照，保持原有真实输入门。
+
+## ANDROID-BOOT-FIXTURES
+
+### 可再生容器与资源生命周期（2026-12-14，M 级）
+
+**缺口与范围。** Engine 的 KernelResourcesContractTest 已测 v3、v4 和压缩坐标。Android 主机已有 raw Image 和空输入，经过 boot 准备的成功路径仍依赖外部材料。仅新增 `android/src/test/java/…/android/AndroidBootResourceTest.java` 并更新本节和索引。合成夹具只说明样例的公开调用行为，不代替任一真实镜像的内容、平台或设备判据。
+
+**设计前对照。** [AOSP bootimg.h](https://android.googlesource.com/platform/system/tools/mkbootimg/+/refs/heads/main/include/bootimg/bootimg.h) 的 v3/v4 固定页与头字段定义用于构造测试容器。[JDK GZIPOutputStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/GZIPOutputStream.html) 生成完整压缩流，原始字节独立保存作预期。无需引入外部打包工具、厂商文件、native 依赖或预制二进制。
+
+**设计、反查和自检。** 头部、有效载荷、页填充及尾部材料分别生成，读取应仅得到指定的合成 Image。两种头版本分别测试原始与 gzip，前者精确映射，后者额外保留压缩范围。按 AOSP 区分容器和内核长度，按 JDK 流生命周期在关闭输出后截取压缩字节，不以被测解码器生成预期。通过 Android 公开 facade 请求一个虚构类型，核对缺表报告、关闭后报告可读、资源不可再借用及一次开关。另查短载荷与不支持的版本，不能以同一失败代替两类终态。只在内存生成测试数据，不改变现有调用、线程或取消语义。定向测试后执行 Android 主机全量和边界检查，逐项核对跳过项。
+
+**实测（本批 CLOSED）。** 首次 Android 主机测试编译遇到两处 position 返回 Buffer 不能继续调用 put，测试未执行。拆分调用后，用 JDK 21、Gradle 9.7.0、离线、JVM 和 Android 外置开关，执行 `:android:testDebugUnitTest --tests '*.AndroidBootResourceTest'`，XML 6／0／0／0。四种有效容器均还原相同 257 字节，正确区分精确映射和压缩范围。缺表报告在 owner 关闭后仍可读取，复用已关闭的资源被拒绝。截短一个字节与不支持的版本分别返回 SOURCE_CORRUPT 与 FORMAT_UNSUPPORTED。六项均核对一次打开、一次关闭。
+
+`:android:testDebugUnitTest --rerun verifyObjectSourceBoundaries verifyNoCliSurface verifyApiJdeps` 通过，主机 XML 7 套件、23 项，20／0／0／3（通过／失败／错误／跳过）。跳过仍为 AndroidFactAnalyzerTest 两项和 AndroidKernelExtractorsTest 一项。源码边界 168 API、68 engine，jdeps 仅 java.base。未重跑 engine 全量、签名、发布或设备门。
+
+## ANDROID-MEMORY-FILE
+
+### Android ART 合成输入的生命周期（2026-12-14，M 级）
+
+**范围。** 主机测试未执行 Android 内存文件 I/O。在 androidTest 的 Android 包新增 `MemoryFileInstrumentedTest.java`，同步本节及计划索引。只用本次测试创建的合成内容。在新起的只读、无快照 API 33 arm64 模拟器上运行指定类，不访问其他实例。无生产代码、构建、JNI、制品或发布合同修改。
+
+**设计前对照。** [MemoryFile](https://developer.android.com/reference/android/os/MemoryFile) 允许按区间读写、显式关闭，适合实现测试的 ArtifactSource.ReadLease。直接使用系统能力，按返回长度检查完整读取，避免物理文件路径和额外依赖。[Android 命令行测试](https://developer.android.com/studio/test/command-line) 提供按类筛选和等待终态的机制，沿用已配置的 AndroidJUnitRunner。此处只验证应用进程内的调用和资源，不能替代真机、真实镜像或产品集成。
+
+**设计与反查。** 每次成功打开由独立 lease 持有 MemoryFile，初始化失败当场释放，移交后由 prepared owner 关闭。先查调用前中断不新增读取，再用同一 owner 重试、检查缺表终态和关闭后报告。另在读取阶段注入 IOException 验证准备失败和释放。按官方接口核对资源归属与读长，单独核对运行目标、APK 身份和测试数。使用 Gradle 构建现有 debug 测试 APK，验证结束关闭本次临时模拟器。若设备不可用只记录实际状态。
+
+**首轮复现。** API 33 arm64-v8a 模拟器，debug 测试 APK SHA-256 `7e08ffc55799420174706c847f97c2d653358f175e974b86e51cbf830b775926`。安装字节一致。AndroidJUnitRunner 两项中读取失败释放通过，正常准备在进入中断断言前返回 Failed / COORDINATION，1 通过、1 失败。EngineBridge 的 Throwable 兜底未将底层异常带出，不以主机通过替代。停在该项定位。
+
+### Android 低版本 Stream 收集兼容性（M 级普通实现缺陷）
+
+**设计前证据。** minSdk 31。查 [Android Stream](https://developer.android.com/reference/java/util/stream/Stream#toList())、[Collectors](https://developer.android.com/reference/java/util/stream/Collectors#toList()) 及本地 SDK 34 的 data/api-versions.xml，Stream.toList 自 34 可用，Collectors.toList 自 24 可用，toUnmodifiableList 自 33 可用。用 dexdump 查首轮 APK，PreparedResourcesAccess.create 直接调用 Stream.toList。相同调用在引擎共 14 处，未被 D8 改写。另 8 处仅在两个既有仪器测试类，与本次选定测试无关，另行处理。正常准备要收集释放动作，读取失败提前退出，无需该操作。
+
+**范围与反查。** 仅替换 engine Java 内部的 14 次收集。PreparedResourcesAccess 1 处释放动作，KernelAnalyzer 6 处筛选与构造，KernelExtractors 4 处局部查询、诊断、观测和损坏区间，FactGraph 1 处区间遍历，CombinedFactReport、FactDependencyGraph 各 1 处候选过滤。计划及未发布说明同步。按 Android 文档选 Collectors.toList 保留 encounter order，临时结果只在方法内读取或交由既有防御性拷贝，不能把可写列表暴露给调用者。维持原有释放顺序、空值处理和异常边界。不引入 desugar 依赖，不上调 minSdk，不增公共桥，不改合同、JNI、发布或验证判据。用同一测试类、同一 API 33 实例复核，检查实际 DEX，重跑引擎、Android 主机及两端隔离门。若仍失败按实测继续定位。
+
+**首轮复测与补充验证。** debug 测试 APK `6efc2e2db8be42d7a7a5e3dd7a0d6b67514fa62d471a451e510b13e6cace5a0b`，引擎 0 处 Stream.toList，诊断列表直接用 toCollection(ArrayList::new) 构造，其他用 Collectors.toList。同一只读模拟器、相同两个方法均通过。缺表不能覆盖非空候选的收集，故在本批 MemoryFileInstrumentedTest 补充一项内存中合成的标量类型，关闭后用原请求纯合并，再分别检查两种策略。仍限仪器测试。
+
+**ART 结果。** 最终 debug 测试 APK 的 SHA-256 为 `4b974f04878f362d5bd032ccb1ccb8c93273870fd69bc7f2f2f2e80bb17b8567`，签名校验通过，安装后字节一致。API 33 arm64-v8a 上仅运行 MemoryFileInstrumentedTest，3 通过、0 失败、0 错误、0 跳过。分别验证中断后复用、准备读取异常只关闭一次、关闭后合并并保留两种策略的候选和可用性。测试后本次模拟器正常退出。最终 DEX 中引擎对 Stream.toList 的直接调用为 0。RawBtfScanInstrumentedTest 和 CapstoneAndroidLoadTest 分别仍有 2 和 6 处，两类均未运行。本机 SDK 已安装 33、34、35 系统镜像，缺少 31。本轮未验证 API 31、其他系统版本或物理设备。
+
+**签名比对。** 修复前本地暂存引擎 JAR `20261214.064403-1` 的 SHA-256 为 `9246047041ec91ec4a162ba21fa1afe61356b989cc7901862e8aaa57f6d1b6e3`。与修复后 JAR 相比，858 个 class 条目集合一致。对字节变化的 41 个类逐个比较 `javap -protected -s`，公开及受保护声明与描述符一致。该检查不覆盖行为兼容性。
+
+**本地验证结果（M 批 CLOSED）。** 引擎 70 组 801 项，759 通过、0 失败、0 错误、42 跳过。Android 主机 7 组 23 项，20 通过、0 失败、0 错误、3 跳过。逐项复查，外部材料条件与 [主机覆盖](#host-coverage) 一致。源码边界、无 CLI、API jdeps、隔离目录预检、暂存元数据及两端隔离验证均通过。隔离 Java 通过外部 provider 合同和制品解析检查。隔离 Android 主机 17 通过、0 失败、0 错误、0 跳过。
+
+本地暂存 `io.github.nickji2019` 的 `0.1.0-SNAPSHOT`，时间戳 `20261214.071027-1`。JAR 和 AAR 内嵌身份均为 LOCAL、`9d4a7778bff8a386428d6b369f8192d7b9c4d7b3`、DIRTY。引擎 JAR 的 SHA-256 为 `06800065cfc5a37c964e0d2129e5b4d3ebf4bcb57acb1b4f5744c12ad1cb5220`，Android AAR 为 `944a930c10101a3f341ccb2d1854ab3cd32c981603ee124d555dca15a4275957`。均与暂存校验文件一致。两端解析的 JAR 及 Android 解析的 AAR 均与暂存文件逐字节一致。引擎 sources JAR 内本批 6 份 Java 源码与工作树一致。未发布，未新增真实镜像或下游设备验证结论。
+
+## ANDROID-ART-MATRIX
+
+### 同一 APK 的跨版本复核（2026-12-14，既有测试验证）
+
+沿用 [内存文件测试设计](#android-memory-file) 与 AndroidJUnitRunner 的类筛选、等待终态和逐方法判读。目标为 API 31、33、34、35 的 arm64-v8a，在 35 另列 16 KiB 系统镜像。按本机 SDK 工具列出的稳定系统镜像及 avdmanager 帮助，创建独立临时 AVD，逐个冷启动，核实本次实例、API、ABI、实际页大小与安装字节。每次只运行同一 APK 中的 MemoryFileInstrumentedTest 三项，结束后关闭本次实例。保留实测环境差异，无法启动的目标单列。此处只复核现有资源测试，不引入新依赖或调整验收要求，不据此声明 native 兼容、全套仪器测试、物理设备或真实输入通过。
+
+**执行结果。** 用 Android SDK 官方工具补装 API 31 Google APIs arm64-v8a r11。五次均核实安装后的 APK SHA-256 为 `4b974f04878f362d5bd032ccb1ccb8c93273870fd69bc7f2f2f2e80bb17b8567`，与前一批一致。逐项检查中断复用、读取失败关闭、关闭后双策略合并的方法名、开始状态与成功终态，另核对 runner 汇总。均使用临时 Pixel 5 配置，未访问已有 AVD 的数据。
+
+| API | arm64-v8a 镜像 | 实测页大小 | 通过 | 失败 | 错误 | 跳过 |
+|---:|---|---:|---:|---:|---:|---:|
+| 31 | google_apis r11 | 4096 | 3 | 0 | 0 | 0 |
+| 33 | google_apis r17 | 4096 | 3 | 0 | 0 | 0 |
+| 34 | google_apis_playstore r14 | 4096 | 3 | 0 | 0 | 0 |
+| 35 | google_apis_playstore r9 | 4096 | 3 | 0 | 0 | 0 |
+| 35 | google_apis_ps16k r5 | 16384 | 3 | 0 | 0 | 0 |
+
+API 35 常规镜像首次等待开机的 ADB shell 提前退出，未进入安装或测试。关闭该实例后改为分次核实连接、实例身份和启动属性，在新实例完成验证。全部临时实例正常退出。本表共 3 个不同测试、15 次成功执行。表内 API 33 是独立复跑。不同镜像配置有差异，不能仅凭表内结果归因于页大小。
+
+## ANDROID-TEST-COLLECTIONS
+
+### 样例与仪器测试的低版本集合兼容性（2026-12-14，M 级）
+
+**设计前对照。** 两个 Android 工程的 minSdk 均为 31。按 [Android Stream](https://developer.android.com/reference/java/util/stream/Stream#toList()) 和 [Collectors](https://developer.android.com/reference/java/util/stream/Collectors#toList()) 的版本与顺序合同，沿用 [引擎兼容性修复](#android-memory-file) 的判断。用 SDK dexdump 检查实际 APK，样例 `927fb7b9cb5492b7b2a92bbfe3ef56feef49867d4b88410b84e7171940dd04f4` 中 AndroidConsumerSmoke 有 1 处、DeviceTreeScanSmoke 有 4 处直接调用 Stream.toList。上批仪器测试 APK 中 RawBtfScanInstrumentedTest 有 2 处、CapstoneAndroidLoadTest 有 6 处。主机检测不会执行这些 DEX 指令。
+
+**设计与反查。** 只改这四个测试或样例类的 13 处有序收集，用平台自带 Collectors.toList。逐处确认仅用于比较、计数、格式化或局部读取。传给扫描入口的列表保留只读约束。收集结果不会作为样例返回值或公共属性公开。保持顺序、输入、资源持有边界、失败路径、断言与测试选择，不改产品、依赖、SDK 版本、JNI 或公共合同。重建两份 APK，核对各类仍在 DEX 中且不再直接调用该方法，重跑隔离 Android 主机测试和 API 31 指定内存文件测试。未实际执行的仪器测试只记录静态验证。
+
+**本地结果（M 批 CLOSED）。** 构建前检查暂存目录、Android 隔离 Gradle home、样例输出及任务图，只有生成文件，未发现链接或异常条目。执行 `:android:assembleDebugAndroidTest verifyIsolatedAndroidConsumer`，暂存元数据和 Android 隔离解析通过。时间戳 `20261214.071834-1`，JAR 与 AAR 均与 [引擎修复批](#android-memory-file) 的 SHA-256 一致，Android 隔离缓存与暂存字节一致。本批未重跑 Java 隔离门。
+
+| Debug APK | 修复后 SHA-256 | KSE 类直接调用 Stream.toList 的次数 |
+|---|---|---:|
+| 隔离 Android 样例 | `dd6abd51d71473b654cbeb5fe3641706a8866acc7ef6c3492c807cdcfd6fbc11` | 5 → 0 |
+| Android 仪器测试 | `0202e2b3fbc94875e36edbd938d0d858e87ae1dcc6a8d4df0acb2164d6e09b01` | 8 → 0 |
+
+两份 APK 签名校验通过，四个修改类均在对应 DEX 中。隔离样例主机 17 通过、0 失败、0 错误、0 跳过，包含设备树和资源准备。新仪器测试包安装哈希一致，在 API 31 google_apis r11、arm64-v8a、4096 字节页上复跑 MemoryFileInstrumentedTest，3 通过、0 失败、0 错误、0 跳过。临时实例正常退出。两个修改过的仪器测试类只验证编译和 DEX，未运行。隔离样例未在 ART 上执行。其余系统版本的跨版本结果仍对应表中注明的旧测试包。
+
+## ANDROID-DEX-API
+
+### 在 Android 验证中复查直接方法调用（2026-12-14，M 级）
+
+**问题和对照。** 主机 JDK 能运行超出 Android 最低版本的调用。上一批两个 APK 的 Stream 问题已清零，按本机 SDK 37.0 的 data/api-versions.xml 精确比对调用的声明类、方法名和描述符，又发现 [ByteArrayOutputStream](https://developer.android.com/reference/java/io/ByteArrayOutputStream) 的两个 API 33 重载。仪器测试有一次 toString(Charset)，隔离样例有三次 writeBytes(byte[])。两份 APK 的 dexing 最低版本均为 31。这些现有输入可直接用作负例，无需向产品插入故障。
+
+[Android Lint](https://developer.android.com/studio/write/lint) 和 [checkTestSources](https://developer.android.com/reference/tools/gradle-api/9.1/com/android/build/api/dsl/Lint#checkTestSources()) 可在源码层提示问题，但单独检查库工程无法覆盖隔离构建的最终 DEX，且仅靠源码不能确认 D8 是否已改写调用。沿用 SDK 自带 dexdump 的 -d 指令输出和平台 API 数据，不引入字节码库。按 [AGP SingleArtifact.APK](https://developer.android.com/reference/tools/gradle-api/9.1/com/android/build/api/artifact/SingleArtifact.APK) 取得仪器包目录。隔离样例由已有子构建交付，父任务只读约定输出。两处从对应 output-metadata.json 取单一 APK 和 minSdkVersionForDexing，SDK 工具和平台表跟随库工程的 AGP 配置。
+
+**实施与反查。** 只在根 build.gradle.kts 维护一种检查，verifyK2Contract 汇入 verifyAndroidTestApis，verifyIsolatedConsumers 汇入 verifyAndroidSampleApis。按 KSE 类范围检查打包后的直接调用，按实际签名关联平台引入版本。缺少输入、工具异常、无可判定记录、已知高版本直接引用均须报告，区分已匹配和未匹配，读完关闭进程与输入。仅作为本工程低版本回归检查。无法据此判定继承后未直接列出的方法、反射、字段、系统扩展、运行分支或第三方兼容性。若以后出现受版本判断保护的合法调用，届时复核规则。保留原有运行门、制品合同、SDK 版本和真实材料判据。
+
+**验证次序。** 先在未改动的 APK 上核实两端负例，再仅改 PhysicalLayoutSmoke 的测试数据写入和 CapstoneAndroidLoadTest 的 UTF-8 文本转换。对照原操作保持完整字节区间与字符集，不改输入、断言和资源边界。重跑对应任务与隔离样例，检查任务图、实际 DEX 和最低版本指定测试。只更新本节与索引，不修改引擎、公共 API 或发布流程。
+
+**实施沿革。** 首次任务图配置在 finalizeDsl 读取 bootClasspath 时触发 targetCompatibility 尚未确定。通过 help 的诊断栈定位到 SdkComponentsImpl.getBootClasspath，改为 debug 变体 onVariants 配置。复跑任务图通过。仪器包输入由变体产物绑定，隔离样例检查依赖原有隔离子构建。两个任务均在根工程，普通 JVM 测试未添加 APK 构建依赖。
+
+**负例与修复。** 对前批 APK 运行两项检查，使用 --continue 观察两个独立诊断，仅此次指定 -x verifyIsolatedAndroidConsumer 来读取原样例 APK。两项均按预期拒绝，分别定位上述 toString 和 writeBytes 重载及对应调用类。每个签名按调用类去重，三处写入显示为同一个方法。修复时按数组完整范围调用 write(byte[], int, int)，按原 UTF-8 字符集从 toByteArray 构造字符串并保留 trim 操作。
+
+**正例（本地适用门 CLOSED）。** 检查清理目标、链接、生成物和父子任务预检后，未排除任何任务执行 verifyK2Contract 与 verifyIsolatedConsumers，均通过。引擎测试为 UP-TO-DATE，未作为新运行计数。Java 隔离合同与制品检查通过。隔离 Android 主机 17 通过、0 失败、0 错误、0 跳过。暂存 `20261214.072553-1` 的本地 JAR、AAR 与 [引擎修复批](#android-memory-file) 哈希一致，隔离解析字节一致。单独执行 verifyAndroidTestApis 成功存储并复用配置缓存，两次均执行了方法检查。
+
+| APK | SHA-256 | 平台方法去重数 | 精确匹配 | 精确匹配中高于 API 31 | 无精确条目 |
+|---|---|---:|---:|---:|---:|
+| 仪器测试 | `eae773a36e2dbb4cbcdefa9ba85f13cfbb4e645db9f4e75823d8381ee96a347f` | 532 | 395 | 0 | 137 |
+| 隔离样例 | `224e5aa0546a5e078a6b6740551e9da41514bf592d886133c4b3a86d17798c48` | 449 | 320 | 0 | 129 |
+
+两份 APK 签名通过，另用 SDK 37.0.0 dexdump 与平台表复核计数。新仪器包在 API 31 google_apis r11、arm64-v8a、4096 字节页临时实例上安装哈希一致。MemoryFileInstrumentedTest 3 通过、0 失败、0 错误、0 跳过。实例已退出。未在设备执行隔离样例或 CapstoneAndroidLoadTest。
+
+**待复核范围。** 额外只读调查按 SDK XML 的 extends 和 implements 查找相同名称与描述符，分别为 133 和 125 个未精确匹配的方法找到候选声明，包括 OutputStream 的 write(byte[], int, int)。这些结果未计入 Gradle 的精确匹配数。两端均剩下 StringBuilder.capacity() 及返回 ByteBuffer 的 flip()、position(int)、limit(int)。[Android ByteBuffer 文档](https://developer.android.com/reference/java/nio/ByteBuffer#flip()) 与本机 SDK 37.0 stubs 中这三个方法返回 Buffer，不能只按名称认定描述符相同。[StringBuilder.capacity](https://developer.android.com/reference/java/lang/StringBuilder#capacity()) 在 stubs 可见。后续按实际调用核实，暂不对四个签名作兼容或故障判定。
+
+## ANDROID-JVM-LINKAGE
+
+### 复核四个 JVM 方法描述符（2026-12-14，M 级仪器测试）
+
+**调查。** 复查 [前批 APK](#android-dex-api)，两份 DEX 均调用返回 ByteBuffer 的三个方法和 StringBuilder.capacity()I。[JDK 17 ByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html) 的协变返回与 [Android SDK 声明](https://developer.android.com/reference/java/nio/ByteBuffer#flip()) 不同。使用 Android stubs 编译同名调用无法保证生成相同描述符。反射查找也无法代表普通 JVM 类经 D8 后的链接行为。
+
+**设计与反查。** 在 android/build.gradle.kts 中用 [Gradle JavaCompile 的 release](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.compile.CompileOptions.html#org.gradle.api.tasks.compile.CompileOptions:release) 设为 17，空 classpath 编译 src/jvmLinkageTest/java 下的 JvmPlatformCalls。用本模块构建目录中生成的测试 JAR 通过 [androidTestImplementation](https://developer.android.com/build/dependencies) 交给现有 Android 构建。这样沿用引擎的 Java 目标和同一 D8 处理，无外部依赖。src/androidTest 下新增 JvmPlatformLinkageTest，每个签名单独调用并断言结果，另在 flip 用例覆盖公开 ByteChunk.copyOf 的窗口和内容。只持有操作内的 Java 堆数据，无后台任务、设备文件或外部输入。
+
+核对生成的 class 和测试 DEX 实际调用，再在临时 API 31 环境执行。用现有内存文件测试复核资源路径。核对测试类未进入主库或发布物，不变更产品、公共 API、SDK、JNI、发布身份及平台表匹配规则。若发现实际链接问题，另行定位。四项结果不推及其余未精确匹配的方法。同步本节和计划索引。
+
+**描述符与运行结果（本地适用门 CLOSED）。** 生成的测试 JAR 仅含 JvmPlatformCalls.class，class 主版本 61。javap 与 SDK dexdump 均核实四条普通虚调用，分别为 ByteBuffer 的 `flip()Ljava/nio/ByteBuffer;`、`position(I)Ljava/nio/ByteBuffer;`、`limit(I)Ljava/nio/ByteBuffer;` 和 StringBuilder 的 `capacity()I`。debug 仪器测试 APK 签名校验通过，SHA-256 为 `6f1209657e29777ae7502fd45b0e57c3247196ededaa69f15a618757d70972b4`。沿用 [跨版本验证](#android-art-matrix) 的五个镜像和实例检查方式，每次安装字节均一致。按 AndroidJUnitRunner 的方法名、开始和成功终态及汇总三者核实。
+
+| API | arm64-v8a 镜像 | 实测页大小 | JVM 调用通过 | 内存文件通过 | 失败 | 错误 | 跳过 |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 31 | google_apis r11 | 4096 | 4 | 3 | 0 | 0 | 0 |
+| 33 | google_apis r17 | 4096 | 4 | 3 | 0 | 0 | 0 |
+| 34 | google_apis_playstore r14 | 4096 | 4 | 3 | 0 | 0 | 0 |
+| 35 | google_apis_playstore r9 | 4096 | 4 | 3 | 0 | 0 | 0 |
+| 35 | google_apis_ps16k r5 | 16384 | 4 | 3 | 0 | 0 | 0 |
+
+7 个不同测试执行 35 次，五次临时实例均正常退出。四个签名在上述环境可链接并符合用例预期，本批无生产修复。未运行隔离样例 APK 或全量仪器测试，未验证真机或真实输入。
+
+**构建与隔离。** verifyK2Contract 通过，engine:test 为 UP-TO-DATE。verifyAndroidTestApis 成功存储并复用配置缓存。新仪器包精确匹配 395 个平台方法，另有 138 个无精确条目。沿前批同样的只读调查，134 个可在继承关系中找到候选，余下四个与本批验证的方法相同。运行证据不改变静态检查的未知计数。发布任务图无测试辅助类编译与打包任务。verifyAndroidNativeAar 和本地 verifyPublicationMetadata 均通过。核查暂存 `20261214.073254-1` 的 10 份制品与元数据及各自 SHA-256，含 AAR 内 classes.jar，未发现测试类或测试 JAR 引用。主 JAR 与 AAR 哈希和 [引擎修复批](#android-memory-file) 一致。未执行外部发布。
+
+## BOOT-FILE-BOUNDARIES
+
+### 可再生的文件读取与跨块验证（2026-12-14，M 级测试）
+
+**缺口。** 重新核对 [主机覆盖](#host-coverage) 的 45 项跳过，分组未变。KernelResourcesContractTest 两项依赖外部 boot 文件，现有 [Android 合成测试](#android-boot-fixtures) 用 257 字节内存输入，已有最大块测试直接准备 Image。尚需组合验证文件位置读取、boot 页边界、压缩前后的长度转换及跨块内容。仅修改 KernelResourcesContractTest、此节与索引。保留两个真实文件测试的名称、环境前置条件、格式预期和全部断言。无生产变动。
+
+**对照与设计。** 依据 [AOSP bootimg.h](https://android.googlesource.com/platform/system/tools/mkbootimg/+/refs/heads/main/include/bootimg/bootimg.h) 按 4096 字节页布置 v3、v4 合成文件，显式区分载荷、页填充和尾部 ramdisk。用 [JDK GZIPOutputStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/GZIPOutputStream.html) 生成压缩流，用已有的限长独立解码与生成前的字节对照。[FileChannel](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/FileChannel.html) 定位读可能只返回部分数据，复用原有完整读取循环。使用 [JUnit TempDir](https://docs.junit.org/6.0.0/api/org.junit.jupiter.api/org/junit/jupiter/api/io/TempDir.html) 管理单项临时文件，owner 在测试退出前关闭。无需厂商文件、外部工具或新依赖。
+
+**反查与验证。** 提取测试内共用的文件源和视图断言。分开验证整页对齐的原始载荷、压缩后仍大于 ByteChunk.MAX_BYTES 的载荷，以及很小的压缩流还原为多块数据的情况。按原始输入独立计算总长、散列和首尾字节，检查跨块重叠读取、尾字节、超界拒绝、关闭后拒绝。合成用例无需任何环境开关，不改变真实材料通过条件。先运行新方法，再回归资源合同与相关主机测试，以当次 XML 分列结果。
+
+**实测结果（本地适用门 CLOSED）。** 单独运行 `KernelResourcesContractTest.fileBoot*`，3 通过、0 失败、0 错误、0 跳过。v3 原始数据长 1,052,672 字节，正好占 257 页。v4 的两份原始数据各长 1,048,689 字节，一份 gzip 结果超过 1 MiB，另一份不足 4096 字节。三例均按原始数据比较 SHA-256 和首尾各 64 字节。gzip 另经限长 GZIPInputStream 复验。每个视图均核对跨块 41 字节、重叠的 15 字节以及最后一个字节，并验证越过尾部、超出单块上限和关闭后的读取被拒绝。
+
+把抽取的共用方法展开，按原位置还原局部变量绑定后，对照改动前两项真实文件测试。忽略空白及可省略的 RuntimeException 声明，两者语句一致，保留 48 处断言和 2 项前置条件。实际运行中这两项仍为 SKIPPED。
+
+全量执行 `:engine:test :android:testDebugUnitTest --rerun verifyObjectSourceBoundaries verifyNoCliSurface verifyApiJdeps`，三个边界检查通过。结果以本次 XML 为准。定向和子集不另加到合计。
+
+| 范围 | 通过 | 失败 | 错误 | 跳过 |
+|---|---:|---:|---:|---:|
+| 引擎 70 套件 | 762 | 0 | 0 | 42 |
+| 其中 KernelResourcesContractTest | 39 | 0 | 0 | 2 |
+| Android 库主机 7 套件 | 20 | 0 | 0 | 3 |
+
+45 项跳过的条件分组与 [前次逐项核对](#host-coverage) 相同。按跳过方法正文直接引用计，16 个引擎方法和 3 个 Android 方法涉及 `KSE_TEST_BOOT_IMAGE`，另有 1 个引擎方法涉及 `KSE_TEST_COMPRESSED_BOOT_IMAGE`。同名输入不保证内容满足不同用例，其他文件、目录或辅助方法条件仍需单独核实。本批未以合成文件填充上述环境变量，未新增真实输入、设备或发布结论。
+
+## BOOT-LEASE-ISOLATION
+
+### 同一来源的独立读取与关闭（2026-12-14，M 级测试）
+
+**问题与边界。** [ArtifactSource](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/ArtifactSource.java) 要求单次打开期间内容稳定，各次打开可见的版本可不同。现有合成 boot 用例按单个 owner 验证一次准备、释放及关闭后拒绝。缺少同一 KernelSource 在两个版本的 owner 同时存活时的交错读取与错误隔离。仅扩展 AndroidBootResourceTest 和计划索引，本批不改变产品、公开语义、并发约定或外部材料要求。
+
+**设计前对照。** [JDK ByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html#asReadOnlyBuffer()) 的只读视图仍共享底层内容，[ByteArrayInputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/ByteArrayInputStream.html) 也不自动复制数组。故每次打开固定使用一份独立生成、之后不再写入的容器，按现有位置读取合同返回 ByteChunk。[AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html) 可用于绑定作用域，重复关闭后保留首次错误以本库已有 PreparedResources 合同测试为准。
+
+**设计与反查。** 用同一个调用入口按次选择测试输入，保留每次独立的打开和释放计数。比较等长不同内容的两个版本及原始与 gzip 版本，交错读取，在两种关闭顺序下检查仍存活的视图和已经取出的内容。分别在打开前、取得租约后的读取及关闭时注入 IOException，确认交付租约之前没有库代关、交付后只释放一次、失败不会使已有持有者失效或阻断后续准备。用确定的调用顺序覆盖生命周期重叠，不声称多线程竞争测试。先跑本类，再跑 Android 主机全量与相关边界检查。无需模拟器、文件或新依赖。
+
+**本地结果（M 批 CLOSED）。** 首次定向 11 项通过，自检发现两个关闭顺序分别只覆盖一种输入组合，补齐另两组并验证关闭失败后的重试。最终 AndroidBootResourceTest 13 通过、0 失败、0 错误、0 跳过。其中 6 项为原有容器测试，新增 7 项如下。
+
+| 场景 | 验证结果 |
+|---|---|
+| 两份等长的原始输入，先关旧版或先关新版 | 2 项通过。相同来源下两份视图的内容与预期一致，先关闭的视图拒绝读取，另一份仍可用。 |
+| 原始旧版与 gzip 新版，先关旧版或先关新版 | 2 项通过。各自保留对应的切片格式，已复制的重叠区间在两者关闭后仍可读取。 |
+| 第二次打开或准备读取失败 | 2 项通过。均为 RESOURCE，分别返回 resource.open_failed 和 resource.read_failed。失败输入分别关闭 0、1 次，首次视图和第三次准备均可用。 |
+| 第二份资源关闭失败 | 1 项通过。重复关闭得到原 IOException，释放操作仅一次。第三次准备成功，首次视图仍可读。 |
+
+执行 `:android:testDebugUnitTest --rerun verifyK2Contract`。Android 主机 7 组共 30 项，27 通过、0 失败、0 错误、3 跳过。跳过仍为外部文件条件。API jdeps、源码边界、无 CLI、Android DEX 检查、K1 和 K2 均通过。引擎测试为 UP-TO-DATE，未计作新执行。无设备端结论。
+
+## PREPARED-CONCURRENT-CLOSE
+
+### 读取中断、并发关闭与错误回传（2026-12-14，M 级测试）
+
+**现状。** KernelResourcesContractTest 已有等待活动读取、多个借用者、关闭线程中断和重复关闭失败用例。一个测试的工作线程仅向线程自身抛断言，另一个测试在第二轮读取后未再次检查异常记录。线程退出不能证明操作成功。本批限该测试文件和计划索引，补足错误观察及中断、释放失败的组合，不改产品或公开约定。
+
+**对照与设计。** [CountDownLatch](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CountDownLatch.html) 用于传递进入读取和底层释放的事件。[Thread.interrupt](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Thread.html#interrupt()) 在等待中触发 InterruptedException 后清除标记，测试输入按租约合同恢复标记并转成 IOException。[FutureTask.get](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/FutureTask.html) 使测试线程能够核查工作线程终态。只作为测试内工具，不进入库接口。沿用现有 [AtomicReference](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html) 记录的测试在所有相关线程结束后复核。
+
+**反查与验证。** 用普通线程和合成数据。一个调用保持借用，另一个公开读取进入租约后中断，检查当前线程的标记、原借用继续使用、后续读取和最终释放。另在底层释放已开始时验证拒绝新读取和新借用，使带中断标记的另一个关闭调用与释放完成交错，核实共享的 IOException、标记和释放次数。以事件推进，超时只防测试卡死，不要求调度器在某时刻进入特定状态。工作线程由用例收束，失败路径也要放行。定向重复运行，再执行相关主机回归。
+
+**执行结果（M 批本地适用门 CLOSED）。** 加强两个既有测试，读取和关闭线程的结果通过 FutureTask.get 回传，另一个测试在第二轮线程退出后也检查 readFailure。既有测试观察等待状态的循环保留，新增两个用例只通过事件和中断推进。
+
+- 读取线程进入租约后收到中断，公开读取返回 resource.read_failed 并保留中断标记。另一线程持有的原借用和随后发起的读取均取得预期字节。结束时只释放一次。
+- 底层释放已进入但尚未完成时，公开读取与新借用都被拒绝。带中断标记的第二个调用者与首次关闭及后续重复关闭得到同一 IOException，标记仍保留，释放计数为 1。第二个调用者在进入 close 前发信号，具体调度可能让它在失败公布后才进入方法。该用例验证两种时序下的共同结果，不单独证明第二线程进入了 wait 分支。
+
+定向执行上述 4 个方法，最终代码连续 5 轮分别为 4 通过、0 失败、0 错误、0 跳过。再执行以下回归，重复轮次不计入回归总数。源码边界、无 CLI、API jdeps 和 git diff --check 通过。
+
+| 回归范围 | 通过 | 失败 | 错误 | 跳过 |
+|---|---:|---:|---:|---:|
+| KernelResourcesContractTest | 41 | 0 | 0 | 2 |
+| PreparedAnalyzerContractTest | 23 | 0 | 0 | 0 |
+| KernelAnalyzerTest | 107 | 0 | 0 | 9 |
+| ApiSurfaceTest | 19 | 0 | 0 | 1 |
+| Android 库主机全量 | 27 | 0 | 0 | 3 |
+
+本轮引擎仅执行所列 4 组，190 通过、12 跳过。引擎跳过 8 项依赖外部文件或环境、4 项依赖目录，Android 跳过 3 项依赖外部文件。无生产代码改动，无设备或发布结论。
+
+## PREPARED-CLOSE-WAIT
+
+### 明确验证 owner 进入等待（2026-12-14，M 级测试）
+
+**动机。** [上一批](#prepared-concurrent-close) 的第二个调用者在 close 之前发信号，首次释放可能抢先结束。另有测试通过读取异常、线程状态或固定休眠猜测关闭开始。只在 engine 测试源集增加 PreparedCloseProbe，替换 KernelResourcesContractTest、ApiSurfaceTest、KernelAnalyzerTest、StaticDataStreamingScaleTest 和 BtfScanTest 中等待 owner 关闭开始的相关逻辑。保留读取互斥的独立断言与现有输入、业务断言和真实材料要求。不改生产类、可见性、构建或发布。
+
+**对照。** [Thread.getState](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Thread.html#getState()) 适用于观察状态，不能保证下一步仍在等待。[CountDownLatch](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CountDownLatch.html) 能传递启动信号，但单独使用无法证明进入 wait。[JLS 17.2.1](https://docs.oracle.com/javase/specs/jls/se17/html/jls-17.html#jls-17.2.1) 规定 Object.wait 入等待集时会释放该监视器的全部重入层次，返回时重新获取。已带中断标记的第一次 wait 抛出 InterruptedException 并清除标记，未释放监视器。
+
+**设计与反查。** 白盒测试助手只读取当前工程 PreparedResources 的私有 lock 引用，不写字段。工作线程持有同一监视器时发信号再调用 close，返回或抛错前在锁内标记结束。测试线程收到信号后取得同一锁且观察到未结束，此时调用已经通过 wait 释放过监视器。阻塞读取或释放的闩锁仍由测试控制。保留关停后果、公开读拒绝、错误和中断标记检查，结束时回收线程。只把此观察用于等待分支，不用它证明实际释放回调的锁状态。依赖锁字段与 wait 实现，若 owner 同步机制改变，测试必须复核。相比 JDI 子进程不需要新进程、事件过滤或生产钩子。定向重复调度、相关测试套件和边界检查后记录证据。
+
+**验证结果（M 批本地适用门 CLOSED）。** 测试专用 PreparedCloseProbe 在调用结束前验证监视器的交接，并在 join 后回传关闭异常和退出时的中断标记。首次关闭仍在测试租约的释放回调内时，第二个带中断标记的关闭者已释放重入锁、尚未结束且标记已被 wait 消耗。随后两者与重复调用均收到同一 IOException，退出时第二个线程恢复中断标记，底层仅释放一次。由此补齐前批未确定的等待路径。反向用例检查无活动借用时的立即完成，确认助手拒绝将其判成等待。
+
+最终定向运行 5 轮，每轮在 5 个测试类中按方法名核实 9 项通过、0 失败、0 错误、0 跳过。再执行以下 6 个引擎测试类与 Android 主机全量，定向轮次不并入回归数。
+
+| 回归范围 | 通过 | 失败 | 错误 | 跳过 |
+|---|---:|---:|---:|---:|
+| KernelResourcesContractTest | 42 | 0 | 0 | 2 |
+| ApiSurfaceTest | 19 | 0 | 0 | 1 |
+| KernelAnalyzerTest | 107 | 0 | 0 | 9 |
+| PreparedAnalyzerContractTest | 23 | 0 | 0 | 0 |
+| StaticDataStreamingScaleTest | 24 | 0 | 0 | 0 |
+| BtfScanTest | 52 | 0 | 0 | 3 |
+| Android 库主机全量 | 27 | 0 | 0 | 3 |
+
+引擎合计 267 通过、15 跳过，跳过项涉及 10 个文件或环境条件及 5 个目录条件。Android 跳过项仍为外部文件条件。源码边界、无 CLI、API jdeps 和 git diff --check 通过。该批移除了目标用例中用于等待关闭开始的轮询和固定休眠。KernelResourcesContractTest 中读取者互斥的 BLOCKED 状态检查仍在，等待的是读取锁而非关闭锁。外部堆分析工具中的文件等待不属于本批。未修改生产代码，未跑引擎全量或设备门。
+
+## PREPARED-READER-CONTENTION
+
+2026-12-14，M 级 JVM 合同测试。目的为证明同一个资源上的第二次读取确实竞争第一位读取者持有的 reader，在解除阻塞前底层租约只进入一次。保持同一 owner 的后续双关闭、中断恢复、返回字节和释放次数断言。只用合成输入，不改变产品代码、构建、公共合同或 Android 运行路径。
+
+### 参考与设计
+
+[JDK Thread.getState](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Thread.html#getState()) 只提供观测快照。旧轮询不能区分资源登记锁和读取锁。[JDI MonitorContendedEnterEvent](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jdi/com/sun/jdi/event/MonitorContendedEnterEvent.html) 提供竞争发生时的线程、位置与监视器。[ObjectReference.owningThread](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jdi/com/sun/jdi/ObjectReference.html#owningThread()) 要求线程暂停，故用 SUSPEND_ALL 核对持有者。复用仓内 PreparedQueryCountTest 使用的 JDK 启动器与测试类路径组装，抽出测试专用的子进程生命周期。两个测试分别拥有事件选择和判断，读取测试额外携带现有 JUnit 断言依赖。
+
+在子 JVM 保留原用例，首读已进入租约后才启动次读。父测试阻塞等待 [EventQueue.remove](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jdi/com/sun/jdi/event/EventQueue.html)，仅在次读命中 PreparedResources.readResource、实例 reader 与竞争对象相同、首读持锁时向子进程写入放行字节。禁用请求并恢复执行，子进程复核次数再放行首读。反向用例让两个线程直接进入同一测试探针，证明能识别重叠。能力不足、缺失事件、超时、控制管道提前关闭或异常退出均失败。异常路径结束等待、收回进程，不引入外部调试服务。
+
+### 对照与验证范围
+
+事件与对象身份一同检查，避免任意类加载或登记锁竞争误通过。采用 JDK 现成事件队列，超时只限失败上界。测试明确依赖当前 Java 监视器和字段名，将来同步实现更换时随之重审。无需产品钩子、附加依赖或 Android 调试能力。验收按正反例重复、计数观测回归、关联引擎合同、Android 主机测试和源码与 API 边界分别记录。
+
+### 实施与回归（2026-12-14）
+
+测试专用 ObservedJvm 接管启动、等待退出、诊断和异常回收。PreparedQueryCountTest 保留原来的阶段计数与预期。KernelResourcesContractTest 在同一子进程、同一个 owner 上先验证两次读取，再验证并发关闭和中断恢复。正常用例检查实际竞争事件和两次读取结果，反向用例直接并发进入 ReadGate，确认重叠被拒绝。首读放行和两个读取线程的收束放在 finally 中。测试源码中未再检出 Thread.yield 或 getState 调用。外部堆分析程序等待文件的逻辑未改。
+
+JDK 21 离线，沿用 R1-A 的外置参数。最终版本的 multipleBorrowersCompleteBeforeConcurrentCloseReturnsAndInterruptIsRestored、readGateRejectsOverlappingLeaseReads 和 countWorkPerPreparedInvocation 通过 :engine:test --rerun 连续 5 轮，逐轮核对 XML 中的三个方法，15 次通过，失败、错误与跳过均为 0。另在 08:10–08:12 UTC 执行下列关联回归，重复轮次不并入本表。
+
+| 范围 | 通过 | 失败 | 错误 | 跳过 |
+|---|---:|---:|---:|---:|
+| KernelResourcesContractTest | 43 | 0 | 0 | 2 |
+| PreparedQueryCountTest | 1 | 0 | 0 | 0 |
+| PreparedAnalyzerContractTest | 23 | 0 | 0 | 0 |
+| KernelAnalyzerTest | 107 | 0 | 0 | 9 |
+| ApiSurfaceTest | 19 | 0 | 0 | 1 |
+| TypedMergeCancellationTest | 6 | 0 | 0 | 0 |
+| StaticDataStreamingScaleTest | 24 | 0 | 0 | 0 |
+| BtfScanTest | 52 | 0 | 0 | 3 |
+| Android 库主机全量 | 27 | 0 | 0 | 3 |
+
+引擎 8 组合计 275 通过，10 项文件或环境条件、5 项目录条件跳过。Android 3 项缺外部条件跳过。verifyObjectSourceBoundaries、verifyNoCliSurface、verifyApiJdeps 和 git diff --check 通过。本批本地适用门 CLOSED。未运行全量引擎、设备或发布门。
+
+## SUPPORT-SCOPE
+
+### 主机结果与可复核范围（2026-12-14）
+
+执行[路线图](#kse-roadmap)的材料复核，沿用 §14 和[上一轮逐方法统计](#host-coverage)的判据。只核对现有测试与证据，不修改产品、测试、构建、输入环境或支持标准。工作树基于 `9d4a7778bff8` 且含未提交改动，版本 `0.1.0-SNAPSHOT`。运行前后对照 engine 与 android 的 src、两模块及根构建脚本、settings、gradle.properties 和版本目录，353 个文件内容一致。该核对只用于区分本轮源码状态，不能标识正式制品。
+
+2026-12-14 08:14–08:20 UTC，JDK 21 离线，沿用 [R1-A](#query-boundary-r1) 的三个固定外置开关，单 worker，禁用构建与配置缓存。执行 `:engine:test --rerun :android:testDebugUnitTest --rerun verifyObjectSourceBoundaries verifyNoCliSurface verifyApiJdeps verifyIsolatedJavaConsumerPaths`，无用例过滤。两端任务均实际运行。源码边界覆盖 168 个 API 文件及 68 个引擎文件，无 CLI、主 JAR 仅依赖 java.base、隔离 Java 样例路径检查通过。本轮未运行隔离样例。
+
+| JUnit XML | 套件 | 用例 | 通过 | 失败 | 错误 | 跳过 | 较 HOST-COVERAGE 通过数变化 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Engine | 70 | 808 | 766 | 0 | 0 | 42 | +7 |
+| Android 库主机 | 7 | 30 | 27 | 0 | 0 | 3 | +13 |
+| 合计 | 77 | 838 | 793 | 0 | 0 | 45 | +20 |
+
+各 suite 的计数均与逐条 testcase 相符，模块内 classname 和 name 组合无重复。较 HOST-COVERAGE 新增的通过项为引擎 3 个文件边界、2 个并发、2 个同步探针反例，Android 6 个合成容器与 7 个独立租约场景。原有跳过条件全部保留。
+
+### 45 项跳过的归属
+
+每个跳过的方法都已定位到源码的 assumeTrue 或共用检查。下表行号为本轮条件所在行。同一方法检查多份输入仍计一次。分类表示所需前置条件，无法仅据 XML 判定某份文件不存在。上轮只记录分类与套件计数，无法进行历史方法名的逐字比对。
+
+| 条件 | 上轮 | 本轮 | 增减 | 当前测试范围与证据位置 |
+|---|---:|---:|---:|---|
+| 目录或目录内材料 | 6 | 6 | 0 | KernelAnalyzerTest 255、315、334，ApiSurfaceTest 154，BtfScanTest 127，SymbolProviderTest 3706 与 3711 同属一项。涉及多份表的读取、坐标、冲突及成组输入一致性。 |
+| 直接检查文件、文件组或环境 | 31 | 31 | 0 | 详见下表。 |
+| 共用文件检查 | 5 | 5 | 0 | SymbolRecordQueryTest 1250，调用点 1297、1301、1307、1312、1316。需要具体快照及可独立比对的原始记录。 |
+| Android 主机文件 | 3 | 3 | 0 | AndroidFactAnalyzerTest 37、58 和 AndroidKernelExtractorsTest 140。需要对应外部输入才能判断 Android 门面在这些材料上的报告。 |
+
+| 31 项直接检查的分组 | 数量 | 本轮检查位置及缺少的对照 |
+|---|---:|---|
+| 资源准备 | 2 | KernelResourcesContractTest 1001、1065。真实 boot 头、原始数据和独立解压结果及坐标。 |
+| 综合调用 | 6 | KernelAnalyzerTest 2522、3535、3679、3703、3767、3815。指定单输入或配对输入上的调用一致性、冲突、缺表和读取失败。 |
+| 类型材料 | 8 | BtfContainerScanTest 667，BtfEvidenceProviderTest 842、888、947、1001，BtfScanTest 272、1668，ElfBtfLocatorTest 183。需要指定容器、独立表或多编码材料。 |
+| 符号材料 | 10 | SymbolProviderTest 3562、3597、3679、3812、3852、3909、3924、3976、4003、4052。需要独立文本记录、配对文件或同一材料的不同编码。 |
+| 外部一致性检查 | 5 | 两组既有对照分别为 1 项和 4 项。第一组 83、86 同属一项，第二组 26、106、189、211。只记录缺少独立对照，不据此作下游结论。 |
+
+为方便下轮识别净数量不变时的用例替换，分别对该模块所有 skipped 的 `classname#name` 按字符序排序，每行含末尾 LF，取 UTF-8 的 SHA-256。这里只标识跳过的方法集合。
+
+- Engine 共 42 项，`b26cc7a917165e7f1668e843e4b346fb4ffd930f0edabb4df52a358b172b33c1`。
+- Android 库主机共 3 项，`b4dad97d3d35bbf651238030ac12ee121cf848d27e8544b93400649e4d44d754`。
+
+### 候选说明可引用的证据
+
+本轮有 12 个带外部材料条件的用例实际通过，已包含在 Engine 的 766 项中。前四行列出这 12 项。其余行是独立的合同验证。只能按实际断言描述范围。
+
+| 调用与证据 | 可以复核 | 仍未证明 |
+|---|---|---|
+| KernelResources.prepare，KernelResourcesDirectSourcesTest 5 项 | 固定直接来源的长度、摘要、字节窗口和资源身份 | 这些材料在所有查询中的结果 |
+| KernelResources.prepare，KernelResourcesElfVmlinuxTest 1 项 | 单个固定 ELF 与独立 readelf 对照的 33 个资源视图 | 任意厂商 ELF 或其它构建版本 |
+| KernelResourcesFdtTest 3 项，PreparedDeviceTreeOracleTest 1 项 | 三类容器的子范围及元数据，独立账本中的选择与组合对照 | 设备实际选用了哪一组输入 |
+| BtfContainerScanTest 690、SymbolProviderTest 233，各 1 项 | 指定文件的扫描终态与固定对照 | 其余文件组、缺失的独立对照和跨版本覆盖 |
+| [文件边界](#boot-file-boundaries)、[并发关闭](#prepared-concurrent-close)、[关闭等待](#prepared-close-wait)、[读取互斥](#prepared-reader-contention) | 文件读取、释放次序及中断恢复的合成场景 | 上表两项真实 boot 对照 |
+| analyzePrepared 和合并 | PreparedAnalyzerContractTest 23 项、FactReportMergeContractTest 7 项、Android 主机 TypedReportMergeTest 3 项通过 | 正式发布包在独立调用者中的行为 |
+| AndroidBootResourceTest 13 项 | 合成输入的解析、截断、失败与租约隔离 | 真机端到端行为。模拟器指定用例另见 [ART](#android-art-matrix) 和 [方法链接](#android-jvm-linkage)。 |
+
+本轮主机复核完成。进入 0.x 候选评估时沿用上述边界。真实版本的支持声明仍须独立绑定输入身份、库版本、请求修订和完整终态报告。未复跑设备、发布、签名或下游集成，不能从主机测试推导这些结论。
+
+**沿革（2026-12-14）。** K6 的合并入口仍指向 F0a-R 已删除的旧报告类。依据 F0a-R、[未发布迁移说明](../release-notes/unreleased-0.x.md) 及当前调用，把 K6 指针校正为 `KernelExtractors.merge`。AndroidConsumerSmokeTest 第 75 行通过 verifyPreparedStaticDataFacade 进入 AndroidConsumerSmoke 第 84 行的纯合并。第 261 行的直接提取、第 287 和 316 行的转换另有调用。此处只核对源码，验收仍要求空白缓存下的隔离执行，未改合同或验收判据。
+
+## CANDIDATE-API-AUDIT
+
+### 0.x 候选评估第一批（2026-12-14）
+
+仅复核当前接口的迁移说明与候选输入。沿用已批准的 A3a、A3b、A3c、共享 Image 拒绝分类 R2、A4d、F0a-R 及 K6。只改 README、未发布说明和计划索引与正文。没有新接口、行为、发布身份或验收判据，沿用现有设计与参考对照。以实际源码和主机产物的公开签名判断调用是否存在，以用例源码和本轮 XML 判断已验证的行为。
+
+**沿革。** 2026-12-14 复核发现未发布说明仍建议向内建 BTF provider 传入 BtfInput，和 A3a 已实施的 KernelResource 参数冲突。保留过渡类型存在的事实，校正现行调用及生命周期。清除已被后续批次覆盖的阶段状态，保留未验证的独立输入边界。若保留旧指引，照抄的调用将无法编译。
+
+### 调用与兼容性复核
+
+[未发布说明](../release-notes/unreleased-0.x.md) 已标明两项需要重新编译的变化，分别是根输入迁移到 analyzePrepared，以及内建 BTF provider 改用 KernelResource。说明保留显式转换、直接查询和多表入口各自的输入类型，补充四个分析重载及关闭时机。[README](../../README.md#prepared-resources) 已区分转换和资源准备。清除了 A3b 早期 clean 失败及 A3c 拒绝分类待审等已被后续证据覆盖的进度描述。读取拒绝的说明只针对公开读取，保留 provider 各自的失败映射。
+
+- JDK 21 javap 核对本地 Engine JAR 和 Android debug 主机编译目录。KernelAnalyzer 有四个 analyzePrepared 重载，没有旧 analyze。btf() 的泛型输入为 KernelResource，extractBtf 的第二个参数为 List<BtfTable>。两个过渡 BtfInput 类型仍在 JAR 内，内建旧工厂没有公开。AndroidBtfProvider 和 AndroidSymbolProvider 的输入均为 KernelResource，两端转换类各有 5 个 from 方法和 4 个 scanFrom 方法。
+- 沿 JavaConsumerSmoke 的 btfFromJvm、analyzePrepared 以及 AndroidConsumerSmokeTest 的直接 provider、转换和分析调用核对类型与所有者。保留 BtfInput 和 AndroidBtfProvider 现有源码注释的措辞差异，后续 API 文档复核时处理。本批未改公开类或重新编译样例。
+- [本轮主机 XML](#support-scope) 中逐方法核实 ApiSurfaceTest 的 6 项入口与旧报告检查、KernelResourcesContractTest 的公开读取拒绝检查、PreparedAnalyzerContractTest 的 eager 读取拒绝检查，8 项均通过，已计入原 766 项。本批未重复运行。这是对本次迁移指引的定点核查，未与已发行包做完整 ABI 比对。
+
+### 本地制品与发布条件
+
+2026-12-14 只读核查现存 staging-deploy 中两个 `0.1.0-20261214.073254-1` 快照。POM、Gradle Module Metadata、sources、javadoc 和主二进制均存在。两模块 POM 与 Module Metadata 的 group、artifact 和 version 相符，Android 对主模块的两种元数据都要求 `0.1.0-SNAPSHOT`。来源包逐路径与 Java／Kotlin 主源码按字节比对，无缺失、重复或多余的 Java／Kotlin 条目。该范围不含 native、构建脚本或生成资源。
+
+| 本地文件 | 与现存暂存主二进制的 SHA-256 比较 | 匹配的主源码文件 | 签名文件 |
+|---|---|---:|---:|
+| Engine JAR | 相同，`06800065cfc5a37c964e0d2129e5b4d3ebf4bcb57acb1b4f5744c12ad1cb5220` | 236 | 0 |
+| Android release AAR | 相同，`944a930c10101a3f341ccb2d1854ab3cd32c981603ee124d555dca15a4275957` | 7 | 0 |
+
+二进制身份均为 `LOCAL`、`DIRTY`、`0.1.0-SNAPSHOT` 和提交 `9d4a7778bff8a386428d6b369f8192d7b9c4d7b3`。核查时有 32 个已跟踪文件修改、7 个未跟踪文件，HEAD 没有本地标签。摘要相同只说明现存文件相同，DIRTY 无法唯一标识源码修订。根构建中 signingRehearsal 和 release 都启用 releaseMode，要求非快照版本及可识别的干净工作树。此输入不具备签名演练与正式发布条件。没有变更版本、签名、清理、提交或发布。
+
+**下一步。** 候选评估继续核实隔离 Java 和 Android 调用、API 文档及许可证。按 K6 对应任务的真实依赖和清理目标做预检，将同轮产物与样例结果绑定。此次文件核查不替代 verifyPublicationMetadata、空缓存隔离解析、设备验证或签名门。
+
+## CANDIDATE-ISOLATED
+
+### 0.x 隔离调用复核（2026-12-14）
+
+本批执行已有 K6 本地任务，不改构建、依赖、制品身份或判据。按仓库 §8 确认所有空格加数字后缀匹配都在仓内既有生成目录，22,843 项均为 Git 忽略的未跟踪普通文件。只清理匹配项，未删除目录或跟踪文件。复查残留 0。未清理外置 project cache、库模块、根 build 或历史验证资料。
+
+**预检。** 逐一检查现存目录、祖先与嵌套链接，均为规范路径、无链接或特殊文件。任务图预演后、执行前 Java 隔离 home、project cache、样例 build 分别为 849、15、13 个文件。暂存、Android 隔离 home、样例 build 分别为 70、4,388、155 个文件，均为可再生输出。父 verifyIsolatedJavaConsumerPaths、子 verifyExternalIsolatedJavaConsumerLayout 实测原始及规范 Delete 目标分别仅为 Java 隔离 home 和样例 build。Android 子工程首次独立预演缺 SDK 环境，沿根工程的 sdk.dir 传递方式重跑通过。父子 dry-run 确认只重建暂存、两端隔离 home 和两个样例 build。无库模块 clean 或远端发布任务。
+
+**本地实测。** 沿用 R1-A 三开关与 JDK 21。根工程离线单 writer 执行 `verifyPublicationMetadata verifyIsolatedConsumers`，子构建从新建的独立 Gradle home 获取依赖。样例 settings 将本组坐标限定到本地暂存，verifyConsumerDefinitions 与两端 verifyResolvedKseArtifacts 通过。暂存快照 `0.1.0-20261214.083108-1`，主 JAR 和 AAR 摘要均与 [上一批](#candidate-api-audit) 一致。两种元数据同版本，236 + 7 个 Java／Kotlin 源码文件逐字节一致，14 个文件的 56 个校验和均相符。未签名。
+
+- Java 只显式声明主库。JavaConsumerSmoke 的 JavaExec 成功，执行外部 provider、设备树、物理布局、静态数据、资源准备和元数据可用性检查。该任务不计 JUnit 项数。
+- Android 只显式声明 Android 库，解析到同版本主库。assembleDebug、verifyAndroidSampleApis 通过。AndroidConsumerSmokeTest 在 08:31:52 UTC 的 XML 为 17 通过、0 失败、0 错误、0 跳过。Debug APK SHA-256 为 `224e5aa0546a5e078a6b6740551e9da41514bf592d886133c4b3a86d17798c48`。未安装或运行 APK。
+- `:android:verifyCapstoneProvenance --rerun :android:verifyAndroidNativeAar --rerun` 两项实际执行通过。AAR 复用已有编译输出。AAR 和样例 APK 内 Capstone LICENSE.TXT 与 NOTICE 均匹配仓内文件，两者各含 1 个 .so。JAR 与 AAR 内项目 LICENSE 和 NOTICE 逐字节相符。主库与 Android Javadoc 各有首页及所查入口。核对中发现两处过时注释，转下一批。未运行签名、发布或下游门。
+
+## CANDIDATE-API-DOCS
+
+### 0.x API 文档定点校正（2026-12-14）
+
+S 级，仅对照已批准的 A3a 与当前 Java 签名校正注释。BtfInput 的说明还把过渡类型写成内建调用参数，AndroidBtfProvider 的说明遗漏已支持的 Image 资源。只改这两个类的注释。沿用资源准备、调用方所有权及阻塞终态。不改变任何声明、实现、构建或验收规则，无新增设计问题。验证生成的 Javadoc 页面和源码包、比较主二进制、复跑两端隔离调用。
+
+### 定点更正结果（2026-12-14）
+
+BtfInput、Raw、Materials 及 AndroidBtfProvider 的 Javadoc 已更正。对照 HEAD 去掉两个 Java 文件内的 Javadoc 后逐字节一致。沿用上批预检，执行前六目录文件计数按 Java home、project cache、样例 build、暂存、Android home、样例 build 依次为 849、15、13、70、4,378、155。未发现链接、特殊文件或编号副本，父子实际 Delete 目标、路径与 dry-run 图均符合约定。
+
+同一命令重建两份文档及本地暂存，最终快照为 `0.1.0-20261214.083422-1`。verifyPublicationMetadata、verifyConsumerDefinitions、verifyIsolatedConsumers、两端解析与 JavaExec 再次通过。Android 样例 08:35:12 UTC 的独立 XML 为 17 通过、0 失败、0 错误、0 跳过。APK 平台检查通过。verifyCapstoneProvenance 和 verifyAndroidNativeAar 强制重跑通过，另复核项目许可及 Capstone 文件内容、同版元数据、全部 243 个主源码条目和 56 个校验和。两端文档中 4 个页面的正文、3 条类型链接均符合新说明，旧句未再出现在 HTML 或 JS。API 源码边界、无 CLI 和 jdeps 通过。
+
+| 文件 | SHA-256 |
+|---|---|
+| 主 JAR | `ff26fff6677dd5c87cfc211aed954994551424a1068bb4fdd9f4ae9c8eefa372` |
+| Android AAR | `90c4e9aba613ae2eeda26d6cfbabf1baf1df2d0874648bc53c0681189f421c7a` |
+| 主库 Javadoc | `09cdcf8e18e5f80c70180a06e2fca86ccd64cd15fd861c8bcaf4857b4e913861` |
+| Android Javadoc | `fb5683b608e5290a42de35c9b7204902334c649c55f27d0a0fe0f31053c64877` |
+| 隔离样例 Debug APK | `a08d5b0e3c2258b94fad7dd0c650ee2dc90ba56b81f4d0302ad2619114bb4b0d` |
+
+两轮 JAR 和 AAR 内的 867 个 class 路径集合相同。BtfInput.Raw、BtfInput.Materials 和 AndroidBtfProvider 三个 class 字节不同。两轮对 BtfInput 及以上三类的 `javap -p -s -c -constants` 输出分别相同，覆盖成员、描述符、指令和常量。Android release 编译类与 AAR classes.jar 对应条目一致。未据此推断两个压缩包相同或已验证所有 ABI。
+
+## CANDIDATE-LOCAL-VERDICT
+
+### 候选输入的本地判定（2026-12-14）
+
+注释更正后两份主二进制摘要已变化，旧版全量 XML 不能直接充当这次制品的执行证据。沿用同一源码和既有 K1、K2、Android 库主机任务，核对执行后两份主二进制与暂存、实际用例、外部条件集合及文档。只核查现有门，不改变发布要求、版本或外部状态。
+
+**判定。** `0.1.0-20261214.083422-1` 通过本轮本地快照验证。仍为 `0.1.0-SNAPSHOT`、LOCAL、DIRTY，签名与正式发布条件未满足。工作树基于 `9d4a7778bff8`，本轮结束前 34 个跟踪文件有修改、7 个未跟踪文件。未改版本、提交、打标签、签名或向远端发布。
+
+2026-12-14 08:36–08:42 UTC，沿用 [主机复核](#support-scope) 的 JDK、离线和外置参数。先检查 K2 任务图无清理和发布，再执行 `:engine:test --rerun :android:testDebugUnitTest --rerun verifyK2Contract`。K1、K2、源码边界、无 CLI、API jdeps、Android 测试 APK 平台检查通过。两组库主机测试实际重跑，release AAR 复用现有产物。运行后主 JAR、AAR 仍与[最终暂存摘要](#candidate-api-docs)一致。
+
+| 独立范围 | 通过 | 失败 | 错误 | 跳过 | 本轮证据 |
+|---|---:|---:|---:|---:|---|
+| Engine | 766 | 0 | 0 | 42 | 70 个套件，808 项。含 12 个已通过的外部条件用例。 |
+| Android 库主机 | 27 | 0 | 0 | 3 | 7 个套件，30 项。 |
+| 隔离 Android 样例主机 | 17 | 0 | 0 | 0 | 最终暂存的 1 个套件。单独计数，两轮隔离结果不相加。 |
+
+两个库模块的跳过方法集合摘要均与 SUPPORT-SCOPE 相同。前置条件仍为目录 6、文件或环境直接检查 31、共用检查 5、Android 外部文件 3。未把跳过项折算为支持。Java 样例由 JavaExec 验证。库主机测试覆盖工作树构建，隔离样例使用暂存依赖。
+
+**后续边界。** 本轮测试 APK SHA-256 为 `ef643fb2bf0ed60425aaf0421837094b2fd73a338ba0f302bd18438a0f881ad9`，含 1 个 .so 和匹配的 Capstone 许可及通知。该 APK 未运行。既往模拟器结果仅绑定原 APK。下一步可先复核当前测试 APK 的离线仪器用例、native 加载与资源关闭，再按实际执行环境记录通过与未运行项。缺外部对照的范围仍按 SUPPORT-SCOPE 处理。正式候选仍需指定版本、干净可追溯修订、对应签名及 K6 发布验证。
+
+## CANDIDATE-ART-LIFECYCLE
+
+### 当前仪器包的离线运行核查（2026-12-14）
+
+沿用 [ART 矩阵](#android-art-matrix)、[Java 方法链接](#android-jvm-linkage) 和 [当前候选输入](#candidate-local-verdict) 的既有测试。只运行指定用例，无产品改动、新增依赖或验收判据变化。当前 APK 最低 API 31、arm64-v8a，包含原生库及项目自有测试向量。每轮在新建的临时 Pixel 5 配置中冷启动，确认本次实例身份、实际 API、ABI 和页大小，比对安装前后 SHA-256。核对每个方法的进入、终态及 runner 汇总，记录实例终结。仅操作本次新建的模拟器。
+
+每套环境选取 JvmPlatformLinkageTest 4 项和 MemoryFileInstrumentedTest 3 项。CapstoneAndroidLoadTest 限定为 projectAuthoredVectorParityAndLifecycle、invalidPcOverflowThreadAndInterrupt、independentHandlesAndBoundedRepeatedDecode、partialOpenFaultsReleaseNativeResources、jniExceptionsRemainTypedAndHandleRemainsUsable 5 项。目标为既有 API 31、33、34 和两种 API 35 配置。不读取外部镜像或调用者材料。保留未选用例的未执行状态，不外推到物理设备、其余 ABI 或下游运行。
+
+### 逐项结果与制品归属
+
+08:46:15–08:48:06 UTC，Emulator 37.2.12，五轮均在 arm64-v8a 下执行。用 AndroidJUnitRunner 的 class 筛选明确列出上面 12 个方法。安装前及从本次临时系统的包管理器取得安装路径后，SHA-256 均核对为 `ef643fb2bf0ed60425aaf0421837094b2fd73a338ba0f302bd18438a0f881ad9`。按方法名逐一核对 1 → 0 的进入与成功状态、每轮 OK (12 tests) 及 INSTRUMENTATION_CODE -1。每轮均核实实际页大小。临时进程全部退出 0，对应临时目录已移除。
+
+| API | 系统镜像 | Build ID | 页大小（字节） | 平台链接通过 | 内存文件通过 | 原生生命周期通过 | 失败 | 错误 | 跳过 |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 31 | google_apis r11 | SE1A.220630.001.A1 | 4096 | 4 | 3 | 5 | 0 | 0 | 0 |
+| 33 | google_apis r17 | TE1A.240213.009 | 4096 | 4 | 3 | 5 | 0 | 0 | 0 |
+| 34 | google_apis_playstore r14 | UE1A.230829.036.A4 | 4096 | 4 | 3 | 5 | 0 | 0 | 0 |
+| 35 | google_apis_playstore r9 | AE3A.240806.036 | 4096 | 4 | 3 | 5 | 0 | 0 | 0 |
+| 35 | google_apis_ps16k r5 | AE3A.240806.043 | 16384 | 4 | 3 | 5 | 0 | 0 | 0 |
+
+共 12 个不同方法、60 次通过。平台调用 20 次，内存文件中断、失败释放及关闭后合并 15 次，原生加载与生命周期 25 次。后者包括重复关闭、独立句柄、线程与中断、部分初始化失败清理和 JNI 异常后复用。本次未选取其余 19 个仪器方法，未将其计为通过或运行中跳过。未使用已有设备。未验证其它环境、全量仪器、真机或真实输入。
+
+**原生库归属。** 从已核对[候选文件](#candidate-api-docs)的各自归档中读取唯一的 arm64-v8a 动态库，并比较解压后的字节。仪器 APK 的库 SHA-256 为 `93b9db58f79e58f6dda13198f35ea2cb17cddf4ab9c68297065acda581570aad`。暂存 release AAR 和隔离样例 Debug APK 内的库均为 `0c336d620cef92f8af10cc7788b103b1d41fd6f320262c4c47dc409afc4a5317`。三份归档均含与来源相符的 Capstone LICENSE.TXT 和 NOTICE。Build Tools 37.0.0 的 `zipalign -c -P 16 -v 4` 对两个 APK 均通过。这只能说明 APK 打包对齐检查通过。
+
+**后续验证。** 本轮主库仪器测试加载了测试包中的原生代码。release AAR 所含库的实际加载与离线调用见[隔离样例实测](#candidate-consumer-art)。当前快照的签名、正式发布与下游集成状态不变。
+
+## CANDIDATE-CONSUMER-ART
+
+### 隔离样例加载与最小调用（2026-12-14，M 级样例测试）
+
+**依据与范围。** 工程规范 §3 及 K6 已要求验证 Android 实际加载及最小调用。[当前仪器结果](#candidate-art-lifecycle) 中两份原生库字节不同。沿用既有判据补充直接证据，在 samples/android-consumer/build.gradle.kts 配置测试专用 runner，在该样例 src/androidTest 中增加 StagedRuntimeTest。只修改这两个样例文件及计划。两个 APK 的运行属于同仓样例测试。冻结样例 main、根任务图、产品接口、JNI 边界、native 实现、发布身份和版本。普通主机、组装和暂存任务继续不依赖设备。
+
+**设计前对照。** [Android 仪器测试](https://developer.android.com/training/testing/instrumented-tests) 将用例放在 androidTest 源集。[AndroidJUnitRunner](https://developer.android.com/training/testing/instrumented-tests/androidx-test-libraries/runner) 负责 JUnit 4 发现和逐项状态。沿用本仓 :android 既有 Google Maven 坐标 androidx.test:runner:1.6.2，限 androidTestImplementation。其 POM 声明 Apache-2.0，依赖 monitor 1.7.2 与 JUnit 4.13.2。本地既有 runner AAR 的 SHA-256 为 `d8eac6d9864f432b15962b2c2739a7b31685c87777364ac97323c9e4b2c94744`。复核样例实际解析后字节，不复制 AAR、不添加运行依赖或新仓库。
+
+**调用、归属与失败。** 通过 [Instrumentation.getTargetContext](https://developer.android.com/reference/android/app/Instrumentation#getTargetContext()) 区分目标应用和仪器包。[BaseDexClassLoader.findLibrary](https://developer.android.com/reference/dalvik/system/BaseDexClassLoader#findLibrary(java.lang.String)) 负责确认调用类加载器找到了目标应用的同名库，[System.loadLibrary](https://developer.android.com/reference/java/lang/System#loadLibrary(java.lang.String)) 负责按名称加载。接受目标 APK 的 arm64-v8a 库或目标应用的解压目录，找不到、来源不匹配或加载异常均失败。加载生命周期属于本次仪器进程。另一个用例直接复用 AndroidConsumerSmoke.verifyMetadataAvailability 的合成输入、关闭次数及终态断言。两项不依赖运行顺序，也不把 Java 分析结果解释为原生方法执行证据。
+
+**反查与验收。** 采用既有 runner 和平台查找机制，无自建测试协议、反射或产品钩子。独立对比暂存 AAR、目标和测试 APK 内容，拒绝测试 APK 自带同名库。对目标及仪器 APK 都核对安装后 SHA-256，不读取设备现有应用。复用临时 ARM64 环境至少覆盖 API 31 和 API 35 的 16 KiB 页，逐方法核实状态与实例回收。另跑样例原有主机测试、依赖解析和 APK 构建。该批仅证明前述加载和最小 Java 调用，不宣称全量 JNI、真机或正式发布通过。
+
+### 实施、复跑与判定（2026-12-14）
+
+**样例入口。** [StagedRuntimeTest](../../samples/android-consumer/src/androidTest/java/io/github/nickji2019/kernelsymbolextractor/sample/android/StagedRuntimeTest.java) 的 loadsNativeLibraryFromTargetApplication 检查当前测试类加载器的解析结果与目标应用路径，随后执行按名称加载。readsSyntheticReportAfterResourceClose 复用原有合成调用。样例沿用 :android 已使用的 AndroidJUnitRunner 1.6.2，配置只在样例 androidTest 生效。样例隔离缓存中的 runner、monitor 和 JUnit 二进制分别与根工程缓存同版本文件逐字节相同。实际 debugRuntimeClasspath 中只有 KSE 两个同版本内部坐标及其运行依赖，没有 AndroidX Test 或 JUnit。verifyConsumerDefinitions 通过。
+
+**复跑入口。** 使用已核实的本地暂存，沿用根工程 configureIsolatedConsumer 的样例工作目录、Android SDK 环境、独立 Gradle home、stagedRepository 和 kseVersion。JDK 21，单 worker，禁用配置与构建缓存。在 samples/android-consumer 的独立工程中 dry-run 后执行 `assembleDebug testDebugUnitTest --rerun verifyResolvedKseArtifacts assembleDebugAndroidTest`。在设备验证阶段安装目标和测试两个 APK 后，使用 `androidx.test.runner.AndroidJUnitRunner` 指定 StagedRuntimeTest。无需连接设备即可完成前述四个构建与主机任务。沿用现有隔离缓存，未重新清空或发布。空缓存结果见 [上一轮](#candidate-api-docs)。
+
+**包与依赖。** 目标 assembleDebug 复用已有输出，样例主机测试实际重跑，08:52:37 UTC 的 XML 为 17 通过、0 失败、0 错误、0 跳过。verifyResolvedKseArtifacts 和测试 APK 组装通过。两 APK 的 zipalign 16 KiB 检查通过。对照 `0.1.0-20261214.083422-1` 的 AAR，目标包内唯一 arm64-v8a 原生库 SHA-256 为 `0c336d620cef92f8af10cc7788b103b1d41fd6f320262c4c47dc409afc4a5317`，与 AAR 内库匹配。测试包无 .so，StagedRuntimeTest 仅见于测试包。目标包与 [候选记录](#candidate-api-docs) 相同。
+
+| 文件 | SHA-256 |
+|---|---|
+| 目标 APK | `a08d5b0e3c2258b94fad7dd0c650ee2dc90ba56b81f4d0302ad2619114bb4b0d` |
+| 测试 APK | `7d139a1054079ea9a040900d9fa472c0666dda4125fb8c4d385bbba64b387b95` |
+
+**ART 实测。** 在原定 API 31 和 API 35 的 16 KiB 环境之外，也复跑其余三套既有环境以便同表比较。每次使用新建临时实例，确认 API、arm64-v8a 和实际页大小，核对两个安装包的完整 SHA-256。两个方法各自状态均为 1 → 0，每轮 OK (2 tests) 与 INSTRUMENTATION_CODE -1 一致。
+
+| API | 系统镜像 | Build ID | 页大小（字节） | 终态 UTC | 通过 | 失败 | 错误 | 跳过 |
+|---:|---|---|---:|---|---:|---:|---:|---:|
+| 31 | google_apis r11 | SE1A.220630.001.A1 | 4096 | 08:53:40Z | 2 | 0 | 0 | 0 |
+| 33 | google_apis r17 | TE1A.240213.009 | 4096 | 08:54:26Z | 2 | 0 | 0 | 0 |
+| 34 | google_apis_playstore r14 | UE1A.230829.036.A4 | 4096 | 08:54:50Z | 2 | 0 | 0 | 0 |
+| 35 | google_apis_playstore r9 | AE3A.240806.036 | 4096 | 08:55:12Z | 2 | 0 | 0 | 0 |
+| 35 | google_apis_ps16k r5 | AE3A.240806.043 | 16384 | 08:54:01Z | 2 | 0 | 0 | 0 |
+
+五个临时进程退出码均为 0，五套临时 AVD 已移除。两个方法共 10 次通过。本次证据覆盖暂存 AAR 中的库通过样例加载及独立的合成报告查询，两项测试各自成立。未在 release 库上复跑库仪器包的 JNI 故障注入或全部生命周期测试。真机、其它 ABI、正式签名、远端发布和下游集成仍未验证。
+
+**生成目录。** 构建后发现编号副本。按 §8 复查范围、链接、跟踪和忽略状态，只清理仓内 Android 隔离 home 256 项及样例 build 2 项生成文件。原始测试 XML 和 manifest 报告均存在，清理后重新核实 17 个测试及目标包摘要。
+
+**清理复查。** 首次复查为 0，后续只读检查又发现 Android 隔离 home 内 188 个编号副本。按相同边界再次核实后清理，随即复查为 0。两轮共清理 446 个匹配文件。同步产生副本的问题仍可能复现，未更改系统同步配置。
+
+## CANDIDATE-CONSUMER-BUILD
+
+### 隔离样例的仪器测试编译检查（2026-12-14）
+
+普通 Gradle 构建调整，沿用 [Android DEX 检查](#android-dex-api) 与[隔离样例设备测试](#candidate-consumer-art) 的边界。当前 verifyIsolatedAndroidConsumer 只请求 clean、assembleDebug、testDebugUnitTest、verifyResolvedKseArtifacts。样例 dry-run 确认没有仪器 APK 组装任务。因此每次运行都会清掉独立测试包，却不会发现 StagedRuntimeTest 编译回归。只改根 build.gradle.kts、计划与索引。冻结库、样例源码、依赖、发布与设备判据。
+
+[Android 命令行测试](https://developer.android.com/studio/test/command-line) 以 connectedAndroidTest 运行设备用例，[仪器测试说明](https://developer.android.com/training/testing/instrumented-tests) 使用独立 androidTest 源集。采用样例工程已实测的 assembleDebugAndroidTest，与目标包在同一子 Gradle 调用中组装，不请求 connected 或安装。[Gradle 任务依赖](https://docs.gradle.org/current/userguide/controlling_task_execution.html) 区分依赖和排序。复用已有 VerifyAndroidApisTask，对应用和仪器包分别读取对应的 output-metadata.json，两个检查都依赖同一个隔离构建，均接入 verifyIsolatedConsumers。单用 mustRunAfter 无法确保生产者进入图。无需新增解析器、构建开关或设备选择逻辑。
+
+验收检查父子任务图及清理范围。按现有 K6 本地流程从空白隔离 home 验证样例调用、组装、坐标与两个 APK 的直接平台调用。保留无法精确匹配的方法数，不把静态检查列为设备运行。对比新旧包的实际身份再确定可沿用的运行证据。
+
+### 实测结果（2026-12-14）
+
+根工程的 configureIsolatedConsumer 在 Android 子工程原有命令中加入 assembleDebugAndroidTest。verifyAndroidSampleApis 和新增的 verifyAndroidSampleTestApis 由同一注册函数分别绑定 debug、androidTest/debug 两个目录。复核 dry-run 时，父任务图中一次 verifyIsolatedAndroidConsumer 产生两份 APK，两个独立 API 检查均在它之后。子任务图含 clean、两个 assemble、testDebugUnitTest 和 verifyResolvedKseArtifacts，无 connected 或安装任务。
+
+**清理与环境。** 重新核实父子实际 Java Delete 目标、原始与规范路径、祖先及嵌套链接。Java home、project cache、样例 build 分别为 849、15、13 个文件，暂存、Android home、样例 build 为 70、4,822、251 个文件，均为生成物。两轮按 §8 核查后只清理 Android 隔离 home 内 Git 忽略的 136 和 178 个编号文件。预演结束又出现 121 个，均在已检查的同一 home，由既有 cleanIsolatedAndroidGradleHome 一并清除。未清理 Java project cache、根及库模块 build。编号文件仍可能复现。
+
+**执行。** 沿用 [隔离参数](#candidate-isolated)，09:00–09:01 UTC 执行 `verifyPublicationMetadata verifyIsolatedConsumers`，父工程离线，两个子工程从空白任务专属 Gradle home 构建。JavaExec、两端解析、主机单测、两个 APK 组装、两项平台检查、元数据与样例定义均通过。样例主机 XML 时间为 09:01:08 UTC，17 项通过，0 失败、0 错误、0 跳过。构建后核实新仪器类仅进入测试 APK。两 APK 的 16 KiB ZIP 对齐检查通过。
+
+| 样例输出 | minSdk | 与 SDK 方法精确匹配 | 无精确条目 | 已匹配但超过最低版本 |
+|---|---:|---:|---:|---:|
+| 目标 Debug APK | 31 | 320 | 129 | 0 |
+| 仪器测试 APK | 31 | 8 | 3 | 0 |
+
+**范围。** 仪器 APK 中未精确匹配的三个调用是 BaseDexClassLoader.findLibrary(String)、String.equals(Object) 和 StringBuilder.toString()。用 SDK 37.0、37.2 的 api-versions.xml 复核得到同一组结果。JDK 21 javap 核实 SDK 37.0 android.jar 中三个声明及描述符存在。仍保留三项无精确条目，不能仅由当前平台声明推断其引入版本。未修改匹配规则或扩大兼容承诺。
+
+**制品。** 本地暂存 `0.1.0-20261214.090022-1` 仍为 `0.1.0-SNAPSHOT`、LOCAL、DIRTY，未签名。JAR 和 AAR 与[候选制品](#candidate-api-docs)的 SHA-256 一致。两端来源包 236 + 7 个主源码文件匹配。目标和仪器 APK 与[五套模拟环境实测包](#candidate-consumer-art)的 SHA-256 分别一致。测试包不含 .so，目标包中唯一原生库与本轮 AAR 一致。设备执行仍引用先前相同字节的独立记录，本轮没有新增设备测试次数。
+
+## CANDIDATE-SDK-31
+
+### 最低版本的方法声明复核（2026-12-14）
+
+**结论。** 三份 APK 跨包去重后有 551 个平台方法签名。SDK 37.0、37.2 的版本表有 409 个精确条目，均不晚于 API 31。余下 142 个签名中，139 个在 API 31 的公开 SDK 中有相同声明，另 3 个已有指定模拟环境的直接调用记录。本次未发现需要改写的调用。保留[现有检查](#android-dex-api)的匹配数和失败判据，不用继承搜索推算首次引入版本。
+
+**核查输入。** 复核[隔离样例两份 APK](#candidate-consumer-build)及[库仪器 APK](#candidate-art-lifecycle)。核查前后各包 SHA-256 与对应实测记录相同，三者的 minSdkVersionForDexing 均为 31。按 [Android SDK Platform 发布记录](https://developer.android.com/tools/releases/platforms)选取 API 31 revision 1。两份本机 SDK 仓库索引 repository2-3、repository2-4 均指向 [platform-31_r01.zip](https://dl.google.com/android/repository/platform-31_r01.zip)。只在内存读取，核对长度 56,475,526 字节及索引 SHA-1 `ca5bcaa565cb37e9d287051d6dd0e49a5426ec29`。压缩包 SHA-256 为 `1d69fe1d7f9788d82ff3a374faf4f6ccc9d1d372aa84a86b5bcfb517523b0b3f`，其中 android.jar 为 `d53c940da56e816deb259c3b43b667b43d82d8615029ee10fa5bff641ef0123d`。未安装 SDK 或变更编译平台。
+
+**复核方法。** 用 SDK 37.0.0 dexdump 分两次读取 KSE 命名空间的直接调用，分别核对方法集合及调用形式。沿用检查任务的四个平台包前缀，按指令引用类、方法名、含返回值的描述符去重。两次读取集合相同，两版 XML 的缺项集合也相同。对缺项从 android.jar 的 class 文件读取访问标志与声明，依次查引用类、父类、接口，每项只计一次，构造器仅查本类。下表最后四列之和为 XML 缺项数。
+
+| APK | 全部 | XML 精确 | XML 缺项 | 本类 | 父类 | 接口 | 无相同声明 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 样例目标 | 449 | 320 | 129 | 85 | 31 | 10 | 3 |
+| 样例仪器 | 11 | 8 | 3 | 3 | 0 | 0 | 0 |
+| 库仪器 | 533 | 395 | 138 | 93 | 32 | 10 | 3 |
+| 跨包去重 | 551 | 409 | 142 | 96 | 33 | 10 | 3 |
+
+StringBuilder.capacity() 在本类有声明，LinkedHashMap.containsKey(Object) 在 HashMap 有声明，List.stream() 在 Collection 有声明。样例仪器的三个缺项都在原类有声明。另核对 XML 精确条目，405 个在本类有公开声明，3 个为 protected，Bundle.getString(String) 可在父类找到。对 invoke-super 和三个 protected 方法核对了调用类的继承链。没有模拟完整 ART 访问校验或分派。
+
+**返回值对照。** 两份有缺项的 APK 余下同一组 ByteBuffer.flip()、position(int)、limit(int)。DEX 的返回类型为 ByteBuffer，API 31 桩的返回类型为 Buffer。复查库仪器 DEX 的 JvmPlatformCalls 确认三个完整描述符均实际存在。对应测试已在[五套模拟环境](#candidate-art-lifecycle)通过，未将其他调用点视作已执行。以前批已修复的 ByteArrayOutputStream.writeBytes(byte[]) 和 toString(Charset) 作负对照，两项在 API 31 桩和三份当前 DEX 的检查范围中均未找到。
+
+**后续。** 只读静态核查未新增设备执行或主机测试次数。范围不含字段、反射、第三方调用类及未测试系统。若候选 APK 改变，先复核平台调用集合，对新增缺项核对最低平台声明，仍无声明的调用再考虑独立链接用例。当前无需新增 SDK 安装依赖。按 §8 复核后清理了隔离 Android Gradle home 中 118 个被 Git 忽略的编号生成文件。
+
+## CANDIDATE-ART-SYNTHETIC
+
+### 当前 Debug 仪器包与合成大输入（2026-12-14）
+
+**制品复核。** 对照 androidTest 的四个测试类和实际 DEX，找到 4、3、13、11 个同名方法，共 31 项。检查[上轮库仪器包](#candidate-art-lifecycle)时，在引擎的 META-INF 目录发现 LICENSE、NOTICE 和 build-identity.json 各有一个编号副本。旧 Debug AAR 与当前 Debug runtime JAR 有 2 个类的字节不一致。保留旧 APK 的独立实测记录。此次核对的暂存 JAR、AAR、来源和文档包、release AAR 及两个隔离样例 APK 未检出同类编号条目。只确认现象，未确定副本产生环节。
+
+确认任务图没有清理或发布操作，沿用双外置 opt-in、JDK 21、离线和禁用缓存参数。执行 `:android:assembleDebug verifyAndroidTestApis :android:mergeDebugAndroidTestJavaResource --rerun :android:packageDebugAndroidTest --rerun`。重建后 APK 的签名及 16 KiB ZIP 对齐通过，未再检出编号副本。Debug AAR 中 9 个类与 bundleLibRuntimeToJarDebug 的 9 个类逐文件相同。本轮未改产品、测试或 Gradle 逻辑。
+
+| 输入 | SHA-256 |
+|---|---|
+| Debug AAR | `e7de911d2471d16073be9ad84ae2566e6baaf56fc62ae4b236ce6f3eaad26ed3` |
+| 库仪器 APK | `cbb89c9ce3588add082263730b4a6789c4dc1f1128f93663463ffc5452624b1c` |
+
+按[最低版本方法声明复核](#candidate-sdk-31)重查新包。533 项中 XML 精确匹配 395 项，138 项缺项中 93 项在本类、32 项在父类、10 项在接口找到声明。其余 3 项仍为 ByteBuffer 的协变返回。为后续差异检查，将指令引用类内部名、点号、方法名和完整描述符拼接，去重后按字典序排列，每行以 LF 结束，取 UTF-8 的 SHA-256。全部方法为 `0b77a802adb49132296a93e410512072aab83c105589ef22d5470f11bfa6c01e`，XML 缺项为 `2bdf1a5663e1518b4f16b5b467235fc74c3c8b9c79ba26317c58678284d569a5`。
+
+### 实际执行范围
+
+在新建的临时 Pixel 5 ARM64 模拟环境核对实例名、API、ABI、页大小与安装后的 APK 摘要。每套先复跑[前批 12 个方法](#candidate-art-lifecycle)，再逐个执行 RawBtfScanInstrumentedTest 的下列 7 个方法。按完整类名、方法名及 AndroidJUnitRunner 的 1 → 0 状态对和最终汇总核对。仅使用合成数据，不从运行系统读取实际内核材料。
+
+| 方法 | 验证内容 |
+|---|---|
+| smallRawBtfTargetOnArm64Art | 小输入的尾项、证据范围及关闭 |
+| valid129MiBStringFindsTailTypeOnArm64Art | 129 MiB 字符串表末尾的目标 |
+| validMillionAndOneTypesFindsTailTypeOnArm64Art | 1,000,001 个记录中的最后一项 |
+| smallGzipImageTargetOnArm64Art | 小型压缩输入返回 4 字节整数类型 |
+| gzipImageBeyondOld128MiBLimitCompletesOnArm64Art | 解压输出超过 128 MiB，读取分块和关闭 |
+| sysfsBtfBeyondOld128MiBMaterialLimitCompletesOnArm64Art | 模拟来源的大输入完成、读取和关闭 |
+| validInputsOverOldParserLimitsCompleteOnArm64Art | 大表中未命中、内部缓存和完整遍历计数 |
+
+前三项由主机独立按固定合成数据计算 SHA-256，并由仪器方法校验。请求修订为 `btf-type-size-target-v1`。按表中顺序，摘要为 `fb10290ed1710307657f0d47dd552dd553bcdffb004ea4cb45b47907f6dee7d1`、`a10739e87121b5794e5999071831e64d5b1a26d7d9a7bdd8b63a99d26811f117`、`77bc0e54c6d9cd4fd4fd4624cda60785b8472b2cf2057cd34054762c847be590`。两项 gzip 使用 `image-type-size-int-v1`，由各系统在测试中生成压缩数据，记录实际摘要。最后两项按原测试直接运行。
+
+### 同一 APK 的五套环境
+
+09:11:20–09:15:57 UTC。每行通过数分别列出已有平台链接、内存文件与原生生命周期用例的合计，以及合成输入的新增覆盖。API 35 的 4 KiB 镜像首次启动期间 ADB 等待命令返回 255，未安装 APK，原实例已退出。改为在主机侧重查连接、实例名和启动完成属性，新建实例后完成下表实测。
+
+| API | 镜像与修订 | Build ID | 页字节 | 原有通过 | 合成通过 | 失败 | 错误 | 跳过 |
+|---:|---|---|---:|---:|---:|---:|---:|---:|
+| 31 | google_apis r11 | SE1A.220630.001.A1 | 4096 | 12 | 7 | 0 | 0 | 0 |
+| 33 | google_apis r17 | TE1A.240213.009 | 4096 | 12 | 7 | 0 | 0 | 0 |
+| 34 | google_apis_playstore r14 | UE1A.230829.036.A4 | 4096 | 12 | 7 | 0 | 0 | 0 |
+| 35 | google_apis_playstore r9 | AE3A.240806.036 | 4096 | 12 | 7 | 0 | 0 | 0 |
+| 35 | google_apis_ps16k r5 | AE3A.240806.043 | 16384 | 12 | 7 | 0 | 0 | 0 |
+
+**输入差异。** API 31、33、34 的小型及大型 gzip 摘要为 `bfabcc23f4908d2e3f73ac3b44b5e5e0139dd7ef54847c406fcd2733ced57a91` 和 `cf2812d25683c1d7ad872872f9b0cfecadd31ff385a30816c891311fdfc1157f`。两套 API 35 分别为 `cf479ed191d717d8c099a7e51da4eed3280205b332622036d1b83d68755893ba` 和 `62eed5d5987a6c5d4793b894297acd25e56bb4502c8c3431f60dd5f3fd2f5870`。各系统校验同一组语义断言，压缩字节并非跨版本相同。
+
+**资源观察。** 五套环境中，两项内部缓存检查均为 1,048,576 字节、3 次完整遍历，检查点页数分别为 1 和 8。模拟来源的大表读取上限实测 524,288 字节，大型 gzip 的单次最大读取为 65,536 字节。缓存计数仅覆盖被测缓存，不代表进程总内存。
+
+**日志补证。** API 33、34 和 35 的 16 KiB 环境中，129 MiB 字符串表用例的 JUnit 状态完整，结束后回读的日志窗口未找到开始记录。09:15:58–09:17:17 UTC 在这三套新建实例中分别实时采集并单项复跑，按运行标识、摘要、进程号和启动时刻核对起止记录。三次均为最大读取 524,288 字节、一次打开和一次关闭。复跑单列 3 通过、0 失败、0 错误、0 跳过，未计入主表。
+
+**边界。** 主表为 19 个不同方法在五套环境共 95 次通过，0 失败、0 错误、0 跳过。未选的 12 个方法包括 6 个需要外部材料的 RawBtfScanInstrumentedTest 和 6 个超出本批运行范围的 CapstoneAndroidLoadTest，不列为已运行或跳过。全部临时模拟器已退出。复核两份制品摘要不变，归档完整性通过，两端唯一的动态库 SHA-256 均为 `93b9db58f79e58f6dda13198f35ea2cb17cddf4ab9c68297065acda581570aad`。本轮不扩展到 release AAR、真机、实际内核或完整仪器套件。后续复核制品时，应同时检查归档内部资源名称和独立摘要，不能仅依据工作目录当前是否存在编号文件。
+
+## ANDROID-APK-ENTRY-NAMES
+
+### Debug APK 编号副本检查设计（2026-12-14，M 级内部验证）
+
+**问题与范围。** [上批](#candidate-art-synthetic)在旧仪器 APK 中发现三个编号资源，工作目录已查不到对应普通文件。用该包中三个原名和三个带编号的名称在内存重建空内容 ZIP，六个路径全部唯一，ZIP 完整性检查通过。将 AGENTS.md §8 既有普通文件命名规则落实到三项 Debug APK 检查。只改根 build.gradle.kts 和本节及索引。不调整制品生成、身份、签名、发布、API 版本匹配、真实支持判据或 Android 运行逻辑。
+
+**对照。** [Gradle DuplicatesStrategy](https://docs.gradle.org/current/javadoc/org/gradle/api/file/DuplicatesStrategy.html)由复制任务处理同一路径的冲突。编号文件的路径不同，且检查对象为已经打包的 APK。复用 [JDK ZipFile.entries](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/ZipFile.html#entries()) 枚举实际条目，按 [ZipEntry.isDirectory](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/ZipEntry.html#isDirectory()) 跳过目录。无须解压、读取内容或增加依赖。
+
+**设计与反查。** 根 VerifyAndroidApisTask 根据原有变体和 output-metadata.json 选出唯一 APK 后，在启动 dexdump 前将文件条目交给共享检查。只检查最后一个路径分量及去掉最后一个扩展名的 stem。尾部为 ASCII 空格加一位或多位 ASCII 数字时，按序列出命中条目并失败，即使原件不存在也拒绝。ZipFile 在本次调用内关闭，异常向上传递，不删除、排除或重打包。沿用 Gradle 的任务输入与失败机制，文件命名规则归仓库所有，不依赖打包器是否检测到重复。目录、路径中间的数字和正常版本名不触发。限于 APK 外层普通文件，不扫描嵌套档案，不判断同名重复或副本产生原因。
+
+**验证计划。** 用内存 ZipEntry 对照重现原始三项，另测多位编号、无原件、目录、正常扩展名与相近合法名称。三个 APK 任务共用同一组规则测试。核实聚合任务图及三个实际 APK 的检查输出，复核 DEX 统计和包摘要，避免将本批检查记作新增设备测试。
+
+### 实施与验证结果（本地通过）
+
+**接线。** 三个 VerifyAndroidApisTask 均依赖 verifyApkEntryNameRules。任务图中规则测试只执行一次，verifyK2Contract 依赖库仪器检查，verifyIsolatedConsumers 依赖两项隔离样例检查。规则测试直接调用生产任务使用的文件名检查函数。纯净组放行 8 个条目，混合组包含同一组纯净名称和逆序输入的 5 个违规文件，检查异常类型、包名及完整有序清单。两组均通过，未写入测试归档或编号文件。
+
+**实跑。** 先用 `-x verifyIsolatedAndroidConsumer` 核对三份现有 APK。随后检查父子任务图、清理目标、路径祖先、嵌套链接和生成物。暂存、隔离 Android Gradle home 和样例 build 分别为 70、4,675、250 个普通文件。09:20:49 UTC 起用 JDK 21、双外置开关、父工程离线、禁用配置与构建缓存执行 `verifyAndroidTestApis verifyAndroidSampleApis verifyAndroidSampleTestApis`，本次不排除任何任务。现有父子任务清理各自的生成目录，Android 子工程使用空白任务专属 Gradle home。库仪器检查、暂存元数据、样例定义、隔离解析、两个样例 APK 组装和检查均通过。样例主机 XML 时间 09:21:26 UTC，17 通过、0 失败、0 错误、0 跳过。未清理 Java consumer 或库模块。
+
+| APK | 归档普通文件数 | 编号条目数 | SDK 精确匹配 | 无精确条目 |
+|---|---:|---:|---:|---:|
+| 库仪器 | 43 | 0 | 395 | 138 |
+| 隔离样例目标 | 24 | 0 | 320 | 129 |
+| 隔离样例仪器 | 10 | 0 | 8 | 3 |
+
+**复核。** 独立用 ZIP 清单检查 77 个普通文件、CRC 与包摘要，三包签名和 16 KiB 对齐检查通过。三份 SHA-256 均与本批开始前及[库仪器](#candidate-art-synthetic)、[样例](#candidate-consumer-art)对应的实测包一致。本地暂存 `0.1.0-20261214.092050-1` 的主 JAR 与 AAR 摘要匹配[此前候选](#candidate-api-docs)。没有新增设备运行、全量主机重跑、签名发布或跨仓库验证。该规则作用于三个 Debug APK 的全部外层文件，包括依赖携带的资源，不会阻止构建目录再次生成编号文件。
+
+## CANDIDATE-PACKAGE-RECHECK
+
+### 暂存归档与本地重复打包（2026-12-14）
+
+**结论。** [上批暂存](#android-apk-entry-names)的两个模块共六份归档与本地重新打包的结果逐字节一致。保留 `0.1.0-20261214.092050-1` 原始暂存目录作比较。只核查既有 K6 范围，没有改变发布脚本、命名判据和发布身份。此证据限于同一工作树、工具链和已有编译输出下的重复打包。
+
+**覆盖差异。** 根 VerifyPublicationMetadataTask 已对主 JAR、AAR 外层及其 classes.jar 执行冲突副本检查，现有表达式从 2 起匹配，测试显式保留 `Name 1.class`，且可跨多段扩展名匹配。源码及文档归档不经过该编号筛查。[APK 文件名检查](#android-apk-entry-names)按 basename 或去除最后一个扩展名的 stem 处理，包括 0 和 1。本批只读核对全部实际条目，未把 APK 规则直接套用为 Maven 发布门。今后若统一发布判据，需先明确扩展名和编号边界，并沿用发布变更的 L 级设计及审查流程。
+
+### 当前暂存的独立核查
+
+两个 Maven 模块的坐标和版本分别核对 POM、Gradle Module Metadata 和两级 maven-metadata.xml。每个版本目录内 5 个交付文件与 snapshotVersions 逐个对应，两端快照时间戳及构建号相同。10 个交付文件加 4 个 Maven 元数据文件逐个重算 MD5、SHA-1、SHA-256、SHA-512，56 份校验文件全部匹配，合计 70 个文件。另按 .module 中 7 个文件引用复核名称、长度和四种摘要。Android 的文档包由 Maven 快照元数据列出，未在其三个 Gradle 变体中单列。
+
+| 归档范围 | 普通文件条目 | 直接核对 |
+|---|---:|---|
+| Engine 主 JAR | 865 | 858 个 class |
+| Engine sources | 242 | 236 个 Java／Kotlin 主源文件逐路径、逐字节相同 |
+| Engine javadoc | 458 | 434 个 HTML 页面 |
+| Android AAR 外层 | 7 | 包含 classes.jar 本身及两份 Capstone 法律资源 |
+| AAR 内 classes.jar | 12 | 9 个 class |
+| Android sources | 10 | 7 个主源文件逐路径、逐字节相同 |
+| Android javadoc | 42 | 18 个 HTML 页面 |
+
+六个外层归档与一个内层归档共 1,636 个文件条目，嵌套文件与其内容分层计数。全部 CRC 正常，未见同层同名条目或编号文件。3 处 build-identity.json 内容相同，均为 `0.1.0-SNAPSHOT`、LOCAL、DIRTY，提交字段与当前 HEAD `9d4a7778bff8a386428d6b369f8192d7b9c4d7b3` 对应。16 份 META-INF 下的项目 LICENSE／NOTICE 与根文件分别相同，AAR 内两份 Capstone 资源与 Android 主源集资产相同。
+
+**核查修正。** 初次按路径末尾的 LICENSE 比对根许可证时误包含 Javadoc 的 legal/LICENSE。按实际来源拆分后，两个文档包各自的 legal 目录下 4 份文件均与 JDK 21.0.11 的 legal/jdk.javadoc 对应文件相同。以上只记录内容比对。
+
+### 重复打包与文档完整性
+
+09:24 UTC，先核实任务图不做 clean、签名或发布。使用 JDK 21.0.11、Gradle 9.7.0、双外置开关、离线、禁用配置及构建缓存，对以下任务逐项指定 `--rerun`。
+
+- Engine 执行 jar、sourcesJar、javadoc、javadocJar。
+- Android 执行 bundleReleaseAar、sourceReleaseJar、androidJavadoc、androidJavadocJar。
+
+共 41 项，12 项执行、29 项 UP-TO-DATE。随后再强制运行两端 Javadoc 生成和打包以复核告警。两轮结束后各自重查本地六份归档与未改动的暂存文件，均为 6/6 字节一致。没有重编全部 Java、Kotlin 和原生库，也未验证干净检出、跨工具链或跨主机重建。
+
+| 文档包 | HTML 静态本地 href／src 引用 | 其中 HTML 片段 | 缺文件 | 缺片段 | 未查外部引用 |
+|---|---:|---:|---:|---:|---:|
+| Engine | 28,430 | 9,722 | 0 | 0 | 9,767 |
+| Android | 427 | 169 | 0 | 0 | 90 |
+
+按 HTML 文件自身目录解析路径并解码片段，与归档文件及目标页的 id／命名锚点对照。按出现次数计，未执行动态脚本或请求外部地址。
+
+**下一项。** Engine 这次输出的 100 条告警均为缺少 @param，不能从输出条数推断全部缺口。Android 输出 31 条，其中缺 @param 12 条、缺注释 10 条、缺 @return 5 条、默认构造器说明 4 条。优先检查现有调用入口 AndroidKernelExtractors 和 AndroidBtfConversions 的 27 条告警，按已有合同核对输入、返回和失败说明。保留其他警告，避免为消除告警改变公开签名或新增构造器。没有新增测试次数或签名、正式发布结论。
+
+## ANDROID-CALLER-JAVADOC
+
+### Android 入口的调用说明（2026-12-14，S 级注释更正）
+
+[候选归档复核](#candidate-package-recheck)发现 AndroidKernelExtractors 和 AndroidBtfConversions 共 27 条告警。只更新两个文件的 Javadoc、此处记录与索引。对照现有 KernelExtractors、KernelScan、ExtractionCoordinator、返回类型及隔离样例。沿用阻塞调用、输入归属、回调、取消及清理合同。明确转换完成与数据就绪的区别，说明扫描记录和终态的分工。没有新接口或设计取舍，不改变签名、执行、失败语义或发布配置。
+
+核对去除 Javadoc 后源码不变，重建 Android Javadoc 并检查参数和返回说明、静态链接与剩余告警。复查 Android 主机测试、暂存源文件和隔离样例。Java 行号变化可能影响调试信息，按实际摘要判断制品是否一致。
+
+### 文档、字节差异与主机复核
+
+两个类对照 HEAD 去掉 Javadoc 及空行后逐行一致。转换说明区分 Completed、材料状态及 READY 数据，说明租约终结和数据独立性。扫描说明区分同步记录、终态与摘要，标明 prepared owner 由调用者管理。没有添加构造器、修改签名或调整代码执行路径。
+
+JDK 21.0.11 重新生成的 Android 文档中，两个入口共 15 个返回说明和 38 个参数说明。AndroidKernelExtractors 的 18 条和 AndroidBtfConversions 的 9 条告警全部消失。仍有 4 条默认构造器告警，涉及 AndroidBtfProvider、AndroidStaticDataProvider、AndroidSymbolProvider、AndroidDecoderFactory。本轮未处理 Engine 告警。Android 文档包的 18 个 HTML 页面共 428 个静态本地引用，其中 170 个 HTML 片段，缺文件及缺片段均为 0。90 个外部引用未检查。
+
+**先比较再暂存。** 用双外置开关、离线、禁用配置及构建缓存，重跑 Android 库主机测试、Javadoc 生成与打包，同时执行 sourceReleaseJar、bundleReleaseAar 及 verifyAndroidTestApis。与[前一份暂存](#candidate-package-recheck)的 release AAR 逐条目比对，外层解压后仅 classes.jar 不同，内层仅两个入口的 class 不同。只在内存中将 class 文件的 Code 属性下 LineNumberTable 的行号字段置零，再比较两个版本，两个类分别逐字节相同。说明行号已改变，这次不复用旧 APK 的执行次数。
+
+**隔离核查。** 先检查父子任务图、清理范围、祖先和嵌套链接及生成物。暂存、Android 隔离 home、样例 build 分别为 70、4,674、250 个文件。执行 verifyAndroidTestApis、verifyAndroidSampleApis、verifyAndroidSampleTestApis，包含新暂存元数据验证及空白 Android 隔离 home 构建。主机 XML 逐项复核如下。
+
+| 模块 | 通过 | 失败 | 错误 | 跳过 |
+|---|---:|---:|---:|---:|
+| Android 库 | 27 | 0 | 0 | 3 |
+| Android 隔离样例 | 17 | 0 | 0 | 0 |
+
+**制品。** 本地暂存 `0.1.0-20261214.092911-1`，LOCAL、DIRTY、未签名。主 JAR 字节未变。56 份校验文件匹配，6 份交付归档与本地输出一致，来源包 236 和 7 个主源码文件逐一匹配。三个 APK 的签名、16 KiB 对齐、外层文件名检查通过。按[先前方法](#candidate-art-synthetic)比较三包的 DEX 平台方法集合与 SDK 版本表缺项集合，六个摘要均未变。
+
+| Android 产物 | SHA-256 |
+|---|---|
+| 暂存 release AAR | `e778273c62c0a5e563213fa69104b7283ff422a4f5ccd1c94f42acf48c6a86a3` |
+| Debug AAR | `5a675a5fcdc1f0d1aa1c5e1b1c58605a2d0a076a75ba6f800b18546f4552f8f1` |
+| 库仪器 APK | `71428d006c7cf2cc07ee6004cef587ee241f60c2b6b52dc0f9c00717588f0dfe` |
+| 隔离样例目标 APK | `627eb2793c034f5c0a7852cdf41917cd08a227665428eb2c734f08716b49a311` |
+| 隔离样例仪器 APK | `7d139a1054079ea9a040900d9fa472c0666dda4125fb8c4d385bbba64b387b95` |
+
+### 新包在五套模拟环境的执行记录
+
+09:30:09–09:35:02 UTC。按[库仪器范围](#candidate-art-synthetic)与[隔离样例范围](#candidate-consumer-art)执行。逐台核对临时实例名、API、arm64-v8a、页大小和三份已安装 APK 的 SHA-256。按每个方法名核对 AndroidJUnitRunner 的开始、成功终态和汇总。含起止记录的 5 个合成输入用例按进程和启动时刻配对，分别为一次打开和一次关闭。
+
+| API | Build ID | 页字节 | 库仪器通过 | 样例通过 | 失败 | 错误 | 跳过 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 31 | SE1A.220630.001.A1 | 4096 | 19 | 2 | 0 | 0 | 0 |
+| 33 | TE1A.240213.009 | 4096 | 19 | 2 | 0 | 0 | 0 |
+| 34 | UE1A.230829.036.A4 | 4096 | 19 | 2 | 0 | 0 | 0 |
+| 35 | AE3A.240806.036 | 4096 | 19 | 2 | 0 | 0 | 0 |
+| 35 | AE3A.240806.043 | 16384 | 19 | 2 | 0 | 0 | 0 |
+
+**重跑边界。** API 34 首次执行已取得 13 个 JUnit 成功终态，但主机未确认小输入用例对应的结束与关闭记录，采集断言失败。首轮不计入表中。主机改为按本次运行标识定位开始记录，等待匹配的进程号和启动时刻的结束记录后再终止日志读取，保留原断言。初次复跑前端口检查发现占用，换用空闲端口。新建临时实例后完整复跑 API 34，最后完成 API 35 的 4 KiB 测试。五套完整结果共 95 次库仪器通过、10 次样例通过，六个已启动的模拟器进程均已退出。复查 APK 摘要不变。没有复跑其余 12 个仪器方法、Engine 全套测试、独立 Java 样例、真机或正式发布。
+
+## REPORT-CALLER-JAVADOC
+
+### 公共报告阅读说明（2026-12-14，S 级注释更正）
+
+沿用现有 Java object model，补全 FactReport、FactResult、ValueCandidate、SupportingFact、RecoveredCandidate、SupportObservation 的 Javadoc。仅修改上述六个 Engine 源文件的注释以及计划和索引。没有新增合同、数据结构或验证策略。依次对照两种报告的 result、FactResult 的构造和 usable、ProviderFactReport 的证据核对、TypedReportTest、ProviderFactReportGraphTest 和隔离 Java 调用。以查询相等性、状态与完整性、证据级别与策略、恢复记录与普通候选四处区分为主。
+
+按现有合同核对生成页面、参数和链接。比较去除注释的源码及编译差异，执行 Engine 测试和受影响的暂存、隔离调用验证。保留已有未运行项。对新制品与上次实测制品按各自的摘要记录，不从源码注释变更推断二进制一致。
+
+### 文档与制品实测
+
+**调用结果。** 明确 result 的参数按相等性匹配，查询必须在报告请求内。已经请求但无候选时仍有 FactResult。VALUE 表示有一个普通候选，usable() 还要求 complete 且该候选满足策略。单个候选的策略满足不能消解冲突。支持事实可使上层结果不完整，PARTIAL 下恢复记录单独保留。文档列明如何从候选证据追溯来源及调用，未改变候选分组、验证或筛选逻辑。
+
+**文档核查。** 首次生成时两个实现类继承了 FactReport.result 正文，但未显示接口的 @throws 段。将查询范围和异常也写入正文，复核 ProviderFactReport 和 CombinedFactReport 均已显示。五个 record 的 24 个组件名称与生成页面逐项对应，FactReport 五个方法均有返回说明。Engine 文档包内 434 个 HTML 页面共 28,575 次静态本地引用，含 9,863 个 HTML 片段，缺文件、缺片段均为 0。9,767 次外部引用未检查。Javadoc 仍输出 100 条告警，未据此计算净减少数或宣称告警清零。
+
+**差异。** 六个源文件与 HEAD 去掉 Javadoc 及空行后逐行一致。和[前批](#android-caller-javadoc)主 JAR 比较，唯一变化的条目是五个 record 的 class 和 SupportingFact 的内部 GenericFrame。按前批方法仅在内存中将调试行号字段归零后，逐个 class 字节一致。FactReport 接口的 class 未变化。全量 Engine 测试之后补充的接口正文触发源码和文档重打包，主 JAR 的 SHA-256 未变。此后重新核查页面和源码包，未将全量测试计作两次。
+
+**验证。** JDK 21、Gradle 9.7.0、双外置开关、离线、禁用配置及构建缓存。强制执行 Engine 测试和文档生成，同时运行 verifyK2Contract，K1、K2、源码边界、jdeps 及 APK 检查均通过。两组库主机跳过方法集合摘要与[支持范围核查](#support-scope)相同。
+
+| 范围 | 通过 | 失败 | 错误 | 跳过 |
+|---|---:|---:|---:|---:|
+| Engine，70 个套件 | 766 | 0 | 0 | 42 |
+| 其中报告、合并、投影和来源归档的 5 个套件 | 25 | 0 | 0 | 0 |
+| Android 库主机 | 27 | 0 | 0 | 3 |
+| Android 隔离调用者主机 | 17 | 0 | 0 | 0 |
+
+**隔离调用。** 按 §8 只清理了仓内 Android 隔离 home 的 11 个 Git 忽略编号生成文件。核对父子任务图、Java 原始与规范 Delete 目标、祖先及嵌套链接、目录内容。Java home、项目缓存、样例 build 为 849、15、13 个文件，暂存、Android home、样例 build 为 70、4,674、250 个文件，均为生成物。三项外置开关下执行 verifyPublicationMetadata 与 verifyIsolatedConsumers，两端从任务专属空白 Gradle home 构建，JavaExec 和解析检查、Android 两份样例 APK 组装及检查通过。Java 项目缓存未清理。
+
+**新快照。** 本地暂存 `0.1.0-20261214.094520-1` 仍为 LOCAL、DIRTY、未签名。按[归档复核](#candidate-package-recheck)检查 56 份校验文件、6 份本地归档匹配、236 + 7 个主源文件、许可证及 7 个层级归档的 1,636 个文件条目。三份 APK 签名、16 KiB ZIP 对齐及编号规则通过。平台方法及 SDK 缺项集合的六个摘要与前次相同。
+
+| 产物 | SHA-256 |
+|---|---|
+| 主 JAR | `06d50c7eead96f5c3fcb123c018912b30cafdd5d90145ab6db4f3f3beab134e3` |
+| release AAR | `e778273c62c0a5e563213fa69104b7283ff422a4f5ccd1c94f42acf48c6a86a3` |
+| 库仪器 APK | `69b6807c25ab7b68e3c7ce1f1d8f5d50cc9a51793198b3e90519f68690aa7535` |
+| 隔离样例目标 APK | `9205694750921b673b26a0a141ceaacfc1f712c4e4bbfebb3bfc9061af7f26de` |
+| 隔离样例仪器 APK | `7d139a1054079ea9a040900d9fa472c0666dda4125fb8c4d385bbba64b387b95` |
+
+### 新快照模拟环境复核
+
+09:46:25–09:50:31 UTC，在五个临时 Pixel 5 arm64-v8a 实例中复核[已有库仪器方法](#candidate-art-synthetic)和[隔离样例方法](#candidate-consumer-art)。每套核对 API、ABI、实际页大小和三个已安装 APK 的摘要，逐方法核对 JUnit 1 → 0 及最终汇总。每套的 5 个带起止记录的合成输入用例均按进程号和启动时刻确认一次打开、一次关闭。
+
+| API | Build ID | 页字节 | 库仪器通过 | 样例通过 | 失败 | 错误 | 跳过 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 31 | SE1A.220630.001.A1 | 4096 | 19 | 2 | 0 | 0 | 0 |
+| 33 | TE1A.240213.009 | 4096 | 19 | 2 | 0 | 0 | 0 |
+| 34 | UE1A.230829.036.A4 | 4096 | 19 | 2 | 0 | 0 | 0 |
+| 35 | AE3A.240806.036 | 4096 | 19 | 2 | 0 | 0 | 0 |
+| 35 | AE3A.240806.043 | 16384 | 19 | 2 | 0 | 0 | 0 |
+
+共 95 次库仪器、10 次样例通过。所有临时实例退出码为 0，复核三份 APK 字节摘要不变。未选取的 12 个库仪器方法、真机和正式发行仍未验证。
+
+## CANDIDATE-RUNTIME-CHECK
+
+### 调用者环境与发布说明（2026-12-14，S 级文档核实）
+
+沿用[公共报告批次](#report-caller-javadoc)的未签名暂存及已编译的隔离 Java 样例。只修改 README、未发布 0.x 说明、本节及索引。README 说明当前制品对调用者的要求，发布说明列出已实测的范围和限制。现有源码、元数据、依赖与发布判据不变。按实际归档、隔离依赖和样例进程区分编译版本、最低设备版本、字节码目标及运行结果。
+
+**Java。** 读取 Engine 模块的 apiElements 与 runtimeElements，两者的 org.gradle.jvm.version 均为 17。按 [JVM 规范表 4.1-A](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.1)核对，主 JAR 858 个类、Android classes.jar 9 个类与隔离 Java 样例 12 个类的 major 均为 61。主 POM 声明 kotlin-stdlib 2.4.21。样例编译用 JDK 21、release 17。核对独立 Gradle 缓存中解析的主 JAR 与暂存 `0.1.0-20261214.094520-1` 字节相同，SHA-256 为 `06d50c7eead96f5c3fcb123c018912b30cafdd5d90145ab6db4f3f3beab134e3`。
+
+运行同一组样例 classes、缓存内的主 JAR、kotlin-stdlib 2.4.21 和 annotations 13.0。三个独立 macOS arm64 进程均使用 `java -Xverify:all -cp <上述四项> io.github.nickji2019.kernelsymbolextractor.sample.JavaConsumerSmoke`。执行既有 main 的全部检查，按退出码判读，不计为新增 JUnit 项。
+
+| Java 运行时 | 退出码 | 标准错误字节数 |
+|---|---:|---:|
+| Eclipse Temurin JRE 17.0.21.1 | 0 | 0 |
+| Oracle JDK 21.0.11 | 0 | 0 |
+| Oracle JDK 25.0.3 | 0 | 0 |
+
+本机已安装 21 和 25。17 使用 [Temurin 固定版本](https://github.com/adoptium/temurin17-binaries/releases/tag/jdk-17.0.21.1%2B2) 中的 OpenJDK17U-jre_aarch64_mac_hotspot_17.0.21.1_2.tar.gz，按[官方归档说明](https://adoptium.net/installation/archives/)核对发布资产摘要。长度 42,828,495 字节，SHA-256 为 `398046289ca1acef2d3800d74c55a31f08b2fee32a17ee7c1c4e4ad7489f8311`。临时目录解包，对 java 及 lib/server/libjvm.dylib 分别执行 codesign --verify --strict 并确认 Developer ID 为 Eclipse Foundation, Inc.。运行后临时目录已移除，未修改系统 JDK 和 Gradle 配置。仅代表该样例的直接运行，未用 JDK 17 构建本项目或运行全套测试。
+
+**Android。** release AAR SHA-256 为 `e778273c62c0a5e563213fa69104b7283ff422a4f5ccd1c94f42acf48c6a86a3`。清单中 minSdkVersion 为 31，aar-metadata.properties 中 minCompileSdk 为 37、minCompileSdkExtension 为 0，jni 目录仅有 arm64-v8a。按 [Android AAR 元数据](https://developer.android.com/reference/tools/gradle-api/9.3/com/android/build/api/dsl/AarMetadata)与[设备版本说明](https://developer.android.com/studio/publish/versioning)分别描述构建与运行要求。隔离 Android 模块实际使用 compileSdk 37、minSdk 31、Java 17 编译选项，声明 Android 制品一个 KSE 依赖，POM 和 Gradle 元数据均带入同版本主模块。沿用前批五套模拟环境证据，不增加仪器测试次数。
+
+**交付核对。** [README](../../README.md#consumer-requirements)列出两端构建要求，[未发布说明](../release-notes/unreleased-0.x.md#tested-environments)标明测试平台与限制。复核新增相对链接、标题和前批三份 APK 摘要。按 §8 清理仓内 Android 隔离 home 下 92 个 Git 忽略的编号生成文件，复查为 0。没有新增依赖、变更构建脚本、编译应用或执行发布。
+
+## REPORT-LOOKUP-BOUNDARIES
+
+### 查询范围与缺失结果的合同测试（2026-12-14，M 级）
+
+**缺口。** [隔离样例](#metadata-availability)验证未命中、缺材料和策略不足，[调用说明](#report-caller-javadoc)又要求区分请求外的查询。TypedReportTest 有直接报告的不同名称负例，FactScopeProvenanceContractTest 有不同作用域负例。仍需用同一份合成输入核对直接报告、分析报告和关闭后纯合并的查询行为，尤其是未请求的策略。只修改 PreparedAnalyzerContractTest、本节与索引，不改产品或测试夹具。
+
+**对照与设计。** 沿用 [R1](#query-boundary-r1) 对 drgn 查找与验证分工、Volatility 3 输入前置条件及 LLVM 结果生命周期的调查。已有强类型查询相等性、尝试记录和 owner 计数足以检验三项，无须复用 Python 宿主或原生 pass manager。用已有合成表核对已请求的 int、缺失名称和完整查询相等性。用无可用表的输入区分材料不可用与正常未命中。对照以新构造的等价查询作正例，以同名不同策略、作用域和 null 作负例，检查具名异常并重新读取有效查询。关闭后才合并，验证来源没有重开。与参考分工一致，查找不触发重新验证或新 I/O，测试不假设对象缓存或相同实例。先跑定向用例，再核对受影响的分析和报告测试。
+
+**实测结果。** [PreparedAnalyzerContractTest](../../engine/src/test/java/io/github/nickji2019/kernelsymbolextractor/PreparedAnalyzerContractTest.java) 中两个新增方法先单跑通过。两种合成来源各打开一次、关闭一次。直接报告、综合报告和关闭后生成的合并报告均满足下表，错误查询后仍能读取用等价查询取得的原结果。
+
+| 调用 | 三种报告的行为 |
+|---|---|
+| 有表，已请求 `int` | 可用，首个候选值为 4 字节 |
+| 有表，已请求 `absent` | 无候选，完整，尝试为 `MISS`，原因为 `btf.not_found` |
+| 缺表，读取任一已请求项 | 无候选，未完成，尝试为 `UNAVAILABLE`，原因为 `btf.no_table` |
+| 同名，改用未请求的策略或模块作用域 | 抛出 `ModelConstructionException`，字段为 `query`，原因为 `INVALID_VALUE` |
+| 查询为 `null` | 同一异常类型与字段，原因为 `NULL_FIELD` |
+
+**回归。** 在 JDK 21 离线运行 `:engine:test`，选取 PreparedAnalyzerContractTest（25）、TypedReportTest（3）、FactScopeProvenanceContractTest（2）、ProviderFactReportGraphTest（10）、FactReportMergeContractTest（7）、TypedMergeStatePrecedenceTest（2）和 CombinedFactReportProjectionBridgeTest（3）。按 7 份 XML 统计，通过 52，失败 0，错误 0，跳过 0，含上述 2 项。`verifyObjectSourceBoundaries` 通过，覆盖 168 个 API 和 68 个 engine 文件。主 JAR 摘要与[上一快照](#report-caller-javadoc)一致。本批没有重跑全套、Android 或真实输入。结果支持[路线图](#kse-roadmap)保留现有查询边界的决定。
+
+## ART-OPERAND-PARITY
+
+### 现有合成向量的 Android 补验（2026-12-14）
+
+复核[当前仪器包](#report-caller-javadoc)剩余的 12 个方法。其中 RawBtfScanInstrumentedTest 的 6 项与 CapstoneAndroidLoadTest 的 4 项依赖外部材料，另 1 项为设备特定逻辑。仅选取余下的通用方法 `CapstoneAndroidLoadTest.targetedControlFlowAndAtomicInstructionsKeepTypedNativeOperands`，核对已有 15 组固定向量的 JNI 到 Java 类型投影及关闭断言。沿用[原有矩阵](#candidate-art-lifecycle)的身份、运行与退出判据。只操作本次新建的临时实例，无产品、测试、构建或验收标准变更。
+
+### 补验结果与候选影响
+
+**FAIL。** 10:02 UTC，Emulator 37.2.12，新建 Pixel 5，API 31，SE1A.220630.001.A1，arm64-v8a，4 KiB 页。签名检查通过，本地与安装后的库仪器 APK 摘要均为[本轮快照](#report-caller-javadoc)中的 `69b6807c25ab7b68e3c7ce1f1d8f5d50cc9a51793198b3e90519f68690aa7535`。按完整类名和方法名单独运行 [Android 用例](../../android/src/androidTest/java/io/github/nickji2019/kernelsymbolextractor/android/internal/CapstoneAndroidLoadTest.java#L1491)，通过 0，失败 1，错误 0，跳过 0。第 14 组数据在第 1520 行的断言失败，预期 MOVN，实际为 OTHER。方法未执行完，不能断言第 15 组通过。方法终态为 -2，汇总 Tests run 1、Failures 1。runner 的 INSTRUMENTATION_CODE -1 不能覆盖此结果。模拟器进程正常退出 0。中止后续四套环境的同一方法，均为 NOT_RUN。
+
+**对照。** 离线运行 `:android:verifyCapstoneProvenance --rerun` 和 `:android:testDebugUnitTest --tests '*.CapstoneAarch64DecoderWireTest' --rerun`，来源检查通过，XML 显示通过 2，失败 0，错误 0，跳过 0。[主机用例](../../android/src/test/java/io/github/nickji2019/kernelsymbolextractor/android/internal/CapstoneAarch64DecoderWireTest.java#L32) 直接构造输入记录，只覆盖已有记录的 Java 校验。仪器用例在检查原生解码返回值时失败，尚未进入该向量的公共投影。两项检查的覆盖范围不同，现有证据不能确定原生内部原因。
+
+**制品复核。** 下列四份归档的 ZIP 完整性均通过，每份仅含一个原生库。Debug AAR 的 SHA-256 为 `5a675a5fcdc1f0d1aa1c5e1b1c58605a2d0a076a75ba6f800b18546f4552f8f1`，其余三份与[快照表](#report-caller-javadoc)一致。
+
+| 相同的 arm64-v8a 原生库所在归档 | 原生库 SHA-256 | 该方法 |
+|---|---|---|
+| 库仪器 APK、Debug AAR | `93b9db58f79e58f6dda13198f35ea2cb17cddf4ab9c68297065acda581570aad` | 库仪器 APK 在 API 31 失败 |
+| release AAR、隔离样例目标 APK | `0c336d620cef92f8af10cc7788b103b1d41fd6f320262c4c47dc409afc4a5317` | NOT_RUN |
+
+**结论。** 31 个库仪器方法中 19 个在原五套环境通过，另 1 个仅在 API 31 执行且失败，11 个从未在此快照执行。原有 95 次通过及样例的 10 次通过保留。不同摘要本身不能证明两种构建的行为不同。候选评估保留该失败，复核时分别提供原失败断言的回归结果与交付制品上的对应证据。未改测试、JNI、公开合同或发布流程。
+
+## STAGED-RESOURCE-ART
+
+### 隔离样例在 ART 上的资源准备与故障处理（2026-12-14，M 级测试）
+
+**范围。** [隔离样例](#candidate-consumer-art)原来在 ART 核对查找、加载和合成报告。检查调用链可见，样例主机用例另有完整的资源准备检查，含中断、读取及清理故障。只为 StagedRuntimeTest 增加一个调用现有检查的独立方法，目标 APK 与暂存保持原字节。仅改测试源、本节、索引及验证范围说明。保留[解码失败](#art-operand-parity)独立结论。
+
+**对照和取舍。** 沿用上批对 [AndroidJUnitRunner](https://developer.android.com/training/testing/instrumented-tests/androidx-test-libraries/runner) 与测试源集的调查。采用同一 runner 和已有 Java 样例的合成来源、预期异常与关闭计数。runner 管理方法执行，样例方法自己拥有输入，检查准备结果、越界拒绝、中断保留、失败归类、关闭次数，并在清除注入的中断后继续准备新资源。普通 JVM 单测不足以覆盖 ART 类库行为，新增 runner、测试钩子或复制数据都无必要。复用样例入口也使两端的断言同步。方法独立运行，不依赖先加载原生库。对照既有方案，仍按完整类名和方法逐项检查，先验证两包来源，后核对安装字节和进程退出。执行离线样例主机、解析检查和组装，沿用五套临时模拟环境。只验证样例公开资源调用和加载，不证明 JNI 解码结果。
+
+### 样例执行结果
+
+[StagedRuntimeTest](../../samples/android-consumer/src/androidTest/java/io/github/nickji2019/kernelsymbolextractor/sample/android/StagedRuntimeTest.java) 新增 `preparesResourcesAndChecksFailurePriority`，复用 [AndroidConsumerSmoke](../../samples/android-consumer/src/main/java/io/github/nickji2019/kernelsymbolextractor/sample/android/AndroidConsumerSmoke.java#L163) 的准备和故障测试。保留加载和关闭后读报告两个独立用例。沿用[样例复跑入口](#candidate-consumer-art)，使用隔离缓存与本地暂存 `0.1.0-20261214.094520-1`，离线执行 `assembleDebug testDebugUnitTest --rerun verifyResolvedKseArtifacts assembleDebugAndroidTest`。主机 17 通过，0 失败、错误或跳过，含相同的资源准备检查。未清空缓存或重新发布。
+
+目标 APK 和 release AAR 摘要与[前轮快照](#report-caller-javadoc)相同，唯一原生库字节一致。隔离样例测试 APK 更新为 `43335109fb2c014d6b3110113118d17ef1b55200c82b7fa57e1feff7eab3ff80`，无原生库。测试类及新增方法名只出现在测试包 DEX。两包签名、16 KiB 对齐和三份归档完整性通过。
+
+10:05:51–10:07:26 UTC，五个临时 Pixel 5 实例，arm64-v8a。逐个核对 AVD 身份、运行时属性和两个安装包的 SHA-256。各方法的进入和成功状态均为 1 → 0，每轮 runner 汇总 OK (3 tests)，五个进程退出码均为 0，临时目录均已回收。
+
+| API | 系统构建 | 页大小 | 通过 | 失败 | 错误 | 跳过 |
+|---|---|---:|---:|---:|---:|---:|
+| 31 | SE1A.220630.001.A1 | 4096 | 3 | 0 | 0 | 0 |
+| 33 | TE1A.240213.009 | 4096 | 3 | 0 | 0 | 0 |
+| 34 | UE1A.230829.036.A4 | 4096 | 3 | 0 | 0 | 0 |
+| 35 | AE3A.240806.036 | 4096 | 3 | 0 | 0 | 0 |
+| 35 | AE3A.240806.043 | 16384 | 3 | 0 | 0 | 0 |
+
+新测试包合计 15 次通过，其中新增方法 5 次。至此有 ART 证据支持合成输入上的读取边界、打开与读取失败、取消、清理错误优先级及后续资源准备。该计数不累加旧包的 10 次结果，不改变库仪器包的失败或未运行状态。
+
+## PROVIDER-SAMPLE-BOUNDARY
+
+### 调用者自带逻辑的范围（2026-12-14，M 级样例）
+
+**问题与范围。** [路线图](#kse-roadmap)要求判断何时可以复用现有扩展接口。现有 Java 隔离样例用单项正例和超出声明范围的反例验证，不能说明正常混合请求的筛选或输入不匹配时是否调用 extract。只调整 JavaConsumerSmoke 的模拟 provider 及其检查、README、本节与索引。用虚构类型作为声明与未声明的两项，保留原有单项断言、错误报告的拒绝阶段和原因。无产品、发布、公共 API 或验收判据变化。
+
+**对照与设计。** 复用 [R1](#query-boundary-r1) 对 Ghidra 能力筛选和 drgn 查找与验证分工的调查。按调用选择输入，先确认适用性，再由报告层重验，不引入宿主注册机制、Python 运行时或新的查询类型。对照结果应能独立区分三件事。分析器给 extract 的请求只包含适用项，最终报告保留调用者原请求，不匹配输入时不调用 extract。用既有合成报告、同一 provider 与两种输入检查筛选和跳过，并核实越界报告仍被拒绝。样例不持有额外资源，不依赖 supports 的调用次数，不把合成候选解释为解析结果。沿用隔离样例的暂存 Maven 制品执行 JavaExec 和坐标验证，按实际调用核对 README。
+
+**实测。** [JavaConsumerSmoke](../../samples/java-consumer/src/main/java/io/github/nickji2019/kernelsymbolextractor/sample/JavaConsumerSmoke.java) 的 `verifyExternalProviderAnalyzerContract` 单项查询得到合成值 24。正常混合请求先列 other_record，后列 demo_record，extract 只收到后者，最终请求顺序不变。前者无候选且不可用，后者可用。相同 provider 换为不支持的输入后，extract 未被调用，唯一一次尝试为 NOT_APPLICABLE，原因为 analysis.no_matching_query。错误实现把两项都写回报告，得到 REQUEST_VALIDATION 拒绝，原因为 provider.report_capability_mismatch。
+
+按 `configureIsolatedConsumer` 的既有 Java 外置路径和开关，JDK 21、单 worker、离线、无清理。先核对任务图，再执行 `verifyResolvedKseArtifacts verifyExternalProviderAnalyzerContract --rerun`，两项验证和 compileJava 均实际执行通过。隔离缓存的主 JAR 与暂存 `0.1.0-20261214.094520-1` 逐字节相同。更新的 JavaConsumerSmoke.class 的 major 为 61，SHA-256 为 `a70461e0902e5beaa4da2db7c858c99784638fa535a8ffdb6b4bbe85d0421033`。
+
+**运行时补验。** 先在 JDK 21、25 复跑，再按[原运行时复核](#candidate-runtime-check)核对同一份 Temurin 归档的长度、SHA-256 及 java、libjvm.dylib 的签名。用完全相同的 12 个样例类、隔离主 JAR、kotlin-stdlib 2.4.21 与 annotations 13.0，在 macOS arm64 上分别执行 `java -Xverify:all` 及 JavaConsumerSmoke.main。Temurin JRE 17.0.21.1、Oracle JDK 21.0.11 和 25.0.3 均退出 0，标准错误均为 0 字节。三次执行前后依赖与样例摘要一致，临时 JRE 已移除。按样例进程计，不计入 JUnit。未用 JDK 17 构建项目，未重新验证 Android 或真实镜像。
+
+样例类均为 major 61。按相对类路径的字典序，将每项的相对路径、一个空格、小写十六进制文件 SHA-256 及 LF 拼接后取 UTF-8 SHA-256，结果为 `1b912b1d1c953e774696c45347e2f319888d7904f198325d917e1cb5ab7753e4`。
+
+**结论。** [README](../../README.md#choosing-where-the-logic-belongs) 区分了更换查询参数、同一类事实的其他实现、业务消费与新增事实类型。现有 provider 接口可以承载前述同类事实的实现。FactQuery 与 FactValue 是封闭类型，provider 种类和证据结构也有限制。未发现为该场景修改公共合同的必要。
+
+## CODE-ANALYSIS-R2
+
+### 多窗口有界 Code 分析计划（2026-12-14，L 级设计）
+
+#### 现状与基线
+
+`analyzeCodeCallArgument` 与 `analyzeCodeMemberRelations` 都同步借用 caller 持有的 `Arm64Image`。需要解码的路径各打开一次 decoder，返回前先关闭、再归还借用。空关系集合等提前返回路径见下表。调用参数入口用 caller／target 和绑定选择一个 caller 窗口，成员关系入口接受多个窗口和关系 ID。两个入口保留各自的报告与完整性合同。
+
+内部 `CodeControlFlow` 以单个有界窗口为入口，遇到可达 `Other`、未解码指令、间接跳转、越界后继或任意环时把图标为不完整。`CodeTaskDataflow` 只保留路径一致的单类“基址加常量位移”寄存器值。调用参数入口则线性枚举 caller 窗口中的直接 `BL`，再做局部逆向追踪，不证明 call site 可达性；即使找到候选，当前 site 仍为 `UNRESOLVED`，保留 `all_paths_unproved`，含 site 的外层 report 仍为 `PARTIAL`。十五个公共关系标识中只有一个内部 recipe 具备生产判定，其余返回具名未实现诊断；非空 `symbolBindings` 对已实现的条目产生具名 pending 结果。[修复前快照](#art-operand-parity)的 Debug 仪器包另有一项 decoder typed-operand parity 失败，release AAR 中不同字节的 native 库尚未执行相同断言。上述失败先于任何 Code 支持扩展关闭。
+
+本节取代“为每个目标复制完整指令遍历”这一探索方向，保留 [CODE-MEMBER-RELATION-001](#code-member-relation-001--bounded-code-member-relations) 的公共合同、证据边界和历史终态。当前真实镜像结果、十五项覆盖率、设备支持与发布仍为 `OPEN`／`NOT_RUN`，规划不改变其状态。
+
+#### 目标、非目标与约束
+
+多个带角色的有界窗口共享本次调用唯一的 decoder owner 与关系级预算；当前各角色窗口分别读取、解码并分析，同一物理指令在重叠窗口中可能重复解码。调用参数查询先枚举指定 caller 全窗口的直接调用，保持局部追踪语义。需要可达性证据时，每个入口独立构建控制流，分析定义和访问。两路按需工作，经不可变观测分别投影为调用参数报告和成员关系报告。KSE 管理机器语义、完整性和资源，caller 提供同一 Image、映射、窗口与请求，并判断业务充分性。
+
+非目标包括全镜像盲扫、函数起点猜测、完整反编译、符号真实性推断、跨调用持久缓存、公共 recipe DSL、执行回调、动态插件注册、脚本文本、`objdump`／`opStr` fallback、kernel-family 常量和自动将 Code 推断提升为 `FactResult`。本计划不新增关系 recipe，不声明任何特定镜像或设备支持，也不把一个窗口的失败改写成其它窗口的成功。
+
+所有窗口必须属于同一个被借用的 `Arm64Image`，地址按现有 `textImageOffset` 和坐标规则做无符号 checked 映射。caller 的 `sameImageAssertion` 仍是描述性声明，不形成库内身份摘要。单窗口指令数、全部窗口总指令数、CFG 节点／边、抽象状态元素、固定点迭代、观测、候选和诊断均使用库版本内置的有限预算。公共入口继续阻塞返回终态。
+
+#### 参考项目双向对照
+
+| 参考概念 | 可复用机制 | 不直接复用及理由 | 对本设计的约束 |
+|---|---|---|---|
+| [Capstone 5.0.9 ID 映射](https://github.com/capstone-engine/capstone/blob/022575848782a4801fd150fdbc927effcbca0864/arch/AArch64/AArch64MappingInsn.inc#L19068) | 复用已锁定的解码器和结构化 detail，区分编码、public ID、显示与 Java 结果 | 显示文本随别名变化，ID 也可能合并不同编码。原生枚举留在 adapter | A 在原始字与 detail 形状共同约束下投影，B 逐类验证信息是否足够 |
+| [Ghidra P-code](https://ghidra.re/ghidra_docs/languages/html/pcoderef.html) 和 [独立 SLEIGH](https://github.com/NationalSecurityAgency/ghidra/blob/master/Ghidra/Features/Decompiler/src/decompile/cpp/sleigh.hh#L211-L232) | 集中表达寄存器传输语义供分析复用 | 完整 Ghidra 引入 Program 和语言数据库。SLEIGH 可独立构建，仍需额外 C++ 库、处理器规格、初始化与资源终结 | B 先衡量直接共享 effect 的成本，比较私有 Micro-IR，保留现有 Android 依赖边界 |
+| [angr CFG](https://docs.angr.io/en/latest/analyses/cfg.html) | 区分静态 CFG、间接边和函数边界，允许 caller 给定入口和范围 | angr 的 Python／VEX／符号执行运行时和全 Project 生命周期不适合 Android AAR | 只做 caller 有界静态 CFG，未解析间接边成为 evidence frontier，不启动符号执行 |
+| [angr Reaching Definitions](https://docs.angr.io/en/latest/api/angr.analyses.reaching_definitions.html) | 用有限状态、join 和观察点形成 use-def／def-use 证据 | 其通用别名、堆和跨函数框架超出本批需求，且无法直接成为不可变 Java 报告 | 用宽度明确的有限格和 worklist，只跟踪当前查询需要的寄存器与地址关系 |
+| [LLVM New Pass Manager](https://llvm.org/docs/NewPassManager.html) | 分析结果按 IR owner 和失效条件复用 | 本库没有 LLVM IR owner，引入 native pass manager 会扩大供应链和生命周期 | 复用仅限一次阻塞调用内、同 Image、同窗口和同内部计划，返回前丢弃全部可变状态 |
+
+设计后反查保留 Capstone 适配器，A 只纠正一处可由原字消歧的分类。Ghidra 的分层可复用，现有投影已经丢失的信息无法靠新增 IR 找回，故 B 先验证输入。angr 的可达图和观察点用于跟踪定义，全窗口直接调用的枚举另有公开语义。借鉴 LLVM 的分析结果归属，仅在本次借用内复用与坐标、上下文相符的结果。没有第二个消费者的重复逻辑或隔离需求证据时不增设 IR 对象图。以上机制均不引入新依赖。
+
+#### 权威结构与数据流
+
+```mermaid
+flowchart TD
+    Caller[caller query and prepared Image] --> Validate[entry validation]
+    Validate --> Borrow[borrow prepared resources]
+    Borrow --> Plan[validate coordinates and plan windows]
+    Plan --> Native[Capstone JNI raw and detail form gate]
+    Native --> Decode[bounded vendor-neutral typed decoding]
+    Native -->|typed failure| Stop
+    Decode --> Census[whole caller window and local trace]
+    Decode --> Semantics[shared instruction effects]
+    Semantics --> CFG[per-entry reachable CFG]
+    CFG --> AI[bounded abstract interpretation]
+    Census --> Call[call argument projection]
+    AI --> RoleEvidence[immutable role observations and physical site identity]
+    RoleEvidence --> Recipe[relation recipe]
+    Recipe --> Relation[relation projection]
+    Call --> Finish[provisional result]
+    Relation --> Finish
+    Plan -->|empty relation set| Finish
+    Finish --> Close[close decoder if opened]
+    Close --> Release[return borrow]
+    Release --> Report[synchronous terminal outcome]
+    Stop[failure or cancellation after borrow] --> Close
+```
+
+图中展示按需取用的两条分析路径。`CodeImageAccess` 管理 Image header 与 payload，入口按现行规则验证坐标。adapter 产出 vendor-neutral typed 结果。共享语义层按指令给出 effect，CFG 管理节点、边和未解决的后继，抽象解释器管理工作队列和状态。调用参数投影保留全窗口线性枚举和局部证明；成员 recipe 消费已有不可变观测并识别物理站点身份。两个公开入口各自拥有一次同步调用，不跨调用复用 decoder 或结果。
+
+R2-D 的只读重评发现当前只有一个生产成员 recipe，且调用参数与成员关系是两次独立调用；原拟跨入口账本和重叠窗口解码缓存没有当前复用边界。成员观测已带 Image offset、PC、原字、定义链和角色，可在 R2-E 按调用内物理键直接组合。重叠窗口不一概拒绝，同一物理站点不能被重复计为独立关系证据。未来出现第二个生产 recipe 或实测重复解码成本后，再按同 Image、解析窗口、分析上下文和预算身份设计缓存；返回值不持有缓冲区、decoder 或借用。
+
+#### 公共合同决定
+
+本计划冻结 `CodeCallArgumentQuery`、`CodeMemberRelationQuery`、两个 Android facade 方法和现有报告类型，不新增批量调用 API。`CodeCallArgumentCoordinator` 继续从现有窗口列表选出其声明的 caller 窗口。`CodeMemberRelationCoordinator` 可以编译多个 role-tagged 窗口。若以后有第二个独立 caller 需要一个调用参数查询同时分析多个 caller 角色，再另开 L 级公共合同设计。
+
+caller 不向 KSE 传 executable logic。KSE 内建关系使用私有、不可变 recipe。caller-specific 分析若能回答现有 `FactQuery`／`FactValue`，继续走现有按次传入的 `KernelEvidenceProvider` 边界；该 provider 不注册 `CodeMemberRelationId`、不注入 Code recipe，也不把 `CodeMemberRelationReport` 伪装成统一事实报告。新增 `FactQuery`／`FactValue`、公开 recipe SPI、将 Code 结果投影到统一 `FactReport` 或改变 completeness 定义都不在本计划内。
+
+#### 目标语义约束与后续待决点
+
+目标内部语义层只表达当前生产查询实际需要的寄存器复制、常量、常量加减、内存读写、原子读改写、比较、直接／条件控制流、调用、返回和未知 effect。每个观测必须能回到 PC、Image offset、原始字、位宽和 typed instruction。未建模指令不会通过文本猜测补语义。其具体文件、sealed 类型和最小指令集合由 R2-B 在进入实施前细化，本节不预先冻结后续私有 API。
+
+**B 的输入检查先于载体选择。** 对目标子集逐类追溯原字、Capstone detail、JNI、decoder 与公共 DTO、预期 effect，分别保留 `Other`、`Undecoded` 和 `Failed`。例如 `ADD X0, X1, #1` 与带 `LSL #12` 的同形指令加数应为 1 和 4096。锁定的 [printAddSubImm 与 printShifter](https://github.com/capstone-engine/capstone/blob/022575848782a4801fd150fdbc927effcbca0864/arch/AArch64/AArch64InstPrinter.c#L1244) 分存 imm 和 shift，[JNI 立即数分支](../../android/src/main/cpp/decoder.cpp#L222) 只传 imm，Java 构造 `Immediate(value)`。[现有数据流](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeTaskDataflow.kt#L106) 直接使用该值。两种表示都须用有区分力的合成输入核对，无法从可信输入区分时保留带原因的未知，不把模糊值当作已证常量。若须改变 JNI、公共模型或失败语义，单独按 L 级审查，在 A 保持冻结。
+
+目标数据流是有界抽象解释：只保留当前 query 需要的精确位宽常量、具名基址加有符号常量位移、有限分歧和带原因的未知值。join 只保留可证明一致的位模式、基址身份和来源，超预算后降为未知。调用至少按 AArch64 caller-saved 规则清除状态。本轮不设计跨函数 call summary。值域、预算数值、共享 decoder seam 和旧数据流退役条件由 R2-C 细化。
+
+调用位置和目标地址分别记录。既有公开查询仅枚举指定 caller 窗口内命中给定目标的直接 `BL`。全窗口清点包含不可达字，不因可达性、后续值分析或间接目标推断增减公开 site。间接调用保留未解决原因，待有实际消费者且目标值唯一、完整时再细化解析。被调函数只有具备独立窗口才能另行分析。
+
+CFG 对循环使用有限 worklist 固定点，不再仅因存在回边判为不完整。遇到无法解析的间接边、窗口外必要后继、会影响被追踪定义的未知 effect、预算耗尽或未收敛时，仅依赖该 frontier 的关系降为证据不足。无关未知指令不自动抹除其它独立窗口的完整结果。固定点顺序、收敛预算和 frontier 分类由 R2-C 在独立 L 级设计中冻结。
+
+**首次生产切换前完成兼容对照。** 以 A 修复后的报告为基线，在首次接入新路径或退役旧实现两者中较早的一步前，比较两个入口的结果。调用参数逐项核对 site 位置和顺序、目标、`UNRESOLVED`、`all_paths_unproved`、候选值／grade／producer／effect、诊断内容和顺序及报告终态。最小反例包括 `RET` 后的匹配 `BL`（仍有 site 且 `PARTIAL`）、`RET` 后的未知字（仍有 `site_census_incomplete`）、仅间接调用（不新增直接 site）。成员关系核对空集、混合请求、证据与诊断优先级。旧路径保留到对照完成，禁止运行时失败回退。改变公开结论须事先按 L 级定点复审。
+
+#### R2-A 逐文件范围与修复假设
+
+锁定的 Capstone 5.0.9 对应 commit `022575848782a4801fd150fdbc927effcbca0864`。[来源记录](../../android/src/main/cpp/vendor/capstone-5.0.9.properties)与本轮重算的 archive SHA-256 一致，为 `0619da31af08152600af95c481527ef6d756c0a8404fca7544a4fdf6dfc2c0f9`。
+
+1. [cs_disasm_iter](https://github.com/capstone-engine/capstone/blob/022575848782a4801fd150fdbc927effcbca0864/cs.c#L1154) 先映射 public ID。[AArch64Mapping.c](https://github.com/capstone-engine/capstone/blob/022575848782a4801fd150fdbc927effcbca0864/arch/AArch64/AArch64Mapping.c#L402) 使用映射表的 mapid，归档内 `AArch64MappingInsn.inc:19068,19075` 将 `MOVNWi` 和 `MOVNXi` 均映射为 `ARM64_INS_MOV`。
+2. [打印分支](https://github.com/capstone-engine/capstone/blob/022575848782a4801fd150fdbc927effcbca0864/arch/AArch64/AArch64InstPrinter.c#L590) 对 `0x12800000` 使用 mov 别名。对 `0x129fffe4`，32 位结果为 `0xffff0000`，可用 MOVZ 表示，故 MOVN 别名谓词为假，走普通 movn 打印路径。后者没有设置替代 ID，[fill_insn](https://github.com/capstone-engine/capstone/blob/022575848782a4801fd150fdbc927effcbca0864/cs.c#L582) 保留原映射。两个样本都预期为 Capstone `MOV`，只据此推导源码行为，不宣称运行时命中 `ARM64_INS_MOVN` 分支。
+3. [decoder.cpp](../../android/src/main/cpp/decoder.cpp#L187) 当前对原始 MOVN 只接受 `ARM64_INS_MOVN`。由原字确定操作、imm16、shift，detail 核对数量、目的寄存器和立即数类型。Java 再核对 wire 与原字。Capstone 打印值不作数值交叉验证。
+
+本轮只读核对修复前 `decoder.cpp` SHA-256 为 `b0b105cbaff1ae54350b3df5595ac3b2afc0354a260664cda93226c5063c55da`。原 Debug 仪器 APK、两个 AAR 及两对内含 DSO 摘要与[失败快照](#art-operand-parity)相符。旧报告只证明第 14 组 `MOVN → OTHER`，未记录运行时 ID 和 detail。以下改动用于检验这一最小修复假设。
+
+- `android/src/main/cpp/decoder.cpp` 仅在原字为 MOVN 的判定中并列接受 `ARM64_INS_MOV`，保留已有 `ARM64_INS_MOVN`、原字、非法 W32 lane、数量、寄存器与操作数类型检查。其它指令、wire 布局、数值来源及 JNI 生命周期不变。
+
+R2-A 允许修改下列测试与文档：
+
+- `android/src/test/java/io/github/nickji2019/kernelsymbolextractor/android/internal/CapstoneAarch64DecoderWireTest.java`
+- `android/src/androidTest/java/io/github/nickji2019/kernelsymbolextractor/android/internal/CapstoneAndroidLoadTest.java`
+- `samples/android-consumer/src/main/java/io/github/nickji2019/kernelsymbolextractor/sample/android/AndroidConsumerSmoke.java`
+- `samples/android-consumer/src/androidTest/java/io/github/nickji2019/kernelsymbolextractor/sample/android/StagedRuntimeTest.java`
+- `docs/plan/kernel-symbol-extractor-plan.md`
+- `docs/plan/MASTER-PLAN.md`
+- `docs/release-notes/unreleased-0.x.md`
+
+`CapstoneAarch64Decoder.java`、engine、公共 API、Gradle／publication、其它 native 文件、provider 和 recipe 冻结。若单点修复不足，停止扩大改动，定位根因并对新的逐文件范围进行 L 级差异复审。只撤回本批可精确区分的未通过改动，保留已有工作树。
+
+#### 生命周期与失败语义
+
+以下区分现有入口行为与 C 的目标。模型构造在调用前完成，null 和入口级校验在借用前完成。取得借用后，两个入口各自准备所需资源并作适用的窗口检查。普通解码路径在完成检查后打开 decoder，返回前关闭并归还借用。
+
+| 入口／条件 | 当前行为 |
+|---|---|
+| call-argument 的角色、symbol、same-image 声明、坐标或 caller window 不满足合同 | borrow 已取得，decoder 尚未打开；返回 `Rejected`，随后归还 borrow |
+| call-argument 找到 site 或 site-local candidate | site 仍为 `UNRESOLVED`，保留 `all_paths_unproved`；含 site 的 report 为 `PARTIAL`，candidate grade 保持 `SITE_LOCAL_CONSTANT` |
+| member-relation 的 `relationIds` 为空 | 准备后直接返回空 `COMPLETE`，跳过窗口和绑定检查，不打开 decoder |
+| member-relation 非空且显式窗口无法解析或越界 | 在打开 decoder 前拒绝，归还借用 |
+| member-relation 非空且通过上述检查 | decoder 打开成功后逐项处理。无 recipe 先报 `recipe_not_implemented`。已实现条目遇到请求内非空 `symbolBindings` 才报 `INSUFFICIENT_EVIDENCE / code_member_relation.symbol_binding_pending`，报告为 `PARTIAL` |
+| 已建模的读取或解码硬失败、中断、清理失败 | 分别经现有错误映射返回失败、经检查点返回取消、经 cleanup 失败覆盖暂定结果。两入口的异常覆盖范围不同 |
+
+**C 的生命周期要求。** [成员关系适配桥](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/bridge/EngineBridge.kt#L687) 在底层打开后才分配包装对象，返回成功前由桥接侧承担关闭责任的保障尚不完整。[成员关系入口](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeMemberRelationCoordinator.kt#L87) 与调用参数入口对 JVM 分配错误和最后一次解码后中断的覆盖也不同。这些是源码可见差距，未实测资源泄漏。C 细化打开成功至交接完成的唯一关闭者、每个有界阶段的取消点和最终提交截止点。先停止 worklist 使用者，再关闭已打开的 decoder，最后归还借用。对照包装失败、最后一次解码时中断、分析失败叠加清理失败，确认关闭次数和结果优先级。区分可报告的分配故障、无法恢复的 VM 故障与局部分析上限。A 不改变这些路径。
+
+**C 至 E 的判定顺序。** 先处理调用级硬失败、取消和清理，只有可返回报告时才逐项分类。保留未实现和绑定 pending 的优先级。下表只约束已进入判定的关系，按先后顺序匹配。
+
+| 必要证据与候选集合 | 关系终态 |
+|---|---|
+| 必要角色或观测缺失，或相关未知边、未知定义、未收敛、分析预算耗尽、候选枚举截断 | `INSUFFICIENT_EVIDENCE`，外层 `PARTIAL`，即使已看到一个或多个候选 |
+| 必要路径、各类观测及候选枚举完整，多个候选满足关系 | `AMBIGUOUS` |
+| 同样完整，且仅一个候选满足关系 | `MATCH`，唯一候选可用 |
+| 同样完整，必要类别均出现，完整集合没有满足关系的交集 | `NO_MATCH` |
+
+工作队列收敛只说明状态稳定。现有[分歧合并测试](../../engine/src/test/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeMemberRelationCoordinatorTest.kt#L38)允许 `complete` 与空访问列表并存。新路径必须保留相关未知来源，避免把丢失的观测解释为不存在。C 定义依赖范围与完整性，D 保存，E 消费。对照已有一项或两项候选后再超限、仅截短诊断文字、无关窗口不完整。仅缩短显示文字不改变证明，独立关系保持自身结果。
+
+#### 分批实施与阶段门
+
+**R2-A · decoder parity（L 级）。** 仅按上述范围实施。保留原失败断言，按下表从公开结果和现有测试入口验收。向量期望来自固定编码，禁止从被测实现重算。两种构建先在原失败环境 API 31 arm64-v8a 上对照，其它环境分别记实。
+
+| 层 | 必须验证的行为 |
+|---|---|
+| 主机 wire | 保留原正反形状。对 MOVN 另验错误目的寄存器、imm16、lane 及非法 W32 lane，伪造的记录必须是 `Failed(DECODE_FAILED)` |
+| 原生正例 | `0x12800000` → MOVN W0、imm16 0、shift 0，`0x129fffe4` → MOVN W4、imm16 0xffff、shift 0，`0x92a24681` → MOVN X1、imm16 0x1234、shift 16。保持 `0xd2824681` MOVZ、`0xf2f579a1` MOVK 和 `0xaa0103e0` 寄存器 MOV 的原分类 |
+| 原生反例 | W32 非法 lane 的 `0x52c00001`（MOVZ）和 `0x12c00001`（MOVN）均为 `Undecoded`。这验证解码器拒绝，不宣称覆盖其后 JNI 条件 |
+| Debug 与隔离 Release | Debug 原 15 组全部执行，包含原第 14 组与后续第 15 组。两种构建均执行上列原生正反例。隔离样例从暂存 release AAR 经 `AndroidKernelExtractors.scanCode` 检查原字、PC、Image offset、typed 操作数、计数、资源关闭及关闭后读取结果 |
+| 调用者可见变化 | 用公开 facade 在隔离样例验证两个合成窗口。只有 MOVN 且无匹配调用时枚举完整、无 site、`COMPLETE`。MOVN W0 #0 后紧跟匹配直接调用，X0 局部候选为 `0x00000000ffffffff`、`SITE_LOCAL_CONSTANT`，site 仍 `UNRESOLVED`，保留 `all_paths_unproved`，报告仍为 `PARTIAL` |
+| 资源与身份 | 保留 JNI open／decode／close、错误与 cleanup 检查。核对来源、AAR、隔离解析、APK 签名和安装字节。分别绑定 Debug APK／AAR 及 release AAR／样例 APK 内 arm64 DSO 的 SHA-256 与对应结果 |
+
+仅 production 单点改动、上述适用项均有通过证据才关闭 A。只构造主机 wire、只加载动态库、变更期望或任一构建未执行都不能关闭。记录通过、失败、错误、跳过和未运行范围。同一门连续失败两次停批定位。A 关闭前不细化后续生产切换。
+
+后续只登记 roadmap，不构成实现设计或批准：
+
+| 批次 | 目标与 owner | 当前未知 | 进入条件与下一门 |
+|---|---|---|---|
+| R2-B · 共享语义 shadow，预计 M 级 | engine 先审计原字至 DTO 的保真度，再用两个真实 consumer 比较直接 effect／transfer 和私有 Micro-IR，只做合成对照 | 复用现有投影的边界、未知表达、隔离和对象成本、指令子集、预算和拒绝条件 | A CLOSED 后补变更说明、逐文件范围和定向验证。若发现 JNI／公共模型缺口，保留未知并另行 L 级设计 |
+| R2-C · CFG 与抽象解释，L 级 | 控制流／数据流 owner 负责有界固定点、证据完整性与共享 decoder 的交接 | 有限格、join、预算、取消截止点、联合失败、旧路径退役顺序 | B CLOSED 后细化并独立审查批准。首次生产切换前完成逐字段对照，不能推迟到 D |
+| R2-D · 观测账本重评，设计裁定中 | 核对现有不可变观测是否足以区分物理位置和角色引用；当前不引入跨入口账本或缓存 | 第二个生产 recipe、同次调用共享边界或实测重复解码才触发新账本设计 | C CLOSED 后完成重评并独立审查路线图修订；不把无代码裁定记为实现 CLOSED |
+| R2-E · 现有 CRED recipe 迁移与物理证据独立性，L 级 | 将 coordinator 内角色筛选、物理站点去重、候选约束、证明和置信度归入已有 recipe；直接消费 C3 不可变观测 | 保留正常 C0/C2 等价，重叠窗口正反例、冲突与不足、真实输入判据 | D 重评通过后独立审查批准；不新增 relation，不改变调用参数入口 |
+
+R2-E CLOSED 后，先为现有 `CodeMemberRelationQuery.symbolBindings` 的 pending 路径单独登记 owner、窗口／绑定一致性、冲突和失败语义，完成适用阶段门后才能把它宣称为可用输入。之后新的 relation ID 每个都作为独立需求登记其角色窗口、必要观测、正反 corpus、失败语义和真实输入 gate。枚举或字段存在不构成行为已实现，synthetic 通过不构成真实镜像支持。
+
+#### 验证矩阵
+
+| 层 | 正向与边界 | 失败与反例 | 证明范围 |
+|---|---|---|---|
+| decoder | 固定机器字到 typed mnemonic／operand／PC | 无效编码、native mismatch、线程、关闭、现有 parity 失败 | adapter 与 DTO 一致，不证明分析正确 |
+| 共享语义 | 原字至 DTO 至 effect，移位对照、位宽、defs／uses | 信息丢失、形状错误、`Other`／`Undecoded`／`Failed` | 限于已证明的子集，无法区分时不得产出精确 effect |
+| CFG | 直落、直接／条件边、调用、返回、可收敛循环 | 间接边、越界、无返回、节点／边上限 | 单窗口可达性与 frontier |
+| 抽象解释 | 常量、基址位移、copy、加减、路径一致 join | 宽度变化、调用破坏、冲突 join、状态／迭代上限 | 窗口内有限值证明 |
+| 观测账本 | 全窗口直接调用与可达观测、访问及角色归属 | 返回后调用或未知字、间接调用、索引／writeback、重复位置与窗口 | 两种完整性分开保存，沿用首次切换对照 |
+| recipe | 唯一、零、多个候选，跨角色一致 | 必要路径未知、候选截断、缺角色、来源不足、重复证据 | 关系终态，不证明真实镜像支持 |
+| lifecycle | 空集零次打开，普通路径一次开关，返回后读报告 | 交接分配失败、末次解码取消、读取与清理联合故障 | 资源终结与失败优先级 |
+| artifact／consumer | Debug 与 release native 身份、AAR 加载、隔离 Maven caller | 缺 ABI、错误版本、未加载 DSO | 可消费与实际运行入口 |
+| real image／device | fingerprint、库版本、请求和完整终态绑定 | 缺材料、部分报告和设备差异 | 仅对应输入／设备，不外推普遍支持 |
+
+R2-B 运行共享语义 shadow、原字至 DTO 可区分性对照和源码边界检查。R2-C 至 R2-E 各运行受影响 Code 合成套件、完整 engine、Android host、JNI lifecycle、AAR、隔离 Java／Android consumer 和 publication metadata。首次生产切换前经隔离 Android caller 分别完成两个入口的有效合成请求并在资源关闭后读报告。只有空参拒绝测试不覆盖此行为。真实镜像、真机、正式签名和发布保持独立。报告按实际通过／失败／错误／跳过计数。
+
+#### 作者自检、明确保留与批准 gate
+
+作者从 [Android facade](../../android/src/main/java/io/github/nickji2019/kernelsymbolextractor/android/AndroidKernelExtractors.java#L61) 复核三条调用。隔离样例用 `scanCode` 同步接收不可变的单字记录，调用结束后按汇总核对覆盖计数与 lease 关闭。两个分析入口使用 caller 拥有的 prepared Image，借用和归还经 `KernelScan`，空集和混合请求的例外见上表。调用参数沿全窗口枚举，成员关系按需构图。A 不引入新资源或 public ID，现有取消和交接差距留给 C。按次外部 provider 与 Code 入口保持分离。
+
+本设计保留公共 Java object model、Maven 坐标、发布身份、现有十五个 ID、报告状态、caller source identity 责任和所有历史未验证结论。不新增依赖、relation 支持或发布制品。实施范围以本节末尾的批准记录为准。真实输入支持仍须单独证据。
+
+2026-12-14 首轮非作者只读 design-critic 给出 `1 blocker / 3 important / 0 suggestion`。`B-CA-R2-001` 指出 alias 修复缺少锁定 Capstone 一手源码和事实层级，`I-CA-R2-002` 指出两个入口的 binding 终态被错误合并，`I-CA-R2-003` 指出 call-argument 的 site／terminal／diagnostic／grade 兼容未知未登记，`I-CA-R2-004` 指出尚未比较直接 effect 表与独立 Micro-IR。本文定点补入 Capstone 5.0.9 archive 身份和源码路径、最小修复假设、native 正反向量 gate、入口差异、R2-D 逐字段兼容和 R2-B 两方案比较。
+
+上轮将 `B-CA-R2-R1-001` 的向量由 `0x1297dde4` 改为 `0x129fffe4` 后，机械复核曾判为关闭。2026-12-14 联合审查发现该结论漏查先于打印的 ID 映射，撤销据此作出的批准建议。保留原向量修正和失败记录，按 `B-R2A-01` 重新核对验收依据。
+
+2026-12-14 按用户要求修订。A 补充编码、显示与 public ID 的区分、正反例和调用者结果（B-R2A-01、I-R2A-02）。B 前置语义保真检查（I-R2B-01）。C、D 分开全窗口枚举与可达图，前移兼容验证，明确交接和完整性（I-R2-CD-01、I-R2-C-02、I-R2-CE-03）。E 明确具体判定归属和重复来源（I-R2-E-01）。保留直接 effect 优先比较和既有单 caller 合同（S-R2-01、S-R2-02）。
+
+2026-12-14 独立 design-critic 定点复核归档映射、打印分支、非法 lane、公开验收和参考项目对照，0 阻断、0 重要、0 建议，关闭 B-R2A-01 的设计问题。另一位非作者从隔离样例沿 scanCode 与调用参数入口核对合成输入、借用、关闭、候选和报告，0 阻断，未发现过度设计。依用户“复审通过后进入 R2A”的授权，仅批准 R2-A 实施，保留各运行门。
+
+#### R2-A 修复前验证与实施进度
+
+2026-12-14 通过 `:android:verifyCapstoneProvenance`，核对父工程与隔离 Android 样例的任务图。下表只记录本次修复前实跑结果。主机使用 JDK 21 和既有 JVM、Android 外置目录开关。Android 使用新建 Pixel 5 模拟器，API 31、SE1A.220630.001.A1、arm64-v8a、4096 字节页。
+
+| 范围 | 通过 | 失败 | 错误 | 跳过 |
+|---|---:|---:|---:|---:|
+| engine 的 CodeScanCoordinatorTest 和 CodeCallArgumentCoordinatorTest | 21 | 0 | 0 | 0 |
+| Android 主机的 CapstoneAarch64DecoderWireTest 和 CapstoneNativeUnavailableTest | 3 | 0 | 0 | 0 |
+| 原 Debug 仪器包的固定向量与生命周期、非法 PC／线程／中断、独立 handle、部分打开失败、JNI 异常 | 5 | 0 | 0 | 0 |
+| 原隔离样例 StagedRuntimeTest 的加载、关闭后读取、准备与故障优先级 | 3 | 0 | 0 | 0 |
+
+三份 APK 签名验证通过。安装字节与本地 APK 的 SHA-256 分别一致。Debug 仪器包为 `69b6807c25ab7b68e3c7ce1f1d8f5d50cc9a51793198b3e90519f68690aa7535`，隔离样例目标为 `9205694750921b673b26a0a141ceaacfc1f712c4e4bbfebb3bfc9061af7f26de`，样例仪器包为 `43335109fb2c014d6b3110113118d17ef1b55200c82b7fa57e1feff7eab3ff80`。逐方法检查 runner 状态及汇总，模拟器进程退出 0，临时实例已删除。以上八项未包含 [MOVN 历史失败方法](#art-operand-parity)，原 Debug 失败和 Release 对应断言 `NOT_RUN` 保持不变。
+
+2026-12-14 用户明确保留编码模型要求。指定的 Daybreak Blue（medium）在启动时因缺少访问权限被拒绝，未切换其它模型。授权范围内五份源码与测试文件的 SHA-256 均与派发前相同。当前状态为 **R2-A 已批准，等待编码权限**（`APPROVED / WAITING_FOR_MODEL_ACCESS`）。指定代理可用后从上述单点修复与配套测试继续，范围不变时沿用本次批准。修复后验证尚未运行。R2-B 至 E 仍为路线图，未授权实施。
+
+#### R2-A 修复后验证与终态
+
+2026-12-14 指定 Daybreak Blue medium 编码代理重新启动成功，按既有批准仅改 `decoder.cpp` 的 MOVN ID 判断和四个批准的测试／样例文件。原始编码已确定 MOVN 时，并列接受 Capstone `ARM64_INS_MOV`。本次 production diff 只有该条件的一行改动，未改公共 API、JNI wire、Gradle 或其它 native 文件。Debug 原 15 项向量的期望保持，新增两项 MOVN 正例、一项寄存器 MOV 对照、两项非法 W32 lane。主机 wire 测试新增 MOVN 的错误目的寄存器、imm16、lane 和非法 W32 lane 反例。隔离样例通过公开 `scanCode` 和 `analyzeCodeCallArgument` 检查解码投影与两个合成窗口。
+
+本轮以 JDK 21、仓库锁定 Capstone 5.0.9、root／engine 及 Android 固定外置输出开关完成 `:android:testDebugUnitTest :android:assembleDebugAndroidTest :android:verifyAndroidNativeAar verifyAndroidTestApis verifyAndroidSampleApis verifyAndroidSampleTestApis`，父工程 118 个 task 中 36 执行、82 up-to-date。随后单独运行 `:android:assembleDebug` 更新 Debug AAR。父工程及隔离样例构建均成功，暂存解析、publication metadata 和样例 APK API 检查通过。主机 XML 与 API 31 ARM64 模拟器的逐方法 runner 汇总如下。
+
+| 修复后范围 | 通过 | 失败 | 错误 | 跳过 |
+|---|---:|---:|---:|---:|
+| Android 主机 wire 与 native-unavailable | 3 | 0 | 0 | 0 |
+| Debug 原生固定向量、项目向量与四项 JNI／生命周期方法 | 6 | 0 | 0 | 0 |
+| 暂存 Release 的隔离样例四项，包括新增公开 MOVN、扫描与调用参数断言 | 4 | 0 | 0 | 0 |
+
+Debug 固定向量的 18 项均在一个方法内执行完毕，覆盖原先失败的第 14 项和原第 15 项，非法 lane 两项均为 `Undecoded`。Release 的扫描用固定八字窗口核对三项 MOVN、MOVZ、MOVK、寄存器 MOV 和两项非法 lane，断言原字、PC、Image offset、typed 操作数、计数、一次关闭与关闭后拒绝读取。两个调用参数窗口分别得到 `COMPLETE` 空 site 和 `PARTIAL` 单 site。后一 site 保留 `UNRESOLVED`、`all_paths_unproved`，局部 X0 候选为 `0x00000000ffffffff`。
+
+新建 Pixel 5 模拟器的系统为 API 31、`SE1A.220630.001.A1`、arm64-v8a、4096 字节页。三份 APK 通过 v2 签名验证，安装字节的 SHA-256 与本地一致。Debug 仪器 APK 为 `fdf78b8ad91cea23fb1f486dd3e36e86597ac9c2ecaa7a347a3b823d314aa747`，隔离样例目标 APK 为 `50a257b3d198d6589236bcef7a0883b670dfe4079644e5de97270534871e1448`，隔离仪器 APK 为 `0cbce3e8ed4ab30d8d832257be7e4338851f14cd4ba0b5347dee2cca68ea3154`。Debug 仪器 APK 和更新后的 Debug AAR 内 arm64 DSO SHA-256 均为 `52a5914f99ff26e574f91a2b3f4e935b065c9ebb4c1fbd961f380e5dc0943949`。暂存 Release AAR 和隔离样例目标 APK 内 DSO SHA-256 均为 `7c1057d748b0184deb58a89a07d9b2f2e9081ccae2edfd474affa53791fbb2f3`。两份 AAR 的完整 SHA-256 分别为 Debug `b2ce18b1ba57d7e428eca62b7c5b0bdd42a78b2b5e2af10b45f888b394e5b216` 和 Release `7c92dfbe3f20a4b9f82a7af244713fd8a73447acfc020b8ca8c1f6bf7880ba4a`。临时模拟器在测试后关闭并删除。
+
+按 R2-A 当前批准的验收表，本批 **CLOSED**。这只证明所列合成向量与固定构建的 parity、公开 Android caller 和资源路径。真实镜像、实体设备、其它 ABI、正式发布、R2-B 至 E 均未验证或未获实施批准。历史失败记录继续保留为修复前证据。
+
+#### R2-B · 共享指令语义 shadow 设计（M 级，待实施）
+
+**基线与 owner。** [调用参数的局部回溯](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeCallArgumentCoordinator.kt#L138)消费内部 decoder DTO，直接处理 MOVZ／MOVN／MOVK、寄存器 MOV、控制流与未知写入，对 ADD／SUB 返回未建模。 [成员关系的数据流](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeTaskDataflow.kt#L81)消费 [CodeDecoderProjection](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/bridge/CodeDecoderProjection.java#L14) 后的公共 typed 指令，处理寄存器复制、ADD／SUB、MRS、内存访问与调用破坏。重复点是指令效果的定义、使用、未知和常量传播条件，现有两个 coordinator 的报告规则不同，本批不合并报告或改变生产调用链。新增语义只由 engine 私有模块拥有，decoder adapter 继续负责投影。
+
+**输入保真与参考反查。** 锁定 Capstone 的 [DecodeAddSubImmShift](https://github.com/capstone-engine/capstone/blob/022575848782a4801fd150fdbc927effcbca0864/arch/AArch64/AArch64Disassembler.c#L2015) 将 imm12 和移位作为独立操作数，[printAddSubImm](https://github.com/capstone-engine/capstone/blob/022575848782a4801fd150fdbc927effcbca0864/arch/AArch64/AArch64InstPrinter.c#L1244) 写入 `Immediate` 的数值并将 shift 写到该 operand 的额外属性。[JNI](../../android/src/main/cpp/decoder.cpp#L222) 只传 `op.imm`，[公共 Immediate](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/Aarch64Instruction.java#L61) 也只保留数值。两个相差 `LSL #12` 的 ADD／SUB 输入可能投影为相同 DTO。原始字仍保存在 `CodeWordRecord` 和现有控制流节点。B 的语义入口必须同时取得 typed 指令和对应原字，核对 PC、指令类别、宽度、寄存器及 imm12 后才可使用原字恢复 shift。任何组合不一致返回具名未知，不把已丢的信息从 mnemonic 或文本猜出。若后续发现确需扩充 JNI／公共 Java model，另起 L 级设计。
+
+| 候选 | 两个消费点如何接入 | 成本与判定 |
+|---|---|---|
+| 直接共享 effect／transfer | 在 engine 内以 typed 指令和原字形成纯函数式效果，现有两类 caller 后续按需读取同一规则 | 保留现有 DTO，仅为已证明形式返回精确效果，不为每个输入再建整棵中间表示；本批优先 |
+| 私有 Micro-IR | 先翻译 typed 指令和原字，再由两个分析器解释独立节点 | 能隔离多种分析器，但需要额外对象、翻译规则与一致性检查；当前两处 consumer 没有足够的重复与独立优化需求证明这项成本 |
+
+与 [Ghidra P-code](https://ghidra.re/ghidra_docs/languages/html/pcoderef.html) 比较，集中语义有明确先例，KSE 此批只需要有限的指令效果，不复制通用 RTL 或 Program 生命周期。与 [angr Reaching Definitions](https://docs.angr.io/en/latest/api/angr.analyses.reaching_definitions.html) 比较，B 仅定义指令级效果，不接管状态合并、观察点或 CFG。设计后反查确认直接 effect 可以复用现有投影与原字，私有 IR 不会恢复已丢失的 shift，且会增加一套未被当前两个 consumer 要求的转换权威。因此本批选择直接 effect；若 shadow 证据显示重复逻辑无法通过简单效果表示，再修订设计，不在实现中悄然增设 IR。
+
+**本批范围。** 新增 `engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeInstructionEffects.kt` 和 `engine/src/test/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeInstructionEffectsTest.kt`，使用已有 vendor-neutral `CodeWordRecord`／`Aarch64Instruction`。输入为不可变记录，输出只表示当前查询会使用的寄存器写入／复制、move-wide 常量、可信 ADD／SUB 常量、基址相对内存访问、控制流类别或具名未知。精确支持集合由测试中每类一组正反输入固定。遇到 `Other` 或 `Undecoded` 产生未知效果；decoder `Failed` 仍由调用者的现有硬失败路径处理，不包成普通未知。B 不改变 JNI、public API、报告、资源 owner、coordinator、recipe、Gradle 或 Android 包。没有后台任务、持久缓存和新依赖。
+
+**验证与阶段门。** 同一合成样本分别经过内部 DTO 和现有投影，比较可表达的效果。ADD／SUB 的 imm12 相同而 shift 不同，结果须分别为未移位与左移 12 位的数值，或者在输入无法交叉核实时显式未知。补 W32／X64、零寄存器、越界或矛盾的原字与 DTO、非法位宽、溢出、无关指令、`Other`／`Undecoded` 的反例。shadow 结果不进入两个生产 coordinator，已有报告完全不变。执行新私有语义测试、受影响 engine suite、determinism 与源码边界检查，记录实际 pass／failure／error／skip。两个真实消费者、公共入口、失败、取消和资源终结沿现有路径保持不变。B 只在这些判据通过后记 CLOSED，之后另行细化 C 的共享 decoder 与生产接入。R2-B 当前为 `DESIGN_READY / IMPLEMENTATION_NOT_RUN`。
+
+**R2-B 实施与验证。** 2026-12-14 指定 Daybreak Blue medium 编码代理只新增上述两个文件。新增 `CodeInstructionEffects.effect(CodeWordRecord)`，对普通 DTO 使用已被 decoder 投影的 typed 字段，对 ADD／SUB immediate 在产生精确效果前额外核对原字的指令类别、操作、位宽、Rd／Rn、imm12 和 SP／ZR 角色，再从原字恢复 0 或 12 位移。其输入边界是库内 decoder 的投影记录，不能将调用者自行构造的 `CodeWordRecord` 当作可信机器解码证明。遇到 `Other`、`Undecoded`、unsupported 或形状矛盾返回具名未知；`Failed` 仍在投影前的硬失败路径处理。此批无 coordinator 引用新效果函数，故生产报告、取消与资源终态未变。
+
+作者复核时发现初稿测试直接构造公共 DTO，且有一个 STR 的手工 displacement 与原字矛盾。已让编码代理定点修正原测试，在 `decoderProjectionKeepsImmediateWhileRawShiftProducesDistinctAddSubEffects` 中经现有内部 DTO 和 `CodeDecoderProjection.project` 对照 ADD X64 与 SUB W32 的无移位／`LSL #12` 原字。两组公共 Immediate 相同，效果分别为 `0x123`／`0x123000` 和 `2`／`0x2000`；`Other` 与 `Undecoded` 也经真实投影边界测试。STR 样本改为与原字一致的 16 字节 displacement。实现文件未因该修正改变。
+
+定向 `:engine:test --tests '*.CodeInstructionEffectsTest' --rerun` 和完整 `:engine:test --rerun` 均通过。最终完整 XML 合计 71 个 suite、819 tests、0 failures、0 errors、42 skipped；新语义 suite 为 9／0／0／0。两次执行均得到新 suite 通过，已核对它为无全局状态的逐指令纯函数，源码搜索确认除自身文件外没有生产引用。新增文件无尾随空白，旧生产入口未连接 shadow。完整 suite 用时 4 小时 5 分 19 秒，其中现有大规模符号 fixture 用例持续执行。R2-B 状态为 **CLOSED**。该结果验证合成输入与 engine 边界，不证明 Android 原生 ADD／SUB parity、真实镜像或未来 C 的生产接入；若 C 需要更广的编码形式，另作对应的设计与验证。
+
+#### R2-C · 进入 L 级设计前的源码核对
+
+2026-12-14，B 关闭后沿两个真实入口复核。 [CodeControlFlow](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeControlFlow.kt#L22) 只解码可达 PC，遇到任何可达环立即记不完整，并用递归 DFS 检查环。 [CodeTaskDataflow](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeTaskDataflow.kt#L28) 在图不完整时不运行，当前 join 会丢弃相互冲突的路径值而保留完成标志。 [CodeCallArgumentCoordinator](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeCallArgumentCoordinator.kt#L71) 则逐字解码完整 caller 窗口，匹配直接 BL 后做局部回溯，保留不可达位置的 site 和未知字诊断。C 的首次生产接入必须先冻结两种完整性和遍历范围，不能把可达图当成调用点清点的替代品。
+
+decoder 生命周期还有一个交接断点。 [EngineBridge 的成员关系适配](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/bridge/EngineBridge.kt#L687) 打开底层 decoder 后才分配包装对象与 Ready；在成功交给 coordinator 前尚无兜底关闭者。这是静态可见风险，尚未实测泄漏。C 需要覆盖开成功后的交接、末次解码后的取消点，以及 hard failure 与 close failure 同时发生的优先级。A、B 的通过没有覆盖此处。
+
+下述设计关闭这些选择，作者已沿现有入口自检，状态仍为 `R2-C DESIGN_IN_PROGRESS`，待独立 critic；没有实施授权或生产验证。
+
+#### R2-C · 有界 CFG／抽象解释与首次生产接入（L 级设计草案）
+
+**本批边界与交接。** C 只把成员关系入口的可达图和 task-relative 数据流切到共享指令 effect；调用参数入口仍按现行合同全窗口清点直接 `BL` 并局部回溯。两个公开方法、模型、报告、十五个 relation ID、已有 recipe 的判定规则和 `symbolBindings` pending 均冻结；C3 允许 recipe 的私有输入类型随旧数据流类型退役而迁移。这里的“共享 decoder”是每次同步调用内一个 decoder owner，以及成员入口多个角色窗口对同一个已打开 decoder 的使用；两个独立 API 调用之间不共享 handle 或缓存。D 才冻结两入口共用的观测账本，E 才迁移具体 recipe；C 不提前把局部回溯升级为全路径证明，也不新增关系。C 的最小纵向结果是：同一成员窗口内的收敛循环可产生正确访问，未知定义或耗尽预算不能产生虚假的 `MATCH`／`NO_MATCH`。调用参数的既有生产路径和终态在 C 不改。
+
+| 责任 | C 的唯一 owner 和输出 | 不越界事项 |
+|---|---|---|
+| `EngineBridge` 的成员 decoder adapter | `factory.open()` 成功至 `CodeMemberDecoder.OpenResult.Ready` 成功交接前关闭底层 handle；投影 raw step 为带原字的 `CodeWordRecord`，`Failed` 保持硬失败 | 不把 Capstone 类型、裸 handle 或可变缓冲交给 engine |
+| `CodeMemberRelationCoordinator` | 成功交接后持有并最终关闭唯一 decoder；规划角色窗口、调用分析、把返回的证据投影到现有报告 | 不解释机器指令、不重算候选的物理位置、不改 recipe 规则 |
+| `CodeControlFlow` | 每角色从入口只遍历可达 PC，保存原字、位置、typed step、后继和按旧 FIFO 遇见顺序的 frontier；回边不再自动不完整 | 不取代调用参数入口的全窗口 site census |
+| `CodeInstructionEffects`／`CodeTaskDataflow` | 前者给每条可信投影记录唯一 effect；后者消费图和 effect，在有限工作队列收敛后一次性枚举访问与依赖缺口 | 未建模指令不靠显示文本或调用者逻辑推断；不提前创建 D 的账本 |
+
+**解码与失败。** 成员图的节点以同一 `Arm64Image`、解析后的窗口、PC 和 Image offset 记录一次只读的四字节原字；`CodeDecoderProjection` 保留现有原字与 typed 字段。`Undecoded`、`Other` 和 `Unknown(effect reason)` 是三个不同证据前沿，decoder `Failed`、读取异常与取消保持调用级终态，不能降为局部未知。C 只有 CRED 一个已实现 recipe，不新增跨关系或重叠窗口缓存；同次调用仍共用一个 decoder。D 在出现账本复用时再审物理位置键和角色归属。队列和节点均随本次调用释放，报告只含不可变值。
+
+**控制流。** 从指定入口开始，保持现有 FIFO 广度优先遇见顺序；条件分支仍先放目标、后放直落，以维持既有诊断顺序和前 32 条截断。直接 `B` 只接目标，`RET` 无后继，`BR` 形成具名间接边前沿。`BL`／`BLR` 的下一字只是 *may-return* 探索边：C 没有 callee return summary，不能把它当成已证明的可达边。可以继续解码并收集局部证据，但沿该边得到的访问不得独自支撑 `MATCH`／`NO_MATCH`；若关系完整性依赖调用后的路径或候选排除，结果为具名不足。调用同时按 caller-saved 规则清除寄存器。未解码指令无可证明后继；`Other` 可以像旧路径一样继续探索相邻字以收集诊断，但其后继仍标为未知，不能据此完成证明。缺目标、越界必要后继、读不到四字节、地址溢出都各有前沿；读失败仍按现有调用级失败映射。循环本身不是不完整条件；已观察到的访问可以保留为局部证据，但现有 CRED recipe 只有在可达出口和必要路径均已证明时才有完整枚举。图中每个已知 PC 最多一个节点，同一后继去重。抽象解释的工作队列另按无符号 PC 升序决定出队次序，不重排 CFG 的公开诊断。此保守处理可能让包含调用的真实函数保持 `PARTIAL`，需要以后另立 callee return 证据设计，C 不暗中假定函数会返回。
+
+**有限值域与 join。** C 的已实现 CRED recipe 只消费 task-relative 地址，故程序点状态可以是 `Unreachable`，已到达时每个通用寄存器只跟踪 `Unknown(reason set)` 或 `TaskRelative(base origin, signed displacement, producers)`，不提前实现给调用参数用的常量／MOVE-wide 格。入口未给定寄存器是 `Unknown(entry)`；`MRS SP_EL0` 在现有 recipe 所需场景建立 task base。32 位写入会使原 task-relative 值失效，SP／ZR 不充作普通寄存器。寄存器 MOV 只复制同宽 X 值，已核对原字的 ADD／SUB immediate 对 task-relative displacement 做 checked 运算；其它 effect 只按已证明 defs／uses 修改状态。`LDR` 先用入状态记内存访问，再杀掉被加载的目的寄存器；`STR`／`STLR` 不杀其被存的值寄存器。调用清除 X0–X18 与 X30，保留其它寄存器但不假定被调用者内存无副作用。`Unreachable` 与另一输入 join 得该输入；只有相同 base 身份与位移的值才保持精确，来源合并去重；冲突值、位宽冲突、来源超限变成带原因的 `Unknown`，不会静默丢弃。`Unknown` 对该寄存器是吸收态，原因集合采用固定有界枚举。不能证明写入集合的 effect 将其可能影响的全部被跟踪寄存器置为未知；不能证明写入范围时全部置为未知，并标记可能遗漏的访问。任何可达的 `Unknown`／`Other`／`Undecoded`，只要不能证明它对当前角色的相关内存访问、控制流后继及 task-base 定义均无影响，就使该角色候选枚举不完整；仅有明确的无关 effect 才可忽略。对现有 CRED recipe 所需的 LDR／STLR 访问，若稳定入状态的 base 为 `Unknown`，该站点形成具名 `unknown_base` 前沿，不能因未生成 task-relative 观测而判 `NO_MATCH`；入口里其它未被使用的未知寄存器不单独降低完整性。状态只从更精确走向更保守，来源增广至上限后吸收，故回边可以收敛，不会在循环中持续生成无界位移。现有旧数据流还识别 CASA／STSET／STCLR，而 B 的 effect 对这些指令返回 `UNSUPPORTED_INSTRUCTION`；C 遇到它们时保守降为不足，并在 C0／C2 对照中列为明示差异，不扩大 B 的指令子集。
+
+**预算与证据截止。** 调用参数全窗口清点仍受现有 Image 边界约束，C 不截短或改变 site 列表。成员入口对每次调用的所有角色窗口共用硬上限：已解码可达节点 4,096、已知后继边 8,192、入队状态变化 16,384、最终访问观测 4,096；每个精确值保留最多 16 个不同 producer，诊断展示最多沿用现有 32 条。窗口长度必须仍按现有无符号检查落在 Image 内，以上分析上限不构成新的输入拒绝。达到上限时停止依赖该角色的证明，记录具名 `node_budget`／`edge_budget`／`state_budget`／`observation_budget`／`provenance_budget` 前沿，不能把已看见的候选集合当成完整集合。这些数值是为首次有界实现选择的保守资源政策，不是由 `Arm64Image` 的大小上限推导出的事实；该入口接受的 Image 也不统一受压缩解码器的 128 MiB 上限约束。C1 门禁须覆盖各计数的边界与 MAX+1，并测量合成上限处内存和时长；真实镜像支持仍需单独证明。若这个政策在适用 corpus 上不可承受或过早截断，C 停批修订数值和证据，不暗改公共终态。
+
+**固定点与候选完整性。** 待处理 PC 采用无符号升序，只有输入状态变得更保守或 producer 集扩大才再次入队；节点第一次解码后复用。工作队列空且全部相关节点、后继、effect、状态与观测未触发前沿时，才对该角色标记枚举完整。访问仅从最终稳定的入状态产生，不能把中途状态形成的临时候选写入结果。相同 PC／方向／宽度／位移及 task base 来源的观测去重，来源节点按 PC 排序。若冲突 join、未知 effect、越界边、may-return 探索边或预算可能影响某角色的必要访问／来源，依赖该角色的关系为 `INSUFFICIENT_EVIDENCE` 和外层 `PARTIAL`，即使当前已观察到一个候选；其它完全独立角色／关系保留自身结果。只截短展示诊断不改变证明完整性。现有 recipe 对已完整集合的 `MATCH`／`AMBIGUOUS`／`NO_MATCH` 规则保持原样，C 不将零观测误判为 `NO_MATCH`。
+
+**生命周期与提交点。** 空 `relationIds` 在任何窗口校验和 decoder 打开前按现行规则返回空 `COMPLETE`。其它输入先准备、解析与校验窗口，再打开 decoder；只有成功包装并把关闭责任交给 coordinator 后才开始解码。bridge 在打开成功后如包装构造失败，立即关闭底层 handle。内部 `CodeMemberDecoder.OpenResult` 增加具名 `HandoffFailed`，分别表示包装／分配失败且底层关闭成功、包装失败叠加底层关闭失败；coordinator 将前者映射 `RESOURCE`、后者映射 `CLEANUP`。原有 `factory.open()` 的 `Failed` 仍保持现有 `NATIVE_INTEGRITY` 映射，避免把原生打开失败误判为交接失败。可恢复的包装分配故障由此报告；外层 `KernelScan` 借用阶段和 borrow 关闭的 VM 分配故障不在 C 的保证范围。coordinator 在每个窗口、解码前后、每次 worklist 出队、最终观测枚举前和报告提交前检查取消；停止使用者后关闭 decoder，最后由外层归还 borrow。关闭失败覆盖成功、拒绝、失败或取消的暂定结果，沿用现有 cleanup 优先级；不可恢复的 VM 故障只保证尽力终结，不伪报普通结果。最终检查点之后只允许关闭与生成终态，不再读取 Image。无后台线程或返回后工作。
+
+```mermaid
+flowchart LR
+    Validate[validate and plan] --> Empty{empty relation set?}
+    Empty -->|yes| BorrowClose[outer borrow close]
+    Empty -->|no| Open[open raw decoder]
+    Open -->|failed| BorrowClose
+    Open -->|ready| Bridge[bridge owns raw handle]
+    Bridge -->|handoff failed| BridgeClose[bridge closes raw]
+    BridgeClose --> BorrowClose
+    Bridge -->|Ready returned| Coordinator[coordinator owns decoder]
+    Coordinator --> Analyze[bounded analysis and final checkpoint]
+    Analyze --> CoordinatorClose[coordinator closes decoder]
+    CoordinatorClose --> BorrowClose
+    BorrowClose --> Terminal[synchronous terminal outcome]
+```
+
+**生产切换与旧路径退役。** C0 在任何现有生产对象修改前，以 A 修复后的旧入口固定独立期望的兼容 corpus。逐项记录空集、混合已实现／未实现 ID、非空 binding、唯一／零／多个候选、窗口错误、decoder／读取／取消／清理联合故障的 terminal、status、offset、grade、producer、evidence、诊断代码和顺序。调用参数同时固定 `RET; BL target` 仍有 site 且外层 `PARTIAL`、`RET; OTHER` 的 `site_census_incomplete`、仅间接调用无新增 site，以及 site 候选和 `all_paths_unproved`。这些是生产入口测试，不以新实现生成 oracle。成员关系现有合成测试有原字 `1..8` 却由 stub decoder 返回 ADD／LDR 等 typed 指令的夹具；B 的精确 ADD／SUB effect 会拒绝这种矛盾输入。C0 必须使用真实有效机器字与相符的 typed 结果建立正向兼容 oracle，另把矛盾原字列为必须降到具名未知的反例，不能为保持旧 mock 期望而放松校验。C1 在现有对象里新增未接线的 graph／dataflow 内部方法与独立类型，旧 `build`／`analyze` 方法和所有现有生产调用保持原样，加入逐指令、循环、join、预算、取消测试；仅在 C3 同批切换后删除旧方法，不保留长期双实现。C2 对照新内部结果与 C0 的固定 oracle，并把收敛循环、未知定义、may-return 调用、旧数据流识别但 B effect 未覆盖的 CASA／STSET／STCLR，以及资源上限的明示新终态列为独立正反向向量，不能伪称逐字段相同。C3 仅在等价部分与明示差异均通过后接入成员入口，将 `CodeMemberRelationRecipes.satisfies` 的私有输入从旧 `CodeMemberAccess` 改为 `CodeFixedObservation` 且保持 CRED 角色／宽度／方向／mnemonic 判定不变，然后删除旧环拒绝和旧 task dataflow 路径及其专用类型；调用参数局部追踪仍有效，D 再决定其观测接入。不得保留运行时旧实现 fallback。若首次对照发现其它公开差异，暂停 C3 并定点 L 级复审。C0 在首次切换前、C3 接入后，隔离 Android caller 均须用有效合成 Image，经公开 facade 传入非空 CRED 请求、空 `symbolBindings` 与两个精确函数名的 `TEXT_RELATIVE`／`IMAGE_OFFSET` 有界窗口，在资源关闭后读取结果；成员 `KERNEL_VIRTUAL` 窗口仍依赖内嵌符号索引，非空 binding 仍为 pending。同一 caller 的有效调用参数请求也须执行，不能以 null／空集拒绝测试代替。生产文件边界：`CodeControlFlow.kt`、`CodeTaskDataflow.kt`、`CodeInstructionEffects.kt`、`CodeMemberDecoder.kt`、`CodeMemberRelationCoordinator.kt`、`CodeMemberRelationRecipes.kt`、`EngineBridge.kt`；`CodeMemberRelationRecipes.kt` 仅作上述私有入参类型迁移及必要字段读取，CRED 判定规则冻结；调用参数 coordinator、API、JNI、Gradle 和 Android adapter 冻结。测试文件边界为 `engine/src/test/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/{CodeMemberRelationCoordinatorTest,CodeCallArgumentCoordinatorTest,CodeInstructionEffectsTest,CodeFixedPointTest}.kt`、`samples/android-consumer/src/main/java/io/github/nickji2019/kernelsymbolextractor/sample/android/AndroidConsumerSmoke.java` 与 `samples/android-consumer/src/androidTest/java/io/github/nickji2019/kernelsymbolextractor/sample/android/StagedRuntimeTest.java`；最后一个 engine 测试文件仅在固定点用例需要独立组织时新增。文档限本计划、索引、README 的有效成员调用示例与适用 release note。
+
+**参考项目反查与作者自检。** 对照上文的 angr CFG，本设计保留 caller 提供的入口与边界及未知间接边，不引入函数发现；对照 Reaching Definitions，有限观察点只追踪当前关系需要的寄存器与访问，不引入通用内存别名；对照 Ghidra P-code，直接 effect 已由 B 的两个现有 consumer 比较后选择，C 不重造 IR；对照 LLVM 分析缓存，C 只共享同次调用的 decoder，不新增尚无第二个生产关系消费者的窗口缓存；D 才研究跨角色的物理位置键。Capstone 仍停在 adapter，原字／typed parity 继续是精确语义前提。沿两个真实 caller 自检：入口与返回模型不变；成员空集不打开 decoder；非空输入在窗口校验后一次打开并归还 borrow；读取、decode、取消及 close 失败各有终态；内部状态不跨调用存活；generic engine 不依赖 Android native；调用参数仍完整清点不可达字。当前唯一新增边界是成员 decoder 交接的资源 owner 和可达分析的结果 owner；公共合同与下游序列化不变。下一门是非作者只读 design-critic；critic 通过且依现行批准规则批准前，不进入 C1。
+
+**首轮独立复审与修订沿革。** 2026-12-14 只读 critic 报告 `3 blocker / 3 important`。`B-R2C-01` 指出 C1 会通过已连接对象提前切换生产，现改为先冻结 C0 oracle、再仅加未接线方法、C3 才切换退役；`B-R2C-02` 指出 bridge 交接前 close 失败无法表达，现增具名 `HandoffFailed` 与 `RESOURCE`／`CLEANUP` 映射；`B-R2C-03` 指出无返回证明的调用后访问可误成 MATCH，现将其设为 may-return 探索边与不足前沿。`I-R2C-04` 的诊断排序冲突改为保持旧 FIFO／target-first；`I-R2C-05` 明确 LDR 杀目的寄存器与 atomic 不支持的对照；`I-R2C-06` 将伪造原字测试从正向 oracle 排除。独立 caller-read 发现隔离 Android 样例尚无有效 CRED 双窗口请求，现列入 C0 与 C3 的公开入口门禁。上述是设计修订，阻断关闭仍待非作者定点复审；实现和所有产品门仍 `NOT_RUN`。
+
+**C3 文件闭包定点修订（待复审）。** 编码代理在 C3 落笔前发现：旧 `CodeMemberAccess`／`CodeInstruction` 类型退役后，`CodeMemberRelationRecipes.satisfies` 仍以旧访问类型为入参；若保留这些无用类型则违反 C3 退役条件。受影响写入已暂停。现将 `CodeMemberRelationRecipes.kt` 纳入 C3 逐文件范围，仅允许把该私有入参迁移到 `CodeFixedObservation`，并保持现有 CRED 的 role、8 字节宽度、LDR／STLR 方向与 mnemonic 判断逐项等价；不新增关系、改变候选筛选或移动 owner。此为文件闭包修订；2026-12-14 非作者只读定点复审确认该文件是旧入参的必要且充分闭包，`CodeFixedObservation` 足以保留原谓词，结论 `PASS / 0 blocker`。据此恢复 C3 编码；公开报告、资源和完整门仍待实施验证。
+
+2026-12-14，C3 执行中拒绝共享工作树多 writer：适用 `AGENTS.md` §8，且 C0–C2 尚未提交、C3 的共享类型与 decoder owner 强耦合；并行写入会引入冲突和门禁证据失真。合规替代为 Daybreak 单 writer 加非作者只读并行检查；用户未要求知情越过该规则。
+
+**R2-C 设计复审与进入裁定。** 同日非作者定点复审逐项确认首轮六项关闭，另确认可达未知 effect、必要访问的未知 base、预算和迭代中临时观测均不会被当作完整候选；结论 `PASS / 0 blocker`。非作者 caller-read 已复核公开入口，并指出有效 CRED 双窗口隔离调用门禁，现纳入 C0/C3。上段“待复审”是首轮修订时的历史状态，以本段为现行状态。根据用户此前明确允许在修改后的工程规则下由本协调者作进入裁定，且本次无例外越过，R2-C L 级设计现为 **APPROVED**；只授权按 C0→C1→C2→C3 顺序实施与适用验证。C0 完成并通过自己的适用门前不进入 C1；C3 前不得把任何新算法接入生产。真实镜像、设备、正式发布及十五关系完整覆盖仍 `NOT_RUN`／`OPEN`。参考 LLVM 的缓存机制只适用于后续 D；C 只共用同次调用的 decoder 资源。
+
+#### R2-C0 · 旧生产入口兼容基线（CLOSED）
+
+2026-12-14，C0 仅修改批准的两个 engine 测试、隔离 Android 样例及本计划／索引；没有修改 production engine、adapter、JNI、公共 API、Gradle、recipe 或调用参数 coordinator，也没有进入 C1。成员正向 oracle 已把旧 `1..8` 假字替换为经 AArch64 汇编确认的真实机器字，并由旧入口的 typed decoder seam 返回相符 DTO。唯一候选固定为 `COMPLETE / MATCH / usable`、offset `0x780`、`HIGH / CODE_INFERRED`，numeric proof 四项均为 true；三条 observation 保留 `commit_creds` 读／写和 `prepare_creds` 读、原字及 producer chain。独立真实字向量另固定零交集为 `COMPLETE / NO_MATCH / unusable`，两个交集按 offset 升序为 `COMPLETE / AMBIGUOUS / unusable`。空 relation 集仍在 decoder 打开前返回空 `COMPLETE`；混合 CRED／PID 仍按 enum ordinal 返回，未实现项为 `code_member_relation.recipe_not_implemented`，任何非空 binding 使已实现项为 `code_member_relation.symbol_binding_pending`，均为 `PARTIAL / INSUFFICIENT_EVIDENCE` 且无候选。窗口越界在打开 decoder 前以 `INPUT_ACQUISITION / code_member_relation.window_out_of_range` 拒绝。
+
+失败基线固定了旧入口的优先级：open 或 step decoder failure 是 `NATIVE_INTEGRITY`；prepared read failure 是 `RESOURCE / code_member_relation.read_failed`；中断且正常关闭为 `Cancelled(CALLER_REQUEST)`；decoder、读取或取消与 decoder close failure 联合时均由 `CLEANUP / code_member_relation.decoder_cleanup` 覆盖，decoder 精确关闭一次。调用参数旧入口仍全窗口清点：`RET; BL target` 保留不可达位置的 site，外层 `PARTIAL`，frontier 顺序为 `control_flow_frontier`、`all_paths_unproved`；`RET; Other` 无 site，外层 `PARTIAL` 且唯一 report diagnostic 为 `site_census_incomplete`；仅 `BLR` 不新增 site，完整 census 返回空 `COMPLETE`。有效常量 site 固定 producer PC 升序、`MOVZ`／`MOVK` witness 顺序、`SITE_LOCAL_CONSTANT` grade 和 `all_paths_unproved`。
+
+隔离 Android caller 在同一有效合成 Image 上通过公开 `AndroidKernelExtractors` facade 执行非空 CRED 和有效调用参数请求。CRED 使用空 bindings、精确 `commit_creds`／`prepare_creds` 名称及分别为 `TEXT_RELATIVE`／`IMAGE_OFFSET` 的双窗口；原生 decoder 消费与 host oracle 相同的真实机器字。owner 关闭后再读取两份 immutable report，得到 CRED `COMPLETE / MATCH / 0x780` 与调用参数 `PARTIAL / one site / 0x1234`，同时确认 Image 已不可读。
+
+适用验证均为单 writer、JDK 21、Gradle 9.7.0，root 调用带 `--offline` 并禁用配置／构建缓存，root／engine 与 Android 使用批准的固定外置开关。engine 定向命令选择 `CodeMemberRelationCoordinatorTest` 与 `CodeCallArgumentCoordinatorTest`，最终 XML 为 15 tests、0 failures、0 errors、0 skipped。`verifyIsolatedAndroidConsumer` exit 0：父工程 52 tasks（21 executed、31 up-to-date），子工程 71 tasks 全部执行；任务自有 Android Gradle home 在 wrapper 启动时实际下载 Gradle 9.7.0 distribution，故不能把子构建称为完全离线。隔离 host XML 为 17／0／0／0，目标 APK 与 androidTest APK 均重新组装，解析检查通过。随后在 Pixel_5 API 33 ARM64 emulator 上只运行 `StagedRuntimeTest#readsCredAndCallArgumentReportsAfterPreparedOwnerClose`，1／0／0／0，runner 正常结束；模拟器以不保存 snapshot 的方式关闭。首次 engine 编译只因测试误用不存在的 `effects` accessor 失败，定点改为当前合同的 `witness` 后连续两次定向门通过，不是设计或旧行为矛盾。
+
+C0 不把矛盾原字作为正向 oracle。该输入必须在 C2 对照中成为新 effect 的具名未知反例；旧数据流可达 CASA／STSET／STCLR 与 B effect 尚不覆盖的差异也已预登记到 C2，C0 不改旧实现或为其伪造通过。完整 engine、真实镜像、真实设备、正式发布和十五关系完整覆盖均 `NOT_RUN`。C1 的后续实施状态见下节；C0 证据本身未因 C1 改写。
+
+#### R2-C1 · 未接线固定点 CFG／数据流 shadow（CLOSED）
+
+2026-12-14，C1 只在 [CodeControlFlow](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeControlFlow.kt) 与 [CodeTaskDataflow](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeTaskDataflow.kt) 增加独立内部类型及 `buildFixedPoint`／`analyzeFixedPoint` 方法，并新增 [CodeFixedPointTest](../../engine/src/test/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeFixedPointTest.kt)。旧 `build`／`analyze` 的签名和正文调用关系保留；源码搜索确认 production coordinator 仍只调用 `CodeControlFlow.build` 与 `CodeTaskDataflow.analyze`，EngineBridge、CodeMemberDecoder、调用参数 coordinator、公共／Android 入口均无 `CodeFixed*`、`buildFixedPoint` 或 `analyzeFixedPoint` 引用。本批没有接入生产、修改 C0 oracle 或进入 C2/C3。
+
+新 CFG 节点保存同一 `CodeWordRecord` 的 raw word、坐标和 typed decode；按旧 FIFO 遇见顺序解码，条件分支 target-first，frontier 最多展示 32 项。固定点边区分 `PROVEN`、`MAY_RETURN` 与 `UNKNOWN_FALLTHROUGH`：环本身不再降低完整性；`BL`／`BLR` 的直落只作为 may-return 探索并保留不足，`BR`、Other、Undecoded、缺目标、越界、坐标不一致及地址溢出分别具名。抽象解释使用无符号 PC 升序工作队列；31 个通用寄存器的有限值域只有有界原因集合的 Unknown 或 task-base origin／signed displacement／producer set 的 TaskRelative。相同 origin 和 displacement 才合并精确值；冲突先成为 Unknown，只有它实际影响相关 memory base 才产生 `UNKNOWN_BASE`，因此在相关访问前被完全覆盖的冲突不误降整个角色。任何可达的 unknown effect、Other 或 Undecoded 仍立即保留枚举不完整前沿，因为当前 effect 无法证明其不影响相关内存或控制流。
+
+transfer 复用 B 的唯一 `CodeInstructionEffects`：MRS SP_EL0 建立 task base；同宽 X MOV 复制；原字／typed 一致的 ADD／SUB immediate 做 checked displacement；W32 或非 task 写杀精确值；LDR 由最终稳定入状态枚举访问后杀目的寄存器，STR／STLR 不杀被存值；调用清除 X0–X18 与 X30。最终工作队列收敛后才按 PC 枚举并去重观测，中途候选不写入结果。C1 用真实 ADD 原字跑通循环正例，B suite 同时保留真实 ADD／SUB 的无移位及 LSL #12 正例；矛盾 ADD 原字和 CASA 作为 `UNKNOWN_EFFECT` 反例。may-return 后使用 callee-saved X19 的局部访问可以保留，但结果仍不完整；连续 LDR 用例证明第一条先观察、随后目的寄存器被杀，第二条形成 `UNKNOWN_BASE`。
+
+`CodeFixedBudgetLedger` 可由未来同次调用的多个角色共享，但 C1 尚无 production owner。默认上限固定为 node 4,096、edge 8,192、state changes 16,384、observations 4,096、每值 provenance 16；达到上限不返回完整证明，分别形成具名前沿。测试逐个覆盖计数器的 0、1、默认 MAX 与 MAX+1，并通过集成图覆盖 node／edge／state／observation／provenance 截止。实际 4,096 节点和 4,097 节点的同轮合成测量为约 8,940,667 ns、当前线程分配 7,248,744 bytes、采样净 heap 变化 7,339,904 bytes；该数值是同一 JUnit JVM 的一次合成分配测量，不是生产峰值或真实镜像资源承诺。
+
+作者自检时第一次 gate 因 Kotlin `return@when` 语法错误停止在编译；修正后第二次 gate 揭示循环 join 对一个随后被 ADD 完全覆盖的寄存器过早产生全局不足。按设计根因修为“join 保留 Unknown 原因，相关使用时才 materialize frontier”，没有降低判据或修改旧入口。其后补查还修正了 fallthrough `pc + 4` 的溢出前沿、无关窄写不立即降低完整性，以及 provenance 1／16／MAX+1 覆盖。取消测试在 CFG dequeue／decode 后和 fixed-point dequeue／最终枚举前抛出，证明同步中止且无后台工作。
+
+最终定向命令使用批准的 JVM 固定外置输出、JDK 21、Gradle 9.7.0、root `--offline`、单 worker、无配置／构建缓存。最新 `CodeFixedPointTest` 为 11／0／0／0，`CodeInstructionEffectsTest` 为 9／0／0／0，合计 20／0／0／0。最终同轮把 C0 两个旧生产入口类一起回归，`CodeMemberRelationCoordinatorTest` 13／0／0／0、`CodeCallArgumentCoordinatorTest` 2／0／0／0；四类合计 35／0／0／0。最终 `git diff --check` 为 PASS。完整四小时 engine、Android、真实镜像、真实设备、C2/C3、正式发布与十五关系完整覆盖均 `NOT_RUN`。C1 的关闭只允许按顺序另行开始 C2；新 shadow 仍不能产生任何公开报告。
+
+#### R2-C2 · C0 oracle／固定点 shadow 对照（CLOSED）
+
+2026-12-14，C2 没有接线或修改 `CodeMemberRelationCoordinator`、EngineBridge、CodeMemberDecoder、公共／JNI／Android 生产入口；只定点修正 C1 shadow 的两项语义并扩充已批准测试。第一，CFG 不能只凭 typed control-flow mnemonic 推导后继：B／条件分支／BR／BL／BLR／RET 的 operand shape 若不能由 `CodeInstructionEffects` 证明，节点形成 `UNKNOWN_EFFECT`，不建立错误后继；坏 shape RET 也不能满足可达返回证明。第二，当前固定点只服务 CRED recipe，最终枚举及 `unknown_base` 相关性只覆盖 recipe 消费的 LDR／STLR；无关 STR 的 unknown base 不再虚假降低完整性，必要 STLR 的 unknown base 仍形成具名前沿。生产旧 `build`／`analyze` 及 C0 oracle 期望均未改。
+
+新增对照以同一组真实有效 ARM64 raw word 与相符 typed decode 分别运行 C0 旧 facade 路径和 C1 未接线 fixed-point。唯一、零、多个候选分别逐项核对 `MATCH`／`NO_MATCH`／`AMBIGUOUS`、外层 `COMPLETE`、usable、候选 offset、位置、Image offset、方向、宽度、task-base origin、producer PC、encoded word、typed instruction chain、access role、来源 `ResourceOrigin`、numeric proof、confidence、verification、诊断空集和候选顺序。两个 CRED 角色图和数据流显式共享同一个 `CodeFixedBudgetLedger`，并核对总 node 计数；另有独立用例证明前一角色消费的 node 额度会使后一角色具名 `NODE_BUDGET`，不会为每个窗口重新获得全额预算。
+
+明示批准差异独立固定如下：收敛循环可完整枚举；unknown effect 与 CRED 必要 LDR／STLR unknown base 均不足；BL 与 BLR 后只保留 may-return 局部证据且整体不完整；真实 CASA `0xc8a17c02`、STSET `0xf820305f`、STCLR `0xf820105f` 依 PC 顺序产生 `UNKNOWN_EFFECT`，不沿用旧数据流的原子访问正例；typed ADD 配矛盾 raw SUB 仍为具名 unknown；node／edge／state／observation／provenance 各预算耗尽均不返回完整证明。条件分支 target-first 的 CFG 诊断顺序仍由 C1 用例固定；C2 新 atomic 序列进一步固定稳定数据流诊断为 64、68、72。无关 STR unknown base 的完整正例不是差异，而是关闭设计要求的虚假 `PARTIAL`。
+
+作者首次定向 gate 在编译阶段发现 `CodeTaskDataflow` 缺少新使用的 `CodeWordRecord` import；定点补齐后相同 gate 通过，没有修改判据。最终命令继续使用批准的固定 JVM 外置输出、JDK 21、Gradle 9.7.0、`--offline`、单 worker、无配置／构建缓存，并同时运行 fixed-point、共享 effects、C0 成员与调用参数四类：`CodeFixedPointTest` 15／0／0／0、`CodeInstructionEffectsTest` 9／0／0／0、`CodeMemberRelationCoordinatorTest` 14／0／0／0、`CodeCallArgumentCoordinatorTest` 2／0／0／0，合计 40／0／0／0；其中 C2 新增 5 项。源码搜索仍确认 production coordinator 只调用旧 `CodeControlFlow.build`／`CodeTaskDataflow.analyze`。完整四小时 engine、Android、真实镜像、真实设备、C3、正式发布与十五关系完整覆盖仍 `NOT_RUN`；C2 关闭不授权生产切换。
+
+#### R2-C3 · 固定点成员关系生产切换（CLOSED）
+
+2026-12-14，成员关系生产入口已切换为 C1/C2 固定点实现；调用参数 coordinator、公共 API、JNI、Android production adapter 与 Gradle 均未修改。非空且已校验请求每次只打开一个 decoder，bridge 把 raw step 投影为携带真实机器字和 typed DTO 的 `CodeWordRecord`，两个 CRED 角色窗口共用同一个 `CodeFixedBudgetLedger`，依次调用 `buildFixedPoint`／`analyzeFixedPoint`。稳定 `CodeFixedObservation` 映射回 C0 已冻结的候选、位置、offset、方向、宽度、来源、producer 和完整性字段；`CodeMemberRelationRecipes.satisfies` 仅按已批准闭包把私有入参迁移到该 observation，CRED 的 role、8 字节宽度、LDR／STLR、方向与 mnemonic 谓词不变。空集、混合实现／未实现 ID、非空 binding pending、窗口校验和 decoder 打开顺序保持 C0 优先级。旧 `CodeControlFlow.build`、`CodeTaskDataflow.analyze`、`CodeInstruction`、`CodeInstructionNode`、`CodeControlFlowGraph`、`CodeMemberAccess` 与 `AccessDirection` 已退役；源码搜索未见旧调用或运行时 fallback，调用参数路径也没有 `CodeFixed*` 引用。
+
+decoder owner 的 open→wrapper handoff 已闭合：raw open 成功后，包装对象或 `Ready` 分配的 `RuntimeException`／`OutOfMemoryError` 均由 bridge 尝试精确关闭 raw decoder；关闭成功返回内部 `HandoffFailed(cleanupFailed=false)` 并映射 `RESOURCE / code_member_relation.decoder_handoff`，关闭自身以 RuntimeException／OOME 失败则返回 `cleanupFailed=true` 并映射 `CLEANUP / code_member_relation.decoder_handoff_cleanup`。成功交接后 coordinator 是唯一关闭者；末次解码、immutable report 构造后且关闭前还有最终取消检查，decoder close failure 仍覆盖暂定成功、拒绝、失败或取消。定向生命周期用例覆盖包装 OOME、raw close 正常／RuntimeException／OOME、最终检查点取消及取消叠加 cleanup failure。
+
+切换后的只读复查发现同一 Other／Undecoded 节点可能由 CFG 先记 `OTHER`／`UNDECODED`，再由 dataflow 重复展示 `UNKNOWN_EFFECT`；另有图中不存在的后继可能由两层重复命名。这不是批准差异，因此当时正在执行的 pre-fix 完整 engine 门被中止且不记 PASS。根因修复保留 Unknown 对状态和完整性的保守影响，但同一 PC 已由图具名时不重复展示 unknown effect，并让缺失／越界后继只由 CFG 命名。精确公开回归固定每角色 Other 顺序为 `reachable_other`、`successor_out_of_window`、`reachable_return_missing`，Undecoded 为 `reachable_undecoded`、`reachable_return_missing`；coordinator 只投影已经包含 graph frontier 的 `flow.frontiers` 一次，继续沿用公开前 16 条展示上限。修复后最终定向四类为 `CodeFixedPointTest` 15／0／0／0、`CodeInstructionEffectsTest` 9／0／0／0、`CodeMemberRelationCoordinatorTest` 14／0／0／0、`CodeCallArgumentCoordinatorTest` 2／0／0／0，合计 40／0／0／0。
+
+最终完整 engine 在上述修复后重新运行，72 个 XML suite 为 837 tests、0 failures、0 errors、42 skipped，Gradle `BUILD SUCCESSFUL`（6m37s）；42 项环境条件 skip 保持 `NOT_RUN`。Android／发布／consumer 同一广门执行 `:android:testDebugUnitTest`、release AAR、debug androidTest APK、native AAR、三项 API 扫描、publication metadata 与 isolated Java／Android consumers，121 tasks（33 executed、88 up-to-date）全部成功。Android host 为 30／0／0／3（7 suites），隔离 Android host 为 17／0／0／0；staging 有 70 个文件。最终 release AAR SHA-256 为 `8b3bfaaa943fdd2fd9647fca967d06bfa6b0a0b58b189d27fd64355d24835fb5`，库 androidTest APK 为 `6386ef52569f523bd3444fffd1e4056b075056f55cc6b22bc017836ff023668e`，隔离目标 APK 为 `7c6053063fd5d66720e2ddcb80dfbd370b0ee2de86cc05cd2f684438f0db7723`，隔离 androidTest APK 为 `c5738932d0ee871ee462f249f47a31a83cfac90871d69d67caf3271fe1ec3119`。
+
+同一最终 APK 在临时 `KSE_C3_FINAL_API31_20261214`、API 31、ARM64、4 KiB page emulator 上运行。公开 facade 的 `StagedRuntimeTest#readsCredAndCallArgumentReportsAfterPreparedOwnerClose` 为 1／0／0／0，实际在 owner 关闭后读取有效双窗口 CRED `MATCH / 0x780` 与调用参数 `one site / 0x1234`；库侧六个 project-authored parity、targeted control-flow／atomic／move-wide、PC overflow／thread／interrupt、独立 handle／bounded repeated decode、partial-open cleanup、JNI typed exception／handle reuse 生命周期方法为 6／0／0／0。临时 AVD 已删除，`adb devices` 无残留。最终 `git diff --check` 通过；非作者实现复查结论为 `0 blocker / 0 important`。唯一非阻断建议是把 `CodeTaskDataflow` 中历史 “C shadow” 注释改成当前 CRED recipe 描述；为不使最终行为门失效，本批不作纯注释改动，留待后续文档／注释批。
+
+高位 PC 排序担忧经入口边界排除：`resolveWindow` 要求无符号 `imageEnd` 不大于正的 `Arm64Image.size()`，而可读资源大小不超过 `Long.MAX_VALUE`，故公开有效 text-relative 窗口不会跨过该界；旧 signed 与新 unsigned producer PC 排序在可接受输入上等价，无需新增假设性门。C3 只关闭 R2-C 的生产切换与本地／模拟 Android 适用门；真实 kernel image、物理设备、十五关系完整实现、正式签名／Maven Central 发布和 downstream consumer production integration 仍为 `NOT_RUN`／`OPEN`。R2-D、R2-E 仍只是路线图，本批未进入。
+
+#### R2-D · 观测账本必要性重评（设计裁定）
+
+2026-12-14，C3 适用门关闭后沿两个真实入口只读核对。成员入口的 [CodeFixedObservation](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeTaskDataflow.kt) 已含节点 `CodeWordRecord` 的 PC、Image offset、原字、typed instruction、task-base 来源、定义链、位移、宽度和方向；coordinator 的 `FixedSite` 再附角色。调用参数入口每次只选择一个 caller 窗口，全窗口清点直接 `BL`，与成员入口是两次独立阻塞调用，没有共同 decoder、借用或结果生命周期。当前只有 CRED 一个生产成员 recipe；没有可观测的第二个生产消费者要求跨窗口缓存或通用观测对象图。
+
+因此 D 当前只裁定物理身份与完整性边界，不实施新的通用账本或跨入口缓存。一次成员调用内物理站点以同一个被借用 `Arm64Image` 的 Image offset 为键，同时核对 text-relative PC、原字和 typed decode 一致；角色是该物理站点的引用，不成为第二条独立指令。全窗口调用点 census 与可达成员证据的完整性仍分开，不能合成一个布尔值。E 直接消费 C3 的不可变观测和图节点，在 recipe 内做调用内分组；若以后有第二个生产 relation、同次调用的真实复用边界或可重现重复解码开销，再登记 D 的缓存／账本实现及其失效条件，按当时公共终态、owner、失败面重新分级。本裁定不声称 D 代码 `CLOSED`，也不自动批准 E。
+
+2026-12-14 路线裁定：本段取代 R2 总目标原写的“多个窗口共享解码结果”承诺，保留一次调用唯一 decoder owner、关系级预算及独立窗口完整性；C3 已按角色重复解码，D 不把缓存伪记为已实现。重叠窗口可能多耗解码工作和关系级预算，导致更早出现 incomplete；先用 E 的物理身份约束关闭错误独立证明，实际出现第二消费者或可重现重复解码成本时再设计缓存、预算记账和失效条件。此裁定影响 R2-D 的实现范围，不改变 C3 已记录的门禁结果，也不宣称性能门已通过。
+
+**参考项目双向对照。** [angr Reaching Definitions](https://docs.angr.io/en/latest/api/angr.analyses.reaching_definitions.html) 的观察点及 use-def 链支持按必要站点保存定义证据；其通用别名、跨函数和完整依赖图对单个 CRED recipe 无当前消费，不能照搬。 [LLVM New Pass Manager](https://llvm.org/docs/NewPassManager.html) 只有在相同 IR 单元与有效性可判时缓存分析结果，并明确缓存失效的复杂度；本库两个 Code 入口无同次调用的相同分析单元，故不建持久 analysis manager。现成 angr／LLVM 组件需要 Python／LLVM IR 与运行时，不能直接成为 Android AAR 的小型私有映射。与参考相同的是按观察点和作用域保存证据，不同的是仅使用本调用已有 DTO、无新依赖和跨调用状态。重评反查没有发现缺少账本类就无法表达物理身份的能力缺口；真正缺口是 recipe 目前会把不同角色对同一物理站点的引用重复计数。
+
+**源码可见的风险。** [显式窗口选择](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeMemberRelationCoordinator.kt) 按 relation ID 和函数名匹配角色，没有排除重叠或完全相同的物理区间；[CRED 判定](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeMemberRelationRecipes.kt) 同时需要 `commit_creds` LDR、STLR 与 `prepare_creds` LDR。若两角色窗口指向同一机器字，现有位移交集可让同一 LDR 同时充当两份所谓独立来源，配合 STLR 得到 `MATCH / HIGH`。这是静态源码推论，尚无运行反例；E 必须以合成正反 corpus 验证并修复，不能把配置了两个角色等同于两条物理证据。重叠窗口中若确有不同物理站点，仍应允许成立，不做全局重叠禁令。
+
+#### R2-E · CRED recipe 迁移与物理证据独立性（L 级设计已批准）
+
+**目标与范围。** 只迁移已实现 CRED 的角色筛选、站点组合、候选约束、numeric proof、confidence 和 verification 到现有 `CodeMemberRelationRecipes` owner。成员 coordinator 保留请求／窗口规划、唯一 decoder 与预算 owner、逐角色分析、未实现 ID 与 binding pending 优先级、最终 `CodeMemberRelationReport` 组装和取消／清理；recipe 输入是每角色不可变 `CodeFixedObservation`、所属图的只读节点索引及完整性／frontier，不重新读取 Image 或解码。可以在同一 recipe 文件内定义一个仅供本次内部交接的 `RoleEvidence` 值，不新增 registry、DSL、公共 SPI、批量 API 或全局缓存。调用参数入口和其全窗口 census 完全冻结，不新增 relation ID，不改变 native/JNI、Maven 或 caller-owned 序列化。
+
+**物理键与冲突。** 同一成员调用只有一个 `Arm64Image`，因此 `imageOffset` 是物理站点主键；相同键的 PC、原字或 typed decode 若不一致，不能任选一个，CRED 返回 `INSUFFICIENT_EVIDENCE`、外层 `PARTIAL` 和具名 `code_member_relation.physical_site_conflict`，不产可用候选。两个新标识均须出现在 `CodeRelationDiagnostic.code().value()`，`message` 只是展示文字；不能沿用只设置 `message` 的 `incomplete(id, String)` helper。相同物理键、内容一致但角色不同是一个站点的两次角色引用。物理分组只合并指令身份，不合并或任选整条 `CodeFixedObservation`：不同角色和不同入口抽象状态下的位移、task-base 来源与定义链各自保留，再按物理键限制独立证明。图的可达性、may-return、unknown effect／base、预算和候选枚举完整性仍用 C3 各角色终态分别保存；recipe 只有所有必要角色完整时才判断 `MATCH`／`NO_MATCH`，不拿某角色的完整性覆盖另一角色。冲突与重复都不改 Image 内容，也不把输入窗口重叠本身判为请求无效。
+
+2026-12-14 实施前定点澄清：身份一致性核对实际覆盖每个角色只读 `graph.nodes` 中的全部有界节点，因此同时覆盖用于证明的 access record 与其 producer records；相同 producer 只作为定义链内容，不成为第二个独立 access。位移、task-base 来源、producer chain 和角色观察仍保留在各自 `CodeFixedObservation`，不因物理指令身份一致而合并语义状态。本澄清收紧已批准冲突判据，不扩大文件、公共终态或资源 owner。
+
+**CRED 判定。** 对每个有符号位移，分别收集满足现有 8 字节谓词的 `commit_creds` LDR、`commit_creds` STLR、`prepare_creds` LDR，按物理键去重。只有三类中存在物理键两两不同的三元组，才形成一个有效候选；同一 LDR 在两个角色下出现不能同时充当两类证明。对每类按物理键排序并只检查前 3 个不同键，至多 27 种组合即可判三类是否有两两不同的选择，因为另外两类至多排除两个键。选中的三元组按现有类别顺序构造 observation，定义链仍按 C3 规则；无跨角色重复时保留 C0/C2 的全部 observation 内容和顺序。有重叠但存在独立三元组时，报告中只放用于证明的确定性最小三元组，不把额外同位置角色引用包装成独立支持。只有重复引用而无独立三元组的相交位移不是 `NO_MATCH`，返回 `INSUFFICIENT_EVIDENCE`、`PARTIAL`、无候选及具名 `code_member_relation.physical_evidence_not_independent`。所有必要类别均出现且完整，但位移交集为空时仍为 `NO_MATCH`；缺必要类别仍沿用 `required_site_missing`。独立三元组形成的不同 offset 数为 1 时 `MATCH`，大于 1 时 `AMBIGUOUS`，候选按 offset 升序；重复引用形成不了的 offset 不计入候选数。`HIGH`／`CODE_INFERRED` 和四项 numeric proof 为 true 仅随独立三元组产生，不能由重复角色标签撑起。
+
+**调用、失败和资源自检。** 空 relation 集仍在 decoder 打开前返回空 `COMPLETE`；未实现 recipe 仍先于非空 binding pending 判定，已实现 CRED 的 binding pending 仍先于角色规划。窗口越界、decoder hard failure、取消与 close failure 的 C0/C3 阶段和优先级保持。recipe 在所有角色稳定观测准备完成后同步运行，前后检查取消；它不拥有 reader、borrow、decoder、线程、缓存或可关闭资源。候选构造可使用图节点中现成原字／typed 记录，不重新访问底层 Image。物理键冲突与重复身份是关系证据不足，不伪报 native failure。除上述重叠／重复修复的明示公开差异，正常窗口的 terminal、status、usable、候选与 observation/proof 字段必须与 C0/C2 逐项相同；若产生其它公开差异，暂停生产接入并定点 L 级复审。
+
+**逐文件范围与门禁。** 生产只改 `engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeMemberRelationCoordinator.kt` 与同目录 `CodeMemberRelationRecipes.kt`；公开合同说明只改 `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/CodeRelationDiagnostic.java` 的 Javadoc，列出 `physical_site_conflict` 与 `physical_evidence_not_independent` 两个稳定 code 及其含义；测试改 `engine/src/test/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeMemberRelationCoordinatorTest.kt` 与 `samples/android-consumer/src/androidTest/java/io/github/nickji2019/kernelsymbolextractor/sample/android/StagedRuntimeTest.java`，文档为本计划、MASTER 索引、README 和适用 release note。C0/C2 正常唯一／零／多候选 oracle 先保持原样；新增完全重叠同一 LDR＋STLR（必须不足）、重叠但各角色有物理不同 LDR（允许 MATCH）、同键矛盾 raw／PC／typed（必须不足）、重复位置下多个 offset、未知 frontier 与重复混合、空集／binding／未实现优先级、取消与 cleanup 正反输入。同键矛盾若不能经正常公开输入构造，可在私有 recipe 交接边界注入观测；公开 caller 门不造伪 Image 状态。检查每个候选的物理键唯一、角色、原字、定义链、proof、confidence 和 public 终态；边界覆盖 0／1／3／4 个站点及现有 4,096 观测上限，不能用 O(N³) 无界组合。先定向 engine，再完整 engine、Android host／JNI lifecycle、AAR、隔离 Java／Android caller、publication metadata；公开 Android 正常双窗口 CRED 和调用参数有效请求在资源关闭后读取；暂存 AAR 的隔离 Android caller 还须用重叠窗口负例，在关闭 owner 后断言 `Completed`、`PARTIAL`、`INSUFFICIENT_EVIDENCE`、`usable=false` 及 `code().value()` 为 `code_member_relation.physical_evidence_not_independent`。完整 XML 记实际通过／失败／错误／跳过；真实 boot image、物理设备、下游生产集成与正式发布另记 `NOT_RUN`。下方设计门记录 D／E 的审查与批准状态；本段自身不宣称生产实现已经完成。
+
+2026-12-14 设计门：作者沿公开 Java／Android 调用、同步返回、失败优先级、取消、decoder close 与 borrow 终结、依赖方向及旧 oracle 逐项自检并修订原设计。非作者 caller-read 确认重叠窗口输入合法，`Completed` 中的关系状态、可用性与稳定 code 可在 owner 关闭后读取，要求补入公开 Javadoc 与隔离 Android 负例；均已补入。非作者 design-critic 初审 `2 blocker`：旧“共享解码结果”承诺与现实现矛盾、新 stable code 未保证出现在公开字段且缺 Javadoc；原位修订后定点复审 `PASS / 0 blocker`。依据用户此前允许 Lead 自行批准的裁定，现批准 R2-D 的无代码路线裁定及 R2-E 上述 L 级设计，准予 E 按列明范围实施；此批准不代表任何实现、真实镜像、设备或发布门已通过。
+
+**R2-E 实施与验证（2026-12-14，CLOSED for local engine behavior）。** 成员 coordinator 现只准备每角色不可变 evidence 并保留请求、窗口、decoder、关系级预算、取消、清理和最终报告 owner；CRED recipe 接管角色筛选、物理身份、独立三元组、候选、numeric proof、confidence 与 verification。物理身份按 `imageOffset` 分组，检查各角色全部有界 `graph.nodes` 的 PC、原字和 typed decode，因此 access 与 producer records 都受同一冲突判据；相同 producer 不计作独立 access。每个位移三类各只取按物理键排序的前三项，最多 27 个组合；独立组合不存在但有重复交集时返回 `PARTIAL / INSUFFICIENT_EVIDENCE / unusable` 和稳定 code `code_member_relation.physical_evidence_not_independent`，身份冲突使用 `code_member_relation.physical_site_conflict`。普通非重叠唯一／零／多候选的 observation 内容和顺序保持旧 oracle。
+
+最终定向 XML 为 `CodeMemberRelationCoordinatorTest` 21／0／0／0、调用参数 2／0／0／0、固定点 15／0／0／0、共享 effect 9／0／0／0，合计 47／0／0／0。新增覆盖完全重叠负例、重叠但三物理站点正例、access 冲突、producer-only PC／raw／typed 三类冲突、frontier 优先级、重复-only offset 与独立 offset 并存、每类 4 key 但只需前 3 key，以及候选角色、物理键、原字／定义链、proof、confidence 和终态。修复后无过滤 engine 门为 72 个 XML suite、844 tests、0 failures、0 errors、42 skipped，Gradle `BUILD SUCCESSFUL`（6m51s）；42 项环境条件 skip 保持 `NOT_RUN`。非作者对最终生产快照定点复查为 0 blocker／0 important。
+
+Android／制品广门第一次在新增隔离 instrumentation 测试编译时因测试方法未声明 `PreparedResources.close()` 的 `IOException` 停止；只修正测试签名后，同一门 121 tasks（26 executed、95 up-to-date）成功，Android host XML 为 30／0／0／3、隔离 Android host 为 17／0／0／0，JNI/AAR、三项 APK API 检查、publication metadata、隔离 Java 与 Android consumer 均完成。随后按审查收紧的 producer 身份范围只改 recipe 私有一致性检查及 engine 测试；该收紧不改变 staged overlap 输入、JNI/native、公共合同或 consumer 入口。为响应用户对验证耗时的质疑，本批只保留一次修复后的定向和完整 engine 回归；未受 producer 私有检查影响的 Android／JNI／AAR／consumer／publication 门没有在最后三项冲突测试之后重复；最终 main JAR／staging bytes 的再次身份核对保持 `NOT_RUN`，不得把较早广门摘要当作最终发布物摘要。新增隔离 Android overlap 负例已经编译和打包，但未在模拟器或物理设备执行，故其关闭 owner 后的运行断言仍为 `NOT_RUN`。真实 kernel image、物理设备、十五关系完整覆盖、downstream production integration、正式签名与发布均未运行；本地实现关闭不授权这些结论。
+
+2026-12-14，按已批准 E 设计补齐唯一 runtime 缺口，并遵守用户减少重复测试的要求，不重跑其它广门；本段结果取代上段对最终 staging identity 与隔离 overlap runtime 的历史 `NOT_RUN` 状态。用最终生产快照重新生成本地 unsigned staging `0.1.0-20261215.015312-1`；主 JAR 与对应 staged JAR 的 SHA-256 均为 `e1f4c6eb2270cbddf2283ad893e6d2dc2c64af5f1e8a638f8f4857fc66820b7d`，release AAR 与 staged AAR 均为 `8b3bfaaa943fdd2fd9647fca967d06bfa6b0a0b58b189d27fd64355d24835fb5`。隔离 Android sample 首次最小构建在任务解析阶段因没有向子工程注入 `ANDROID_HOME` 停止，未编译或运行测试；按根构建既有 SDK 路径注入后只重试一次，`assembleDebug assembleDebugAndroidTest verifyResolvedKseArtifacts` 成功。目标 APK SHA-256 为 `9b3c4ec6c1607441ab1b9756da5c921352aecea80d90bf835f2f4dbcb1a25b45`，测试 APK 为 `a172963717972d8e25d42ad34de11ace083204668d0424a82a67547594e10f74`；设备内已安装 APK 的 SHA-256 与两者分别一致。
+
+临时 AVD `KSE_R2E_FINAL_API31_20261214` 使用 Pixel 5 device profile、API 31 Google APIs arm64-v8a system image和 4,096-byte page。只执行 `StagedRuntimeTest#overlappingCredEvidenceRemainsInsufficientAfterPreparedOwnerClose`，runner 报告 1 test、0 failures、0 errors、0 skipped，`OK (1 test)`；该公开调用在 prepared owner 关闭后断言 `Completed`、`PARTIAL`、`INSUFFICIENT_EVIDENCE`、`usable=false`、无候选及 `code().value() == code_member_relation.physical_evidence_not_independent`。这是 synthetic sample 和 Android 模拟器证据，不是物理设备、真实 boot image 或 downstream production 集成。运行后关闭并删除临时 AVD，`.avd`／`.ini` 均不存在，AVD 列表无该名称且 `adb devices` 为空。至此 R2-E 批准的本地 synthetic/runtime 门关闭；未执行范围仍为真实 kernel image、物理设备、十五关系完整覆盖、downstream production integration、正式签名与正式发布。
+
+#### R2-F0 · 同源真实 Image 的 CRED 能力探针（M 级，仅诊断）
+
+**问题与假设。** 2026-12-14 对当前调用者与源码只读复核：空 `symbolBindings` 加显式有界窗口已能分析 CRED；binding 的未来用途是表达任意 IDA 名称与角色的映射，但当前非空 binding 仍返回具名 pending；它只有起点、没有结束边界，不是新增 relation 的数据流前置。本批不改变已批准的“bindings 后再新增 relation”路线，也不使 pending 变可用。更直接的未知是现有 CRED 在真实函数上能否越过 BTI、成对保存和可达调用而形成完整关系证据。静态检查显示这些位置可能触发 `OTHER`、`UNKNOWN_EFFECT` 或 `MAY_RETURN`；只以实际 KSE 报告确定下一批设计，不能把推测写成通过或内核支持。
+
+**固定输入与调用。** 使用现存且不移动的 `build/test-input/aosp-gki66-12996908/kernel-6.6`（raw ARM64 Image，SHA-256 `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`）和同目录 `System.map`（SHA-256 `4363df902a7af6c2ff4a6c9e5431f289a6049d5e845e1e97d029271786907f10`）。map 的 `_text` 是 `ffffffc080000000`，由下一符号界定的 `prepare_creds`、`commit_creds` `TEXT_RELATIVE` 半开窗口分别为 `[0xe1e9c, 0xe2198)` 与 `[0xe2444, 0xe274c)`。官方[预构建提交](https://android.googlesource.com/kernel/prebuilts/6.6/arm64/+/03d9617ce33d06b494b900b69fb41421eba25c00)将 build `12996908` 对应 common `807ce3b4f02f`；该提交的 [cred.c](https://android.googlesource.com/kernel/common/+/807ce3b4f02f/kernel/cred.c) 区分 `real_cred` 与 `cred` 的读取及发布。后者只是独立语义线索，不把源码字段推成 KSE 已验证数值。执行前除全文件摘要外，还须把 map 推得的两个入口偏移与 raw Image 的已知 AArch64 函数入口形状及邻近调用指令作只读坐标核对，不记录原字；不符时停止，不能把错误映射误判为分析前沿。核对通过后，Android 隔离 sample 才通过最终 staged AAR 的公开 facade 准备这一份 raw Image，传 `textImageOffset=0`、`{CRED}`、空 bindings、上述两个窗口；输入、staged JAR/AAR、安装 APK 的身份在执行前核对。不同来源同核与符号窗口的正确性仍由 caller 负责。
+
+**参考概念及设计后反查。** [angr CFGFast](https://docs.angr.io/en/latest/analyses/cfg.html) 接受显式 `function_starts`；本探针同样给明确入口，但仍用 caller 的半开窗口和 KSE 的可达性前沿，不采用其默认全二进制扫描。[drgn SymbolIndex](https://drgn.readthedocs.io/en/latest/api_reference.html) 把符号名、地址和大小关联，重名与重叠不能任意取首项；本探针使用同构建 map 的下一符号定界，不让库隐式猜界。[Volatility 3 Module](https://volatility3.readthedocs.io/en/latest/volatility3.framework.interfaces.context.html) 将符号表放在带 offset／可选 size 的模块上下文；这里仅有一次 `Arm64Image` 借用和显式坐标，不引入常驻 context 或新依赖。反查表明，本问题首先需要现有公开入口的实际终态，而不是先加关系 recipe、缓存或新的 binding owner。
+
+**范围与停止条件。** 只增补 `samples/android-consumer/src/androidTest/java/io/github/nickji2019/kernelsymbolextractor/sample/android/StagedRuntimeTest.java` 的一个可选真实输入探针及本计划／MASTER 索引；不改生产、公共模型、JNI、Gradle、decoder 或其它测试。测试从临时模拟器的 app 私有文件读取，按固定摘要验证输入，再用现有阻塞入口获取报告；记录 outcome、report terminal、CRED status、usable、候选数／offset、全部诊断的稳定 code 与无原字的 frontier 理由。不得把镜像字节、原始指令、用户路径或完整 Image 内容写入日志。若 `MATCH`，须另核对候选与同构建独立线索；若不足或失败，记录实际阶段与原因，绝不改测试期望让它“通过”。只执行这一个方法一次；输入缺失或 SDK／模拟器不可用记 `NOT_RUN`；摘要、坐标或安装身份不符记身份失败；读取／安装失败记对应失败，均停止而不反复试错。保留现存输入，不复制进 source/build 新位置；临时 app 数据与 AVD 由本次运行拥有并在返回前清理。仅本测试 APK 的定点编译、最终 staged 身份核对和一次 API31 arm64 4 KiB 隔离调用为适用门；没有生产改动，不重跑完整 engine／JNI／publication。记录 library version、request revision、输入指纹与完整终态摘要；这次探针不是 boot 容器、真实设备或十五关系支持证据，后续真实支持判据仍须独立 L 级设计与验证。
+
+2026-12-14 进入裁定：作者已沿隔离 Android caller 核对入口、固定输入、显式窗口、报告与失败、prepared owner／decoder 终结和清理，不改变生产依赖或支持判据。只读 host 坐标预检确认 raw Image header、两个窗口的四字节对齐和预期入口形状均符合，窗口内直接 `BL` 数分别为 11／10；未输出原始机器字，预检不替代 KSE 实跑。非作者设计检查指出坐标核对、身份失败与 `NOT_RUN` 分类及 binding 现在时表述，原位修订后定点复审 `0 blocker / 0 important`。按用户既有自批授权，批准本 M 级测试专用探针及单次诊断；若发现必须改生产、公共终态或真实支持判据，立即停批另做 L 级设计。
+
+2026-12-14 单次执行完成，结论是资源准备成功后，CRED 分析在输入取得阶段拒绝，而不是形成关系终态。执行前重新核对 raw Image、System.map 和最终 staged `0.1.0-20261215.015312-1` 身份：输入 SHA-256 分别保持 `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`／`4363df902a7af6c2ff4a6c9e5431f289a6049d5e845e1e97d029271786907f10`，staged JAR／AAR 保持 `e1f4c6eb2270cbddf2283ad893e6d2dc2c64af5f1e8a638f8f4857fc66820b7d`／`8b3bfaaa943fdd2fd9647fca967d06bfa6b0a0b58b189d27fd64355d24835fb5`。有效 host 预检再次确认 ARM64 header、map 坐标、四字节对齐和两个 PAC/frame 入口形状，两个窗口直接 `BL` 数仍为 11／10，未输出原始机器字。仅新增 `StagedRuntimeTest.probesCredOnOptInGkiImage`；`assembleDebug assembleDebugAndroidTest verifyResolvedKseArtifacts` 共 66 tasks，5 executed／61 up-to-date，成功编译测试 APK且解析固定 staged 坐标。目标 APK SHA-256 为 `9b3c4ec6c1607441ab1b9756da5c921352aecea80d90bf835f2f4dbcb1a25b45`，测试 APK为 `a1a4850e2cb7b49d86029d9bb24ec9b7760c16e5d7d5c3fc25543285c5d1863c`；安装后字节身份与两者一致。app 侧在 app 私有文件上再次验证 Image SHA-256，`KernelResources.prepare(KernelSource.arm64Image(...))` 返回 `Ready` 并产生随后关闭的 prepared owner；公开 Android CRED facade 返回 `ExtractionOutcome.Rejected / INPUT_ACQUISITION / code.image_size`。实际日志原行是 `revision=R2-F0 outcome=REJECTED stage=INPUT_ACQUISITION code=code.image_size`；若拒绝来自 prepare 分支，测试会打印不同的 `PREPARATION_REJECTED` 前缀，本次没有出现。源码定点核对也确认该 stable code 由分析侧 `CodeImageAccess` 产生。因此 relation report、terminal／status／usable、候选 offset 和 frontier 均未产生并保持 `NOT_REACHED`，不能据此判断 CRED recipe 在真实函数上的能力，也不触发 `MATCH` 时与同构建 `cred = 0x820` 源码线索的比较。request revision 固定为 `R2-F0`，日志只含上述脱敏阶段与稳定 code，没有路径、镜像字节、机器字或完整对象字符串。
+
+临时 Pixel 5 API 31 Google APIs arm64-v8a AVD 的 page size 为 4,096 bytes；只执行上述方法一次。AndroidJUnitRunner 报告 1 test、0 failures、0 errors、0 skipped，`OK (1 test)`；测试通过只表示身份核对、prepared owner 终结与分析拒绝终态被如实取得，不把拒绝改写成 extraction PASS。运行前的 app 私有输入、目标 APK和测试 APK身份均已核对；运行后先清除 app data，再停止并删除临时 AVD，`.avd`／`.ini`、AVD 列表项均不存在且 `adb devices` 为空。未修改生产、API、JNI、Gradle 或其它测试，也未重跑 engine／JNI／publication 广门。真实 boot.img、物理设备、十五关系完整覆盖、downstream production integration、正式签名与发布继续 `NOT_RUN`；若要让这份 raw Image 越过分析侧 `code.image_size` 判据，须另行定位该真实输入判据并按影响级别设计，不在本诊断批顺手放宽。
+
+作者终检发现 opt-in 输入缺失分支应按本批既定分类记 `NOT_RUN`，不能作为 assertion failure；只把该分支改为先写脱敏 `outcome=NOT_RUN input=missing` 再用 JUnit assumption 跳过。输入存在、摘要核对、准备和报告路径未改；定点 `assembleDebugAndroidTest verifyResolvedKseArtifacts` 为 50 tasks，5 executed／45 up-to-date，编译和 staged 解析通过，最终测试 APK SHA-256 为 `04fd77a9d6173a30ce2e7241de9983c1f40a570163352fc3bc04045c0507bd14`。遵守单次 runtime 限制，没有再次启动模拟器或重跑方法；上段 runner 证据仍精确绑定已安装并执行的测试 APK `a1a4850e2cb7b49d86029d9bb24ec9b7760c16e5d7d5c3fc25543285c5d1863c`，最终 APK 的缺输入跳过分支只有编译证据，runtime 为 `NOT_RUN`。
+
+#### R2-F1 · raw Image 的声明大小与可读大小分离（L 级设计已批准）
+
+**沿革、基线与目标。** R2-F0 的同源 GKI 探针在公开 Android 资源准备返回 `Ready` 后，由公开 CRED facade 返回 `Rejected / INPUT_ACQUISITION / code.image_size`。`CodeImageAccess` 的 legacy raw `CodeInput` 与 prepared raw `Arm64Image` 两入口各有一项 `declared > actual bytes` 拒绝；AndroidBoot 路径已有 `min(declared, payloadSize)`。本批取代上述 raw Code 判据及 P1、K5-C1 对应旧合同，保留其余 header、endian、映射、取消、owner 和 decoder 规则；不改 `Arm64Image` Java shape、Android facade 签名、Symbol/BTF、recipe、binding、JNI 或发布身份。目标只是在合法 raw Image 的声明内存尺寸大于落盘字节数时，准许读取实有字节内的有界 Code 窗口。该改变涉及公开失败终态与真实输入判据，按 L 级处理；不因输入分类修复宣称 CRED 匹配、boot.img 或十五字段支持。
+
+**来源核对与参考双向对照。** 固定 raw Image 文件长度 `36,317,696`，header `image_size=36,962,304`；同构建 System.map 中 `_edata - _text=36,317,696`，`_end - _text=36,962,304`，差额 `644,608` 等于 `_end - _edata`。这闭合了本输入的文件末尾与内存末尾身份，不以“文件被截断”解释差额。[同构建 ARM64 启动协议](https://android.googlesource.com/kernel/common/+/807ce3b4f02f/Documentation/arch/arm64/booting.rst)把 `image_size` 定义为有效 Image 大小和启动时需预留的内存范围；[Image header 定义](https://android.googlesource.com/kernel/common/+/807ce3b4f02f/arch/arm64/kernel/image.h)用 `_end - _text`，[链接脚本](https://android.googlesource.com/kernel/common/+/807ce3b4f02f/arch/arm64/kernel/vmlinux.lds.S)将 `_end` 置于 `_edata` 与 BSS 之后。[ELF gABI 的 PT_LOAD](https://gabi.xinuos.com/elf/08-pheader.html)也区分文件字节 `p_filesz` 与内存范围 `p_memsz`；这是概念对照，raw Image 不含 ELF program header，不能据此引入 ELF loader、补零或推导可反汇编的 BSS。设计反查：现有 `Arm64Image.size()`、header 元数据、`effectiveSize=min(declared, actual)` 和 `mappedOffset` 已有正确的 owner 与边界，无需新 DTO、缓存、依赖或第二套事实账本；只须移除两处错误的 raw 专属拒绝。A1 Image 识别和 Symbol 对短于声明的文件已有相同处理，不能让 Code 再建立另一种格式权威。
+
+**数据流与失败合同。** `KernelResources.prepare` 仍只分类并持有 `Arm64Image`，prepared Code 调用借用同一 owner；legacy Code 扫描仍持本次 root lease。两入口把 header 声明保留为元数据，实际可读范围固定为 `source.size`／`image.size()`，非零声明只可收窄到 `min(declared, actual)`，零声明使用 `actual`。不对落盘之外的内存区创建虚拟字节、零填充或发出 Code 证据。已有 window/mapping 的 checked unsigned 算术、半开边界和按 `effectiveSize` 的预读拒绝继续生效；恰到文件末尾的窗口可读取，越过实有末尾的窗口在 decoder 打开前拒绝。无效声明（位 63 为 1、1..63）、不完整 header、坏 magic/flags、BE、短读、I/O、取消和 cleanup 仍走原 typed 终态；仅“合法 header 的 declared 大于 actual”不再产生 `code.image_size`。`CodeScanCoordinator` 的旧 raw/prepared 两路径、`CodeCallArgumentCoordinator`、`CodeMemberRelationCoordinator` 都经同一 `CodeImageAccess`，不分别加判断。公开 Code 终态变化需在未发布 0.x release notes 中记兼容性；没有新增或删除方法。
+
+```mermaid
+flowchart LR
+  S[raw Image or boot payload] --> P[Classify and keep actual bytes plus declared image size]
+  P --> C[CodeImageAccess sets effective size to min of declared and actual]
+  C --> V[Validate caller window against effective size]
+  V --> R[Read only file backed words]
+  R --> E[Return typed Code evidence or typed failure]
+```
+
+**逐文件范围与验证。** 生产仅改 `engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeImageAccess.kt` 的两项 raw 专属拒绝；测试定点更新 `engine/src/test/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/{CodeScanCoordinatorTest,CodeCallArgumentCoordinatorTest,CodeMemberRelationCoordinatorTest}.kt`，并在 `samples/android-consumer/src/androidTest/java/io/github/nickji2019/kernelsymbolextractor/sample/android/StagedRuntimeTest.java` 中仅把现有真实探针的 revision/tag 改为 R2-F1、明确断言 facade 不得再返回 `code.image_size`，其余具名终态照实记录；文档仅本计划、`MASTER-PLAN.md` 与 `docs/release-notes/unreleased-0.x.md`。若测试发现需要改资源准备、API、JNI、其它 provider 或 decoder，先停批修设计。合成门分别证明旧 raw 和 prepared raw 的 declared=actual+4、最后实有 word 可读、末尾外窗口在 decoder open 前拒绝；prepared 的调用参数和成员关系在同一条件下能越过尺寸检查，越界仍拒绝；保留 0、1..63、高位声明、BE、AndroidBoot 和已有 malformed/read/cancel 分类。只运行受影响的三个 engine 测试类一次；失败修复后只重跑受影响项。通过后以新的固定本地 staging 版本构建 Android 隔离样例、核对 JAR/AAR 与安装 APK 身份，按 R2-F0 的固定 Image、map、窗口运行改为 R2-F1 的公开 CRED 探针一次，取得真实 facade 终态。若 `code.image_size` 仍出现，测试必须 FAIL；其它 `Completed`/具名失败按实际记录，不改期望追求 MATCH。该探针只证明越过尺寸判据及随后实际分析结果，不自动证明 recipe 正确。Android runtime 之后清理 app 私有输入及临时 AVD。代码范围不触及 JNI/native、publication 元数据或其它 provider，故不重跑对应广门；同一 production 快照不因文档/测试小修重复设备门。记录实际 pass/fail/error/skip、制品与输入指纹；`git diff --check`。真实 boot.img、物理设备、十五关系全覆盖、下游 production 集成和正式发布均继续独立验收。
+
+**作者自检与批准门。** 公开隔离 Android caller 的入口是 `KernelResources.prepare` 后同步调用 CRED facade；成功时报告可在 owner 关闭后读取，拒绝／失败时不伪造关系报告，取消和 decoder 终结仍属同一次调用。旧 raw scan caller 保留来源 lease 和原记录协议。修订没有改变源字节 owner、跨来源同核声明、调用者序列化或依赖方向；唯一区别是合法短文件的 Code 可读窗口被接受，而本来不可读的尾部仍被拒绝。L 级独立 design-critic 须核对以上来源、两条入口、失败与边界、计划旧句取代及验证范围；阻断关闭并由 Lead 依据既有自批授权明确批准后才委派生产编码。
+
+2026-12-14 设计门：非作者 caller-read 核对旧 raw／prepared 双入口、`effectiveSize` 与四条消费路径；来源研究将本 Image 的 `_edata`、`_end` 与 header／文件大小逐项闭合。作者按真实 Android caller、错误、取消、owner、decoder、旧合同与最小验证范围自检。独立只读 design-critic 初审提出 `KSE-R2F1-PROBE-01`：真实探针需更改 revision 且 `code.image_size` 再现必须 FAIL，但逐文件清单遗漏该文件；按原条件纳入 `StagedRuntimeTest.java` 并冻结只改现有探针后，定点复审 `PASS / 0 blocker / 0 important`。依据用户既有允许 Lead 自行批准的裁定，现批准 R2-F1 上述 L 级设计，准予单一 Daybreak 编码流按文件闭包实施；审查与批准不代表实现、真实镜像分析、设备或发布已通过。
+
+2026-12-14 实施与实际验证：`CodeImageAccess` 已只移除 legacy raw 与 prepared raw 的两项 `declared > actual` 专属拒绝，`effectiveSize=min(declared, actual)`、零声明、非法声明、BE、AndroidBoot、mapping、owner、decoder 与其余失败分类未改。三个受影响 engine 测试类初轮按计划只合成执行一次并全部通过：Code scan 21／0／0／0、CallArg 2／0／0／0、Relation 21／0／0／0，共 44／0／0／0；其中 scan 与 relation 覆盖了各自的 `declared=actual+4`，但独立 implementation review 发现 CallArg fixture 虽把 raw header 写成 `actual+4`，手工 `addArm64Image` 的 declared metadata 仍误传 `actual`，故初轮 44 项通过不能证明 prepared CallArg 越过旧尺寸判据。按复审条件只把该构造参数改为 `actual+4`，其它窗口、query、终态与 decoder-open 边界断言不变；随后只重跑 `CodeCallArgumentCoordinatorTest`，实际为 2／0／0／0。修后证据才共同覆盖 legacy raw／prepared raw 的实有末字可读和越过实有末尾在 decoder open 前拒绝，以及 CallArg／CRED Relation 在 `declared=actual+4` 下越过尺寸检查。未重跑其它 engine 类、完整 engine、Android runtime、JNI lifecycle、AAR、isolated Java 或 publication metadata 广门。
+
+同一生产快照生成新的 unsigned local staging `0.1.0-20261215.023130-1`；主 JAR 与外置构建输出 SHA-256 均为 `949f37a643e95f78519eaaef11f73ee3ebaef08a3d93f3fc7dbbb28d08a9be34`，release AAR 与 staged AAR 均为 `8b3bfaaa943fdd2fd9647fca967d06bfa6b0a0b58b189d27fd64355d24835fb5`。隔离 Android sample 仅执行 `assembleDebug assembleDebugAndroidTest verifyResolvedKseArtifacts`，66 tasks 中 8 executed／58 up-to-date，构建成功；目标 APK SHA-256 为 `8dec538c30244cd715d7a75f5b942c8d5a91962b9df030d25f7c390eff2b0b4d`，测试 APK为 `c9526c5580c6e7d9d7d17950a2dbc9a5bbd0b7c1ef69044a6d51e6e83c52a3af`，设备安装后的两个 `base.apk` 分别逐字节同 hash。固定 Image／System.map SHA-256 分别保持 `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`／`4363df902a7af6c2ff4a6c9e5431f289a6049d5e845e1e97d029271786907f10`；app 私有输入也再次核对 Image hash。平台为 API 31、arm64-v8a、4096-byte page 的临时模拟器。
+
+公开 `StagedRuntimeTest.probesCredOnOptInGkiImage` 仅运行一次，runner 为 1／0／0／0；与 runner 成功分开记录的真实 facade 终态为 `COMPLETED / PARTIAL / INSUFFICIENT_EVIDENCE / usable=false / candidates=0`，diagnostic code 为 `code_member_relation.incomplete`，frontier 为 `reachable_other`、`may_return`。实际脱敏日志为 `revision=R2-F1 outcome=COMPLETED terminal=PARTIAL status=INSUFFICIENT_EVIDENCE usable=false candidates=0 offsets=[] diagnostics=[code_member_relation.incomplete] frontiers=[reachable_other, may_return]`。这证明同一真实 Image 已越过 `code.image_size` 且取得关系报告，不证明 CRED recipe 匹配、候选 offset、完整真实函数能力或内核支持。探针在 owner 关闭后记录终态并检查 `code.image_size` 不得再现；其它具名终态未被改写。app data、设备临时输入与 AVD 已清理，`adb devices` 无残留；没有执行 Gradle clean、commit、push、tag 或正式发布。真实 boot.img、物理设备、十五关系全覆盖、downstream production integration 与 Maven Central 发布仍为 `NOT_RUN`／`OPEN`。
+
+2026-12-14 实现复审：非作者只读 reviewer 检出 CallArg 的手工 prepared 元数据与 header 不一致，原实现者按该具体条件定点修正并只重跑该类；复审最终 `0 blocker / 0 important`，没有代替产品门或重新运行真实探针。
+
+#### R2-F2 · 真实 CRED 前沿站点定位（M 级诊断设计）
+
+**触发与已知事实。** R2-F1 的真实报告只在脱敏日志中保留 `reachable_other`、`may_return` 两种理由，未保留报告已有的 `CodeRelationDiagnostic.sourceReference()` 与 `textRelativePc()`，因此不能把独立 LLVM 反汇编的站点直接当作 KSE／Capstone 实际前沿。只读静态核对显示两个函数入口的 `HINT #25` 是 PACIASP 别名、末尾 `HINT #29` 是 AUTIASP 别名；此前把入口称作 BTI 的口头描述作废。当前 native mnemonic 映射不覆盖这些别名，`CodeControlFlow` 遇 `OTHER` 会标不完整，`CodeTaskDataflow` 对未支持效果会使通用寄存器状态未知。`CodeControlFlow` 对所有 `BL`／`BLR` 标 `MAY_RETURN`，CRED recipe 在查看 LDR/STLR 站点前就因任一 role 不完整返回无候选。静态窗口中 `prepare_creds`／`commit_creds` 各有 11／10 个直接 `BL`；这不是特定 callee 必返回的证据。
+
+**参考概念与反查。** [Arm 的 HINT 指令说明](https://support.arm.com/documentation/ddi0602/2025-06/Base-Instructions/HINT--Hint-instruction-)给出编码别名，不能因此把 PACIASP/AUTIASP 当作无副作用；[AAPCS64](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst)规定被调者保存寄存器，可核对当前 call clobber 边界，但不证明 callee 返回。[angr CFGFast](https://docs.angr.io/en/v9.2.47/analyses/cfg.html)以可撤销 FakeRet 探索调用后路径；KSE 目前只保留 `MAY_RETURN`，不能把这种推测直接升级为 `PROVEN`。设计后反查表明现有报告已经有 role／PC／reason，无需新公开 API、decoder、缓存或依赖；先用真实站点定位区分“投影缺失”“effect 缺失”“调用后继未证实”，再分别设计语义修复与正向证据合同。
+
+**诊断范围与验收。** 只定点修改现有 `StagedRuntimeTest.probesCredOnOptInGkiImage` 的 revision/tag 为 R2-F2，并在现有 `outcomeSummary` 的诊断摘要中追加每条已交付 diagnostic 的 role、相对于该 role 固定函数窗口起点的 PC 和当前实现的前沿原因文本。若 role／PC 缺失或 PC 不落在该窗口，打印具名 `unmapped`，不猜地址；保留原有 outcome、终态、候选与 `code.image_size` 再现断言。不得输出 `encodedWordLe`、原始指令、Image bytes、文件路径或完整对象字符串，也不以 LLVM 结果重写报告。文件闭包仅此测试文件、本计划和 MASTER 索引；不改生产、公共 API、JNI、native、Gradle、release notes 或 staging 版本。沿 R2-F1 已固定的 Image、map、窗口和最终 staged `0.1.0-20261215.023130-1`，只重新编译隔离 Android 测试 APK并核对 fixed staged JAR/AAR、输入与安装 APK 身份，在 API31 arm64 4 KiB 临时模拟器上仅运行该方法一次；输入/平台缺失 `NOT_RUN`，身份不符 FAIL，具名分析终态照实记录。报告 diagnostics 上限可能截断站点，须记录实际数量与截断风险，不能据一轮输出声称穷尽所有指令。app data、临时输入与 AVD 返回前清理。没有生产改动，不重跑 engine/JNI/publication 广门；本批只为下一 L 级语义设计提供站点证据，不证明 CRED MATCH、offset、boot.img 或设备支持。
+
+**作者自检与进入门。** 真实 caller 仍以同一阻塞 facade 获取 immutable 终态并在 owner 关闭后读取报告，诊断增加的只是样例日志字段；失败、取消、资源终结、依赖方向和公开对象不变。只有现有 diagnostic role/PC 能证明 KSE 所报告的站点；未出现的站点保持未知。该 M 级测试诊断由 Lead 按既有自批授权在定点文件和一次 runtime 范围内批准后实施；若需要变动生产语义、native 投影或公共报告，先停批做 L 级设计与独立 critic。
+
+2026-12-14 进入裁定：作者已逐项核对现有 `CodeRelationDiagnostic` 的 `sourceReference`／`textRelativePc`、两个窗口坐标、报告收束、输入身份和缺失／失败分支；只改样例诊断展示，不改变 Java 报告或生产语义。参考反查确认无需新抽象；按用户既有自批授权，批准 R2-F2 这一 M 级单次诊断。此批准不代表实际站点、后续指令效果或候选偏移通过。
+
+2026-12-14 实施与单次诊断：只把现有探针 tag／revision 改为 R2-F2，并在 `outcomeSummary` 对每条已交付 diagnostic 输出 `sourceReference` role、相对该 role 固定函数窗口起点的十六进制 offset 和当前实现的前沿原因文本；未知 role、缺失 PC 或窗口外 PC 统一输出 `unmapped`，没有输出 `encodedWordLe`、Image bytes、原始指令、路径或完整对象字符串。原 outcome／terminal／status／candidate 摘要和 `code.image_size` 再现断言保留。只执行隔离样例 `assembleDebugAndroidTest`，49 tasks 中 4 executed／45 up-to-date，成功生成测试 APK；目标 APK未重建且 SHA-256 仍为 `8dec538c30244cd715d7a75f5b942c8d5a91962b9df030d25f7c390eff2b0b4d`，新测试 APK为 `2bcaeef52159cd916e1dbb1ef953223a0bdca6e3869b8a2f88032967dc8c8b69`，设备安装后的两个 `base.apk` 分别逐字节同 hash。fixed staging 仍为 `0.1.0-20261215.023130-1`，JAR／AAR SHA-256 保持 `949f37a643e95f78519eaaef11f73ee3ebaef08a3d93f3fc7dbbb28d08a9be34`／`8b3bfaaa943fdd2fd9647fca967d06bfa6b0a0b58b189d27fd64355d24835fb5`；Image／System.map 仍为 `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`／`4363df902a7af6c2ff4a6c9e5431f289a6049d5e845e1e97d029271786907f10`，app 私有 Image 再次同 hash。构建发现 isolated Gradle cache 中 iCloud 编号生成文件；首轮只读 inventory 为 222 项，均位于该固定仓内生成缓存且每项有 canonical basename。第一次定点删除后同步又恢复出 331 项，第二次删除后又恢复 68 项；第三次仍只删除这些可再生编号副本，随后连续 inventory 为 0。未运行 Gradle clean。
+
+API 31、arm64-v8a、4096-byte page 临时模拟器上只运行 `probesCredOnOptInGkiImage` 一次，runner 为 1／0／0／0；真实 facade 仍为 `COMPLETED / PARTIAL / INSUFFICIENT_EVIDENCE / usable=false / candidates=0`，stable code 为 `code_member_relation.incomplete`。报告实际交付满上限 16 条 diagnostic，全部 role 为 `commit_creds`：按交付顺序，`0x0 reachable_other`、`0x270 reachable_other`、`0x274 reachable_other`、`0x284 may_return`、`0x28c reachable_other`、`0x290 reachable_other`、`0x298 reachable_other`、`0x100 reachable_other`、`0xf8 may_return`、`0x1a4 may_return`、`0x25c reachable_other`、`0x2a8 reachable_other`、`0x118 may_return`、`0x264 reachable_other`、`0x2ac reachable_other`、`0x268 reachable_other`；没有 `unmapped`。日志明确为 `diagnosticCount=16 diagnosticLimit=16 truncationRisk=true`。因此没有已交付的 `prepare_creds` 站点不能解释为该 role 无前沿，且本轮输出不能声称穷尽任一窗口的所有诊断；它只定位 KSE 本次实际交付的前 16 条站点，为后续生产语义设计提供输入。app data、设备临时输入与 AVD 已清理，`adb devices` 无残留；未改生产／API／JNI／native／Gradle／release notes，未跑 engine、JNI、publication 或其它广门，也未 commit、push、tag 或发布。
+
+2026-12-14 定点审查措辞修正：逐站点的 `reachable_other`／`may_return` 来自 `CodeRelationDiagnostic.message()` 后缀，仅为本版展示文本；该对象的稳定 `code().value()` 在此为通用的 `code_member_relation.incomplete`。非作者只读审查为 `0 blocker / 1 important`；唯一重要项正是稳定性措辞，Lead 已按其明确条件定点关闭。未重跑模拟器或产品门。
+
+#### R2-G · 真实函数前沿的后续设计入口（调查，不批准实现）
+
+R2-F2 交付的 `commit_creds` 12 个 `reachable_other` 站点用同一固定 Image 的独立 LLVM 只读分类为：入口 `0x0` 为 PACIASP/HINT，`0x268` 为 AUTIASP/HINT；`0x270`／`0x274` 为 BRK trap；`0x28c`／`0x2a8` 为 PRFM；`0x290`／`0x2ac` 为 LDXR；`0x298` 为 STXR；`0x100` 为 DMB；`0x25c`／`0x264` 为 LDP。此表只给 mnemonic/category 与函数内 offset，不含机器字；LLVM 分类尚未对拍 Capstone 的逐站点 ID/operand，不是 KSE typed 投影通过证据。`0x270`／`0x274` 的 BRK 尤其不能沿普通 `OTHER` fallthrough 冒充常规可执行路径；应保留异常前沿，且异常处理可能恢复，不可直接标记函数 COMPLETE。当前不完整前沿仍阻止了可信候选。据 [Arm BRK 调试说明](https://developer.arm.com/-/media/Arm%20Developer%20Community/PDF/Learn%20the%20Architecture/Arm%20V8A%20self-hosted%20debug.pdf?revision=f7748055-6083-497c-ac7a-1752cb6496fa#page=18)，执行 BRK 会触发断点异常；[PACIASP](https://support.arm.com/documentation/dui0801/l/A64-General-Instructions/PACIA--PACIZA--PACIA1716--PACIASP--PACIAZ--A64-)／[AUTIASP](https://support.arm.com/documentation/dui0801/j/A64-General-Instructions/AUTIA--AUTIZA--AUTIA1716--AUTIASP--AUTIAZ) 作用于 X30 与 SP modifier，[LDXR](https://support.arm.com/documentation/dui0801/l/A64-Data-Transfer-Instructions/LDXR--A64-)／[STXR](https://documentation-service.arm.com/static/6245c734b059dc5ff9a8bdab#page=1019) 有目的寄存器或状态写入，[LDP](https://support.arm.com/documentation/ddi0602/2024-03/Base-Instructions/LDP--Load-Pair-of-Registers-) 的回写依寻址形式而异，[DMB](https://support.arm.com/documentation/102336/0100/Data-Memory-Barrier) 约束内存顺序；[PRFM](https://support.arm.com/documentation/ddi0602/2022-06/Base-Instructions/PRFM--immediate---Prefetch-Memory--immediate--) 是预取 hint 且效果依实现。第一子批须设计同站点 native→vendor-neutral→public typed 的定点 parity 与 BRK 控制流效果；第二子批才精确处理这些指令的寄存器／内存效果和必要的编码约束。涉及 JNI/native、公共 mnemonic 或真实支持判据均按 L 级审查，不能以 decoder `OTHER` 的原始字猜测代替可核验 typed 效果。
+
+独立于这些指令效果，固定窗口内还有 `prepare_creds` 11 个、`commit_creds` 10 个直接 `BL`。现有 CFG 每遇调用便标 `MAY_RETURN`，CRED recipe 在检查访问站点前要求两个 role 全部 complete；因此只修上述指令仍不可能在这些函数上给 `MATCH`。后续另一 L 级设计须明确正向局部证据与全函数完整性的关系：保持未证明调用返回的前沿，不把推测后继当成 `PROVEN`；若保留部分候选，须标注不可用和精确物理证据，不能当作最终 task offset。是否需要 callee 返回摘要、需要哪些显式输入及可信性边界尚待调查，不提前冻结公共 API。两条设计线分别完成作者自检、参考双向对照、独立 critic、批准与定点验收后实施；本段不授权编码或真实支持声明。
+
+#### R2-G1 · 已定位 OTHER 的 typed 投影与 BRK 异常前沿（L 级设计已批准）
+
+**需求、基线和本批结果。** R2-F2 的同源真实 Image 只交付 16 条有上限的 `commit_creds` 前沿；上述 LLVM 分类只是独立定位线索。当前 Capstone 5.0.9 JNI mnemonic wire 只覆盖 0..26，Java 解码器也拒绝大于 26 的 ID；`ARM64_OP_PREFETCH`／`ARM64_OP_BARRIER` 不在现有中性 operand 转换内。已识别的 `BRK` 若仅加入 enum，会被固定点 CFG 的默认分支误设为 `PROVEN` fallthrough；任何新增 recognized 但没有 effect 的指令又会在数据流中成为 `UNKNOWN_EFFECT`。本批目标是在同一固定函数窗口对上述八种类别做 native→中性 SPI→公开 `CodeWordRecord` 的逐站点 parity，并让 BRK 形成异常前沿、没有普通已证明后继。它不承诺 CRED MATCH、任何字段 offset、所有 OTHER 清零、函数返回证明、完整真实 Image 或 boot.img 支持；后续精确寄存器／内存效果是 G2，调用后的 `MAY_RETURN`／局部候选是独立 G3 L 级设计问题。
+
+**真实 caller 与 owner。** Android 隔离 caller 已用 `AndroidKernelExtractors.scanCode(CodeInput, CodeRange, sink)`、`analyzeCodeCallArgument(image, query)`、`analyzeCodeMemberRelations(image, query)`，在准备资源 owner 活跃时同步调用，关闭后读取 immutable 报告。caller 持有 Image、窗口、符号角色与是否同核的判断；library 持有本次调用的 decoder handle 并在返回前关闭。G1 不新增 session、查询开关、回调、来源 fingerprint、consumer schema 或 Capstone 类型。`scanCode` 的 `Recognized`／`Other` 记录和计数允许改变；`rawCoverageComplete` 仍只指原字覆盖。调用参数 site 仍以 `UNRESOLVED` 和 `all_paths_unproved` 表示局部线索；成员关系只有现有四项数字／CFG 证明完整时才能 `MATCH/usable`。诊断以稳定 `code().value()` 分类，展示 message 不当作稳定 reason code。
+
+**参考项目双向调查与设计评价。** [Capstone 5.0.9 AArch64 ID 映射](https://raw.githubusercontent.com/capstone-engine/capstone/5.0.9/arch/AArch64/AArch64MappingInsn.inc)、[operand 映射](https://raw.githubusercontent.com/capstone-engine/capstone/5.0.9/arch/AArch64/AArch64MappingInsnOp.inc)、[公开头](https://raw.githubusercontent.com/capstone-engine/capstone/5.0.9/include/capstone/arm64.h) 与本库锁定的 5.0.9 源一致，提供 PACIASP/AUTIASP、BRK、PRFM、LDXR/STXR、DMB、LDP 的 ID 与 prefetch/barrier 专门 operand 类别；它们不能直接成为公共 DTO、wire ordinal 或控制流证明。ARM 上列逐指令规范决定 BRK 异常、PAC 隐式 LR/SP、原子读写、barrier 与 pair writeback 的语义边界；本批只在 BRK 上使用控制流语义，其余不从 mnemonic 猜测效果。[angr CFGFast](https://docs.angr.io/en/v9.2.47/analyses/cfg.html) 的 FakeRet 是可撤销猜测，不能据此把 BL 后继升级为已证明；drgn 的类型偏移与 Volatility 3 的 ISF 都依赖类型资料，不适用于此无 BTF 的 typed 指令补洞。现有 Capstone 组件可直接复用，不新增 decoder 库；本库的 vendor-neutral SPI 和 bounded CFG 必须保留，因为 Capstone 不拥有 caller 窗口、资源终态或报告完整性。对照后选择扩现有 wire／DTO，而非另建指令注册表、文本反汇编 fallback 或第二套事实模型；新增 sealed operand subtype 会扩大 caller 源码迁移，现有 `Immediate` 足以装经编码核实的 architectural option 值。
+
+**投影合同与具体闭包。** 在 native 私有 wire 后顺序追加固定 ID 27..34，对应 `PACIASP`、`AUTIASP`、`BRK`、`PRFM`、`LDXR`、`STXR`、`DMB`、`LDP`；旧 0..26 的数字、operand tag、长度 83 和布局不变。内部 `Aarch64Decoder.Mnemonic` 与公共 `Aarch64Instruction.Mnemonic` 同名追加，`CodeDecoderProjection` 沿现有 DTO 转换。Java wire 上界更新到 34，`validMoveWide` 只对 24..26 调用，否则新 ID 会被误拒；新增每类 operand 数／tag 的严格 shape 与必要 raw-word 一致性检查，畸形 wire 是 `DECODE_FAILED`。native 只在所需 Capstone ID／别名、原字 encoding class 和 detail operand 一致时映射；不支持的变体或别名保留 `OTHER`，Capstone/JNI 自身故障继续为具名 typed failure，不伪装成 `OTHER`。PACIASP/AUTIASP 可由 Capstone 专用 ID 或 HINT alias 表示，但必须用精确建筑编码和零显式 operand 证明；PACIBSP/HINT 等邻近编码保持 `OTHER`。BRK 保留 16-bit immediate 为现有 `Immediate`。PRFM 用 `Immediate` 表示原字 prfop 5-bit 编码，不能把 Capstone 的 `arm64_prefetch_op` 枚举直接透出（其有效项比架构编码偏移一）；DMB 用 `Immediate` 表示原字 barrier option 4-bit 编码，均须对拍原字与 Capstone detail。基址、位移、index、寻址形式与 writeback 保留在既有 `Memory` 中，并核实原字与 detail 的具体变体，不因形状相似就放行不支持形式。所有专门转换须保证每一 opcode 的公开 operand 顺序和数值固定，不能以 `opStr` 解析。若锁定 Capstone 实际 ID／shape 与设计不符，先停本批修订映射和验收，不能扩成猜测。
+
+同一 SHA-256 固定 raw Image 的 R2-F2 站点已只读核对原字编码与独立 LLVM operand form：`0x28c/0x2a8` 是 `PRFM named-prfop, [X]`，`0x290/0x2ac` 是 `LDXR X,[X]`，`0x298` 是 `STXR W,X,[X]`，`0x25c` 是 `LDP X,X,[X,#imm]` 无回写，`0x264` 是 `LDP X,X,[X],#imm` 有回写。该分类仅冻结本批所需 form，不是 Capstone parity 通过。锁定 Capstone 的 `AArch64InstPrinter.c` 对有名称的 PRFM prfop 可能不写 detail 首 operand；因此即使 ID 为 PRFM，也不能假设 `ARM64_OP_PREFETCH`／`IMM` 必存在。对本批接受的 unsigned-immediate `PRFM`，从经过编码类别验证的原字提取 prfop 与位移，和 Capstone 可用的 memory detail 比对，再统一输出 `[Immediate(architectural prfop 0..31), Memory(X base, no index, unsigned scaled displacement, OFFSET, false)]`；若运行时 detail 不能证明 memory，保留 `OTHER` 并让真实 parity 门失败，不把缺失 detail 猜成已证实内存访问。
+
+| 本批接受的 form | 公开 operand 顺序与边界 | 不接受／反例 |
+| --- | --- | --- |
+| PACIASP、AUTIASP 的精确固定编码 | 空显式 operand；隐式 LR/SP 本批不做数据流效果 | 其它 HINT/PAC 编码，包括 PACIBSP，为 `OTHER` |
+| BRK immediate | `[Immediate(imm16 0..65535)]` | 非 BRK class 或 detail 不符为 `OTHER`；畸形 wire 为 `DECODE_FAILED` |
+| PRFM unsigned-immediate，固定站点均为 `[X]` 零位移 | `[Immediate(prfop 0..31), Memory(X base, no index, displacement=imm12×8, OFFSET, false)]`；原字与可用 detail 必须一致 | PRFM literal、register-offset W/X、其它未核验 form 均为 `OTHER`，不得交给现有 `PcTarget` 猜目标 |
+| LDXR 64-bit exclusive load | `[Register(X dest), Memory(X base, no index, displacement=0, OFFSET, false)]` | 其它宽度／exclusive 变体为 `OTHER` |
+| STXR 64-bit exclusive store with 32-bit status | `[Register(W status), Register(X value), Memory(X base, no index, displacement=0, OFFSET, false)]` | 其它宽度／exclusive 变体为 `OTHER` |
+| DMB immediate option | `[Immediate(option 0..15)]`，从原字核对 barrier class/detail | 其它 barrier 指令及不符 detail 为 `OTHER` |
+| LDP 64-bit general pair，signed offset 或 post-index | `[Register(X first), Register(X second), Memory(X base, no index, signed imm7×8, OFFSET,false 或 POST_INDEX,true)]` | SIMD pair、32-bit pair、pre-index 与其它未核验 pair form 为 `OTHER` |
+
+正向 authored vectors 分别覆盖表中两种 LDP 寻址及其余 form，另把上述同源真实站点逐个对拍；反向 vectors 覆盖 PRFM literal／register-offset、SIMD／pre-index LDP、PACIBSP、错宽度 exclusive 和错误 raw/detail 组合，公开结果应为 `OTHER` 或具名失败而非伪 recognized。若 Capstone 5.0.9 对真实 PRFM 的 memory detail 也缺失，须先复查 G1 目标和投影证据，不能为了通过门取消内存证明。只有本表确定的 form 进入本批；其余由后续需求另行设计。
+
+**BRK 控制流和数据流。** `CodeInstructionEffects` 为通过原字/shape 核验的 BRK 返回独立 `ControlFlowKind.EXCEPTION`；CFG 给该 PC 一个具名 `EXCEPTION` frontier，不加 `pc+4 PROVEN` 或 `MAY_RETURN` 边，也不把它当 RET、完整路径或永不返回证明。异常 handler 可恢复，故该图和使用它的关系报告仍不完整；没有可达 RET 时仍可另报 `RETURN_MISSING`。无效 BRK shape 留 `UNKNOWN_EFFECT`，不得从 mnemonic 直接推后继。数据流沿 CFG 无普通后继，保留异常不完整性；其余新 recognized 指令在 G2 前继续走现有保守 `Unknown/UNKNOWN_EFFECT`，不得因为 `Other` 数量下降便产生可用 offset。调用参数旧入口的逆向局部 trace 当前只检查首 operand 是否写目标寄存器；若 LDP 第二目的寄存器恰为请求寄存器，单纯从 OTHER 改为 recognized 会越过该写入而保留过时常量，BRK 也会被越过。因此这八个新 mnemonic 在调用参数 trace 中一律先形成保守 frontier：BRK 为 `control_flow_frontier`，其余为 `unknown_instruction_effect`，不跨越它们推导候选。该入口已交付的 site 仍为 `UNRESOLVED`。现有 Other、Undecoded、BL/BLR、取消、预算、资源关闭及 decoder 失败优先级保持原合同。
+
+```mermaid
+flowchart LR
+    C[caller Image + bounded windows] --> F[blocking Android facade]
+    F --> N[Capstone 5.0.9 JNI owner]
+    N --> W[private fixed wire ID + neutral operand]
+    W --> P[engine SPI + public CodeWordRecord]
+    P --> S[scanCode counts including bounded BICS ORR W-exclusive STLXR]
+    P --> G[bounded CFG]
+    G -->|BRK| E[EXCEPTION frontier, no ordinary edge]
+    G --> D[finite exact GPR effects; exclusive stores are not observations]
+    D --> R[immutable terminal report]
+```
+
+**文件与兼容范围。** 预计生产文件仅 `android/src/main/cpp/decoder.cpp`、Android `internal/CapstoneAarch64Decoder.java`、engine `internal/bridge/Aarch64Decoder.java`／`CodeDecoderProjection.java`、公开 `api/Aarch64Instruction.java`、engine `CodeInstructionEffects.kt`／`CodeControlFlow.kt`／`CodeCallArgumentCoordinator.kt`。内部 `EXCEPTION` 经现有 `CodeMemberRelationRecipes` 投影仅成为 diagnostic `message` 中的 `exception` 展示文本，稳定 public code 仍为 `code_member_relation.incomplete`；本批不新增公共 reason code，也不因此修改 recipe。若确需稳定新 code，先扩本批文件／公共合同并重新审查。测试需定点迁移 `CapstoneAndroidLoadTest` 中当前把 PACIASP 断言为 `Other` 的用例及测试专用落通辅助，保留 PACIBSP 等邻近编码的 `OTHER` 反例；另覆盖 wire、CFG、调用参数逆向 trace 的 LDP 第二目的寄存器与 BRK frontier，及现有真实探针。文档同批更新本计划、MASTER 索引、公开调用说明与 `unreleased-0.x.md`。公共 enum 追加会影响 caller 的穷举 switch，属 0.x 行为／源码迁移，release note 明示；不新增 sealed operand 子类、公共入口、请求字段或发布坐标。旧 public enum 名称、operand DTO、wire ID 与资源生命周期保持。若需要改变它们，退回 L 级设计复审。
+
+**验证与阶段门。** 实现前必须先由非作者按公开 API 试读 caller 体验，再做只读 independent design-critic；Lead 逐条关闭阻断并按已有自批授权在本节记录批准。实现由指定编码 agent 单 writer 负责，其他 agent 只读，构建目录也只允许一个 writer。代码稳定后集中跑一次适用门：engine/JVM 公共 enum、wire malformed 与 BRK CFG／数据流定向用例；Android native authored vectors 对拍八类和 PACIBSP、错 shape、关闭／失败回归；AAR、API 扫描、isolated Maven Android caller、publication metadata 与 native load。实际固定 GKI 站点须用新的同身份 staged JAR/AAR/APK、固定 Image/map/窗口、API31 ARM64 4 KiB 环境逐站点对拍真实 Capstone→公开 typed record，并取一次 facade 终态；上限截断、未观察 `prepare_creds` 仍不得写成不存在。先验收合成／发行门，再进入真实输入诊断；任一关键 parity 失败即修正设计或实现，不借真实图改 oracle。只重跑修正影响的门；全部统计实际 pass/fail/error/skip，缺输入或平台记 `NOT_RUN`。不自动跑物理设备、完整 boot.img、下游 production、正式签名发布或十五关系支持门。单一 production 快照核对 artifact/version/hash；`git diff --check`，不清理既有证据。
+
+**作者自检（送审前）。** 对照隔离 Android caller，入口、输入、同步终态和 decoder owner 无新增；native wire 到公共 DTO 仍由中性桥隔开，Capstone enum 不出 adapter。BRK 不再因 recognized 默认落通而偷换 CFG 证明；其余七类仍保守 unknown，`MAY_RETURN` 不升级。只有公共 enum 增量需 0.x 迁移说明；本批验证精确覆盖行为、malformed、资源失败与 artifact identity。R2-G 原调查仍为历史入口，本节是 G1 唯一活动设计；G2/G3 尚未批准，真实 Image、boot.img 和设备结论均未预写 PASS。
+
+2026-12-14 独立设计审查与批准：非作者只读 critic 首轮指出 G1-01 阻断（PRFM/LDP 接受 form 不闭合）及 G1-02/03 两项重要修订；作者按固定 Image 原字编码、LLVM operand 形状与锁定 Capstone 5.0.9 源码收窄上表，处理 named PRFM detail 首 operand 可能缺失，增列调用参数逆向 trace 的 LDP 第二目的寄存器／BRK 风险，并定点修订现有用例迁移及 `EXCEPTION` 展示文本边界。critic 对这些差异的定点复审结论为“可进入对应批准 gate；阻断 0”，没有编辑文件或运行产品门。Lead 按用户已授权的自批方式批准本节 G1 设计，授权指定编码 agent 在此闭包内单 writer 实施；本次批准不把 `NOT_RUN` 的实现、真实站点 parity、发行物、boot.img 或设备门写成通过。用户对重复测试的纠正已落实为“稳定生产快照后集中运行一次适用门，失败仅重跑受影响项”，不以改文档重跑产品门。
+
+2026-12-14 实施与本地门：指定单 writer 按固定 wire ID 27..34 实施 PACIASP、AUTIASP、BRK、PRFM、LDXR、STXR、DMB 与 LDP 的 native 原字／Capstone detail 双重核验、中性 SPI 和公开投影；旧 0..26、83-long wire 与 operand tag 未改。PRFM 从已验证 unsigned-immediate 原字恢复 architectural prfop，仍要求 Capstone memory detail；LDP 仅放行 64-bit signed offset／post-index，PACIBSP、PRFM literal/register-offset、错宽 exclusive、SIMD／32-bit／pre-index LDP 保持 `OTHER`。BRK 只在 raw/typed immediate 一致时成为 `EXCEPTION`，CFG 不生成普通后继；其它七类仍是保守 unknown effect。调用参数逆向 trace 在八类前沿停止，定向用例覆盖 LDP 第二目的寄存器和 BRK。README 与 0.x release note 明示公共 enum 追加的源码迁移。
+
+集中门的完整 engine 首轮实际为 846 tests：803 passed／1 failed／0 errors／42 skipped；唯一失败是项目 authored TSV 从 22 增到 31 后测试 fake decoder 和旧计数未同步，不是 production failure。按“只重跑影响项”定点补齐 fake 映射后，`Aarch64DecoderContractTest` 为 3／0／0／0；没有把首轮完整门改写成全量最终 PASS。Android host 为 28／0／0／3。Debug／Release native 编译、AndroidTest 组装、release AAR、`verifyAndroidNativeAar`、168 API／69 engine source boundary、no-CLI、主 JAR jdeps 仅 `java.base`、publication metadata 均通过。isolated 首轮只在新增真实探针 Java 编译处因三个 `int` 实参不能装箱为 `Long` 失败；改为 `0L` 后只重跑 `verifyIsolatedConsumers`，Java consumer contract／resolved artifacts 和 Android APK／AndroidTest 组装、API 检查、17／0／0／0 host tests 均通过。父工程离线参数未阻止两个任务专属空 Gradle home 下载 Gradle 9.7.0，故不把子构建称为完全离线。锁定 Capstone 5.0.9 临时 host 探针及 Android native 实测的 operand form 均与批准设计一致，没有放宽 form。
+
+同一 production snapshot 的 unsigned staging 为 `0.1.0-20261215.032859-1`。外置 build 与 staged 主 JAR SHA-256 同为 `e97716e7c088239c7b3d873b5d0d3ac52f37b8b322525b1b4addd0253e24bc6f`；release AAR 两份同为 `8b3eb0c4dd83719dc0ae920f17b0d4ba4d6ef12888471a978dca9280d502d8b4`。release AAR 与隔离目标 APK 内 DSO 同为 `e6f756ef6cb786f121648b14d393056277caa21ffe5b2f4bdb0398d72969c5a7`。隔离目标／测试 APK 和库测试 APK SHA-256 分别为 `dc1958ad28b4843bcfdf402d97307961b010740994bfd911d8d9c2c00d85690f`、`eba8fbdca1b8b2f79e22e4ba389ab513dac0071f7addd4f91c873a69db984426`、`3b96325370a52ef9af8c06d8e98321ac92d9182227f0bf22209c86eb7396a389`；三份安装 bytes 分别匹配本地。
+
+真实门使用固定 Image SHA-256 `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`，临时 Pixel 5 API 31／arm64-v8a／4,096-byte page AVD。更新后的公开 `StagedRuntimeTest.probesCredOnOptInGkiImage` 先通过 `scanCode` 对 `commit_creds` 的 12 个固定站点逐一断言公开 mnemonic 与批准 operand form，再只记录 `paritySites=12`，不输出 raw word、Image bytes 或主机路径；方法为 1／0／0／0。随后同一方法取得 facade `COMPLETED / PARTIAL / INSUFFICIENT_EVIDENCE / usable=false / candidates=0`，frontier 为 `exception`、`may_return`、`reachable_other`，实际交付 16 条 diagnostics，等于上限且 `truncationRisk=true`；没有观察到 `prepare_creds` 不能解释为该 role 无前沿。库 native authored parity、非法邻近 form、handle／关闭／线程／中断／JNI 故障六方法同轮为 6／0／0／0。上述 runner 计数、native 计数、安装 bytes 匹配及 CRED 终态均来自指定 writer 在当次运行中的直接观察；本轮 instrumentation 原始 XML／log 未持久化，非作者复核不能独立重放这些运行结论，也未将其审查为 PASS。非作者只读复核可独立核对 staged／built JAR、AAR 身份、本地 APK 摘要、AVD 删除和 `adb devices` 为空；遵守不重复测试的约束，没有为了补日志重启模拟器。app data 和临时输入已清除，临时 AVD 已关闭并删除，`adb devices` 为空。固定 raw Image 的公开站点 parity 不等于完整 boot.img 或物理设备支持；G2 精确寄存器／内存效果、G3 `MAY_RETURN`／局部候选、CRED MATCH、十五关系、downstream production、签名与 Maven Central 发布继续 `NOT_RUN`／OPEN。`git diff --check` 与编号 basename 复扫见最终交付记录。
+
+#### R2-G2 · 已放行指令的 task-relative 效果（L 级设计已批准）
+
+**触发与现行判据。** G1 对 PACIASP、AUTIASP、PRFM、LDXR、STXR、DMB、LDP 的所列 form 已提供 raw/Capstone/typed 对拍，但当前 `CodeInstructionEffects.recognized` 对这七类均给 `UNSUPPORTED_INSTRUCTION`；`CodeTaskDataflow.transferFixed` 因而在每条可达站点记录 `UNKNOWN_EFFECT` 并把 31 个跟踪 GPR 全部合并为 Unknown。CRED recipe 在任一 role `complete=false` 时先返回 `INSUFFICIENT_EVIDENCE` 空候选。这会丢弃本可保留的 task-base origin/位移。本批只为 G1 **已放行的 form** 建立经原字和 typed 双重核实的局部效果，使 task-relative GPR 状态只在真正写入的寄存器上失效，必要时精确更新 post-index 基址；不更改 decoder 接受集合、公共 API、查询、符号角色、recipe 的三站点物理独立性或终态门。
+
+**真实输入与限度。** 同一指纹的 GKI raw Image 与 System.map 只读核对后，LLVM 对完整 `prepare_creds`／`commit_creds` 窗口分别分类 191／194 个字；G1 已接受类的静态数量分别为 PACIASP/AUTIASP 1/1 与 1/1、PRFM 7 与 3、DMB 1 与 3、X LDP 3 与 2、X LDXR 1 与 3、STXR W status/X value 0 与 1。已接受的 X LDP 均以 SP 为基址，两个目的不同，post-index 分别在 prepare `+0x1b4`、commit `+0x264`；已接受的 commit STXR `+0x298` 无 status/value/base 重叠。另有 W 形式 LDXR/STXR、STLXR、STADD、LDADD/LDADDAL 等未投影 form，两个窗口仍有 11／10 个 BL、4／8 个 BRK，窗口尾部各有一个 LLVM 未解码字。此表是**全窗口静态分类**，不证明 KSE 可达或实际形成前沿。G1 facade 只交付上限 16 条 diagnostic，不能据其中没有 `prepare_creds` 站点推断无前沿。G2 不以 CRED MATCH、候选出现、所有 OTHER 消失或真实 kernel 支持作为验收；验收是已放行指令不再无故清空全部 GPR、无矛盾效果通过、剩余不足如实保留。
+
+**caller、owner 与阶段流。** caller 仍同步调用 `analyzeCodeMemberRelations(image, query)`，提供同源 Image、符号角色和有界函数窗口；本次调用持有 decoder、reader 和预算，返回 immutable report 后关闭资源。外层 `Completed` 仍可包含 `PARTIAL / INSUFFICIENT_EVIDENCE / usable=false`，不能把调用成功当成字段偏移可用；caller 仍按 `status()`、`usable()` 与稳定 diagnostic `code().value()` 判断，`message` 只供展示。G2 在现有 `CodeWordRecord(encodedWordLeBits, typed Decode)` 到 `CodeInstructionEffects` 的 engine 层确认局部语义，`CodeTaskDataflow` 在 CFG 已建立的正常后继上转移 task-relative 抽象值，`CodeMemberRelationRecipes` 仍只消费现有 LDR/STLR observation。合成 decoder SPI seam 可交付与原字矛盾的 typed DTO，故 Android adapter 的 G1 校验**不能代替** engine 效果层的再次核验；两处分别守护中性投影和语义证明，不是两个候选 owner。矛盾或不支持的形状进入现有具名 `Unknown`，保留 `UNKNOWN_EFFECT`／不完整，不能从 mnemonic 猜测写集合；G1 不接受的原字在真实 decoder 路径通常仍是 `OTHER`，其前沿按实际 CFG 报告。G2 不打开第二 decoder、不增加 background task、缓存、全局 map 或资源 owner；取消、预算和关闭顺序维持现有路径。
+
+**参考项目调查与反向评价。** [Arm A64 PACIA](https://support.arm.com/documentation/ddi0602/2021-12/Base-Instructions/PACIA--PACIA1716--PACIASP--PACIAZ--PACIZA--Pointer-Authentication-Code-for-Instruction-address--using-key-A-)／[AUTIA](https://support.arm.com/documentation/ddi0602/2022-09/Base-Instructions/AUTIA--AUTIA1716--AUTIASP--AUTIAZ--AUTIZA--Authenticate-Instruction-address--using-key-A-) 说明 SP 作为 modifier、X30 为目标；[PRFM](https://support.arm.com/documentation/ddi0602/2022-06/Base-Instructions/PRFM--immediate---Prefetch-Memory--immediate--) 是实现定义的预取提示；[DMB](https://support.arm.com/documentation/102336/0100/Data-Memory-Barrier) 约束观察顺序；[LDXR](https://support.arm.com/documentation/dui0801/l/A64-Data-Transfer-Instructions/LDXR--A64-)／[STXR](https://documentation-service.arm.com/static/6245c734b059dc5ff9a8bdab#page=1019) 分别写目的值和状态、条件存储；[LDP](https://support.arm.com/documentation/ddi0602/2024-03/Base-Instructions/LDP--Load-Pair-of-Registers-) 的 post-index 回写和重叠编码限制决定基址处理。Capstone 5.0.9 的 native detail 与 G1 原字核验已可复用作投影，不能直接充当 engine 的 task-base 证明。[PyVEX 的 IR](https://docs.angr.io/projects/pyvex/en/stable/quickstart.html) 把寄存器写与内存读写显式分开，给本批“明确写集合、条件内存效果不能冒充确定写”的参照；完整 VEX/Python lifting 在 Android 资源、语言和既有 vendor-neutral SPI 边界上会扩大依赖与 owner，本批不引入。[drgn 的 offsetof](https://drgn.readthedocs.io/en/latest/api_reference.html) 依赖调试类型，[Volatility 3 的 Linux/macOS ISF](https://github.com/volatilityfoundation/volatility3/blob/develop/doc/source/symbol-tables.rst) 依赖外部类型资料，均不能替代无 BTF 镜像的语义推断。反向对照检查：本设计沿现有 instruction-local effect／有限 GPR lattice，避免另建通用 IR、Capstone 透传或全局事实表；只处理正常执行路径的寄存器转移，保留异常、调用和未知 form 的现有前沿，不把 hint、barrier、独占 monitor 或条件存储当作 CRED 成员证据。
+
+| G1 放行 form | 经 raw/typed 一致性证明后的正常路径效果 | task-relative 转移与禁止的推论 |
+| --- | --- | --- |
+| PACIASP／AUTIASP 固定编码、零显式 operand | 读 SP modifier；X30 可能被签名/认证结果覆盖，无 PAuth 实现时可能为 hint | 杀 X30、保留 X0–X29；不从 AUT 恢复旧 LR 或证明认证成功 |
+| PRFM unsigned-immediate | 读取基址计算预取地址，缓存效果实现定义；不写 GPR/SP | 31 槽原样传递；不生成 LDR/成员访问 observation，也不称全架构 NoOp |
+| DMB option | 约束内存访问顺序，不写 GPR/SP/NZCV | 31 槽原样传递；不推断任何存储已发生或字段位置 |
+| LDXR X,[X] | 原子读并写 X 目的，更新独占监视状态；基址不回写 | 只杀目的通用 X 槽，若与基址同号仍杀该槽；XZR 目的无跟踪槽；不当作 CRED 的 LDR 站点 |
+| STXR W status,X value,[X] | 条件存储并写 W status；不回写 value/base | 无别名时只杀 status 对应完整 X 槽，WZR 无跟踪槽；按原字寄存器编号，`s==t` 一律为受约束不可预测（包括 WZR/XZR 的 31），`s==n && n!=31` 也为受约束不可预测，均留 `Unknown` 前沿；不证明存储成功，也不当作 STLR 站点 |
+| LDP X,X signed offset | 两个 X 目的由内存载入，基址不回写 | 目的不同号时只杀两通用目的槽，基址若同号也因载入被杀；目的同号留 `Unknown` 前沿；不当作 CRED 的单条 LDR |
+| LDP X,X post-index | 两个 X 目的由内存载入，非 SP 基址按 signed `imm7×8` 回写 | 目的不同且通用基址不与任一目的重叠时，杀两目的并对 task-relative 基址做 checked 位移更新、加入本 PC producer，遵守现有 provenance 预算；位移溢出先将该基址置 Unknown，仅在后续相关使用时形成不足，沿现有 ADD 语义处理。未知基址保持未知。SP 基址不在 31 槽内。基址/目的重叠或两目的相同留 `Unknown` 前沿，不假定回写顺序或值 |
+
+**编码与形状闭包。** 效果层只接受 G1 的七类 form：PAC/AUT 精确固定 word；PRFM 原字 unsigned-immediate class、prfop `0..31`、`imm12×8` 与 `[Immediate, Memory]`；DMB 原字 barrier class、4-bit option；LDXR 64-bit class `[X dest, Memory(X base, offset 0, no writeback)]`；STXR 64-bit class `[W status,X value,Memory(X base,offset 0,no writeback)]`；LDP 64-bit signed-offset/post-index class、`imm7×8`、两个 X 目的与寻址/writeback。对全部寄存器核对 number、W/X、GENERAL/ZERO/SP role 及 shift/extend 为 NONE；对 memory 核对 base、无 index、位移、addressing 和 writeback；对立即数核对原字字段。engine 不依赖 Android `validG1` 或 Capstone enum，也不放行 G1 排除的 W exclusive、SIMD/pre-index LDP 或 PRFM literal/register-offset。raw/typed 不一致、非法别名、算术/producer 溢出沿现有 Unknown／预算前沿保守处理，不形成错误的精确 task relative。结果仍由 public `CodeMemberRelationResult.usable` 原有完整性条件约束。
+
+**控制流与 observation 边界。** 本批精确的是在现有正常后继上的 task-relative **GPR** 写集合和 post-index 位移，不是完整处理器状态或所有异常处理程序。PRFM 的缓存提示、DMB 的内存顺序、LDXR/STXR 的独占监视器与条件写、LDP 的 pair 读取均不能生成 CRED 的 LDR/STLR observation；不新增 memory-state lattice 或把条件 store 当成确定 store。现有 CFG 对 LDR/STLR 也沿正常执行路径建后继，G2 不凭新效果证明指令不会 fault/trap、异常处理不会恢复或控制流完整；BRK 必然异常的 G1 `EXCEPTION`、BL/BLR 的 `MAY_RETURN` 和 OTHER/UNDECODED 前沿继续原样生效。调用参数逆向 trace 在八类 G1 mnemonic 仍保守停止，待它自己的独立证明批次再复用精确效果。
+
+**文件、测试和身份。** 生产闭包仅 `CodeInstructionEffects.kt` 与 `CodeTaskDataflow.kt`；旧 shadow 注释随实际代码职责定点修正。测试仅扩其对应 `CodeInstructionEffectsTest.kt`、`CodeFixedPointTest.kt`，必要时定点扩 `CodeMemberRelationCoordinatorTest.kt` 证明 public report 不把新效果变为 CRED MATCH，和本计划／MASTER 索引。不得修改公共 API、native/JNI、Android decoder、`CodeControlFlow`、`CodeMemberRelationRecipes`、调用参数 coordinator、Gradle、发布坐标或 release note；如实际闭包必须扩生产文件，先停批修设计并复审。定向合成用 G1 authored raw/typed 正例与每类 shape/编码矛盾反例，覆盖 31 槽保留/精确 kill、XZR/WZR、LDXR dest==base、STXR `s==t==31` 与 `s==n!=31` 别名、LDP offset base==dest、post-index SP/general、checked 位移与 producer 0/1/MAX/MAX+1、溢出后无关使用不提前全局 PARTIAL、循环 fixed-point 收敛、取消及预算不变。对同一 fixture 比较 G1 `UNKNOWN_EFFECT` 与 G2 的已解释效果，确保仅批准形式减少该前沿；未覆盖 form 继续按实际 `OTHER`／`UNKNOWN_EFFECT` 等具名原因保守报告。一次适用 engine 定向门在稳定快照后运行；修复后仅重跑影响项。因 engine 生产行为会改变 Android facade 结果，在新的固定 unsigned staging 上核对 engine JAR／AAR 传递依赖与隔离 Android caller，并在同指纹固定 GKI Image/API31 环境获取一次真实 facade 终态及证据来源；若无平台或输入则记 `NOT_RUN`。无需重跑未变的 JNI native lifecycle/operand parity 广门，不把上批日志当本批证据。按实际 pass/fail/error/skip 记录；原始 instrumentation 证据可在允许的持久位置留本批最小结构化计数/终态，不能借此重复跑模拟器。不做正式发布、物理设备或 boot.img 支持声明。
+
+**作者自检（送审前）。** 真 caller 的同步入口、输入、不可变返回和 decoder/reader owner 不变；新效果只在 engine 的原字/typed 交界，Android adapter 不回流依赖。循环、预算、取消和资源终结仍由现有 coordinator 拥有；坏 shape/alias 保守不足，不会把不确定变为 usable offset。精确内存副作用只作为不作正向 CRED 证据的边界写明，没有暗建共享 memory model。G1/CRED 原有状态和真实证据保留；G2 仅关闭七类的 task-relative GPR 效果，未越过 G3、其它 opcode、十五关系、真实 boot.img 或设备门。参考反查未发现可直接替代当前有限 lattice 而不新增 Android runtime/语言/owner 的组件；设计与 Arm/Capstone/PyVEX 所覆盖的概念逐项一致，未照抄其全部状态模型。
+
+2026-12-14 独立审查与 Lead 批准：非作者先按公开 Android caller 试读，确认无新 API/DTO/参数，并指出 `Completed` 可含 PARTIAL 与未覆盖 form 前沿名称不能预写；作者已直接修正本节。独立只读 design-critic 定点查 Arm STXR 原字 alias，作者把 `s==t`（含 31）及 `s==n && n!=31` 写成保守 Unknown；critic 最终结论“可进入对应批准 gate；阻断 0”。两项非阻断补强已由 Lead 定点核对：测试矩阵明确 `s==t==31`，LDP post-index checked 位移溢出先仅令基址 Unknown、相关使用才形成前沿。依据用户先前授权的自批方式，Lead 批准本节 G2 单批实施；此批准不等于任何实现、真实 Image、偏移、boot.img 或设备门通过。测试保持稳定快照后一次适用门，修复只重跑受影响项。
+
+**R2-G2 实施与适用门（2026-12-14；本批本地门 CLOSED）。** 指定编码 writer 只修改生产 `CodeInstructionEffects.kt` 与 `CodeTaskDataflow.kt`：七类 G1 form 均在 engine 再次核对 raw class／字段与 typed operand；PACIASP／AUTIASP 只杀 X30，PRFM／DMB 保留 31 个跟踪槽，LDXR 只杀 X 目的，STXR 只杀 W status 的完整 X 槽，LDP offset 只杀两个目的，post-index 另对非 SP、无重叠基址做 checked displacement 与 producer 更新。STXR `s==t`（含 31）、`s==n!=31`、LDP 同目的及非 SP writeback overlap 保持具名 Unknown；SP 与 XZR 同为编码 31 但不是寄存器重叠。上述指令不生成 LDR／STLR observation，调用参数、CFG、recipe、public API、JNI/native、decoder、Gradle 和发布坐标未改。
+
+冻结后的首次 engine 定向门为 `CodeInstructionEffectsTest` 12／0 failure／0 error／0 skip 与 `CodeFixedPointTest` 20／0／0／0。非作者只读实现复查随后指出 post-index overlap 初版未区分 `Rn=31 SP` 与 `Rt=31 XZR`；首轮通过不作为最终关闭证据。writer 定点增加 `rawBase != 31`，补 `[SP], #imm` 且一个目的为 XZR 的正例，只重跑受影响 Effects suite，仍为 12／0／0／0。复查又要求补 LDXR、STXR 各一条 raw/typed 矛盾反例；仅增测试后再次定点重跑 Effects suite 为 12／0／0／0。最终非作者复查为生产阻断 0；未重跑未受两项修正影响的 FixedPoint suite。覆盖含精确 kill／31 槽保留、XZR/WZR、LDXR dest==base、STXR 两类 alias、LDP offset overlap、post-index SP/general、checked 位移边界、producer 1/MAX/MAX+1、无关未知基址不提前全局 PARTIAL，以及既有循环、取消和共享预算回归。
+
+新的 unsigned local snapshot staging 为 `0.1.0-20261215.035609-1`；engine JAR SHA-256 `7b814b2408f4ca8a33b912ab2c972a28d5cfa6867cc071f6758d3157a811a0c6`，Android AAR 为 `8b3eb0c4dd83719dc0ae920f17b0d4ba4d6ef12888471a978dca9280d502d8b4`。`verifyPublicationMetadata`、隔离 Android consumer 的 D8／APK／AndroidTest 组装、坐标解析、host tests 17／0／0／0，以及 target/test APK API 扫描均通过；空 task-owned Gradle home 即使父命令带 `--offline` 仍下载 Gradle 9.7.0，因此不把子构建称为完全离线。target APK SHA-256 `85cb62ded6531210a3671635feb1b4a36ed5f74512746c87f6f842af7ae765d0`，test APK 为 `eba8fbdca1b8b2f79e22e4ba389ab513dac0071f7addd4f91c873a69db984426`；安装后两者字节身份一致。
+
+同一 snapshot 在新的 Pixel 5 API 31／arm64-v8a／4,096-byte page 临时 AVD 上，仅运行既有公开 `StagedRuntimeTest.probesCredOnOptInGkiImage` 一次。固定 Image SHA-256 `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9` 在 app 私有目录再次核对；runner 为 1／0 failure／0 error／0 skip，12 个 G1 固定站点 parity 通过。facade 实际为 `COMPLETED / PARTIAL / INSUFFICIENT_EVIDENCE / usable=false / candidates=0`，diagnostic code 仍为 `code_member_relation.incomplete`，frontier 为 `exception`、`may_return`、`reachable_other`；交付 16 条 diagnostic，等于上限且 `truncationRisk=true`。最小结构化 runner／身份／终态证据保存在允许的持久位置 `/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/r2-g2-gki-summary.txt`，不含主机路径、raw word 或 Image bytes。app 私有输入与安装包已清除，临时 AVD 已关闭并删除，`adb devices` 为空。该门只证明本批 effect 在指定 artifact／输入／模拟环境中的真实 facade 终态；它没有产生 CRED candidate，不证明所有前沿穷尽、完整 boot.img、物理设备、十五关系、downstream production、签名或 Maven Central 发布。G3 `MAY_RETURN`／局部候选与上述未运行门继续 `NOT_RUN`／OPEN。
+
+#### R2-G3 · 不完整 CRED 的局部候选保留（L 级设计已批准）
+
+**需求、当前证据和边界。** G2 的固定真实 Image 报告仍是 `COMPLETED / PARTIAL / INSUFFICIENT_EVIDENCE / usable=false / candidates=0`；`CodeMemberRelationRecipes.evaluateCred` 在任一角色不完整时先返回，未检查已有观测的物理身份、三类必要站点及位移交集。只读 LLVM 全窗口分类与顺序寄存器传播在同一指纹的 `commit_creds` LDR/STLR、`prepare_creds` LDR 中分别找到 `0x818`、`0x820` 的静态交集；这忽略分支、未知 effect 和 `MAY_RETURN`，**KSE 同源内部观测是否实际包含这两个三元组为 `NOT_RUN`**，二者均不是已证实的 `cred`／`real_cred` 偏移。本批只让现有不可变报告在证据不足时保留可复查的、不可用的局部候选；不提升可用性、不证明 call return、不新增 relation ID／decoder／public 字段，也不改变完整输入的 CRED 判定。G3 后续的跨函数返回摘要与十五项关系另立设计，不能用本批静态线索提前声称真实支持。
+
+**caller、数据流与失败。** caller 仍同步传入同源 Image、`CRED` relation、`commit_creds`／`prepare_creds` 角色窗口，调用结束前由现有 coordinator 终结 decoder、reader 和借用资源，返回 immutable report。外层 `PARTIAL` 和内层 `INSUFFICIENT_EVIDENCE` 是 caller 不得投影为可用 offset 的终态；现有 Android sample 只消费 `COMPLETE / MATCH / usable=true`。`CodeMemberRelationResult` 已允许 `INSUFFICIENT_EVIDENCE` 携带 `usable=false` 的候选，`CodeCallArgumentSite` 也已有 unresolved 局部候选先例；但这是可观察的 Java 行为变化，测试与 0.x release note 应说明。只在 recipe 中把提前返回移到物理身份冲突、三类角色筛选、共同位移及三处不同 Image offset 核对之后。任一角色不完整时，仅对真实 `CodeFixedObservation` 中通过三站点独立性检查的位移生成候选；以选出的三处站点和各自现有 raw/typed producer 链作为观测，不混入未选站点，不把 `BL` 伪装成数值 producer。候选按位移升序，`CODE_INFERRED`、`LOW`、`taskBaseProven=false`、`displacementConsistent=true`、`rangeComplete=false`、`cfgComplete=false`，三处 `corroboratingSites` 只指实际选出的角色站点。这里的 displacement 一致是**条件性局部数值关系**；`taskBaseProven=false` 表示这些访问路径的全局可达性尚未证明。一个或多个这样的候选均保持 `INSUFFICIENT_EVIDENCE / usable=false` 和现有关系级截断 frontier diagnostic；缺角色、无交集、重复站点 only 或物理身份冲突则不生候选，其中无交集在不完整输入上不能转成 `NO_MATCH`。不完整时若同时有物理身份冲突与 frontier，冲突优先并只返回现有 `physical_site_conflict` diagnostic，不能交付候选；其它空候选路径保留具名不足和已有 frontier 展示。完整输入的 MATCH／AMBIGUOUS／NO_MATCH、HIGH 证明与物理冲突规则保持现状。
+
+```mermaid
+flowchart LR
+    Obs[stable role observations] --> Identity[physical identity check]
+    Identity --> Roles[LDR STLR LDR and common displacement]
+    Roles --> Independent[three distinct Image offsets]
+    Independent --> Complete{all roles complete?}
+    Complete -->|yes| Existing[existing complete CRED decision]
+    Complete -->|no| Provisional[INSUFFICIENT with unusable local candidates and frontiers]
+```
+
+**前沿精度与参考项目双向对照。** `CodeTaskDataflow` 可沿 `MAY_RETURN` 或未知落通边保留 task-relative 值，`CodeAccessObservation.instructionChain` 只存数值 producer／access，不存经过的控制流边；因此本批无法诚实地给每个候选列出精确前沿依赖。现有关系级 diagnostic 只是**截断的前沿样本**：内部 frontier 与结果展示均有上限，可能漏掉某个候选依赖的边；`INSUFFICIENT_EVIDENCE / usable=false` 和 false proof 才是保守安全界，不能把展示列表当作完备路径证明。若 caller 将来确需候选级依赖，先设计内部路径边传播及 public typed 字段，不复用 producer chain 或 diagnostic 文本冒充精度。[angr CFGFast 的 FakeRet](https://docs.angr.io/en/latest/analyses/cfg.html) 是可撤销探索边，本库同样保留 `MAY_RETURN`，不因给出函数窗口或看见 `RET` 升为已证实；[AAPCS64](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst) 的 callee-saved 规则只约束返回后的值，不能证明返回本身。[drgn 的 offsetof](https://drgn.readthedocs.io/en/latest/api_reference.html) 和 [Volatility 3 的 ISF](https://github.com/volatilityfoundation/volatility3/blob/develop/doc/source/symbol-tables.rst) 依赖类型资料，不能替代无 BTF 的局部推断；反向看，KSE 的 `CODE_INFERRED` 与 `usable=false` 正好保留这条证据边界。已有 recipe、不可变 DTO 和独立 Image offset 检查可直接复用，不增依赖、跨函数 CFG、候选账本或第二套事实 owner。额外 callee 窗口当前仅受范围校验，不参与 CFG；把它们当返回证明会误导 caller，本批不改变其含义。
+
+**文件与适用门。** 生产闭包仅 `CodeMemberRelationRecipes.kt`；测试定点修改 `CodeMemberRelationCoordinatorTest.kt`、必要时 `CodeMemberRelationModelTest.kt`，并将现有 Android 隔离样例的 `StagedRuntimeTest.java` 真实探针摘要定点扩到候选 proof／观测 Image offset；文档仅本唯一计划／MASTER 索引、README 的 CRED caller 说明和 0.x release note。生产代码不得改 public record、coordinator、CFG/dataflow、Android/native/JNI、Gradle、CallArg 或发布身份；如必须扩生产闭包，停批修设计并定点复审。合成合同门覆盖不完整单／双候选、无三站点、无交集、同 Image offset 重复、物理身份冲突、diagnostic 上限与确定顺序，以及完整输入原判定；期待值由独立原字／物理站点 fixture 给出，不能由 recipe 自算。稳定快照后运行一次适用完整 engine 门，其中包含新增定向用例，避免同一用例先定向后全量重复运行；修复只重跑受影响项。因公开报告语义改变，使用新的 unsigned staging 核对 Maven identity／隔离 Android caller，并在固定 GKI/API31 环境只跑一次真实 facade：记录 image fingerprint、版本／request、制品 hash、runner 计数、终态、候选数与每个候选的位移／proof／观测 Image offset、frontier 截断风险；对每个实际产生的候选断言 `usable=false`、`LOW`、未完成 proof 和三处不同物理 Image offset，0 候选也作为有效实测结果记录，不以静态线索作测试 oracle；不输出 Image bytes 或 raw words。README 明确不足证据下的候选仅供调查、不能投影为字段 offset。若 KSE 仍无三类观测则诚实记录 0 candidate，不能以 LLVM 静态交集代替；若出现候选仍保持不可用。JNI lifecycle、未触及的 decoder parity、物理设备、完整 boot.img、downstream production、签名和正式发布不在本批重跑／证明范围。
+
+**作者自检（送独立审查前）。** 真实 caller 的输入、同步返回、失败／取消、decoder 与 Image 借用终结未改变；recipe 仍是候选唯一 owner，观测不写 caller 序列化。完整集合的判定与旧合同逐项不动；不完整集合只增加带明确 false proof 的调查线索，资源或 decoder 失败仍不能生成成功报告。关系级诊断仅是截断的前沿样本，保守安全界由不可用终态和未完成 proof 表达；诊断截断不改变 `usable=false`。静态 GKI 数值仅设可行性线索，KSE 真实候选仍待门禁，不把 G3 当成十五项任务完成。参考项目反查未发现无需类型资料、又能在 Android 有界资源内直接替代当前 CRED recipe 的组件；本设计只复用现有局部观测，避免把探索边升级为证明。
+
+2026-12-14 非作者 caller 试读与独立设计审查：caller 试读确认现有 sample 只在 `COMPLETE / MATCH / usable` 时消费偏移，指出真实探针不能记录候选 proof／站点且 README 未说明不足证据候选；作者已定点将 `StagedRuntimeTest.java`、README 纳入闭包，并补条件性安全断言。独立只读 design-critic 给出“可进入对应批准 gate；阻断 0”，要求把误称保守上界的 frontier 改为截断样本，并明确物理冲突与 frontier 的诊断优先级；Lead 已按原意见机械核对并直接修正本节和作者自检。依据用户先前授权的自批方式，Lead 批准本节 G3 单批实施，由指定编码 agent 单 writer 完成；这不是对实现、KSE 真实候选、`cred`／`real_cred` 偏移、完整 boot.img、物理设备或十五项支持的通过裁定。稳定快照只运行一次包含新用例的适用完整 engine 门，修复只重跑受影响项。
+
+2026-12-15 实施门流程偏差：writer 在执行既有 `verifyIsolatedAndroidConsumer` 前，没有先完成 §8 要求的 clean target、祖先、nested symlink 与生成物 inventory 只读核查，故不得把后续核查改写为事前 `PASS`。任务图实际执行了根 `cleanIsolatedAndroidGradleHome` 和隔离 sample 子构建的标准 `clean`；前者目标仅为仓内固定 `build/isolated-consumer-gradle-home/android`，后者因 sample 未覆写 `buildDirectory` 而仅为 `samples/android-consumer/build`。未执行 `:android:clean`，未触及外置 Android `buildDirectory`／CMake staging、root staging 或 `build/e5*`。清理后同轮构建成功重建两处；事后只读核查确认两目标 raw／canonical path 相同、祖先均为 canonical checkout 内普通目录、nested symlink 均为 0，现存 inventory 分别为 4,672 files／3,325 dirs／632 MiB 和 254 files／590 dirs／16 MiB；`build/e5-798-evidence`、`build/e5b-final-evidence` 仍存在。发现偏差后停止触发任何后续 clean，后续身份统计和设备门只复用现有输出。该记录是范围与现状核查，不追认清理前检查通过。
+
+**R2-G3 实施与适用门（2026-12-15）。** 两位非作者只读实现复查均为 0 blocker 后，writer 在批准闭包内只改 `CodeMemberRelationRecipes.kt`：物理身份冲突先于不完整前沿返回；随后复用既有角色筛选、共同 displacement 和三处不同 Image offset 选择。不完整输入只有通过这三项检查才产生按 displacement 排序的 `LOW / CODE_INFERRED` 候选，proof 固定为 `false / true / false / false`，观测只含选中的 commit LDR、commit STLR、prepare LDR 三处及其既有 producer chain；结果仍是 `INSUFFICIENT_EVIDENCE / usable=false`。物理冲突不交付候选且只返回 `physical_site_conflict`；缺角色、无交集或重复站点 only 不交付候选，具名不足占一条后最多展示 15 条 frontier，总诊断上限仍为 16。完整输入继续走原 `MATCH / AMBIGUOUS / NO_MATCH`、`HIGH` 和完整 proof 路径。没有改 public record、coordinator、CFG/dataflow、CallArg、Android/native/JNI、Gradle 或发布身份。README 和 0.x note 已明确 provisional candidate 只供调查、不得投影为字段 offset；Android sample 对任何真实候选断言不可用、LOW、未完成 proof 和三处不同 Image offset，并输出脱敏 proof 摘要。
+
+合成合同覆盖不完整单／双候选、缺三站点、无交集、重复物理站点、物理冲突优先、diagnostic 16 条上限与确定顺序，以及既有完整输入判定。额外纵向 fixture 复用有效 authored raw／typed CRED 三站点，把访问后的 RET 换成有效 `BL`，实际经过 `KernelScan`、coordinator CFG/dataflow 到公开 report，得到 `PARTIAL / INSUFFICIENT_EVIDENCE`、一个不可用 LOW provisional candidate、三处原观测和 `MAY_RETURN` diagnostic；decoder close 和 prepared owner 收束仍由同一 helper 断言。稳定快照只执行一次完整 `:engine:test`：859 total／816 passed／1 failed／0 errors／42 skipped，唯一失败是新增 diagnostic-cap fixture 给第二个及以后 synthetic PC 使用非四字节对齐值，模型按合同拒绝；这不是生产失败。writer 只把该 fixture 改为四字节步进并只重跑受影响测试，结果 1 passed／0 failed／0 errors／0 skipped，未重跑全套，符合本节“修复只重跑受影响项”的约束。最终生产文件 SHA-256 为 `f8a20de2bc21e726a9ddfd24c6390fe6918da46889fb4226c26d7a60a0ae5baa`，最终 coordinator test 文件为 `1704ec9931d85e2fa9560fceafcfe7142f4d1034dfd36b3678ef5a0ba02bd50c`；`git diff --check` 通过。
+
+同一生产快照生成新的 unsigned local staging `0.1.0-20261215.042635-1`；engine JAR SHA-256 为 `5bdcac9dbfb8b979b4eff69363c7e2a52aaacd1ff8f6473cc289ef0386cee5f8`，release AAR 为 `49bde8fbc32827345c5eeecb3bdbc32722bbde5f4d04c5aa729d6ffb958ed623`，均与对应外置构建产物逐字节一致。`verifyPublicationMetadata`、固定坐标解析、隔离 Android target／test APK 组装和 API 检查通过；host tests 为 17 passed／0 failed／0 errors／0 skipped。target APK SHA-256 为 `9a38bf2d4686d66ab32b5f165be4416b302d5a6dd2b150fb179cbe372c3a0ea4`，test APK 为 `158472d84f9765af09d1bf119b7db9829e881be7e6123d684ee91fa3074eee70`，安装后两者 hash 分别一致。staging 的 release AAR 构建了既有 native packaging，但本批没有运行未触及的 JNI lifecycle 或 native decoder parity 广门。
+
+同一 staging 在一个新建的 Pixel 5 API 31／arm64-v8a／4,096-byte page 临时 AVD 上只运行一次 `StagedRuntimeTest.probesCredOnOptInGkiImage`。固定 Image SHA-256 `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`、大小 36,317,696 bytes，在 app 私有目录再次核对一致；runner 为 1 passed／0 failed／0 errors／0 skipped，12 个固定 typed parity 站点通过。公开 facade 实际为 `COMPLETED / PARTIAL / INSUFFICIENT_EVIDENCE / usable=false / candidates=0 / candidateProofs=[]`；diagnostic code 为 `code_member_relation.incomplete`，frontier 截断样本包含 `exception`、`may_return`、`reachable_other`，交付 16／16 条且 `truncationRisk=true`。真实 0 candidate 是有效实测结果：它没有触发候选 proof／三站点断言，也不能被 LLVM 静态交集或合成正例替代；纵向合成正例只证明本批报告合同和数据流。脱敏结构证据 SHA-256 为 `132b25aa02cae2bba91dae9b13e255b101fcff1f76cec4c015a3e6919915a1bd`。运行后 app-private 与临时输入删除，target／test 包卸载，emulator 正常退出，临时 AVD 删除；最终 ADB emulator 数为 0，临时 AVD 不存在。
+
+本批由上述完整 engine 首轮加受影响 fixture 定点修复、unsigned staging／隔离 caller 和单次固定真实输入门按已批准矩阵收束；不得把它改写为“最终快照重新完整跑过 engine”。本批没有证明固定 GKI 上存在 provisional candidate、`cred`／`real_cred` 真实偏移、候选级精确前沿依赖、跨函数返回、完整 boot.img、物理设备、其它十四关系、downstream production、签名或 Maven Central 正式发布；这些项目继续 `NOT_RUN`／OPEN。
+
+#### R2-G4 · 固定真实 Image 的成员观测分层诊断（M 级设计已批准，已实施并完成适用门）
+
+**问题与假设。** G3 固定 GKI facade 真实报告仍为 0 candidate，不能仅从 16／16 条截断 diagnostic 判断三种必要站点是在解码、可达图、instruction effect、稳定数据流还是 recipe 交集处消失。独立 LLVM 单字分类提示：`commit_creds +0x14` 建 X20 task base、`+0x18/+0x1c` 访问 `0x818/0x820`，`+0x20` 为 CMP，`+0x168/+0x170` 才是 STLR；`prepare_creds +0x2c` 建 X22 task base、`+0x30` 访问 `0x820`，`+0x38` 有立即数 MOV、`+0x4c` 有前索引 STR，后续 `+0x168/+0x174` 再访目标位移。当前 `CodeInstructionEffects` 对 CMP、立即数 MOV 及该 STR form 可能为 Unknown，`CodeTaskDataflow` 的 Unknown 会清掉所跟踪 GPR；这些是**源码与独立静态分类推断**，不是 KSE 稳定观测实测，更不能推出真实字段 offset。G4 只诊断哪一层缺失，不改语义、不补 opcode、不改 report 或 public API。
+
+**最小方案和参考反查。** 在库自有的 `android/src/androidTest/java/.../internal/CapstoneAndroidLoadTest.java` 增加一个显式 opt-in 方法，复用已有受约束的临时输入复制、SHA、`fileSource` 和 finally 删除辅助。对同一固定 raw Image、`textImageOffset=0` 和 G3 相同的两个半开 `TEXT_RELATIVE` 窗口分别运行公开 `scanCode`；只有两次均 `Completed`、`rawCoverageComplete` 且 `CodeWordRecord` 数量／PC／Image offset 与窗口逐字一致，才在测试进程内按 recipe 的 commit→prepare 顺序用同一个 `CodeFixedBudgetLedger` 重放当前 JAR 的 `CodeControlFlow.buildFixedPoint` 和 `CodeTaskDataflow.analyzeFixedPoint`。当前 engine JAR 经 JVM 类签名核对允许库 Android 测试调用这些 internal JVM 类；它们只在本库测试源码中使用，隔离 consumer 仍只用公开 API。七处目标**访问**是 commit `+0x18/+0x1c/+0x168/+0x170` 和 prepare `+0x30/+0x168/+0x174`；两处 `MRS` 仅作上游 task-base 来源线索。对七处访问输出阶段类别：scan typed、CFG node、LDR／STLR 受支持 `BaseMemoryAccess`、稳定 `CodeFixedObservation` 及其实际 displacement；再给三种必要角色站点的数量、位移集合和交集。每项按角色和函数相对 PC 排序，只保留有界结构化数值与原因类别，不记录 raw word、Image bytes、宿主/设备路径或完整对象字符串。两次扫描、纯重放和 facade 各有独立 decoder／读取租约；另取同一输入的公开 facade 终态作对照，但**重放不是该生产调用的直接内部账本**。若观察不符，先核查同一 Image、窗口、role 顺序、共享预算、坐标和 decoder 投影，不推断 engine 随机性。内部 frontier 最多 32 条；目标无 observation 且相关 frontier 被截断时只说“稳定观测未形成”，不猜单一 `UNKNOWN_BASE` 原因。[angr ReachingDefinitions 的 observation points](https://docs.angr.io/en/latest/api/angr.analyses.reaching_definitions.html) 说明定点观察可用于 use-def 核对；本批直接重用现有有限格与固定七站点，不引入 Python/VEX、通用 callback、全局 tap 或第二套生产 owner。生产诊断 message 扩展会改变公开行为并需重新 staging 与支持门，本批的 test-only 重放已足够回答当前定位问题，故不选该方案。
+
+**范围、失败与验证。** 仅改上述库 AndroidTest 文件、本唯一计划及 MASTER 索引；生产、API、engine、native/JNI、Gradle、README、release note、isolated consumer 均冻结。输入缺失为 `NOT_RUN`；身份/坐标/scan 终态不符为测试失败并停止重放；资源关闭或清理失败须如实报告，不能保留临时 Image。测试数据不因 LLVM 线索而期望一定产生 observation 或候选；预期是每个目标 PC 得到可归类、内部一致的阶段事实，并和 facade 终态分列。构建只编译受影响的库 Android test APK／必要 target APK，核对 G3 生产 JAR/AAR 与安装 bytes 身份；若任务图含任何 clean，事前只读核查实际目标、祖先、nested symlink 和 inventory，否则不执行。一个新临时 API31 ARM64 4 KiB AVD 上仅运行该方法一次，记录 runner 通过／失败／错误／跳过、输入 SHA、APK 身份、七处阶段分类、三角色位移集合与公开终态，之后删除输入／安装包／AVD 并核对 adb。无生产改动，不重跑完整 engine、JNI 广门、隔离 consumer 或 publication metadata；这次诊断不证明完整 boot.img、物理设备或十五关系。若重放方案在测试源中需要生产 hook／公共 DTO，立即停批修 L 级设计，不从 Kotlin `internal` 字节码偶然可调用性推导稳定公共合同。
+
+**作者自检与进入裁定。** 本批真实 caller 和生产入口未变，诊断只读持有自己的有限 `CodeWordRecord` map，scan 成功后才重放，方法返回前关闭所有租约与临时文件；测试依赖方向仍是本库 AndroidTest→当前 engine 实现，不泄漏给 downstream sample。对照 angr 的观察点机制只复用“指定位置观察”的思想，保留 KSE 现有预算、typed 投影和真实 Image 身份，没有新依赖或生产状态。两位非作者只读研究分别核对了现有数据流缺口和 JVM 类／scan 接口的重放可行性；本批 M 级只诊断、无公共或资源 owner 变更。Lead 按用户已授权的自批方式批准此测试专用闭包，实施和所有 G4 产品门仍 `NOT_RUN`。
+
+**R2-G4 实施与适用门（2026-12-15）。** 两位非作者只读实现复查均为 0 blocker 后，仅在 `CapstoneAndroidLoadTest` 增加显式 opt-in 方法及必要 import；生产、公共 API、engine、native／JNI、Gradle、consumer、README 和 release note 均未改动。测试对同一固定 raw Image 分别完成 commit／prepare 公开 typed scan，并在逐字 PC／Image offset 与 `rawCoverageComplete` 核对后，按 commit→prepare 顺序用一个共享 `CodeFixedBudgetLedger` 重放现有 CFG／数据流；公开 facade 另开资源并独立调用。日志只输出角色、相对 PC、阶段、原因类别、位移、计数和已校验 SHA；`Unknown` 按具名 reason 分类，两个 instrumentation artifact 参数先通过小写 64 位 SHA-256 格式检查。重放明确不是生产 facade 的内部账本，frontier count 达 32 只记录 `frontier_truncation_risk=true`，不据此断言实际截断或缺失前沿。
+
+事前 dry-run task graph exit 0 且不含 clean；随后只编译 `:android:assembleDebug :android:assembleDebugAndroidTest`，exit 0，74 个 actionable task 中 21 executed／53 up-to-date，没有 Java／Kotlin internal 签名错误，也没有运行测试。G3 engine JAR SHA-256 仍为 `5bdcac9dbfb8b979b4eff69363c7e2a52aaacd1ff8f6473cc289ef0386cee5f8`，G3 release AAR 为 `49bde8fbc32827345c5eeecb3bdbc32722bbde5f4d04c5aa729d6ffb958ed623`；本轮 debug AAR 为 `64c27c78ac97e59afcb5b55d3b50d7093abaeaae75b97ecc765957a9ed1897a5`，self-instrumenting target／test APK 为 `3d938a8513ff68c2eb61c618b5cde4605cff52957a9d1800a93799f7a3083135`，安装后 APK bytes 同 SHA。测试日志的 `artifact_aar_sha256=49bde8…ed623` 只是 host 传入并校验格式的 **G3 release AAR 身份记录**；本轮设备测试实际载体是上述 debug build 和 self-instrumenting APK，不能据该字段声称设备加载了 release AAR。最终测试源 SHA-256 为 `365dee02ea7b441cf4e1742c82b8ddfce05afe09f812f32a94febb461788c352`，`git diff --check` 通过。
+
+一个新建的 API 31／arm64-v8a／4,096-byte page 临时 AVD 上，固定 Image SHA-256 `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`、大小 36,317,696 bytes，经设备端再次核对后只运行指定方法一次；runner exit 0，为 1 passed／0 failed／0 errors／0 skipped。commit 重放为 graph／flow complete=`false/false`、178 CFG nodes、2 stable observations、frontier count 32；prepare 为 `false/false`、169 nodes、1 observation、frontier count 32；两者仅标记截断风险。七处访问均为 typed 且存在 CFG node：commit `+0x18`／`+0x1c` 分别是 LDR8 displacement 2072／2080 且形成各一个稳定观测，`+0x168`／`+0x170` 均是 STLR8 displacement 0 但未形成观测；prepare `+0x30` 是 LDR8 displacement 2080 且形成一个观测，`+0x168`／`+0x174` 分别是 LDR8 displacement 2080／2072 但未形成观测。因此三角色实测为 commit LDR 2 个、位移 `{2072,2080}`；commit STLR 0 个、空集；prepare LDR 1 个、位移 `{2080}`；三者交集为空。共享 ledger 计数为 347 nodes／399 edges／421 state changes／3 observations。
+
+同方法的公开 facade 独立对照实际为 `PARTIAL / INSUFFICIENT_EVIDENCE / usable=false / candidates=0 / diagnostic_count=16`，候选位移为空；这与 G3 的真实 0 candidate 一致，只定位了稳定 STLR 与后期 prepare LDR 观测尚未形成，不能推出真实字段 offset、单一丢失原因或生产账本中的精确 frontier。runner、结构化诊断、清理证据 SHA-256 分别为 `eec3af730327aea458ae6d338f4c7f2934afa9e940ab77f6d8bfa09d91009cc4`、`70e8537907d3183ac7f76e22d3d404b38e3c509710f8ccd1d2cac49591265d92`、`7278831de8e37efd446600049e2608ecb7b1a8e6d1950b5dd83fd41b7eead536`。方法内私有 fixture 删除断言通过；run-scoped staged 输入删除、包卸载、emulator 退出和临时 AVD 删除后，ADB emulator、AVD 与匹配进程计数均为 0。未运行完整 engine、full staging、isolated consumer、JNI lifecycle／native parity 广门；完整 boot.img、物理设备、十五关系、downstream production、签名和正式发布继续 `NOT_RUN`／OPEN。
+
+#### R2-G5 · 晚期 task-base 丢失的归因入口（只读调查，未批准实现）
+
+G4 已把缺口定位到稳定数据流观测层，仍未指出单一原因。对同一指纹 raw Image 的独立单字分类与源码反查表明：commit 从 `MRS +0x14` 到最后 STLR `+0x170` 之间有 CMP 15 处（最早 `+0x20`）、`MOV W1,WZR +0x158`、`STADD +0x48`、ADRP `+0x9c/+0xf0`、BICS `+0xe0` 等；prepare 从 `MRS +0x2c` 到后期 LDR `+0x174` 之间有前索引 STR `+0x4c`、多处 STADD／LDADD／LDADDAL、ORR 5 处（首 `+0x7c`）、CMP `+0x144/+0x16c`。先前把十处 `MOV #imm` 列为缺口不准确：原字为 move-wide family，native 已规范化为 MOVZ／MOVN，engine 已有目的寄存器写语义；先前默认 LLVM 特性下的八处“未解码”在启用 `+lse` 后分别是 STADD／LDADD／LDADDAL。当前 native mnemonic 映射尚未列这些 LSE form，其 KSE 真实投影仍待核对，不能把 LLVM 分类当成 KSE `Other` 实测。上述均为全窗口静态分类，**不是** KSE 可达路径或稳定入状态证明。
+
+从静态顺序和现行效果规则看，两个最早的充分失真点分别是 commit `+0x20` CMP：已观测的两处早期 LDR 之后无分支，CMP 在 native mnemonic 映射内但未被 `CodeInstructionEffects` 处理，当前 Unknown 会清 X20；以及 prepare `+0x4c` 前索引 STR：现有 `baseMemoryAccess` 拒绝 writeback，Unknown 会连无关 X22 一起清除。prepare 中间的 `BL +0x40` 仅为 `MAY_RETURN` 探索边，不能把其后路径说成已证明执行。G4 日志未输出这两 PC 的真实 typed／CFG／入状态，因此以上仍是源码与静态原字推断；后续 ADRP、ORR、BICS、LSE form、合流或其它写入也可能独立阻断晚期观测。
+
+进一步只读核对确定：commit 两处晚期 STLR 的内存 base 是 X8，紧邻的 `ADD X8,X20,#2072`（`+0x164`）与 `ADD X8,X20,#2080`（`+0x16c`）负责形成地址；prepare 两处晚期 LDR 直接以 X22 为 base。G4 已证七处访问均 typed 且进入 CFG，尚未证明中间 CMP／前索引 STR 的真实入状态、路径或最早损失；因此不能把静态充分失真点写成唯一根因。锁定 Capstone 5.0.9 的 `cs_regs_access` 虽可从已开启 detail 的 decoder 取写寄存器集合，但其 [AArch64 operand access 表](https://github.com/capstone-engine/capstone/blob/022575848782a4801fd150fdbc927effcbca0864/arch/AArch64/AArch64MappingInsnOp.inc) 与 [implicit register 表](https://github.com/capstone-engine/capstone/blob/022575848782a4801fd150fdbc927effcbca0864/arch/AArch64/AArch64MappingInsn.inc) 对 LDADD／LDADDAL W/X 为 `{0}`，可能漏报本 Image 中 LSE form 的目的 GPR 写入；空写集合不能证明 task base 保留。直接接入还需跨 JNI／SPI／记录／CFG／数据流的 L 级合同设计，当前不选。
+
+**R2-G5a 最小诊断设计（M 级，待只读复审与 Lead 批准）。** 目标是从当前 KSE 固定点求解器本身读出已收敛的指定节点入／出寄存器状态，核实上述静态线索，而不改语义、候选或公开报告。仅改 engine `internal/code/CodeTaskDataflow.kt`、对应 `CodeFixedPointTest.kt`、现有库 `CapstoneAndroidLoadTest.java` 及本计划／MASTER：保留生产 `analyzeFixedPoint` 的四参 Java 调用形状、返回类型及现有 `CodeFixedDataflowResult` 构造；新增另名的库内诊断入口，显式接收 `(graph, entry, ledger, checkpoint, watch: Map<Long,Set<Int>>)`，复用同一 private 求解过程并返回诊断包装（原 dataflow result 加小快照），不把私有 `CodeFixedValue` 对外泄漏。watch 最多 32 个 PC、每处最多 4 个 GPR，PC 须四字节对齐，寄存器索引必须在 0..30；入口拒绝数量／对齐／索引越界，不能只靠测试常量声称有界。`CodeFixedControlFlowGraph` 不存窗口边界，watch 中不在图内的 PC 作为 missing 输出；测试用已知窗口校验 PC 属于半开区间，并以 `Math.addExact(startPc, relativePc)` 换算入口所需的 text-relative PC，输出时才还原相对 PC。快照按 PC、寄存器排序，状态为是否实际处理、最终 incoming／outgoing 的 `TaskRelative(origin,displacement)` 或 `Unknown(reason set)` 的 immutable 标量投影。在每个已处理节点转移时记录最新 outgoing，求解结束后取最终 incoming；未进 CFG、未调度／预算中止均显式标记，不能伪作 Unknown。快照不调用 `transferFixed` 第二次，不耗新 ledger token，不影响传播、frontier、observation 或完整性。测试复用 G4 的两次完整 typed scan、commit→prepare 同一 ledger 重放和独立 facade，定点观察 commit `+0x14/+0x18/+0x1c/+0x20/+0x164/+0x168/+0x16c/+0x170` 的 X20／X8，prepare `+0x2c/+0x30/+0x40/+0x4c/+0x168/+0x174` 的 X22；从现有 CFG 输出相应入边 kind 和 effect 类。只输出角色、相对 PC、寄存器、有限状态／reason／位移和阶段类别，禁止原字、Image 内容、路径或完整对象字符串。若测试发现当前重放与 facade 终态分歧，仍先核对身份、窗口与预算，不把重放冒充 facade 内部账本。
+
+**参考反查、caller 与验收。** angr ReachingDefinitions 的 observation point 可在指定程序点读状态；本批复用这个机制的定点性，但保留 KSE 已有有界格、控制流／数据流 owner 和 typed 解码，不引入 VEX、Python、全局 observer 或通用 callback。Capstone `cs_regs_access` 可用于未来已核验编码族的写集合提示，却既不能在当前锁定版本证明上述 LSE 目的写，也不能表达 STR 前索引的精确 task-relative 回写，故本批不用。生产 caller 仍同步调用 `analyzeCodeMemberRelations`，入口、终态、错误、取消、reader／decoder owner 与关闭顺序不变；内部诊断仅由库 AndroidTest 在现有 opt-in 方法中消费，不给 downstream。缺固定输入为 `NOT_RUN`，watch 数量／对齐／寄存器索引、测试已知窗口边界或身份不符为测试失败，预算中止如实输出未处理。engine 定向测试需用合成 CFG 证明快照的最终入／出状态、join 后更新以及有／无 trace 的 observation、frontier、ledger 计数一致；两种运行各用独立新 ledger，不复用一个；快照显式区分未入 CFG、未处理、首次 schedule 失败／预算中止并复制为不可变标量；只编译受影响的 Android APK 并在同身份 API31 arm64 4 KiB AVD 上运行该 opt-in 方法一次，记录实际 pass/fail/error/skip、输入／debug 与 test APK 摘要和完整结构化小快照；host 传入的 G3 AAR 摘要仅作身份 marker，不声称设备加载该 release AAR，随后按 G4 同样终结临时输入、安装包和 AVD。生产、JNI、公开 Java API、Maven 版本／发布及其广门均不改不跑。真实 Image 输出只证明当前重放中的指定状态，不证明偏移、完整 boot.img 或设备。若诊断需要扩大到 public object model／native，退回 L 级设计审查。确认实际阻断闭包后另设计指令效果批。
+
+**作者自检。** 现有 AndroidTest→engine 内部重放是唯一诊断 caller，所需状态属于私有固定点求解器，入口另名避免改变生产 Java/Kotlin 调用；不把内部快照附加到公共 `FactReport`／relation report。资源仍由原 scan／facade 调用分别持有并终结，快照只含标量。只观察已确定的固定函数窗口和寄存器，不引入第二解释器、额外 Image 读取或全局状态。按 M 级实施前请非作者只读复审此诊断范围、真实 caller 可用性、预算不扰动和边界；复审与 Lead 批准前实现／产品门仍 `NOT_RUN`。
+
+2026-12-15 非作者 Java caller 试读确认现有 G4 重放 helper 可调用另名内部入口，指出绝对 text-relative PC、Graph 无窗口边界、四参 JVM 形状与 DTO 投影细节；作者已直接修正本节。非作者只读 design-critic 检查固定点末态、预算不扰动、M 分级和参考对照，结论“可进入对应批准 gate；阻断 0”，建议不可变快照、三类缺席状态、独立 ledger 对照和设备实际 APK 身份；作者按原条件定点补全，未扩公共或 native 边界。Lead 依用户此前自批授权批准 G5a 这个测试专用诊断闭包，由指定编码 agent 单 writer 实施；此批准不预写 engine、真实 Image、偏移、boot.img 或设备门通过。
+
+**R2-G5a 实施与适用门（2026-12-15）。** 指定编码代理仅改批准的 `CodeTaskDataflow.kt`、`CodeFixedPointTest.kt` 和 `CapstoneAndroidLoadTest.java`。生产四参 `analyzeFixedPoint` JVM 形状及 `CodeFixedDataflowResult` 构造保留；另名五参内部诊断入口与其共用一次求解器，在原转移处采样 outgoing、结束后读最终 incoming，不二次转移或额外取 ledger token。watch 在预算前限制 32 PC／每 PC 4 GPR／四字节对齐／GPR 0..30，immutable 标量快照区分 `PROCESSED`、`NOT_IN_CFG`、`NOT_PROCESSED`、`BUDGET_ABORTED`。后者是求解器发生全局 state-change budget 中止时对图内未处理观察点的背景分类，不能称该 PC 自己耗尽预算。Android 测试复用 G4 同身份双窗口 scan、共享 ledger 重放和独立 facade，观察 14 处 PC 的相对坐标、入边、effect 与 X20／X8／X22 状态；未改公共 API、native、正式发布或生产语义。
+
+稳定代码的 engine `CodeFixedPointTest` 为 22 passed／0 failed／0 errors／0 skipped；新用例使用两份 fresh ledger 比较开关诊断的 observation、frontier、complete 和 node/edge/state-change/observation 计数，覆盖 join 末态与缺席/预算边界。首轮发生一次测试字面量 `Int`／`Long` 编译错误，定点修正后只重跑该类，没有同一门连续失败两次。Android dry-run 无 clean，最终 `:android:assembleDebug :android:assembleDebugAndroidTest` 成功，74 actionable／11 executed／63 up-to-date；`javap` 核对旧四参方法和 result 构造未变。engine binary JAR SHA-256 `563fbab79a41f6351cd0b92dfe1f2076f068bf39747c53f69934e1f68bbdaa5e`；debug AAR `dce22bffeb2627e6776a77b7fa5b50b07042906b054dad88c2ec6756637f64a3`；self-instrumenting test APK `87322195de140021c99e8fd852d512ff6266f45af9f2a56ba1083b7a6419127d`，安装 bytes 同 SHA。输入仍是固定 raw Image SHA-256 `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`。非作者只读实现复查未见代码阻断；host 传入的 AAR SHA 仅作构建身份 marker，设备实际载体是 debug/test APK。
+
+首次 API31／arm64-v8a／4 KiB AVD opt-in 方法 1 passed／0 failed／0 errors／0 skipped，但模拟器退出前未保存 14 处状态行；故只记“方法通过，核心诊断证据缺失”，不把它当作完成归因。复查现存证据确认无可恢复输出后，同一冻结源码／APK／Image 仅对该方法**再运行一次**并同步保存最小 runner 与 logcat；没有重跑 engine、编译或广门。补取 runner 仍为 1／0／0／0，14/14 观察点均有 effect、CFG 入边、trace_in/out，且均 `PROCESSED`；两 replay、roles 与 facade 汇总齐全。证据目录 `/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/r2-g5a-20261215/` 中 `instrumentation-runner.txt` SHA-256 `46ddb427e1581a865ebe5d25df76b59395e55a766403acc4137f3ba15dba3cd7`，`trace-logcat.txt` SHA-256 `ed3bdb319ab1c7ebc8b3d5db03833e5d5e9df0e4ea79e9f89fa587f5985f4c58`，`identity.txt` SHA-256 `cedc98a142587103d0d8189dd0be0fcc6549bbf2cc82990ecbe41154ac4e36e1`。仅保存有限相对 PC／状态／原因／计数／摘要，不含 Image bytes、raw word 或宿主／设备路径。
+
+补取的**当前固定点重放**显示：commit `+0x14` 的 MRS 建立 X20 task base，`+0x18/+0x1c` 形成 2072／2080 两个稳定 LDR；`CMP +0x20` 的实际 effect 是 `unknown_unsupported_instruction`，incoming X20 仍 task-relative，outgoing 变 `unknown_effect`，晚期 `ADD X8,X20` 与 STLR `+0x168/+0x170` 未形成稳定 store。prepare `+0x2c` 的 MRS 建立 X22，`+0x30` 形成 2080 稳定 LDR，经过 `BL +0x40` 的转移 X22 仍 task-relative；前索引 STR `+0x4c` 的实际 effect 是 `unknown_operand_shape`，incoming X22 仍 task-relative，outgoing 变 `unknown_effect`，晚期 LDR `+0x168/+0x174` 未形成稳定观测。当前重放三角色位移集合仍 `{2072,2080}`／空集／`{2080}`，交集为空；共享 ledger 为 347 nodes／399 edges／421 state changes／3 observations。独立 facade 为 `PARTIAL / INSUFFICIENT_EVIDENCE / usable=false / candidates=0 / diagnostics=16`，不是这次重放的内部账本。这证明两个站点在当前实现中是**最早已实测的充分失真点**，没有证明它们是唯一阻断，也未证明任何真实偏移。
+
+补取后设备 shell 的关机前独立 remote／package probe 命令语法出错，故两项记 `NOT_RUN`；没有为此再跑测试。最终 emulator finalizer 执行，ADB serial、emulator 进程、临时 AVD 存储及 named AVD 均缺席，ephemeral userdata 随 AVD 删除；`cleanup.txt` 和 `failure.txt` 分别记录成功终结与未执行 probe。`git diff --check` 通过；没有 clean、commit 或 push。G5a 诊断闭包完成；下一批须先核对两失真点**之后**的可达指令及合流，避免仅修 CMP／STR 就预言 CRED 候选。完整 boot.img、物理设备、十五关系、downstream production 和正式发布仍 OPEN／`NOT_RUN`。
+
+#### R2-G5b · 通往晚期成员访问的 CFG 未知效果清单（M 级设计，待复审）
+
+**动机与证据边界。** G5a 证明最早已实测失真点，但未排除后续独立阻断。固定 Image 的只读 LLVM `+lse` 静态分支遍历显示：commit `STADD +0x48` 可能不可达，15 处 CMP、ADRP `+0x9c/+0xf0`、BICS `+0xe0`、`MOV W1,WZR +0x158` 可能在晚期 STLR 路径；prepare `+0x58` 无条件跳进 `+0x1e8` 原子循环，`+0x14c` 的旁路可经 `+0x2e8` 回到晚期 LDR，涉及 LSE、ORR、W LDXR/STXR、STLXR、SUB-register、MOV ZERO 与 CMP。独立静态结果即使节点数量恰与 KSE commit CFG 的 178 相同，也不证明节点集合、typed 投影或影响关系相同。下一批只取得**当前 KSE 图**上的路径相关事实，尚不改变 decoder／效果或 CRED 结论。
+
+**范围与方法。** 仅改库内 `CapstoneAndroidLoadTest.java` 的 G5a 现有 opt-in 方法及本唯一计划／MASTER；现有 engine、native、公共 Java API、生产 facade、Gradle 与其它测试冻结。继续使用相同固定 raw Image SHA、公开完整双窗口 scan、当前 `CodeControlFlow` 图、同一 ledger 的 dataflow 重放、十四处 trace 和独立 facade；不新增第二 decoder、Image 读取或独立 CFG 算法。测试按现有图的边构建逆邻接，从 commit `+0x168/+0x170` 与 prepare `+0x168/+0x174` 四个晚期目标逆向遍历；图已从函数入口前向构建，因此逆向集合就是现有图中**可能**通往目标的节点，并保留 `PROVEN`／`MAY_RETURN`／`UNKNOWN_FALLTHROUGH` 边种类。另从 task-base MRS 节点前向遍历，标出逆向集合中可由 MRS 到达的节点；独立检查函数入口到目标在**当前已建 CFG 内**是否存在绕过 MRS 的路径，避免漏掉合流造成的 Unknown。`bypass_mrs=false` 只表示本图未找到该路径；图不完整时不能排除图外或未解析路径。路径只是 KSE 当前保守 CFG 的可能路径，不能声称指令实际执行或边已在真实内核运行时取用。
+
+对每个逆向集合中的 `CodeInstructionEffect.Unknown` 或 `Decode.Other/Undecoded` 节点，按相对 PC 排序输出有界一行：角色、decode 类、已 typed 的 mnemonic／effect reason、是否可由 MRS 到达、通往目标的边 kind 集合与当前 CFG 局部入边类别；不输出原字、Image bytes、路径、完整对象字符串。`Other` 不反推 LLVM mnemonic，静态分类仅在下批研究中以同 PC 对照。输出每角色 CFG node、目标逆向集合、MRS 可达集合、Unknown/Other/Undecoded 三种可重叠属性的各自计数、绕过 MRS 的路径布尔值和去重后的唯一枚举行数；按 PC 去重，每节点仅一行，枚举上限为现有 `NODE_LIMIT`，host 保存后核对唯一行数与属性计数，不能因 logcat 缓冲截断仍报完整。若有 edge 指向图外，仅记录现有 frontier／图不完整，不把图外路径判成不存在。
+
+**参考反查、caller 与验收。** [angr 官方 CFG 说明](https://docs.angr.io/en/latest/analyses/cfg.html)展示 successor／predecessor 与 jump kind 的图查询；本批只在 G4/G5a 已构造的 KSE 有界图上做前后向遍历，不引入 NetworkX、VEX、静态全镜像扫描或新全局 owner。与 angr 类似，图边只表示分析得到的可能控制流；KSE 的 `MAY_RETURN` 和 `UNKNOWN_FALLTHROUGH` 必须原样保留，不能当 `PROVEN`。库测试 caller 的入口、输入、同步终态、失败、取消、scan／facade 资源 owner 都不变；纯图遍历只读 immutable 节点/边，方法返回前由现有 finally 清理临时 Image。缺输入为 `NOT_RUN`，目标 PC 不在图、坐标不在半开窗口、边集合不一致或输出计数不符为测试失败；图不完整如实报告而不预设候选。稳定源码后仅编译受影响 Android test APK／必要 target APK、检查任务图无 clean、核对 APK 安装 bytes 和固定 Image SHA，在一个 API31 ARM64 4 KiB 临时 AVD 上运行该方法一次并**在退出前同步持久化** runner 与有界结构化日志；验收要有四目标的路径相关未知站点清单、旁路布尔值、十四处状态和独立 facade，实际 pass/fail/error/skip，最后核查清理。无需重跑 engine 广门、JNI lifecycle、隔离消费者、publication 或完整 boot.img；若实现需要生产 hook 或公共 DTO，退回 L 级设计。该清单只给后续 form 设计提供必要范围，不能证明偏移或设备支持。
+
+**作者自检。** 现有 G4/G5a AndroidTest 已持有同一 `CodeFixedControlFlowGraph` 和固定角色窗口，逆邻接来自图实际 edge，不读新的分析事实；统计与输出均受图节点预算约束，不把静态 LLVM 标签混入 KSE typed 类。分别列 MRS 后与绕过 MRS 的路径，避免只研究首次失真点而漏合流。没有新 report、thread、callback、reader/native handle 或跨仓库输入。输入身份和设备载体继续分开记录，runner 通过不能替代清单已完整保存。本批是 M 级测试专用诊断，待非作者只读复审与 Lead 已有自批方式批准；实现和真实输入门仍 `NOT_RUN`。
+
+2026-12-15 非作者只读 design-critic 核对 G4/G5a 真实 Java caller、逆向/前向图遍历、边种类、图外限制与 angr 机制对照，结论“可进入对应批准 gate；阻断 0”。两项非阻断精度建议已由 Lead 定点写回：`bypass_mrs=false` 只限已建图，Unknown/Other/Undecoded 属性可重叠但输出 PC 唯一。Lead 按用户此前自批授权批准 G5b 测试专用闭包，由指定编码 agent 单 writer 实施；批准不代表 Image 清单、指令语义、偏移或设备门通过。
+
+**R2-G5b 实施与适用门（2026-12-15）。** 指定编码代理仅改现有 `CapstoneAndroidLoadTest.java`，从 G5a 同一 KSE 图与四个晚期目标作逆向切片、从 MRS 作前向可达、从入口作排除 MRS 的旁路检查；Unknown/Other/Undecoded 属性可重叠，每 PC 仅一行，不重解码或改变生产语义。Android dry-run 不含 clean，`:android:assembleDebug :android:assembleDebugAndroidTest` 成功，74 actionable／9 executed／65 up-to-date。固定 raw Image SHA-256 `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`、API31／arm64-v8a／4096-byte page AVD、test APK SHA-256 `6de52157f39a514b929811732f6806cfc7fb124f14a551e0f39f47583e5917ee`（安装 bytes 同值）上只运行 opt-in 方法一次，runner 1 passed／0 failed／0 errors／0 skipped。关机前同步保存 runner、14 条原 trace、2 条 replay、roles、facade、49 条 G5b 节点和 2 条汇总；host 对去重行数／属性计数逐项核对。持久目录 `/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/r2-g5b-20261215/` 的 `instrumentation-runner.txt` SHA-256 `30fe14cb3f57b573c1222ef17fe869da9b094856b8084063a2b0e8f882366e22`，`trace-logcat.txt` SHA-256 `19b75d6f92694d2d5b7c3edebe1c47ef6b58b67137c82b0ced548194ad17bf2f`，`identity.txt` SHA-256 `1a2f7de8fcc41e19fabfd14fb9592f918ffe47b6ec99bdd511ec697bb208a381`。debug AAR SHA 仍为 `dce22bffeb2627e6776a77b7fa5b50b07042906b054dad88c2ec6756637f64a3`，只作构建身份 marker。`git diff --check` 通过。
+
+commit 当前 CFG 178 nodes，晚期两目标逆向 slice 97 nodes，其中 MRS 可达 slice 92；Unknown effect 22 个、Other 1 个、Undecoded 0。prepare 当前 CFG 169 nodes，slice 147，其中 MRS 可达 136；Unknown 27、Other 18、Undecoded 0。两图 `graph_complete=false`，当前已建图的图外 edge 数 0，`bypass_mrs=false`；后两项都**不证明**真实内核无图外或未解析路径。49 个 Unknown 节点中 8 个在 MRS 前且 `mrs_reachable=false`（commit `+0x4/+0xc/+0x10`；prepare `+0x4/+0x8/+0xc/+0x10/+0x14`），不直接纳入 MRS→晚期 task-base 的必要语义闭包。余下 41 个为当前图的**可能路径调查范围**：commit 19（15 CMP、2 ADRP、1 ZERO 源 MOV、1 `Other +0xe0`），prepare 22（前索引 STR 1、CMP 2、SUB-register 1、Other 18）；并非 41 条各自必然执行或必然需独立规则。commit `STADD +0x48` 未入该路径清单，静态全窗口出现不能代替路径证据。prepare Other 包含静态 ORR/LSE/32-bit exclusive 等，需逐 PC 对照原字和锁定 Capstone typed form 后才可立 decoder 扩展设计，不能按静态标签补生产语义。
+
+原 G5a 同身份重放仍为 347 nodes／399 edges／421 state changes／3 observations，三角色集合 `{2072,2080}`／空／`{2080}`；独立 facade 仍 `PARTIAL / INSUFFICIENT_EVIDENCE / usable=false / candidates=0 / diagnostics=16`。非作者只读实现复查 0 阻断，核对 49 唯一行／14 trace／身份／最终清理，并指出一般化前向 helper 若未来图含图外后继可能计入该 PC；本轮 graph external edge=0，不影响当前计数，后续复用须限定已建节点。测试后远端 fixture／安装包已删，`emu kill` 刚返回时 ADB 曾短暂列出 serial 1，最终独立 probe 确认 serial、进程和临时 AVD storage 均为 0。没有 engine、JNI、隔离消费者或 publication 广门，也没有 commit／push。G5b 清单不证明真实字段偏移、完整 boot.img、物理设备或十五关系支持。
+
+#### R2-G5c · 已 typed 路径指令的精确 GPR 效果（M 级设计，待复审）
+
+**基线、目标与范围。** G5b 当前图中 MRS 可达且可通往晚期目标的 41 个 Unknown 节点，22 个已是 KSE typed：commit 15 CMP、2 ADRP、1 MOV W1,WZR；prepare 1 前索引 STR WZR,[X20,#168]!、2 CMP、1 SUB X8,X8,X9。余下 19 个 Other 属后续 L 级 decoder 批；MRS 前的 8 个 Unknown 不在本批 task-base 闭包。本批仅给这五类已 typed 的有限编码建立精确 GPR 效果，原字与 typed 不一致仍返回具名 Unknown。生产范围只含 engine internal/code/CodeInstructionEffects.kt 与 CodeTaskDataflow.kt；测试范围只含对应 CodeInstructionEffectsTest.kt、CodeFixedPointTest.kt，必要时定点扩 CodeMemberRelationCoordinatorTest.kt。唯一计划与 MASTER 同批更新。public API、JNI、decoder 接受集合、CFG 后继、recipe、Gradle、发布坐标和 caller 输入／终态不变；若需扩生产范围，先停批修设计。
+
+**形式与效果。** CMP 仅接受 raw SUBS→ZR alias 且 Rd=31、typed W/X 无移位寄存器或 #0 立即数比较与源/宽度/shift 相符；只写 NZCV，当前格未建 NZCV，故保留 31 GPR，条件分支仍探索两边。[Arm CMP](https://support.arm.com/documentation/100076/0100/A64-Instruction-Set-Reference/A64-General-Instructions/CMP--shifted-register-?lang=en)。ADRP 校验 raw class、Rd、signed 21-bit page delta 及 typed X64 目的/PcTarget 与 text-relative PC 4 KiB 页目标相符；只失效目的 X 槽，不产生 task-relative 值。[Arm ADRP](https://support.arm.com/documentation/dui0801/l/A64-General-Instructions/ADRP--A64-?lang=en)。MOV Wd,WZR 仅接收 ORR shifted-register 的 MOV alias 原字（Rn/Rm=31、零 shift、W 宽）与 typed ZERO 源；只失效目的对应 X 槽，ZR 目的无槽，不扩成任意 MOV constant。[Arm ORR](https://support.arm.com/documentation/ddi0602/2025-09/Base-Instructions/ORR--shifted-register---Bitwise-OR--shifted-register--)。STR immediate pre-index 仅接收 raw 32-bit class、signed imm9、Rn/Rt 与 typed W value、X base、无 index、PRE_INDEX/writeback、位移相符的形式；不生成 CRED LDR/STLR observation，非 SP 基址按 checked delta/provenance 更新，无关 X22 保留；base/value 同号且非 SP 的受约束别名仍 Unknown，SP/ZR 的编码 31 不误判重叠。[Arm STR](https://support.arm.com/documentation/ddi0602/2025-03/Base-Instructions/STR--immediate---Store-register--immediate--?lang=en)。SUB shifted-register 仅接收 raw S=0、X64、零 shift、Rd/Rn/Rm 与 typed 三个无 shift/extend X 寄存器一致；只失效目的 X 槽，不凭未知 X9 计算 task-relative 减法。[Arm SUB](https://support.arm.com/documentation/ddi0602/2022-12/Base-Instructions/SUB--shifted-register---Subtract--shifted-register--)。
+
+**owner、参考反评和门。** public Java caller 仍同步 analyzeCodeMemberRelations，提供有界 Image/窗口并获得 immutable 终态；局部写集合归 CodeInstructionEffects，传播归现有 CodeTaskDataflow，recipe 只消费原有 LDR/STLR observation。STR 的内部回写效果复用 G2 LDP post-index 的 checked 位移与 producer 预算，不引入内存状态、全 CPU flags 格、第二数据流 owner 或 Capstone 通用写集合；后者在锁定 5.0.9 对 LDADD/LDADDAL 有漏报。[angr ReachingDefinitions](https://docs.angr.io/en/latest/api/angr.analyses.reaching_definitions.html) 的逐点观察可用现有 G5a trace 核对，但不引入 VEX/依赖。失败、错 shape/alias、溢出均保守 Unknown/具名预算前沿；取消、decoder/reader 资源和关闭顺序不变。
+
+定向合成 raw+typed 正反测试覆盖 CMP W/X reg/#0/非 alias、ADRP Rd/目标矛盾、MOV ZERO 错宽/shift/ZR 目的、STR 正负 imm9/SP-ZR/base-value overlap/位移与 producer 边界、SUB 错编号/宽度/shift；固定点核对无关槽保留、目的失效、回写、join、取消和预算。测试不得把固定 Image 原字复制为 fixture。两份 fresh ledger 比较 trace 与普通入口的 observation/frontier/计数；必要的协调器测试确认 Completed 仍可 PARTIAL / INSUFFICIENT_EVIDENCE / usable=false，不因已知 Other 产生候选。稳定快照只跑受影响 engine Effects/FixedPoint/必要 Coordinator 定向类与 Android 编译，记录实际 pass/fail/error/skip；失败仅重跑受影响项，两次失败停批。本批不启 AVD：19 个已知 Other 仍清空状态，真实 Image 候选/偏移不作 G5c 验收；下一 L 级 decoder/form 批若同批完成新 recognized form 的精确效果，才以同身份一次真实门观察 candidate；若只完成 typed 投影，真实门仅验逐站点 parity，数据流 Unknown 与候选不足须如实保留。无 JNI、隔离消费者、publication 或完整 boot.img 门；git diff --check，保留历史证据，不 clean/commit/发布。
+
+**作者自检。** 无公共 enum/DTO、JNI、新资源 owner 或 caller 参数；STR 不伪造 CRED store，CMP 不据 flags 选边。原字/typed 双重核验失败即 Unknown，不提升候选可信度。G5b 清单只限定研究范围，19 个 Other 与真实偏移继续 NOT_RUN。M 级设计待非作者只读复审与 Lead 既有自批批准，生产和产品门尚未执行。
+
+2026-12-15 非作者只读 design-critic 对照 G5b 22 个 typed 站点、Arm form、现有 owner、raw/typed 矛盾测试与 M 级门，结论“可进入对应批准 gate；阻断 0”。Lead 已按其非阻断建议写清下一 L 批若只 typed 投影则真实门仅为 parity，不能预期候选；本批 CMP、ADRP、STR 等矛盾反例保留。Lead 依据用户此前自批授权批准 G5c engine-only 效果闭包，由指定编码 agent 单 writer 实施；实现、真实 Image 偏移、设备和发布仍 NOT_RUN。
+
+**R2-G5c 实施与适用门（2026-12-15）。** 指定编码代理仅改批准的 CodeInstructionEffects.kt、CodeTaskDataflow.kt、CodeInstructionEffectsTest.kt 与 CodeFixedPointTest.kt，没有触碰 Coordinator、CFG、API、JNI、decoder、Gradle 或计划。CMP W/X 无移位寄存器/#0 raw+typed 双核验后保留 GPR；ADRP 页目标/Rd 双核验后只杀目的；MOV Wd,WZR ORR alias 双核验后只杀目的；32-bit STR imm9 PRE_INDEX 生成内部 BaseWriteback，仅按 checked displacement/provenance 更新基址，不产生 CRED LDR/STLR observation；SUB X shifted-register 零 shift 只杀目的。bad alias/shape/width/shift/target/imm/overlap 均具名 Unknown；SP/ZR 不误判，STR 不证明 store 成功。非作者只读实现复查未发现阻断，指出 ADRP 内部目标计算尚未拒绝 64-bit 地址环绕。作者据原设计定点修正：与 Android decoder 同一 unsigned overflow 判据，环绕返回 ADDRESS_OVERFLOW Unknown，新增 authored 正向环绕反例并修正旧测试中本来下溢的负位移向量；未扩文件/公共边界。
+
+稳定主实现的 Effects 17 passed／0 failed／0 errors／0 skipped，FixedPoint 24／0／0／0；首轮有 4 个测试失败，原因为 sf mask 与 ADRP 页目标的 authored 向量，定点修复后仅重跑受影响类并通过。ADRP 边界复查后的首轮 Effects 有 1 个旧负位移向量失败，修正该向量后同类为 17／0／0／0；没有同一 gate 连续两次失败。Android dry-run 无 clean，两个受影响 Java compile task 成功，23 actionable／2 executed／21 up-to-date；ADRP 后续仅改内部效果计算及测试向量、无 Android 签名变化，按比例未重跑 Android 或 FixedPoint。当前 Gradle test-results 的 Effects XML 可直接核对 17／0／0／0；FixedPoint 的 24／0／0／0 来自编码代理此前当次直接观察，后续单类 rerun 覆盖了其 XML，不能称当前目录仍保留可独立复读的 FixedPoint XML。最终 engine JAR SHA-256 e93f98b2db1817371e5d572ff57b7ee513809d86746d4ede477673d626ab6dd3；Effects.kt SHA-256 083d744efba268f76741e7df29fcee8f8a704fc401ce331a869a6e4a29dc5fc3，Dataflow.kt d89788204e00b9478ef004fbc3f8f37b2876e476cac6f8343b57332844605fc9。git diff --check 通过，无 clean、commit、push 或 AVD。
+
+这批只证明已 typed 五类有限效果的本地语义与受影响编译。G5b 的 19 个 Other、固定真实 Image 的新终态/候选、完整 boot.img、物理设备、隔离消费者、publication 和十五关系继续 NOT_RUN；G5c 不能据合成测试声称真实 cred offset。下一 L 级设计需先对锁定 Capstone 5.0.9 的 ORR 实际 id/detail 做单点取证，再冻结五类 form 的 JNI/公共 enum、精确效果和保守逆向 trace 闭包；typed parity 与候选形成要分列验收。
+
+#### R2-G5d · 五类目标路径指令的 typed 投影与精确效果（L 级设计已批准，已实施并完成适用门）
+
+**基线、目标和批次边界。** G5b 当前 KSE 图的 MRS→晚期目标切片有 19 个 Other：commit BICS XZR,X8,X9 一处；prepare ORR W8,W9,W8 五处、W LDXR 六处、W STXR 六处、STLXR W10,X8,[X19] 一处。各 PC 均已用固定 Image SHA ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9 与 LLVM +lse 独立分类，但 LLVM 不是 KSE typed 证据；G5b 已证明其当前 KSE 投影为 Other。STADD/LDADD/LDADDAL 虽在全窗口出现，不属于这 19 个目标路径站点，保持 Other。本批作为一类“目标路径指令 form 的端到端支持”：同一次变更闭合 JNI raw/detail 校验、vendor-neutral/public typed、当前有限格的保守精确 GPR 效果和调用参数逆向 trace 边界。若只加 enum/decoder，CFG 会从 UNKNOWN_FALLTHROUGH 转为普通后继而数据流仍清空 GPR，形成难审的中间行为与额外真实 Image 轮次；同批交付使一个冻结 artifact 上可核对投影与效果，仍分别验收。当前 15 个关系只实现 CRED 的既有 recipe，本批不增新关系、请求、provider、winner 规则、通用写集合 SPI 或 caller 传入逻辑。
+
+**锁定版本与参考双向对照。** vendored Capstone 5.0.9 tar SHA-256 0619da31af08152600af95c481527ef6d756c0a8404fca7544a4fdf6dfc2c0f9；[指令映射源码](https://github.com/capstone-engine/capstone/blob/022575848782a4801fd150fdbc927effcbca0864/arch/AArch64/AArch64MappingInsn.inc)给五类 ID/别名基础。该版本 operand 表对 ORRWrs 的注释与指令映射不一致，故另用锁定 tar、同指纹固定 Image 的三处 host 单字 detail 取证（持久 probe-result.json SHA-256 3effbbad1726a320aff010ec4f1487ed44e2b4e568b0dbd5704e0aabe6cd517e）：ORR 真实 id 684、三 REG W8/W9/W8、无 shift/writeback；BICS id 65、三 REG XZR/X8/X9；STLXR id 1027、W10/X8/MEM X19。三者均非 alias，probe 不证明生产 JNI。Capstone 的显式 operand/detail 和原字可复用作分类证据；其 cs_regs_access 在锁定版 LDADD/LDADDAL 上有漏报，且不能提供 task-relative 位移，故不引入泛化写集合或把 access flag 当精确效果。Arm [BICS](https://support.arm.com/documentation/100076/0100/A64-Instruction-Set-Reference/A64-General-Instructions/BICS--shifted-register-?lang=en)、[ORR](https://support.arm.com/documentation/100076/0100/A64-Instruction-Set-Reference/A64-General-Instructions/ORR--shifted-register-?lang=en)、[LDXR](https://support.arm.com/documentation/dui0801/l/A64-Data-Transfer-Instructions/LDXR--A64-) 与 [STLXR](https://support.arm.com/documentation/ddi0602/2022-03/Base-Instructions/STLXR--Store-Release-Exclusive-Register-) 是架构读写/条件存储依据；KSE 只建 31 GPR 的有限格，不照搬独占监视器、NZCV 或完整处理器状态。对照 [angr CFG](https://docs.angr.io/en/latest/analyses/cfg.html) 的边种类，本批仅在经核验的 recognized 非控制指令上沿现有正常后继，保留 BL 的 MAY_RETURN、条件两边及其它 Other 的未知边，不声称真实运行路径或全图完整。
+
+**逐 form 合同。** BICS 仅放行 A64 X64 logical shifted-register、零 shift 的三寄存器形状，经原字 sf/opc/N、Rd/Rn/Rm 与 Capstone detail 三 REG 和无 writeback 双核验；XZR 目的不写跟踪 GPR，其他通用目的仅失效该槽，NZCV 不用于选分支。ORR 仅放行 W32 shifted-register、零 shift、Rn 非 ZR 的三 REG，目的 W 写入使同号 X 槽旧 task-relative 失效；Rn=ZR 的 MOV alias 保留现有路径，ORR immediate/移位/错宽不在本批。W LDXR 与 W STXR 保留 wire 31/32、公开旧 mnemonic，仅加入 W32 原字 class/目的或 value、内存基址无位移/无回写的 raw/detail 验证；LDXR 只失效 W 目的对应 X 槽，STXR 只失效 W status 槽，条件存储不生成 CRED observation。STLXR 仅放行 W status、X64 value、无位移/无回写 X/SP base 的 fixed X value form，新增固定 wire ID 和公开 mnemonic；只失效 status 槽，不把 release/conditional store 当确定成员写。STXR/STLXR 的 s==t（含 31）或 s==n 且 n!=31 等受约束不可预测别名保持具名 Unknown；SP 与 XZR 编码 31 不误判重叠。五类原字、Capstone id、operand count/类型/寄存器宽度/role/shift/extend/addressing/writeback 必须一致，坏 shape、保留/邻近编码维持 Other 或 typed decode failure，不靠 opStr/regex/objdump/family 常量 fallback。具体 W exclusive 的 Capstone detail 尚未由 host probe 取证，实施门必须先在锁定版 authored/固定站点逐字核实；若真实 form 与上述 DTO/原字闭包不符，停下修 L 设计并复审，不扩大接受范围。
+
+**接口、owner、失败与兼容。** 现有 JNI 私有 83-long wire 和 operand tag 保持，追加固定 ID 35 BICS、36 ORR、37 STLXR；native decoder.cpp 与 Android CapstoneAarch64Decoder.java 同时更新映射、ID 上界、validShape 与 raw/detail exact 校验，绝不传 Capstone enum ordinal/pointer/handle。中性 Aarch64Decoder.Mnemonic 和公开 Aarch64Instruction.Mnemonic 只在尾部追加 BICS/ORR/STLXR；现有 Register/Memory/Shift DTO、CodeWordRecord、scanCode/analyzeCodeMemberRelations 方法及 report 不变，CodeDecoderProjection 按同名投影复用。公开 enum 增量会使 caller 的穷举 switch 需更新，固定站点从 Other 到 Recognized 使 CodeScanSummary 计数改变，按 0.x 不兼容行为写 release note。CodeInstructionEffects 在 engine 再核原字+typed（合成 decoder SPI 可制造矛盾），CodeTaskDataflow 复用 PreserveGprs/GprWrites，CodeCallArgumentCoordinator 对新增 BICS/ORR/STLXR 加保守停止，不穿越未证明的逆向效果；LDXR/STXR 已在停止集。CodeControlFlow 对 recognized 非控制 form 的普通 fallthrough 保持当前行为，不新增异常/独占监视器建模。有效但未放行 form 为 Other/具名前沿；wire 与原字矛盾、native/JNI 失败为 typed failure，不能降级旧 extractor。public 调用仍阻塞、直接返回终态；本次调用持有 decoder/reader/预算，取消先终结使用者再关闭 native 和 Image 借用，报告不引用 live buffer。仅生产文件为 android/src/main/cpp/decoder.cpp、android/src/main/java/.../internal/CapstoneAarch64Decoder.java、engine/src/main/java/.../internal/bridge/Aarch64Decoder.java、engine/src/main/java/.../api/Aarch64Instruction.java、engine/src/main/kotlin/.../internal/code/CodeInstructionEffects.kt 与 CodeCallArgumentCoordinator.kt；若 CodeTaskDataflow、CodeControlFlow、CodeDecoderProjection 或其它生产文件必须改，先修本节并定点重审。测试文件限定 Android wire/native AndroidTest、engine Effects/FixedPoint/CallArgument/decoder contract 和隔离 Android consumer 的既有相应用例；文档同批更新本计划/MASTER、README、unreleased-0.x release note 和上方 R2 Mermaid 图。无新 module、依赖、发布坐标或 native owner。
+
+**验收与保留。** 冻结生产快照后集中跑一次适用 L 门：engine/API 合同和五类 effect/CFG/逆向 trace 正反用例；Android host wire malformed/边界、锁定 native authored vectors 与邻近 BIC/ANDS、ORR immediate/MOV alias、LDXRB/H/LDAXR、STXRB/H、STLXR W value/错宽/alias/shift/writeback，JNI 关闭/故障/取消；debug/release AAR/native、API 扫描、sources/docs/licence、publication metadata、isolated fixed unsigned Maven Android consumer（公开 19 站点 scan typed 形状和关闭后报告可读）及资源终态。按固定 Image SHA、同版 staged JAR/AAR/APK、API31 arm64-v8a 4 KiB 临时 AVD 在同一方法中逐点核对 19 个 Other→typed form 的 raw→Capstone detail→JNI→SPI→public parity，检查 scan recognized/other 计数及 G5a/G5b 的十四 trace/目标 slice 变化，再独立取一次 facade 终态；关机前同步保存结构化日志、runner 和安装 bytes SHA，终结并核对输入、包、serial/进程/AVD。目标是有限 form parity、局部效果不再无故清相关 X20/X22，以及报告如实表达剩余前沿；不以 candidate 出现、MATCH、所有 Other 消失或可用偏移作为必需通过。若出现新候选仍需三物理独立站点、完整性/终态与独立复查才能主张偏移。失败只修后重跑受影响门，同一 gate 两次失败停批；缺设备/输入记 NOT_RUN。未批准物理设备、完整 boot.img、其它十四关系、下游 production、签名或 Maven Central 发布；不 commit/push/tag。外置 build opt-in 遵守 AGENTS 的固定路径及 clean 前只读检查，默认不 clean。
+
+**作者自检（送审前）。** 隔离 Android caller 仍按固定 Maven 坐标同步 scan 和 relation，按 status/usable 判终态；enum 追加/scan 计数变更是唯一 caller 可见差异，0.x release note 明示。native 与 adapter 同次接受形状、SPI/public 同名投影、engine 再核语义、CFG 与 call-argument 消费的交接均有单一 owner；错误不被 Other/旧实现掩盖。受限 form 不拷贝 Capstone 类型或原字 Image fixture 到公共层，probe 只是设计证据，正式产品门仍 NOT_RUN。五类都是 G5b 当前目标路径的 Other，未把静态全窗口 LSE 扩成需求；参考机制可复用现有 Capstone/DTO/格，新增依赖或通用 IR 没有当前调用方依据。若审查认为同批 decoder 与效果违反“一批一类事”，优先按合同/效果拆批并让首批真实门只验 typed parity，不以节省 AVD 次数越过阶段门。
+
+2026-12-15 非作者按公开 Java caller 试读：现有阻塞 scanCode/关系入口、Register/Memory/Shift DTO、owner/关闭顺序可直接消费五类 form，无需新公开入口或回调；BICS/ORR/STLXR enum 追加与 CodeScanSummary 计数变化是 0.x caller 可见迁移，应在 release note 明示，隔离 Maven Android sample 需重新编译并从 public API 对拍 19 站点。Completed 仍可能 PARTIAL / INSUFFICIENT_EVIDENCE / usable=false，扫描成功不能当偏移可用；该试读未编辑或跑产品门。
+
+2026-12-15 非作者只读 design-critic 逐项核对 G5b 19 个 Other、锁定 Capstone 三站点 probe 与 W exclusive 未证状态、Arm/angr 双向参考、同批 form 纵向闭包、public enum/83-long wire/JNI owner、raw/detail 矛盾、caller 迁移和真实门，结论“可进入对应批准 gate；阻断 0”。critic 认定 decoder+精确效果属于同组有限 form 的必要纵向闭包，不因 G1/G2 曾拆批而强制分开。Lead 按用户既有自批授权批准 G5d 上述 L 级设计，由指定 Daybreak Blue medium 编码代理作为唯一 writer 实施。执行时真实站点日志禁止 raw word、Image bytes 和路径；证据分别列 Capstone detail parity、公开 typed parity、局部 effect 与 candidate/usable 终态，不能互相替代。W exclusive detail 若与计划 DTO/form 不符须停止并修 L 级设计。批准不代表实现、正式发布、偏移或设备门通过。
+
+**R2-G5d 实施与适用门（2026-12-15）。** 唯一 writer 在生产闭包内完成 private wire 35／36／37、wire 31／32 的 W form 扩展、SPI／public enum 尾部追加和五类 raw/detail/typed fail-closed 校验；83-long 与旧 ID 未改。engine 对批准 form 只给精确 GPR 写集合，STXR／STLXR 不生成 CRED observation；调用参数对新增 BICS／ORR／STLXR 保守停止，既有 CFG 普通 fallthrough／条件边未改。实施前先以锁定 Capstone 5.0.9 对 authored 和固定站点 W exclusive 取证：LDXR 为 W write + MEM(X read)，STXR 为 W status write + W value read + MEM(X read)，与设计一致；补充研究证据 SHA-256 为 `7abb3b1e8c4108b735f90b666cb15f05c0d338a42193dede1eb08ef3eacde95d`。未要求或修改 CodeTaskDataflow、CodeControlFlow、CodeDecoderProjection；公开 enum 的 0.x 穷举 switch 迁移已写 release note。
+
+冻结实现后的集中 L 门通过：engine 869／0／0／42，Android host unit 31／0／0／3，隔离 Android consumer unit 17／0／0／0，合计 917 tests／0 failures／0 errors／45 skipped；K1/K2 contract、API/Javadoc/sources、debug/release AAR、native、licence、publication metadata、固定 unsigned Maven Android consumer 和 sample API/test API 扫描均通过。主门 135 actionable／135 executed，consumer 子构建 71／71。稳定前 focused 编译曾因新增 JUnit 断言参数顺序失败一次，修复后定向通过；没有同门连续两次失败。最终 engine JAR SHA-256 `46ea0e2df721e01db8232faab4d9367d2c0af7588bda00a7136eef37374febc4`，debug／release AAR 分别为 `618eb3fdf92487a52b6a6c86baf7749c5eab0bab4a5bbf4ee05407eaff64ec09`／`be4c39ed60b34bdd642130eb31f5151db31973c25a477f1e6978e2944f95ce01`，版本为 `0.1.0-SNAPSHOT`，未正式发布。
+
+唯一 API31／arm64-v8a／4 KiB AVD 轮次使用固定 Image SHA `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`。native authored parity/JNI lifecycle 六个唯一方法最终全部通过；首轮 6 tests 中 1 个测试把既有 MOV alias 错期望为 Other，修正测试预期并仅重跑该方法后为 1／0／0／0，未发生第二次同门失败。隔离 sample opt-in 方法仅执行一次并通过 1／0／0／0，逐点确认 19 个站点从 raw→Capstone detail→JNI→SPI→public typed 的 mnemonic/operand 形状；受 AVD 已启动后的冻结约束，两个窗口的 CodeScanSummary recognizedWords／otherWords 数值未另加日志，记 `NOT_RUN`，不能据 paritySites 反推完整计数。late trace／CFG 独立方法 1／0／0／0；两图仍不完整，但目标切片的 Other 为 0、Undecoded 为 0，晚期局部 effect 与既有普通边保持。独立 facade 为 `COMPLETED / PARTIAL / INSUFFICIENT_EVIDENCE / usable=false`，出现两个 `LOW` 候选 2072／2080，诊断 16／16 且有截断风险；该出现不构成真实字段偏移、MATCH 或支持声明，仍待独立证据审查。
+
+关机前已持久化脱敏 runner、19 站点、late trace／CFG、facade、安装 bytes SHA 和清理记录，证据目录各文件校验见其 `checksums.txt`；日志不含 raw word、Image bytes 或宿主／设备路径。native instrumentation APK、sample target/test APK 的安装 bytes SHA 均与 host artifact 一致；临时输入和三个包已移除，临时 AVD 已关机并删除，另一任务的 API35 emulator 未触碰。批次初次终结时临时 host probe build 尚未清理，按当时事实记为 `NOT_DONE`；后续只读以本轮会话的 `mktemp` 创建记录、目录时间/内容、无活跃进程及无打开文件唯一确认 `/private/tmp/kse-g5d-capstone.OQjejS` 归本 writer 后，仅删除该目录并复核缺席，较早且非本轮的 Capstone probe 目录保持不动。未执行 commit、push、tag、签名发布、Maven Central、物理设备、完整 boot.img、其它十四关系或 downstream production 集成，均为 `NOT_RUN`。
+
+#### R2-G5e · 公开候选物理证据与扫描计数留存（M 级，适用门 CLOSED）
+
+**问题与目标。** G5d 固定 raw Image 的公开 facade 为 PARTIAL / INSUFFICIENT_EVIDENCE / usable=false，保留 2072 和 2080 两个 LOW 候选。源码 provisional 分支要求每个候选有 commit LDR、commit STLR、prepare LDR 三个不同 Image offset，但 G5d 持久日志只存数值和汇总，未存每候选实际选中的观测/证明。两窗口 CodeScanSummary recognizedWords/otherWords 数值也因 AVD 启动后未改日志而记 NOT_RUN。下一批只把**现有公开对象**里的有限候选证据和当前扫描计数持久化，供独立复查；不改候选选择、recipe、语义或公共报告，更不凭数值排序选 cred。
+
+**caller、范围和方法。** 唯一源码范围是既有隔离 Android sample 的 StagedRuntimeTest.java 固定 Image opt-in 方法及其现有 scanG5dWindow/outcomeSummary 辅助；本计划/MASTER 同批更新。继续只解析固定 unsigned Maven staging 的同版公开 API，使用相同 Image SHA、prepare/commit 半开窗口、19 站点 parity 和 try-with-resources 的 PreparedResources owner。scanG5dWindow 已持有 CodeScanSummary，各窗口输出一条短的结构化记录：role、emitted/recognized/other/undecoded、rawCoverageComplete；这是当前快照的数值，旧版完整计数未持久保存，不能声称精确变化量。facade 完成后输出 terminal/status/usable、候选数、已交付诊断数/上限16/截断风险；公开 report 没有真实 frontier 总量，不能称其为16。每个候选按 unsigned byteOffset 排序输出一行 memberLabel、byteOffset、accessShape、semanticConfidence、verification、numericProof 四布尔值、有限 corroboratingSites 角色列表和 observation 数；每条 observation 按 role/PC 排序输出一行 functionName、siteRole、direction、accessRole、已核半开窗口内的相对 PC、数值 imageOffset、effectiveDisplacement、accessWidthBytes。在固定 Image SHA 和同一 G5d staged artifact 身份下，必须恰有两个 LOW/CODE_INFERRED 暂定候选 2072/2080、各三条观测；这只是候选记录稳定性的诊断 oracle，不是 cred/real_cred 字段命名或可用偏移断言。每候选的物理 imageOffset 必须互异，输出行数与 report 中 observations.size 一致；固定测试明确限制候选不超过 4、每候选观测不超过 8、corroboratingSites 不超过 8，超限测试失败而非截断或静默省略。禁止访问/输出 encodedWordsLe、instructionChain、Image bytes、完整对象字符串、宿主/设备路径或密钥。
+
+**参考反查、失败与验证。** [angr ReachingDefinitions 的定点 observation](https://docs.angr.io/en/latest/api/angr.analyses.reaching_definitions.html)说明可在已求解状态的指定点读取证据；本批更窄，只从 KSE 已产出的 immutable public report 和 scan summary 投影标量，不新增 callback、第二 decoder、日志 owner 或外部依赖。与 G5a/G5b 相同，诊断留存在隔离测试而非生产 message，以免扩大 public failure/diagnostic 合同。固定输入缺失为 NOT_RUN；输入 SHA 已匹配后，PreparationOutcome 必须是 Ready、关系 ExtractionOutcome 必须是 Completed，不能 Log 后 return 或仅输出非完成摘要而让测试 PASS；身份/窗口/对象形状/行数不一致为测试失败；即使两个候选均有三站点仍不得推断哪个是 cred。稳定测试快照后只编译受影响 sample test APK/必要 target APK、核对固定 staging JAR/AAR/安装 bytes SHA，在同一 API31 arm64-v8a 4 KiB 临时 AVD 上运行现有 opt-in 方法一次，并在关机前同步保存 runner、两窗口计数、每候选/观测短行、19 站点 parity 与终态。host 核对预期行数及敏感内容未输出，随后终结输入/包/AVD；不跑 engine/JNI/isolated publication 广门或完整 boot.img，不 clean/commit/push。资源关闭仍由原方法拥有，测试日志不持有 live decoder。
+
+**作者自检。** 真实隔离 consumer 的公开入口、输入、同步 terminal、失败/取消和关闭顺序未改。CodeMemberRelationCandidate 与 CodeAccessObservation 已公开提供所需标量；provisional 物理独立是源码性质，必须再从本轮真实报告逐候选复核。CodeScanSummary 构造已校验计数和 emittedWords 一致，无需复制生产计算；本批只报告当前计数。此 M 级测试专用诊断待非作者只读复审与 Lead 自批批准，产品门/真实候选明细仍 NOT_RUN。
+
+2026-12-15 非作者只读 design-critic 首轮指出固定输入后现有 sample 的非 Ready/非 Completed 可 Log 后 return，以及候选空集可使“日志诊断”误通过；另要求记录 numericProof 的 corroboratingSites。作者在原设计定点修正为 Ready/Completed 硬断言、同一 G5d staged 身份下两个 LOW/CODE_INFERRED 候选及各三观测的诊断 oracle，并给 corroboratingSites/行数上限。critic 按原条件定点复审为“可进入对应批准 gate；阻断 0”，未编辑文件或跑产品门。Lead 依用户既有自批授权批准 G5e 单测试文件的候选级诊断闭包，由指定编码 agent 单 writer 实施；本批准不把 candidate 数值升格为 cred/real_cred 偏移，也不预写设备门通过。下一 L 级语义见证需另外证明 prepare 早期加载结果到已绑定 __memcpy 的 X1，并分别设计 real_cred 独立锚点，不把外部源码顺序当库已证事实。
+
+**R2-G5e 实施与适用门（2026-12-15）。** 唯一 writer 只改隔离 Android consumer 的 `StagedRuntimeTest.java`；固定 Image SHA 匹配后硬断言 `Ready`／`Completed`、恰有 2072／2080 两个 LOW／CODE_INFERRED 候选、各三条物理 imageOffset 互异的观测，并限制候选／每候选观测／site 数为 4／8／8。相关 sample test APK 组装与固定 staging 坐标核对通过（2 executed／48 up-to-date）；首次坐标检查误把 Maven unique snapshot timestamp 作为声明版本，改用 `0.1.0-SNAPSHOT` 后仅重跑受影响组装／坐标检查。API31、arm64-v8a、4 KiB 临时 AVD 的 opt-in 方法只运行一次，runner 1／0 failures／0 errors／0 skipped，19 站点 parity 通过。当前两窗口扫描计数 emitted／recognized／other／undecoded 分别为 prepare `191／183／7／1`、commit `194／189／4／1`，rawCoverageComplete 均为 true；这不是 G5d 的精确 delta。公开 facade 仍为 `COMPLETED／PARTIAL／INSUFFICIENT_EVIDENCE／usable=false`，2072／2080 各有 commit LDR、commit STLR、prepare LDR 三处记录，证明字段为 false／true／false／false；16 个已交付诊断达到上限，真实 frontier 总数未知。固定 Image、staged JAR/AAR、host/installed 两 APK 的 SHA 与 runner、有限结构化日志、敏感内容 host 核对及终结记录保存在持久目录 `/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/r2-g5e-20261215/`，六份证据文件的 checksum 由非作者复核通过。非作者只读实现复查在批准范围内 0 blocker；测试文件当前 untracked，故复查依据完整现状而非 Git 行级 diff。首轮临时 AVD 在安装 hash 收集前退出，同一临时 AVD 仅为补安装身份而重启，没有重跑测试；本批临时输入／包／AVD 已清理。另一任务 API35 模拟器从初始可见到后来消失仅有状态记录，`direct_command_count=0` 无独立原始命令时间线可审计，消失原因 `NOT_ESTABLISHED`，不能声称已恢复。未运行生产新语义、完整 boot.img、物理设备、下游 production、发布或其它十四关系。两数仍非 cred／real_cred 真偏移；本批按测试专用范围关闭。
+
+#### R2-G6 · CRED／REAL_CRED 语义见证（L 级路线审查沿革，原草案未获批准）
+
+2026-12-15 原草案提出私有 use-def、CRED 复制源、REAL_CRED 返回值锚点和公开 `CodeSemanticUseWitness`；非作者 caller 体验与只读 design-critic 确认参考调查及“源码只解释语义、数值由 Image 提供”的边界合理，但给出三项阻断：`CodeControlFlow` 每遇 BL／BLR 都记 `MAY_RETURN`、令 `graph.complete=false`，而原草案用全图完整作 `MATCH` 门，固定目标三个函数均含调用，正向门不可达；REAL_CRED 只列 `get_task_cred` 窗口却要求按 relationId 隔离的 `commit_creds` 证据，caller 无法构造一致请求；新增 candidate 见证却未同步收紧 `CodeMemberRelationResult` 的 usable 不变量，仍可构造无语义见证的可用结果。另有 caller 提供 KERNEL_VIRTUAL 目标地址需要 `_text` 基址、缺绑定的 Completed 不足与非法绑定的调用级 Rejected 不能混写。critic 的三个阻断按原条件均未关闭，故**原 L 草案撤回，不进入批准或编码**；相关公共 DTO、ABI、可用性门和自动窗口合同均未冻结。关联 [angr 定义传播](https://docs.angr.io/en/latest/api/angr.analyses.reaching_definitions.html)、[drgn 类型查询](https://drgn.readthedocs.io/en/latest/api_reference.html)、[Android common `kernel/cred.c`](https://android.googlesource.com/kernel/common/+/807ce3b4f02f/kernel/cred.c) 和 [`include/linux/cred.h`](https://android.googlesource.com/kernel/common/+/807ce3b4f02f/include/linux/cred.h) 的调查结论保留为后续设计输入：可借鉴有界定义传播，不能引入 Python runtime、拿类型元数据替代无 BTF Image 证据，或从关联源码直接宣称设备偏移。后续 L 批必须先确定 BL 的路径完整性、REAL_CRED 输入、binding 坐标、Result 不变量和 public witness 必要性，再接受独立复审。
+
+#### R2-G6a · 固定镜像的语义目标 typed 站点核验（M 级，测试专用适用门 CLOSED）
+
+**问题与目标。** G5e 已保存 CRED 两个 LOW 候选及 prepare／commit 两窗口计数，但尚未在公开 typed decoder 路径核定 `prepare_creds` 早期 LDR→X1→直接 BL 和 `get_task_cred` 入口 X0→LDR→X0→RET 的关键指令形状；只有人工 raw Image/System.map 判断，不能据此设计实际可达的生产 use-def。G6a 只把这些固定站点的 typed mnemonic、寄存器、内存位移、直接目标及第三窗口计数作为**测试诊断**。它不实现 use-def、REAL_CRED recipe、binding 处理、public DTO 或 usable 判定，也不改旧 CRED 三站点行为。目标是识别真实目标 slice 是否存在 Other／Undecoded、typed 投影错误或意外控制流，再决定下一 L 级范围。
+
+**caller 与范围。** 唯一生产外改动为现有隔离 Android consumer `StagedRuntimeTest.java` 的固定 Image opt-in 方法及其测试辅助；唯一计划与 MASTER 同批更新。继续用 G5d staged Maven JAR/AAR 身份、固定 raw Image SHA `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`、API31 arm64-v8a 4 KiB 临时 AVD、同一 `ArtifactSource` bounded reader 和既有 `scanCode` 公开入口。原 G5e 19 站点 parity、两个窗口 scan/candidate/observation/terminal 断言仍执行；新增独立 get_task_cred 半开窗口 `0xe1c60..0xe1cec` 的 CodeScanSummary，不把它喂给生产 REAL_CRED 查询或伪称支持。新增后 facade 汇总中的 `scanLines` 必须从 2 改为 3，host 核对恰三条 scan 记录，不能留下硬编码旧计数。固定站点检查 prepare `+0x30` LDR X21,[X22,#2080]、`+0x3c` MOV X1,X21、`+0x40` 直接 BL 的 typed PcTarget `0x10011e0`，get_task `+0x10` MOV X20,X0、`+0x18` LDR X19,[X20,#2072]、`+0x70` MOV X0,X19、`+0x80` RET X30；这些 PC／寄存器／目标已在同一固定 Image 上只读复核，不能把其数值推广到其它内核。逐站点硬断言 Recognized、mnemonic、完整 typed operand shape／宽度／寄存器或 target，imageOffset 与相对 PC 落在固定窗口且互异；任何不符直接失败，不把 `Other` 静默解释为同义指令。输出最多 8 条短结构行，只含 role、相对 PC、数值 imageOffset、mnemonic、寄存器编号／宽度、内存位移或直接 target；不输出 raw word、encodedWordsLe、Image bytes、完整对象、路径或密钥。新增 scan 的硬门是 emitted=35、recognized+other+undecoded=emitted、rawCoverageComplete=true，七个固定站点各出现一次；recognized／other／undecoded 各自值仅作实际诊断，不在运行前伪造数值 oracle。输出这些计数，不把 raw coverage 误称控制流完整。旧日志数字是旧快照，若不重跑相同输出版本不能声称精确变化量。
+
+**参考反查、owner、失败与门。** [angr 定点定义观测](https://docs.angr.io/en/latest/api/angr.analyses.reaching_definitions.html)启发只保留与目标 sink 有关的短记录，但本批仅检验 KSE 现有 typed 投影，不复制 angr 的分析器、状态或 Python 依赖；drgn/Volatility 的类型/符号库不能替代本 Image 指令。测试只消费公开 scan report，decoder、mapping、channel 和 native handle 由现有阻塞入口拥有并在返回前关闭，测试不延长资源生命周期。固定输入缺失为 NOT_RUN；SHA 命中后 Ready／Completed、站点 shape、计数和行数是硬断言；解码、JNI、资源或测试失败记实际失败而不回退 objdump/regex。先冻结源码快照，相关 sample test 编译与固定 staging 坐标核对一次；同一临时 AVD 上仅运行已扩展的 opt-in 方法一次，关机前持久保存 runner、安装 bytes SHA、三窗口计数、新站点结构行、既有 G5e 终态与清理记录，host 核对敏感内容和证据 checksum。仅该测试文件改动，不跑 engine/JNI/publication 广门；失败只修复并重跑受影响门，同门两次失败停批。此批不能声称 use-def 自动证明、cred/real_cred 真偏移、完整 boot.img、物理设备、其它十三关系、downstream production 或正式发布；均 `NOT_RUN`。不 clean／commit／push／tag。参考项目反向评价：G6a 没有新增生产抽象、公开合同或依赖，仅验证现有 typed decoder 能否支撑后续定义传播，避免提前改变 ABI。
+
+**作者自检与设计门。** 真实隔离 caller 的入口、固定输入、同步终态、失败、取消和资源 owner 与 G5e 相同；新增调用只读第三个半开窗口，结果独立于 owner 关闭；没有把人工源码解释包装成库事实。精确 RET PC `0xe1ce0` 已按固定 Image 只读复核，`0x10011e0` 是 typed `PcTarget` 的 text-relative 数值，不能把 System.map VA `ffffffc0810011e0` 的低位误当同一坐标。站点完整性、第三窗口坐标和测试门已列入下述非作者复审；在实际执行前产品与设备门仍 `NOT_RUN`。
+
+2026-12-15 非作者 caller-read 核对现有阻塞 scanCode、每次独立 ReadLease、PreparedResources 关闭顺序和七个站点在窗口内的可达性；指出第三窗口分类具体计数尚未知，原设计已收紧为 emitted=35、三分类合计、rawCoverageComplete 与七站点各一次的硬门，具体分类数值只留存。非作者只读 design-critic 初轮指出 facade 的旧 `scanLines=2` 会与第三窗口冲突；原设计已明确改为 3 且 host 核对三条，critic 按原条件定点复审结论“可进入对应批准 gate；阻断 0”。Lead 依用户既有自批授权批准 G6a 上述 M 级单测试文件诊断，由指定 Daybreak Blue medium 编码代理作为唯一 writer 实施；本批准不包含生产 use-def、REAL_CRED recipe、public DTO、完整性规则、offset 或设备支持声明。适用编译／设备门仍 `NOT_RUN`，待实际执行记录。
+
+**R2-G6a 实施与门状态（2026-12-15）。** 唯一 writer 仅修改隔离 Android `StagedRuntimeTest.java`，新增 get_task_cred `0xe1c60..0xe1cec` 第三次公开 scan、七个固定 typed 站点的 mnemonic／完整 operand／坐标／物理独立硬断言、第三窗口 35 字计数与 rawCoverageComplete 硬门；facade 汇总 `scanLines=3`，G5e 的 19 parity、两候选／六观测和终态断言保留。非作者只读实现复查发现七站点原先只检查 imageOffset 互异，未逐个核其半开窗口及零映射下与 PC 一致；唯一 writer 定点补断言，最终复查为 0 blocker。首次构建命令在 sample 无 wrapper 时未启动 Gradle；第二次因未注入根仓已登记 Android SDK 在配置期失败，均未记 PASS；停批定位并由 Lead 确认根因修复后，受影响窄门 `BUILD SUCCESSFUL`（66 tasks，5 executed／61 up-to-date）。坐标断言修补后仅重跑受影响编译／坐标核对，最终 `BUILD SUCCESSFUL`（50 tasks，5 executed／45 up-to-date）；最终测试源码 SHA `29170c5b8a96c125ccd2a00518ab00031eba65a09589feb52356dd01f188a15e`，target APK SHA `9e38b6adc061b30b44d88430f890fe4a247f86f4570d6f16593798d7949ea11a`，test APK SHA `22ea73b0048c8b971970c9b365085f0a38eb75c342417956c90b3ef3acc13bf9`，固定 staged JAR/AAR／Image 身份与 G5e 相同。唯一临时 API31 arm64-v8a AVD 两次均在 ADB 注册前退出，launch log 0 bytes、未见对应 crash report，具体根因 `NOT_ESTABLISHED`；没有安装 APK 或推送输入，临时 AVD 已删除，既有 AVD 未操作。因此 opt-in 方法为 `NOT_RUN`，实际 tests／failures／errors／skipped 为 0／0／0／0，第三窗口 typed 分类值、七站点运行 parity、安装 bytes 与本轮 facade 终态均 `NOT_RUN`；不能从源码或编译推断它们通过。持久证据目录 `/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/r2-g6a-20261215/` 的六份证据 checksum 经非作者复核全部通过；source SHA 单独记录，不复制源码。设备门待环境根因定位后再执行，不在本批重复启动；未运行生产 use-def、其它关系、完整 boot.img、物理设备、下游 production、签名或发布。无 clean／commit／push／tag。
+
+2026-12-15 设备门停批后的只读根因对照：G6a 两次都把 emulator 放在非 TTY 短命 exec shell 的后台，外层 exit 0 仅来自 `echo $!`，未 `wait` 子进程，故没有 emulator 精确退出码；G5e 成功轮次在持续 PTY session 中以前台进程持有 emulator。两者还存在 port／GPU／memory／wipe-data 参数差异，现存 0-byte stderr 与无 crash report 不能归因到其中之一。当前最强假设是后台子进程随短命 exec 边界消失，但**根因仍为 NOT_ESTABLISHED**。Lead 允许在同一已批准 G6a 设备范围内，仅以 G5e 已成功的持续 PTY 前台持有方式重新建立一个临时 AVD、运行一次尚未执行的 opt-in 方法；须捕获 emulator session/退出状态、只操作自建 AVD，成功或失败均保存新 runner/安装身份及终结记录，不重跑已通过的编译和广门。若仍在 ADB 前退出，停止设备尝试并回到环境根因，不把推测改写为 PASS。
+
+**R2-G6a 设备门恢复与最终适用结论（2026-12-15）。** 唯一 writer 仅用 G5e 已成功的 foreground 持续 PTY 方式新建一次临时 API31／arm64-v8a／4 KiB AVD，固定 port 5584；最终源码、target/test APK、staged JAR/AAR 与 Image SHA 只读核对，未重跑已通过的编译。唯一 opt-in 方法运行一次，runner 1 test／0 failures／0 errors／0 skipped。三窗口当前 emitted／recognized／other／undecoded 分别为 prepare `191／183／7／1`、commit `194／189／4／1`、get_task `35／32／2／1`，rawCoverageComplete 均 true；七个固定 typed 站点的完整 operand 断言通过，七个 imageOffset 互异且分别与固定映射 PC 一致。公开 CRED 仍有 2072／2080 两个 LOW／CODE_INFERRED 候选、各三访问观测，facade `COMPLETED／PARTIAL／INSUFFICIENT_EVIDENCE／usable=false`，交付诊断 16／16、截断风险 true。target/test APK host 与 installed bytes SHA 各自相等。输入和包清理后 `adb emu kill`，持续 PTY 取得 emulator exit 0；临时 AVD、进程和 ADB 设备均已缺席，既有 AVD 未操作。持久证据同一 G6a 目录现含 runner、三 scan、七 site、候选/终态、emulator session/exit、安装身份及清理；九份 evidence 文件的 checksum 由非作者只读复核全通过，独立实现复查 0 blocker。早期两次短命后台启动的精确根因仍 `NOT_ESTABLISHED`，但持续 PTY 重试已实际完成设备门；不把启动方式相关性写成已证明的系统原因。此批只证明固定 Image 站点经 public typed decoder 路径呈现与 oracle 一致，**不证明**自动 use-def、字段命名或可用偏移；G6a 按测试专用范围关闭。
+
+#### R2-G6b · 已知读取站点到使用点的私有传播 shadow（M 级，本地私有门 CLOSED）
+
+**动机与边界。** G6 原 L 草案因函数调用统一 `MAY_RETURN`、REAL_CRED 角色输入与 public usable 不变量问题撤回；G6a 的固定 Image 七站点 typed 核验已在单次 API31 AVD 方法中通过，但尚未执行自动 use-def。下一步可先在 engine 内对已解码、有界 CFG 的**已知 task-relative LDR 站点**做私有来源传播，回答它的读取结果在指定 BL／RET 入状态是否仍是同一来源。此 shadow 不负责证明源 LDR 一定是 `cred`/`real_cred`，不校验调用目标是否复制函数，不计算全函数完整性，不改 CRED/REAL_CRED recipe、公共 API、native/JNI 或 report。任何局部正例仅供后续设计，绝不提升 `MATCH`、HIGH、`usable` 或真实镜像支持。G6a 已给出七个真实 typed 站点及第三窗口扫描分类；其中仍有 Other／Undecoded，后续生产接入须保留这些前沿并另证完整性。
+
+**参考与反向评价。** [angr ReachingDefinitions 的 observation points](https://docs.angr.io/en/latest/api/angr.analyses.reaching_definitions.html)启发在指定 sink 读取到达定义；本批仅做 31 个 AArch64 GPR 的有限 token lattice，沿既有 `CodeFixedControlFlowGraph`，不引入 angr/VEX、Python、整程序状态或第二 decoder。[AAPCS64](https://github.com/ARM-software/abi-aa/blob/2025Q1/aapcs64/aapcs64.rst)规定 X0–X7 参数/返回、X19–X29 正常返回时保留；shadow 在 BL 入状态采 X1、RET 入状态采 X0，跨已建模正常调用边清 X0–X18/X30、保留 X19–X29，复用现有 `CodeInstructionEffects` 的具体写集合。与 drgn 的类型成员查询及 Volatility 的 symbol table 查找反向比较，这里只有机器码定义链，不能把外部类型/名称当 offset 证明。现有 CFG `MAY_RETURN` 是函数级不完整事实，不得过滤最多保留 32 条的诊断后宣称完整；未知第 33 条可能是 OTHER／缺边。该局限是本批 shadow 保持私有且不参与 usable 的理由。
+
+**精确私有合同与算法。** 新 `CodeValueUseShadow` 只接受同一调用已有的 `CodeFixedControlFlowGraph`、入口 PC、由 task-base 分析已核定的 source `CodeFixedObservation` 集合、指定 typed BL／RET sink PC 集合、现有 `CodeFixedBudgetLedger` 与取消 checkpoint；不重读 Image、不创建 decoder 或可关闭资源。每个合格 source 必须对应图中同一 PC／imageOffset 的 64-bit LDR、READ、目标 GENERAL X 寄存器，且 observation.node 与 graph node 的 PC、imageOffset、encodedWordLe 和 typed decode 完全一致；source token 包含 imageOffset、textRelativePc、taskBaseOriginPc 和 effectiveDisplacement。同物理键出现冲突或重复 source 输入时只产具名 frontier，不任选一个；source 输入最多 16 个，超限时整批 source 不产正见证，不能排序截断后保留前 16 个。入状态 31 个 GPR 初始 Unknown；合格 LDR 在出状态把目标设为其 token，普通 LDR/PairLoad 覆盖目标为 Unknown；精确 MOV X→X 复制 token；已知 GPR 写、W 写、写回或调用 clobber 按 `CodeInstructionEffects` 杀相应 token；其它不改 GPR 的已知指令保留。对未知效果、未建模写、OTHER／Undecoded、越界边、预算耗尽或不同 token 合流保守置 Unknown 并保留具名 frontier，不能由线性前后位置补证明。sink 只在图节点可达且形状为 typed BL／RET 时观察其**入状态**；返回每个 sink 的来源 token 或 Unknown 及局部原因，按物理 PC 排序并限量，不返回“函数完整”或 public usable 标记。两个 sink 可分别有局部 token，不据此断定所有相关 sink 已枚举。节点／边已由构建 CFG 时在传入 ledger 计费，shadow 遍历既有图不再 takeNode／takeEdge；只对自己的 state changes 与 sink observations 计费。sink 观察最多 16 个、source 输入最多 16 个、token producer 链最多 16 个；同 token 经不同 MOV 路径合流时对 producer PC 去重并集，超限转 Unknown 并记具名 frontier。任何上限溢出均不产超出范围的正见证，不截断为成功。若现有 effect 无法精确表示一条指令，保守 Unknown，本批不扩指令枚举/decoder。
+
+```mermaid
+flowchart LR
+  G["既有有界 CFG 和 effect"] --> S["私有 shadow 固定点"]
+  L["已核 task-base 的 LDR source"] --> S
+  K["取消检查与状态预算"] --> S
+  S --> B["BL 入状态 X1 的局部 token/Unknown"]
+  S --> R["RET 入状态 X0 的局部 token/Unknown"]
+  S --> F["具名 frontier；不产生 usable"]
+  B --> T["仅私有合成测试"]
+  R --> T
+  F --> T
+```
+
+**caller、失败、范围与门。** 当前生产 `CodeMemberRelationCoordinator` 不调用 shadow，故隔离 Java／Android caller 的入口、输入、返回、失败、取消、资源 owner 与已发布报告完全不变；私有测试是唯一调用者。shadow 的 checkpoint 遵循现有 `OperationStop`，取消不交付局部正见证；不捕获 decoder/native 错误为数据不足。文件限 engine 同目录新增 `CodeValueUseShadow.kt` 与对应 `CodeValueUseShadowTest.kt`、本计划与 MASTER；若实现需要动 `CodeControlFlow`、`CodeInstructionEffects`、已有 dataflow 或任何 public record，停批修设计，不顺手扩大。合成 CFG 测试覆盖 source 与 sink 分别 0／1／16／17 边界、同物理键 PC／raw／typed 冲突及重复 source、两分支同 token/不同 token 合流和 producer 并集超限、W 覆盖、普通 LDR 覆盖、写回、unknown effect、前置 BL 入参、跨调用 X19 保留与 X1 clobber、RET 第二路径、窗口外边、环与状态预算、同物理键冲突、取消；正例只断言局部来源，负例断言 Unknown/frontier，绝不断言 `MATCH`。只运行新私有 test class 及必要编译和 `git diff --check`；这批未接生产，不跑 engine 全套、Android/AVD、JNI/AAR/consumer/publication 广门。无真实 Image 动态结果、偏移、设备/boot.img/其它十三关系或发布结论。测试 XML 记实际 pass/fail/error/skip；同门连续两次失败回根因，不 clean／commit／push／tag。
+
+**作者自检与设计门。** 自检沿未来 coordinator 只读交接核对入口材料、source 先经 task-base 证明、BL/RET 入状态、Unknown 合流、取消与预算、无新增资源 owner；不把 shadow 的局部观察冒充全路径证明。非作者只读审查目标是算法能否在现有 typed effect/CFG 模型中实现、是否过早把 test-only 需求做成生产抽象，以及可否用既有 R2-C1 precedent 限定其临时 owner；下段记录已完成的审查与批准，适用测试门在实际执行前为 `NOT_RUN`。
+
+2026-12-15 非作者 effect 可行性核对认为现有 effect 足以保守追踪 X→X、W/普通 LDR/PairLoad/写回覆盖、BL 入 X1 与 RET 入 X0，无需扩 decoder；指出 source 的完整物理身份、同 token producer 合流与预算双扣风险。独立只读 design-critic 首轮给出相同两处定点澄清，确认私有、未接线 shadow 参照 R2-C1 不构成阻断性过度设计。作者已在原合同明确 source 的 PC／imageOffset／raw／typed 一致、重复/冲突只给 frontier、source/sink 各 16、节点/边不再扣、producer 去重并集超限 Unknown，并补合成反例；critic 按原条件定点复审“可进入对应批准 gate；阻断 0”。Lead 依用户既有自批授权批准 G6b 上述 M 级私有 shadow，由指定 Daybreak Blue medium 唯一 writer 实施；不授权生产接入、public DTO、`MATCH`／usable、真实偏移或设备声明。适用私有测试门仍 `NOT_RUN`，须实际记录。
+
+**R2-G6b 实施与本地适用门（2026-12-15）。** 唯一 writer 仅新增私有 `CodeValueUseShadow.kt` 和 `CodeValueUseShadowTest.kt`，未修改既有 production/API/decoder/JNI/Gradle 或接入 coordinator/公开 report。shadow 从已核 source LDR 建物理 token，在 BL 入状态看 X1、RET 入状态看 X0；X64 MOV 传播，W 写、普通读取、PairLoad、写回、已知写和调用 clobber 保守清除，不同来源合流 Unknown，producer 去重并集受 16 上限，取消直接传播。非作者复查发现原实现先排序／截取 16 个 source 仍可留下伪正见证；已定点改为原始 source 数超限即整批拒正，并核图内同一 imageOffset 的节点身份冲突，增加第 17 项冲突反例。随后又补 raw-only／typed-only 分离负例和 node/edge 不重复扣预算断言。首次私有 `compileKotlin` 成功；新 test class 第一次在测试夹具 Int→Long 编译处失败、无 XML；第二次编译成功后 XML 为 16 tests／1 failure／0 errors／0 skipped，原因是 RET 入 X0 的 Unknown 被测试误期望为 X1 覆盖。按同门两次失败停批并定位，Lead 仅批准修该 oracle，受影响 test class 重启通过；最终 raw/typed 负例补齐后的 XML 为 **16／0／0／0**，`BUILD SUCCESSFUL`，没有扩大到 engine 全套/Android/JNI/publication。最终 main/test SHA 分别为 `9c3d7a8fe20e868f54530c853879ec935c0dfd3f029b3f1273b804926938d820`／`a16b9a44cdebe5aabace69e9f547c3723ff14de30cbd26e5e29f33cb3b7132fd`；两 untracked 文件以 no-index diff-check 无空白问题。非作者只读实现复查 0 blocker。私有 frontier 最多 32 条且先载入图前沿，已满时后续局部原因可能不展示；它不是完整原因集，shadow 也没有 complete／usable 字段。本批只关闭未接线的私有合成门；真实 Image 的 shadow 运行、生产接入、字段偏移、设备/boot.img、其它关系与发布均 `NOT_RUN`。无 clean／commit／push／tag。
+
+#### R2-G7 · PRIO 短函数的首个标量成员闭环（L 级设计已批准）
+
+**目标、基线和非目标。** 目前十五个 `CodeMemberRelationId` 均可请求，但生产 recipe 仅有 CRED；PRIO 返回 `recipe_not_implemented`。固定 Image SHA `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9` 和 System.map SHA `4363df902a7af6c2ff4a6c9e5431f289a6049d5e845e1e97d029271786907f10` 的只读人工探针将 `task_prio` 半开窗口定为 `0xf2830..0xf2840`，前三个可达字分别表现为入口 X0 基址的 32 位 LDR、W32 减立即数和 RET，末字在 RET 后不可达。人工看见的位移 `0x84` 只是设计 oracle，**不是 KSE 已证偏移**。G7 目标是让内建 PRIO recipe 对有界 Image 指令证明“入口任务参数→32 位字段读取→由该读取经减立即数写 W0→所有正常 RET 返回”，并以现有成员报告给 caller 一个有证据、完整才 usable 的字节位移；不在本批实现 NORMAL_PRIO、PID/TGID、其它十一字段或 CRED/REAL_CRED 语义接入。不用固定 Image 位移、MAX_RT_PRIO 数值或源码结构常量作生产结果；立即数由 typed Image 指令提取，未知编译形态保守不足。
+
+**双向参考及语义来源。** [angr ReachingDefinitions](https://docs.angr.io/en/latest/api/angr.analyses.reaching_definitions.html)的有界定义传播与使用点观察可复用于 W32 读取→算术→RET 的机器证据；G7 用 KSE 自有 typed CFG/预算/同步 owner，不引入 VEX、Python 或整程序状态。[drgn Program](https://drgn.readthedocs.io/en/latest/api_reference.html)可在具备类型信息时查 member offset，本需求明确无 BTF／DWARF，因此不能复用其类型查询结果。[Volatility 3 symbol table](https://volatility3.readthedocs.io/en/latest/basics.html)将材料与查询分层可借鉴，但其外部 profile/automagic 不构成 Image 的字段证明。反向评价：只扩现有 Code 关系 recipe、任务来源与私有来源传播，不引入通用脚本/DSL/第二事实账本；利用既有 `CodeAccessObservation.instructionChain` 呈现完整 LDR→SUB→RET 机器链，暂不新增只服务一个简单返回表达式的 public DTO。[Android common `task_prio` 源码](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/kernel/sched/core.c)的 `p->prio - MAX_RT_PRIO` 仅解释函数角色；关联源码不是固定 prebuilt 可复现构建证明，实际位移与立即数均须由 Image 得出。编译器改为 ADD、拆分算术或 inlining 时本版 recipe 不猜测，保留不足和前沿。
+
+**真实 caller、输入和失败。** 真实运行 caller 是隔离 Android consumer，通过既有阻塞 `AndroidKernelExtractors.analyzeCodeMemberRelations(Arm64Image, CodeMemberRelationQuery)` 请求 `PRIO`，提供一个 `Arm64Image`、textImageOffset 和 `CodeFunctionWindow(PRIO,"task_prio",start,endExclusive,TEXT_RELATIVE/IMAGE_OFFSET/KERNEL_VIRTUAL)`；`AnalysisRequest`/`FactQuery` 当前没有 Code member 项，不能声称该入口已接线。isolated Java consumer 本批只验 DTO/API 编译和 Maven metadata；若要纯 JVM 实际运行 PRIO，须另立平台 decoder/入口 L 级设计。三种坐标按现有 `resolveWindow` 与 `_text` 规则有界换算；显式 KERNEL_VIRTUAL 窗口缺可核 `_text` 时，现有预校验返回调用级 `Rejected(INPUT_ACQUISITION, input.invalid/code_member_relation.window_out_of_range)`，没有候选报告，不拿地址低位猜。PRIO 不使用 symbolBindings 时，现有 `sameImageAssertion` 可为 null/空串（固定样例即为 null）；不同来源同核仍由 caller 负责，library 不把该可选字符串当身份认证。无显式窗口时，embedded kallsyms 只在 `task_prio` 唯一函数符号与下一函数界均可得时自动取窗口；无符号/重复名保持 `Completed/PARTIAL/INSUFFICIENT_EVIDENCE`。一份 query 一旦提供任何显式窗口，所有已请求且有 recipe 的关系仍需各自窗口；混合 CRED/PRIO 不能让 PRIO 窃用 CRED 窗口。`CodeSymbolBinding` 按 relationId 隔离：无关 binding 不能把 PRIO 变成 `symbol_binding_pending`；PRIO 自身目前不消费 binding，有相关 binding 则明确不足，不静默信任。函数名／窗口／同 Image 声明是 caller 材料断言，不是 library 对外部 System.map 与 Image 的全局同核认证；真实支持证据在测试侧绑定 fingerprint、版本、请求修订、终态。空查询、未实现 ID、拒绝、取消、资源/read/native/cleanup failure 优先级沿现有 coordinator，不能因 PRIO 某关系不足遮蔽调用级硬失败。
+
+**数值与语义规则。** 针对 PRIO 的入口 X0 在函数角色断言下初始化为 `TaskRelative(sourceKind=ENTRY_X0, displacement=0)`；这项证明只表示机器寄存器来源和被绑定的函数角色，不能声称机器码单独证明 C 类型。现有 SP_EL0 来源保持不变；私有 TaskRelative.sourceKind 必须沿 `CodeFixedObservation` 再进入 `CodeValueUseToken` 的 sameIdentity/join、observation key 和公开 `taskBaseOrigin` 字符串，不能只改第一层 join/key；相同 entry PC 的 ENTRY_X0 与 SP_EL0 根不得误合流或在值链/报告中丢失区别。复用既有 `CodeInstructionEffects` 的 W32 LDR 与 SUB immediate、既有 `CodeControlFlow` 的可达图：`CodeTaskDataflow` 只负责 ENTRY_X0 task-base 与 4 字节 READ 观测，唯一值来源 owner 为扩展后的 `CodeValueUseShadow`，以 W32 token 追踪读取结果；仅精确 `SUB Wdst,Wsrc,#imm` 在两个 W register GENERAL、无移位/扩展且减数采用已将 raw 编码 sh 位与 typed imm12 交叉校验的 `CodeInstructionEffect.AddSubtractImmediate.immediate`（含移位）时生成带 W32 宽度的 `token-minus-effectiveImmediate`，Wn/Xn 共享物理 GPR 槽但 token/expression 记录位宽；相反宽度写入必须清除旧来源或按已建模新写重新定义，不能把 X64 token 当 W32 返回；其它覆写、未知 effect、不同来源/表达式合流、预算溢出均 Unknown。shadow 新增私有 `RET_W0`（或等价显式宽度 sink），不能把既有 `RET_X0` 的同一寄存器索引当作 W32 证明。首版只接受**恰一个可达正常 RET**；0 个或多个 RET 一律 `INSUFFICIENT_EVIDENCE`／unusable，即使多个 RET 看似同一来源也不猜，后续若需支持多返回须另设计逐 sink 公开见证。该唯一 RET 的**入状态 W0**须是已证物理 LDR 经减立即数的 W32 表达式。`CodeValueUseShadow` 在 G7 新增独立、未截断的私有 `valueFlowComplete` 状态：任一 source/sink 超限、状态/provenance/观察预算耗尽、唯一 RET 的 W0 相关来源切片发生不同表达式合流/Unknown、可能进入该 sink 的未知写效果或未建模控制边均置 false；与 W0 证明无关的其它入口 Unknown GPR 不影响该状态；不能由最多 32 条的 frontiers 列表是否为空推导。仅 graph.complete、task-flow.complete、valueFlowComplete 均 true 且唯一 RET 表达式、位移唯一时，才为 `MATCH`、HIGH、`CODE_INFERRED`、`MEMBER_VALUE`、numericProof 四项 true、usable。可达 OTHER/Undecoded、窗口外后继、异常或预算前沿均不得正向；完整且无合格链按 `NO_MATCH`，其余不足保留有限 LOW 候选与具名前沿。PRIO 首版不产生 `AMBIGUOUS`，避免把单条 observation 当多 sink 见证。RET 后不可达 padding 不计控制流前沿，raw scan summary 仍如实统计。生产算法不内置 `0x84` 或 `100` 作 offset／常量 fallback，也不把一个 LDR 或函数名本身当返回语义见证。若本批从可达图/typed instruction 无法证明入口 task 或返回链，停止正向支持，保留不足。
+
+**公开证据与结构不变量。** PRIO 候选用现有 `CodeAccessObservation` 的 READ、width=4、effectiveDisplacement 和 source LDR imageOffset；其 `instructionChain`／`encodedWordsLe` 按物理 PC 顺序记录唯一可达 RET 的 LDR、实际 SUB 和 RET，`taskBaseOrigin` 明确标记 `ENTRY_X0@<entryPc>`，`accessRole` 固定为 `task_prio.return_sub_immediate`，`CodeNumericProof.corroboratingSites` 含对应 load→return 角色。这里不把 SUB/RET 伪装成额外字段 access，也不新建 public witness record；caller 在 owner 关闭后可检视现有不可变 typed chain。`CodeMemberRelationResult` 的 usable 构造器针对 PRIO 至少结构化要求唯一候选标签 `prio`、`MEMBER_VALUE`、HIGH、完整 numeric proof、恰一个属于候选物理 LDR 的 READ/width4/同位移 `task_prio.return_sub_immediate` 观测，且该观测的公开 `instructionChain`／`encodedWordsLe` 同长、按 PC 含 LDR W→SUB W immediate→RET 的有序链；构造器只核这一结构，不以字符串或非空列表冒充 use-def。实际寄存器来源、全部路径、同 Image 与入口参数身份由生产 owner 验证，构造器不假装复跑 Image。CRED 旧构造条件不在本批顺手改变，0.x 公开行为变化（PRIO 从未实现到有结果、PRIO usable 结构约束与新 accessRole）写 release note。若独立 caller 体验认为现有 observation 无法审查返回链，则先修 L 级设计再决定新 DTO，不能以日志替代公开证据。
+
+```mermaid
+flowchart TD
+  Q["caller: PRIO、task_prio 窗口、Image"] --> C["成员 coordinator：唯一 reader/decoder/预算"]
+  C --> G["有界 typed CFG：仅可达指令"]
+  G --> T["ENTRY_X0 task-relative W32 LDR 观测"]
+  G --> V["私有 W32 token 经 SUB immediate 到唯一 RET 的 W0"]
+  T --> P["PRIO recipe：同一物理读取和完整性"]
+  V --> P
+  P --> R["现有 candidate/access observation/typed chain"]
+  R --> O["唯一 RET 且完整才 MATCH、HIGH、usable；否则 NO_MATCH 或不足"]
+  C -->|"取消、read/native/close failure"| F["调用级终态，不交付可用结果"]
+```
+
+**资源 owner、逐文件范围与门。** `CodeMemberRelationCoordinator` 仍唯一拥有 reader、decoder、预算、取消 checkpoint、close 与阻塞终态；PRIO recipe 只读同一次调用的图/观测，只在 `CodeTaskDataflow` 扩 ENTRY_X0 task-base 种子／来源 kind，在唯一值来源 owner `CodeValueUseShadow` 扩 W32 token、SUB derived expression 与 RET_W0 sink，不重读 Image、不另开 decoder、不建 worker。拟改生产 `CodeMemberRelationCoordinator.kt`、`CodeMemberRelationRecipes.kt`、`CodeTaskDataflow.kt`、`CodeValueUseShadow.kt`（若复用 W32 来源链）、`CodeMemberRelationResult.java` 与 `CodeNumericProof.java`／`CodeAccessObservation.java` Javadoc；后者明确新稳定 accessRole、唯一 RET 链的 PC/编码顺序与 source LDR 对应，不把链顺序当独立路径证明；若须改 decoder/JNI/native、public candidate 组件或额外构建文件，先回设计门。测试改私有 CFG/recipe、公开 engine DTO/contract 编译、现有隔离 Android consumer 固定 Image opt-in；Java isolated consumer 只做 API/DTO 与 Maven metadata 编译，不声称运行 PRIO；文档为本计划、MASTER、README、release note 和对应 Mermaid 图。合成矩阵覆盖 0/1/2 个 source、0/1/2 个可达 RET（2 个即不足）、入口 X0 与 SP_EL0 不混、Wn/Xn 同槽互相覆写、W8/W0 覆写、sh=12 有效立即数与错 immediate/非立即数、相同/不同 token 合流、未知可达与不可达 padding、缺/重叠窗口、无/重复 embedded 符号、无关 binding、取消/close、0/1/MAX/MAX+1 预算，以及图已占满 32 条可见 frontier、后续隐藏的相关 Unknown/预算事件仍令 valueFlowComplete=false 与关系 unusable 的反例；正常 CRED oracle 不漂移。先定向 engine，再一次完整适用 engine、Android host/JNI/AAR、隔离 Java/Android Maven consumer、publication metadata；只冻结最终产物后用一台 API31 arm64 4KiB 临时 AVD 在固定 Image 上执行一次 PRIO opt-in 方法，留存 raw→typed 站点、实际候选链、terminal/usable、安装 bytes SHA 与清理，测试/发布证据绑定 Image fingerprint、library version、request revision。真实物理设备、其它十四关系、完整 boot.img、下游 production 和正式发布分别 `NOT_RUN`；不 clean／commit／push／tag。门按实际 XML 四计数，失败仅重跑受影响项、同门两次失败回根因。
+
+**作者自检与设计门。** 作者沿隔离 Java/Android caller 核对：输入是一份有界 Image 与按关系隔离的窗口，返回同步且可在 owner 关闭后读；缺窗口/未知形态给关系不足，非法坐标和 read/native/cleanup 沿调用级失败，取消不泄漏局部候选；coordinator 保持唯一 decoder/read/预算 owner，PRIO recipe 不反向依赖 caller；0/1/多 RET、可达未知与不可达 padding 分开，首版只有唯一 RET 才可由现有 observation 完整呈现 source→sink；valueFlowComplete 与图/task 完整性独立于截断的诊断列表。公开构造器只核结构，真实机器证明由生产 owner 负责。仍需非作者只按文档尝试调用的体验审查和独立只读 design-critic 检查入口 task 身份、既有 observation 复用、完整性与过度设计；Lead 自批前不编码。真实镜像中的 `0x84` 仍为人工候选，设计 PASS 不等于实现或 offset PASS。
+
+2026-12-15 非作者只读 caller 体验先指出原稿误称 `AnalysisRequest` 已有 Code 入口、Java isolated 运行路径、多个 RET 仅一条 observation 的证据不足、sameImageAssertion 与 KVA 缺 `_text` 的失败语义含糊，以及新 accessRole 缺公开 Javadoc；作者在原设计改为真实 Android 阻塞入口、Java 只验 DTO/metadata、唯一 RET 首版、null/空断言允许与明确调用级 Rejected、Javadoc 范围，caller 定点复核 0 blocker。非作者 effect 可行性核对确认 W32 LDR/SUB/RET typed effect 与 RET 后 padding 的 CFG 行为，但要求 ENTRY_X0 sourceKind 穿过 task-relative 观测和值 token、W32 token/RET_W0 及同槽覆盖。独立只读 design-critic 首轮进一步指出 valueFlowComplete 不能从最多 32 条 frontier 反推、构造器不能只看 accessRole 字符串、SUB immediate 要含 raw sh 位、以及多返回的公开证据缺口；作者原位限定唯一可达 RET，增加独立未截断完整性状态及隐藏第 33 条前沿反例，冻结 TaskDataflow 仅管 task-base、ValueUseShadow 唯一管 W32 值，public PRIO 链结构门与有效立即数，Mermaid 同步。critic 定点最终复审“可进入对应批准 gate；阻断 0”。Lead 依用户既有自批授权批准上述 R2-G7 L 级设计，由指定 Daybreak Blue medium 唯一 writer 按逐文件范围实施；批准不代表实现、Image 自动提取、设备、其它十四关系或发布通过。编码前基线仍为 `NOT_RUN`。
+
+**R2-G7 实施与定向门（2026-12-15，完整产品门前）。** 唯一 writer 按批准范围实现：`CodeTaskDataflow` 以显式模式为 PRIO 注入 `ENTRY_X0` task base 并将 source kind 带过 fixed observation/key；`CodeValueUseShadow` 保留旧 X64 行为并新增 W32 load token、raw/typed 已核的 SUB effective immediate、`RET_W0` 与独立未截断 `complete`；纯无关 GPR join 冲突只保留诊断，相关冲突在进入 W0 sink 时关闭完整性，所有预算／图／unknown-effect 事件仍全局关闭。coordinator 在同一 graph/ledger/owner 内调用两类分析，binding 按 relationId 隔离，自动 PRIO 窗口要求下一函数界；recipe 仅在 graph/task/value 三门完整、恰一正常 RET 和同一物理 W32 来源链成立时生成现有 `MEMBER_VALUE / HIGH / CODE_INFERRED` 候选。公开 usable 构造器结构化核对 `prio`、单 READ width4、同位移、稳定 accessRole、ENTRY_X0 origin 和有序 LDR W→SUB W immediate→RET 链；未新增 public witness record、decoder/JNI/native/build 逻辑或候选组件。
+
+定向 gate 的前两次尝试分别因新测试 import 错误而无 XML、以及旧 G6b X64 `CALL_CLOBBER` 经 MOV 被误重分类而得到 **49／1／0／0**；按连续失败纪律停批定位，Lead 批准同宽 GENERAL copy 对 Unknown 原样传播的最小修复。修复后 shadow 为 **19／0／0／0**，原四类门最终 **49／0／0／0**。coordinator 首轮因旧“query-wide binding precedence”测试 oracle 与已批准的 relation-scoped binding 语义冲突而为 **28／1／0／0**；只修 oracle并补同 relation binding 反例后，coordinator/public 联合门为 **33／0／0／0**，随后新增正确 accessRole 但错误 SUB 源寄存器的恶意 public 结构负例，model 定向 **4／0／0／0**。正反例还覆盖 ENTRY_X0/SP_EL0 身份、sh=12 effective immediate、无关/相关 join、隐藏第 33 条 frontier、0/1/2 RET、自动窗口最后符号拒绝和相关／无关 binding。以上只关闭 synthetic/contract；完整 engine、Android host/JNI/AAR、隔离 consumers、publication metadata、固定 Image/API31 AVD、真实 offset 与发布仍 `NOT_RUN`。
+
+**R2-G7 冻结产品门与固定 Image 设备门（2026-12-15）。** 作者沿真实 Android caller 自检入口、同步终态、owner 关闭后 DTO、拒绝／不足／取消／cleanup 优先级、唯一 decoder/read/ledger owner、sourceKind 全链、唯一 RET、截断诊断与独立完整性；生产源码中不存在 `0x84`／`100` fallback，`git diff --check` 通过。冻结 production 快照的单次完整 Gradle 门在固定外置 JVM/Android/Java consumer 路径、单 writer、`--max-workers=1` 下 6m55s 成功，139 actionable（50 executed／2 cache／87 up-to-date）：engine **894／0／0／42**、Android host **31／0／0／3**、隔离 Android consumer **17／0／0／0**；K1/K2、API jdeps、no-CLI、source boundary、JNI/native、debug/release AAR、AndroidTest APK、Capstone provenance、release resources、隔离 Java/Android consumer 与 publication metadata 均通过。冻结产物 SHA-256：engine JAR `f1151fa6feb31b8c83f8beaa4feb3da5795df1a60c6ec8409375216beceff9b4`，debug AAR `6d4bcbec8b5c19b28d09ba9fec245f2195bfe62d5a4922ad21e419c1af07cd2a`，release AAR `6f5ac97146e7644df1ec25d896dcda37d2190a0356fdf78ae5f75e953ba3cd47`，library AndroidTest APK `aee41a1a6ee0369a174dabd35eaedffeb7e8c51838420cdf5609594adb894c09`。随后仅补批准矩阵遗漏的“W32 LDR 后覆写 W8”和“SUB 后覆写 W0”两个 test-only 负例，shadow **20／0／0／0**；production JAR/AAR hash 保持不变，没有重复广门。
+
+隔离 sample 新增单一 `provesPrioOnOptInGkiImage` 方法并以固定 staging 重新组装；sample unit 仍 **17／0／0／0**、AndroidTest API 扫描通过。最终 target/test APK SHA-256 分别为 `9fb6ab21e675f30ac9a45f1b02d1f3f265570b28ecca6586e1a0d4b65c8148db`／`a5593a5a5c9171b2526c80fcf3335b452a62456a8ea99954917f869181ca94f3`，设备安装 bytes 与本地逐字节一致。一次性 Pixel 5 规格 API31／arm64-v8a／4096-byte-page AVD 以前台持续 PTY 启动；输入 `kernel-6.6` SHA-256 为 `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`，版本 `0.1.0-SNAPSHOT`，请求修订 `R2-G7`，窗口 `task_prio [0xf2830,0xf2840)`。仅运行该方法一次，runner **1／0 failures／0 errors／0 skipped**；四字 raw coverage 完整，前三个可达 typed 站点为 LDR W、SUB W immediate、RET。真实 Android facade 返回 `COMPLETE / MATCH / usable=true / candidates=1`，唯一 `prio` 候选 `MEMBER_VALUE / HIGH / CODE_INFERRED`，byteOffset=`132 (0x84)`，numericProof 四项 true，公开 `taskBaseOrigin=ENTRY_X0@f2830`、accessRole=`task_prio.return_sub_immediate`、三条 chain/encoded count=3。该结论只绑定上述 Image/version/request/terminal，不外推其它 kernel、完整 boot.img 或物理设备。输入的 app-private 与 `/data/local/tmp` 副本删除，两包卸载，emulator 正常终结，临时 AVD 删除；最终 adb 为空、匹配 emulator/qemu 进程为空且 AVD 路径不存在。持久证据位于 `/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/r2-g7-20261215/`；`artifact-sha256.txt`／`device-result.txt`／`verification-and-cleanup.txt` 的 SHA-256 分别为 `58a9d3311be6f946cf2f03244d8321fe301b72b5cdb8e3dd3d9c7a63ca8bb1c9`／`11710bb31bd7fd102598b54fa5d2029a4415f6033c184e0454a0120d490edbcc`／`2d5afc86b72afe722d036379e0759c6cc05b531a5773cb46d0a8ed1f5b882220`。未 commit／push／tag／release／Maven Central publish；其它十四关系、物理设备、downstream production 与正式发布仍 `NOT_RUN`。
+
+**R2-G7 证据资格纠正（2026-12-15）。** 非作者复查发现上述目录最初只保存作者整理字段，没有原始 instrumentation runner、原始 logcat 或完整 `CodeMemberRelationReport`。只读检索既有 Codex session 后，已把当次原始 runner（`OK (1 test)`，1／0／0／0）和 facade 摘要 logcat 原样持久化；它们能独立核对方法确已运行以及当时输出的 `COMPLETE / MATCH / usable=true / candidateCount=1 / byteOffset=132` 摘要，但测试当时没有序列化 report 的 `resourceOrigin`、`textImageOffset`、完整 relation/candidate/diagnostic/observation/instruction 内容，现有会话输出不能恢复完整 terminal report。因此 AGENTS §7 的“完整 terminal report”证据条件未满足，本次设备门现行状态改为 **`NOT_VERIFIABLE`**，不得据此对外声明固定 Image 支持或设备门 PASS；此前结构化字段仅为作者摘要。最小补证是在相同冻结 production artifacts 与固定 Image 上，用 test-only 确定性完整 report renderer 保存全部字段、原始 runner/logcat、安装身份、Image fingerprint、request revision 与清理证据，只重跑该单一 opt-in 方法；production bytes 未变时无需重跑完整构建门。完整广门的 `BUILD SUCCESSFUL in 6m55s`、139 actionable 和紧随其后的 XML 读数 894／0／0／42、31／0／0／3、17／0／0／0 仍可从原始 session 核对；但 engine XML 后来被 shadow 定向运行覆盖，现存 XML 不能再独立复算 894／0／0／42，故该数明确标为“当轮原始会话读数”，Android 与 isolated consumer XML 仍存。纠正未重跑完整门或设备方法。
+
+**R2-G7 完整报告补证（2026-12-15）。** Lead 批准仅改既有 opt-in AndroidTest 的 test-only renderer 与修正文档，不重跑产品广门。renderer 在 `PreparedResources` owner 关闭后从真实 immutable `CodeMemberRelationReport` 逐字段投影：terminal/textImageOffset、脱敏 resource origin、全部 relation/diagnostic/candidate/numericProof/observation、typed chain 的 PC/mnemonic/operand、寄存器编号/宽度/role/shift/extend 及有效 immediate；固定 COMPLETE 正例先断言 diagnostics 为空，通用 diagnostic message/sourceReference 和 root source 无条件 `REDACTED`，`encodedWordsLe` 仅 count＋`REDACTED`，无 raw bytes、word hash、路径或完整对象字符串。`CodeRelationDiagnostic` 的 `symbol_binding_pending` Javadoc 同批改为只适用于当前 relation。两次受影响隔离 Android 编译/test-only 门最终成功，sample unit **17／0／0／0**、AndroidTest API 扫描通过；production engine JAR `f1151…9b4`、debug AAR `6d4b…cd2a`、release AAR `6f5a…cd47` 与 target APK `9fb6…48db` SHA 均保持冻结，更新后的 AndroidTest APK SHA 为 `2205005731070530f4bd536b079cc771266a2fd63a1520b2a695dc5deb17e982`，设备安装 bytes 与本地一致。
+
+仅重跑 `provesPrioOnOptInGkiImage` 一次，API31／arm64-v8a／4096-byte-page，runner **1／0／0／0**。原始 logcat 保存 111 条 `R2-G7-redacted-v1` 完整结构行并以 `report.complete=true` 终结：report 为 `COMPLETE`、textImageOffset=0、唯一 PRIO relation 为 `MATCH / usable=true / diagnostics=0`，唯一 `prio` candidate 为 byteOffset=132、`MEMBER_VALUE / HIGH / CODE_INFERRED`，四项 numeric proof 均 true、corroborating site 为 `task_prio.load_to_return`；唯一 observation 为 `ENTRY_X0@f2830`、READ width4、effective displacement 132，typed chain 的 PC 为 993328/993332/993336，LDR W8 `[X0+132]`→SUB W0,W8,#100→RET X30，encoded words 只保留 count=3＋`REDACTED`。路径/raw encoded 泄露扫描 PASS。故旧轮 `NOT_VERIFIABLE` 历史保留，本补证轮在固定 Image SHA `ab8c…bce9`、版本 `0.1.0-SNAPSHOT`、R2-G7 request/window 与上述安装身份范围内的设备证据结果为 **PASS**；不外推其它 kernel、完整 boot.img 或物理设备。原始 runner、完整脱敏 report、两轮身份、结果与清理保存在既有 `r2-g7-20261215` 证据目录的 `supplement-*` 文件；输入两处副本删除、两包卸载、foreground PTY emulator exit 0、adb/匹配进程为空、临时 AVD 与路径删除。完整产品门未重跑。
+
+#### R2-G8 · PID／TGID 双来源返回值路线（G8a L 级设计已批准）
+
+**职责与输入。** G7 的单源 W32 返回链不能证明两个字段在一个 X64 返回值中的来源。固定 Image SHA `ab8c…bce9` 的 System.map 将 `bpf_get_current_pid_tgid` 与下一函数界定为 `[0x263e1c,0x263e40)`；只读人工分析暂见 task 从 `SP_EL0` 来，两个 4 字节读取及 `ORR X0,X8,X9,LSL #32`。人工数值 `0x618`／`0x61c` 只是后续验证预期，不是 KSE 已提取的 PID／TGID。真实 caller 仍通过阻塞的 `AndroidKernelExtractors.analyzeCodeMemberRelations` 提供 Image 与显式有界窗口，或提供能确定下一函数界的同 Image 符号；Java isolated consumer 只验证 DTO／发布合同，不冒充 Android native 运行。输入身份由 caller 保证，不向报告加入 fingerprint。
+
+只读固定 Image 站点核对进一步记录：`0x263e1c` MRS X8,SP_EL0；`0x263e20` CBZ X8 到错误路径 `0x263e34`；正常路径 `0x263e24` LDR W9、`0x263e28` LDRSW X8、`0x263e2c` ORR X0,X8,X9,LSL #32、`0x263e30` RET；错误路径为 `0x263e34` MOVN X0,#21、`0x263e38` RET，末字不可达。LDRSW 的原始 unsigned-offset 编码族为 `0xb980…`、ORR 的 X64 shifted-register 编码族为 `0xaa…`，这里仅记录编码类别，不保存机器字。此为主机人工核对，Capstone typed parity 和 KSE 自动结果仍 `NOT_RUN`。
+
+**参考项目双向调查。** [Android BPF helper](https://android.googlesource.com/kernel/common/+/refs/tags/android15-6.6-2025-03_r33/kernel/bpf/helpers.c) 的 `(u64)task->tgid << 32 | task->pid` 与 [sched.h](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/include/linux/sched.h) 说明两个字段的角色，但不是固定预编译 Image 的布局证据。[Arm LDRSW](https://support.arm.com/documentation/ddi0596/2020-12/Base-Instructions/LDRSW--immediate---Load-Register-Signed-Word--immediate--?lang=en) 规定 4 字节读取并向 X 寄存器符号扩展，[Arm ORR shifted register](https://support.arm.com/documentation/100076/0100/A64-Instruction-Set-Reference/A64-General-Instructions/ORR--shifted-register-?lang=en) 规定第二输入的移位。尤其负 PID 会让 LDRSW 的高位为 1，故不能将返回高 32 位无条件声明为 TGID；后续仅按“ORR 未移位输入的来源”与“左移 32 位输入的来源”命名角色，并须识别正常返回与错误常量返回。[angr reaching definitions](https://docs.angr.io/en/v10.0.0/api/angr.analyses.reaching_definitions.reaching_definitions.html) 的返回点来源观测可借鉴，但其 Python 执行环境、全程序状态及回调不适合 Android 同步有界库；[drgn offsetof](https://drgn.readthedocs.io/en/latest/api_reference.html) 依赖已有类型信息，不能替代无 BTF 镜像证据。现有 Capstone adapter 已是供应内的解码组件，应扩其 vendor-neutral 投影，不引入第二解码器或新依赖。
+
+**双向反查与拆批。** 现有公共 `Aarch64Instruction` 没有 LDRSW；JNI wire 与 Android adapter 不映射它；`CodeInstructionEffects.baseMemoryAccess` 从目标 X64 宽度推断 8 字节，不能直接套在 LDRSW 上；现有 ORR effect 仅承认 W32 零移位且丢两个输入的来源。G8a **只修 public/JNI typed 指令投影及固定 Image 扫描 parity**，不声称私有效果、PID／TGID 候选或关系可用。G8b 才设计 4B signed-load/X64 shifted-ORR 私有效果及同一次有界 CFG／账本中的两个独立 task load、符号扩展、ORR 输入、正常 RET／错误常量分支与未知路径的 fail-closed 传播；G8c 再按 relationId 投影候选及公开 usable 结构门，单请求一关系也必须可审查完整配对链，共请求不能重复扫描同一物理函数或重复消耗预算。若 G8a 固定窗口的 typed 形态与人工分析不符，先修设计，不用数值常量或源码结构回填。
+
+**G8a 已批准合同与 owner。** public 与 private SPI mnemonic 各仅追加 `LDRSW`，不改既有枚举成员或 JNI wire 编号；新 LDRSW 固定用 **wire ID 38**（既有 1..37 不移动），adapter 的上限、shape 与 raw 编码校验和 native `mapped >= 27 && mapped <= 37` exact 分支都显式覆盖 38，不能让新 ID 进入 generic 未核路径。ORR 仍用既有 ID 36，只将 raw/typed 一致的 X64 LSL32 形式加入 native/adapter 接受集，原 W32 zero-shift 接受集不变。adapter 验证 LDRSW X64 目的寄存器与 memory 操作数；现有 `CodeDecoderProjection` 已按同名枚举 `valueOf` 直接投影，不另建 bridge。generic engine 只见 vendor-neutral DTO。对固定 `ORR X... LSL #32` 只核现有 typed operand 的 X64 宽度、左右输入和第三寄存器移位，不新增 effect；LDRSW 的目的 X64 与 mnemonic 按 Arm 合同表示 4B signed load，但此批不把它送进普通 LDR 的 8B effect。当前私有 `CodeInstructionEffects` 对新增 LDRSW 走 `UNSUPPORTED_INSTRUCTION`，对 X64 shifted ORR 走保守 `CONTRADICTORY_ENCODING` Unknown；`CodeTaskDataflow` 与 `CodeValueUseShadow` 遇这些 Unknown 必须保持不完整／不可用，定向负门核对，不把扫描可解码偷换成已证明字段。有效但未支持形态可为 decoder `Other` 或私有 Unknown；JNI wire 的非法形状／完整性矛盾与 native 故障保持 decoder `Failed`，私有效果的 raw/typed 矛盾保持 Unknown 并关闭关系完整性，不把任何一种降为可用候选。公开扫描现有 `CodeWordRecord` 仍可包含原始 word，但测试／日志不得输出这些字节；此批不修改 `CodeMemberRelationResult` usable 门、不新增 PID/TGID recipe、不开新 reader/decoder/worker，JNI handle、Image mapping、read lease 与取消／关闭顺序沿现有唯一 owner。
+
+**G8a 已批准逐文件写入范围。** 生产只允许以下文件的所述职责：
+
+| 文件（repository 相对路径） | 唯一变更职责 |
+| --- | --- |
+| `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/Aarch64Instruction.java` | 追加 public LDRSW mnemonic |
+| `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/bridge/Aarch64Decoder.java` | 追加 private SPI LDRSW，保留原编号／成员 |
+| `android/src/main/cpp/decoder.cpp` | Capstone LDRSW→wire 38、exact 分支范围及 ORR ID36 的 X64 LSL32 接受集 |
+| `android/src/main/java/io/github/nickji2019/kernelsymbolextractor/android/internal/CapstoneAarch64Decoder.java` | wire 38 上限／shape／raw 核验与 ORR ID36 X64 LSL32 核验 |
+
+现有 `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/bridge/CodeDecoderProjection.java` 以同名枚举直接投影，`EngineBridge.kt` 与 `CodeMemberDecoder.kt` 已共用该路径，G8a 不改这三文件。定向测试可改 `engine/src/test/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeInstructionEffectsTest.kt`（只证新 mnemonic 与 X64 shifted ORR 在 G8a 保守 Unknown，不添加 effect）、`android/src/test/java/io/github/nickji2019/kernelsymbolextractor/android/internal/CapstoneAarch64DecoderWireTest.java`、现有 native/host decoder 与 public API/source contract 测试，以及 `samples/android-consumer/src/androidTest/java/io/github/nickji2019/kernelsymbolextractor/sample/android/StagedRuntimeTest.java` 的新增独立方法。文档限本唯一计划、MASTER、README 相关能力描述及 `docs/release-notes/unreleased-0.x.md`。`CodeScanCoordinator`、`CodeInstructionEffects` 生产、task/value dataflow、recipe、result、资源 owner、Gradle 发布身份均不应改；若实际映射或验证迫使新增其它生产文件，先回设计门。
+
+```mermaid
+flowchart LR
+  I[固定 Image 有界 scan] --> N[Capstone JNI: 显式稳定 wire]
+  N --> A[Android adapter: typed LDRSW / ORR]
+  A --> C[现有 CodeDecoderProjection 与 CodeScanCoordinator]
+  C --> D[API31 typed 站点与扫描终态门]
+  A -. 同一 vendor-neutral 指令合同 .-> E[现有私有效果: LDRSW/shifted ORR 保守 Unknown]
+  E --> T[engine 不误报可用关系负门]
+  E -. 后续独立设计 .-> P[G8b signed/shifted 效果与双来源 / G8c recipe]
+```
+
+**失败与适用门（设计态，均 NOT_RUN）。** JNI/native 解码失败保持具名 typed failure，不降级 objdump/regex；wire 形状、寄存器宽度、寻址、移位或 raw/typed 不一致不得被投影为可信 typed 指令；G8a 不产生新 effect。公开 enum 追加 LDRSW 可能使 Java exhaustive switch 的源码不兼容，须在 `docs/release-notes/unreleased-0.x.md` 明示并以隔离 Java consumer 编译核对当前调用方式；现有枚举成员和 JNI wire 编号保持稳定。测试先用真实 AArch64 编码向量核普通 LDR、LDRSW、ORR W32 与 X64 LSL32 的正反边界，并核 malformed wire、LDRSW 的 4B 读取／X64 目的与普通 8B LDR 的形状区别、shift 31/32/33、旧 decoder 兼容与新指令的保守 Unknown 效果；随后冻结 production 快照，只运行一次对应 L 级 engine、JNI lifecycle、Android host/AAR、Java/Android isolated consumer、publication metadata 适用门，失败仅重跑受影响项。固定 Image 使用**新增独立** API31 opt-in 单方法调用 `scanCode(Arm64Image, CodeRange, sink)`，保全 G7 原测试身份。固定 `[0x263e1c,0x263e40)` 恰 9 字；硬断言 `Completed` 的 `summary.analysis().sourceCounts()` 恰 `{READY:1}`、`rawCoverageComplete=true`、`emittedWords=9`、sink 中 `CodeWord` 恰 9 条且 PC／imageOffset 互异、三类解码数之和为 9，并核 ProviderBegin/SourceBegin/SourceEnd/ProviderEnd 成对及来源终态；不能把四条生命周期记录计入九个机器字，或只凭 `Completed`／已发暂定记录判成功。八个可达站点的 typed oracle 如下；末字在两条 RET 后不可达，只要求 raw 覆盖，不作为字段证据：
+
+| 相对 PC | 必须核的 typed 形状 |
+| --- | --- |
+| `0x263e1c` | MRS X8, SP_EL0 |
+| `0x263e20` | CBZ X8, `0x263e34` |
+| `0x263e24` | LDR W9, `[X8,#1564]`，READ 4B |
+| `0x263e28` | LDRSW X8, `[X8,#1560]`，READ 4B 且 sign-extend 到 X64 |
+| `0x263e2c` | ORR X0,X8,X9,LSL #32，三寄存器及 shift 均核 |
+| `0x263e30` | RET X30 |
+| `0x263e34` | MOVN X0,#21，错误常量路径 |
+| `0x263e38` | RET X30 |
+
+固定输入缺失为 `NOT_RUN`；SHA 不符、READY 不成立、typed 形状/PC/站点数不符为测试失败；Rejected/Failed/Cancelled、sink 故障或 close 失败不能借已发暂定记录宣称通过。日志只投影安全 typed 字段，不读取／输出公开 record 的 raw word；保存原始 runner、输入／版本／修订／安装产物身份和完整扫描终态。它不报告 PID／TGID usable 偏移。G8a 为公共 API 与 JNI 边界 L 级：此草案须先完成作者真实 caller 自检、非作者按调用体验、独立只读 design-critic、Lead 批准，才可交唯一 writer 实施。当前只有调查与草案，生产、设备、其它关系及发布均 `NOT_RUN`。
+
+**作者自检（草案）。** 沿 Android `scanCode` 与 `analyzeCodeMemberRelations` 的真实调用检查：caller 输入仍是同一 Image、半开窗口与同步返回；`scanCode` 自己开关 read lease/decoder，不需要 caller 提供 `PreparedResources` owner，返回的 immutable scan DTO 可在调用结束后阅读。G8a 不承诺关系结果，故固定窗口的 scan `Completed`、typed 站点与设备 runner 不能替代 G8c 的 PID／TGID `MATCH/usable`。普通 LDR 的 4B/8B、旧 ORR W32 和 CRED/PRIO 不能因新分支改义；JNI 失败、取消、close failure 继续沿原调用终态，不产生部分可用字段。参考反查确认应扩现有 Capstone adapter 而非新增解码器；Arm 的符号扩展与 shifted ORR 私有效果推迟至 G8b，G8a 只核 typed 形状并保证现有消费者 fail-closed。计划中原先误称 raw word 不出公共扫描报告，已在送审前改正。非作者 caller 体验已完成并按其条件修订；独立 critic 的最终结论见本节末尾。
+
+2026-12-15 非作者按实际 Android caller 试读 `scanCode`，指出 `Completed` 可带非 READY 来源、公开 enum 添加的 0.x 源兼容风险，以及同一 sink 除九个 `CodeWord` 还交付四条 provider/source 生命周期记录。草案已定点改为独立方法、九字／八 typed 站点硬门、唯一 READY 与 raw coverage、九个 CodeWord 的 PC/imageOffset 互异及起止记录成对，并将 release note 与 Java consumer 编译纳入门。该 caller 的原两项阻断按其关闭条件在草案中已处理；独立 design-critic 尚 `NOT_RUN`，不据此批准生产。
+
+2026-12-15 独立只读 design-critic 初轮提出两项阻断：L 级逐文件范围不精确，以及图误把 `scanCode` 投影画成经过私有效果且新效果未定义 consumer 转移；另指出 decoder Failed 与有效未支持形态的失败层级。作者将 G8a 原位收窄为仅 public/JNI typed 投影与固定 Image scan parity，把 signed-load/shifted-ORR 私有效果及双来源传播移至 G8b，列出四个精确生产文件、wire 38/ORR 36 exact 路径、并列 Mermaid、保守 Unknown 负门与失败层级。critic 按原条件定点复审两项阻断及重要项均 CLOSED，最终 **阻断 0，可进入批准门**。Lead 按用户既有自批授权批准此 R2-G8a L 级设计，指定 Daybreak Blue medium 为唯一编码 writer；本批准不含 G8b/G8c、PID／TGID usable 偏移、设备或发布通过。实现与适用门目前 `NOT_RUN`。
+
+**R2-G8a 实施与证据收口（2026-12-15）。** 唯一 writer 仅在已批准的四个生产文件追加 public/private LDRSW、native wire 38 与 Android adapter 的 exact 验证；ORR 保留 ID36 与旧 W32 路径，加入非 alias X64 LSL32。reviewer 发现“已支持 raw 类别而 Capstone detail 不符被降 Other”及 Rn31 alias 误升 Failed 两处，writer 定点修为受支持 raw/detail 矛盾→decoder Failed，shift31/33、Rn31 alias、LDRSW 其它寻址→Other，非作者按原条件复核阻断均 CLOSED。新 LDRSW 与 shifted ORR 在私有效果中仍为 Unknown，未接 PID/TGID recipe。定向 wire **3／0／0／0**、effect **19／0／0／0**；唯一完整门首轮 engine **896／1／0／42，BUILD FAILED**，唯一失败为旧 ApiSurface exact enum oracle，追加 LDRSW 后只重跑受影响测试 **20／0／0／1**；首轮未到达的 Android host **31／0／0／3**、隔离 Android unit **17／0／0／0**、K1/K2、source/API boundary、JNI/native、debug/release AAR、隔离 Java/Android consumer 与 publication metadata 后续各适用门通过。sample API 门首轮发现 test-only `Stream.toList()` 不适配 API31，改 collector 后只重跑该门通过。engine 首轮失败读数可在原始 Codex session `/Users/nickji/.codex/sessions/2026/12/15/rollout-2026-12-15T04-01-41-01a278ef-a555-7151-a53c-ebb86eae1e89.jsonl` line 461 核对；targeted 测试覆盖了 engine XML，现存 XML 仅可复算 20／0／0／1，不能把首轮写为完整 PASS。
+
+固定 raw Image SHA `ab8c…bce9`、`0.1.0-SNAPSHOT`、R2-G8a、API31 arm64-v8a 4 KiB 临时 AVD 上仅运行独立 `scansPidTgidTypedFormsOnOptInGkiImage` 一次，原始 runner **1／0／0／0**。`scanCode` 为 Completed、唯一 READY、九字 raw coverage 完整，8 recognized／0 other／1 undecoded；八条可达 typed 站点的 PC、operand、寄存器／位移／shift 与本节 oracle 一致。原始 runner、8 条安全 typed-site logcat、输入／安装产物 SHA 与清理证据在 `/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/r2-g8a-20261215/`，原始安装身份可在同 session line 662 核；日志不含 raw word 或路径。两个卸载前 absence probe 因命令问题标 `INVALID_COMMAND_RESULT`，不作成功证据；显式删除、两包卸载、最终 adb/进程/AVD 缺席是有效清理记录。非作者只读实现复查在**typed scan 批次**范围阻断 0，`git diff --check` 通过。此证据只证明 G8a 指令投影；G8b/G8c、PID/TGID 偏移、完整 boot.img、物理设备、downstream production 和发布仍 `NOT_RUN`，未 commit/push/tag/release。
+
+#### R2-G8b · PID／TGID 私有双来源见证（M 级设计已批准）
+
+**动机、边界与参考反查。** G8a 在固定 Image 验证了 typed LDRSW/ORR 站点，但公开 `scanCode` 不运行私有效果；现有 `analyzeCodeMemberRelations` 对 PID/TGID 没有 recipe。G8b 只在 engine 内给一次有界 CFG 的已核 task 读取建立两输入与返回处的私有见证，不接 coordinator、recipe、public DTO、Android facade 或 JNI，不宣称固定 Image 上的真实内部 witness 已运行。现有 `CodeInstructionEffects` 是唯一效果 owner，`CodeTaskDataflow` 是 task-base/读取观测 owner，`CodeValueUseShadow` 是值来源 owner；沿用同一 graph/ledger、取消 checkpoint 和未截断 completeness，不建第二 decoder／reader。[Arm LDRSW](https://support.arm.com/documentation/ddi0596/2020-12/Base-Instructions/LDRSW--immediate---Load-Register-Signed-Word--immediate--?lang=en) 与 [ORR shifted register](https://support.arm.com/documentation/100076/0100/A64-Instruction-Set-Reference/A64-General-Instructions/ORR--shifted-register-?lang=en) 决定 4B sign-extend、X64 LSL32；[Android BPF helper](https://android.googlesource.com/kernel/common/+/refs/tags/android15-6.6-2025-03_r33/kernel/bpf/helpers.c) 解释语义角色但不提供该 Image 布局。[angr reaching definitions](https://docs.angr.io/en/v10.0.0/api/angr.analyses.reaching_definitions.reaching_definitions.html) 可借鉴在 RET 点观察两个来源；其全程序 Python 状态不适合本库。[drgn offsetof](https://drgn.readthedocs.io/en/latest/api_reference.html) 需要类型信息，不能替代 Image。反向评价：现有私有固定点/账本已足够，扩明确效果与有限 token 即可，不造通用符号执行器或第二套事实权威。
+
+**行为与逐文件范围。** 仅生产 `engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeInstructionEffects.kt`、`CodeTaskDataflow.kt`、`CodeValueUseShadow.kt`：前者对 raw/typed 一致的 LDRSW unsigned-offset 建明确“READ 4B→X64 sign-extend”效果，对 ORR X64 LSL32 建目的/未移位输入/移位输入/shift=32 效果，旧 LDR/ORR W32 路径不变；TaskDataflow 在 opt-in 私有分析模式从指令**入状态**取 task base 形成 LDRSW 的 4B READ 观测，再杀同槽 X8。由于效果 owner 被 CFG、TaskDataflow、ValueShadow 全局调用，两个后者的**默认旧模式**必须把新增效果显式转换成旧等价 Unknown frontier／kill-all／incomplete，不能让现有 CRED/PRIO 的窗口多计观测、少耗预算或从不足误升。ValueUseShadow 在同一 solver 的 opt-in packed-return 模式区分 W32 LDR 写 X 寄存器的零扩展**单源** token 与 LDRSW 写 X64 的符号扩展**单源** token，各自身份含自己的物理读取位置、扩展种类及有限 producer 链。ORR 仅在未移位 signed 来源和左移 32 的 zero-extended 来源均已核、**两个 imageOffset/PC 各异**时产生私有 `PackedTwoSources`；配对值另记录两个单源 token、输入槽、ORR PC 与真实 shift，同源复制到两槽不得算两字段，不推断高 32 位恒等于 TGID。现有 `MoveWideWrite` 仅在唯一效果 owner 对 MOVN X64 shift0 的 raw class、寄存器、imm16 与 typed 操作数 exact 核对后，才能使 `MOVN X0,#21→RET` 产生 `KnownConstant(-22)`；未核的 move-wide 形态不得进入 packed 模式的常量证据，其“错误”含义留 G8c 绑定。packed 模式从 CFG 自动枚举**全部可达 RET**（或将调用者给的集合与该全集精确比较），而非只相信传入子集；RET 数超过既有 SINK_LIMIT 整批 incomplete。完整的双来源见证至少要有一个可达 PackedTwoSources RET；零 RET 或全部 KnownConstant 必须 incomplete。其余可达 RET 可以是已核常量，G8b 不要求固定镜像恰有一条常量路径；该函数的错误分支角色和数量由 G8c 另证。每个可达 RET 必须是 Packed 或已核常量；漏传／额外第三种 RET、未知/覆盖/冲突/预算中止使该私有见证 incomplete。现有 `RET_X0` Unknown 不会自动关闭 complete，新模式必须有独立未截断完整性布尔值，不能从最多 32 条 frontier 反推。私有 packed 结果要同时保留 `graph.complete`、`taskFlow.complete`、`valueFlow.complete` 三门，综合 `complete` 只在三者均 true 且每个可达 RET 已分类时为 true。唯一可调用的私有封装 `CodeValueUseShadow.analyzePackedWitness(graph, entry, ledger, checkpoint)` 在内部先调用 `CodeTaskDataflow.analyzePackedSources`、再运行同一 value solver，**两阶段共用传入的同一本 ledger**；TaskDataflow packed 方法的 ledger 必传且不单独声明见证完整，旧 `analyzePackedReturns(taskFlow, ledger)` 不作为可分别调用的入口（收为私有实现或移除）。不得用两个默认构造账本分别跑 task/value 后再组合 complete。
+
+```mermaid
+flowchart LR
+  G[同一次有界 typed CFG 与 ledger] --> E[唯一私有效果: LDRSW 4B signed / ORR X LSL32]
+  E --> T[opt-in task 入状态: 4B 观测后覆写 X8]
+  T --> V[同一 ValueUseShadow: signed/zero 双 token]
+  V --> R[每个可达 RET: Packed 或 KnownConstant 或 Unknown]
+  R --> C[独立完整性；仅私有测试消费]
+  C -. G8c 另批接线 .-> P[公共候选与 usable]
+```
+
+**失败、验证与保留。** raw/typed 不一致、错宽度／位移、shift31/33、交换 ORR 输入、**同一 source copy 到两槽**、同槽先覆写、任一源或结果覆写、相同／冲突 token join、零 RET／全常量 RET／漏传或额外 RET、未核 MOVN raw word/错编码/错常量、taskFlow incomplete 而局部 token/RET 似乎成立、未知可达与不可达 padding、0/1/MAX/MAX+1 状态／观测／provenance 预算、跨 task/value 阶段合计 MAX+1（单阶段各自未超）及隐藏第33条 frontier，均须在 synthetic/raw-typed engine test 中产生预期保守结果；取消沿现有 checkpoint，资源终结由未来调用 owner 保持。测试还要在同一 synthetic 输入比较默认旧模式与 G8a 基线的 CRED/PRIO terminal/candidate/usable，不能仅凭“未改 recipe”推断不漂移；CFG 对已解码非控制指令可仍 complete，故必须独立核 task/value 门。本 M 批只跑受影响 engine unit/regression，不重复 G8a Android/设备/AAR/isolated publication 广门；没有 G8b public 运行入口，真实 Image witness 和 offset 均 `NOT_RUN`。设计若需要改 coordinator/recipe/public/JNI、改变现有可用性或真实支持判据，立即停批升 L 级重审。作者自检：真实 Android caller 在本批仍只能看到 G8a typed scan 与 PID/TGID 未实现终态；私有测试可注入同一 graph、task 观测与 ledger，取得 immutable 内部见证，不越过 owner 或对 caller 假称支持。设计审查及批准沿革见下一段；本段不记录任何实现或产品门通过。
+
+2026-12-15 非作者只读 design-critic 首轮提出 MOVN raw 未核却可伪造常量、RET 子集可漏第三返回两项阻断，并定点指出 graph/task/value 三门分离、同源 copy 到 ORR 双槽不得算两字段、默认消费者须保留旧 Unknown 行为。作者在原设计加入 MOVN X64 shift0 exact、从 CFG 枚举全部可达 RET/SINK_LIMIT、三个独立未截断完整性门与物理独立 pair、默认旧模式 Unknown/kill-all 及 CRED/PRIO 同输入回归矩阵。critic 按原条件定点复审 **阻断 0，可进入 Lead 批准**。Lead 依用户既有自批授权批准 G8b 此 M 级私有批次，由 Daybreak Blue medium 唯一 writer 实施；不批准 G8c、public usable、真实镜像 witness 或 PID/TGID 偏移。适用 unit/regression 尚 `NOT_RUN`。
+
+2026-12-15 实施途中非作者 reviewer 发现 packed `all()` 对零 RET 或全 KnownConstant 也可能报 complete；writer 暂停相关写入。Lead 在原设计补“至少一个可达 PackedTwoSources、零 RET/全常量 incomplete”，常量路径的固定数量与错误语义仍留 G8c；原 critic 定点复审此修订直接关闭误正且无新阻断。Lead 按既有自批授权准继续 G8b 的该判据与反例，不扩大三文件生产范围。此前同一 Kotlin 编译 gate 连续两次因 `reachableReturnPcs` 的 comparator 语法／类型推断失败，已停批定位；非作者核最小 `TreeSet<Long>(Comparator...)` 修复，Lead 批准只恢复受影响编译，一次重试 BUILD SUCCESSFUL，行为门当时尚未运行。后续测试计数按实记录，不把编译成功当行为通过。
+
+2026-12-15 非作者 reviewer 又发现 packed task/value 两个可分别调用的默认 ledger 可分账仍得 complete，writer 暂停。Lead 在原设计改成唯一私有 `analyzePackedWitness` 封装顺序运行 task/value 并共用传入账本，分阶段入口不再独立声明完整，新增跨阶段合计 MAX+1 负例；原 critic 定点复审按原条件关闭阻断、无新阻断，Lead 依既有自批授权准恢复。graph 在封装调用前建立，G8b 合成 harness 必须显式把同一 ledger 用于建图和封装；这一点仍是调用约束，G8c 运行接线时另核，不把 task/value 收束误称为类型层面强制 graph 共账。
+
+2026-12-15 G8b 实施与适用门：唯一 writer 只改批准的 `CodeInstructionEffects.kt`、`CodeTaskDataflow.kt`、`CodeValueUseShadow.kt`，冻结 SHA-256 分别为 `fd89614a0d938cf8f7778fd596ba5520108231551c0ae95b876643433aec786a`、`6b9f123d5ee6c34e2d20e66c54f842ebe9025c509a195f404ffb7850db3b8cc4`、`0411b95d86a075b22c5c8d8cd40fa44f94cd0a01ad6bc3728ceb580bcf502578`。实现包括 raw/typed exact 的 LDRSW 4B signed、ORR X64 LSL32、MOVN X64 shift0 constant，默认 task/value 模式对新增效果保持 Unknown／kill-all／incomplete；唯一 packed wrapper 共用 graph harness 传入的同一本 ledger，自动枚举全部可达 RET，并分别保留 graph/task/value 三门。测试只改 `CodeInstructionEffectsTest.kt`、`CodeFixedPointTest.kt`、`CodeValueUseShadowTest.kt`；矩阵覆盖 shift31/32/33、交换输入、MOVN 错 class/imm、物理同源/覆写、零 RET/全常量/第三未知 RET、局部 packed 但 task/graph incomplete、隐藏第33 frontier，以及真实 `CodeControlFlow.buildFixedPoint` 与 wrapper 的跨阶段 observation MAX+1 共账。最终唯一受影响 engine regression XML 为 `CodeInstructionEffectsTest` **19／0／0／0**、`CodeFixedPointTest` **26／0／0／0**、`CodeValueUseShadowTest` **26／0／0／0**、既有 `CodePrioRecipeTest` **2／0／0／0**、既有 `CodeMemberRelationCoordinatorTest` **29／0／0／0**，合计 **102／0／0／0**；后两者沿原 synthetic CRED/PRIO 输入复核 terminal/candidate/usable 不漂移。`git diff --check` 通过。未运行 Android、设备、AAR、isolated consumer 或 publication 门；G8b 仍无 public/coordinator/recipe 接线，真实 Image witness、PID/TGID 偏移与 G8c 均 `NOT_RUN`，未 commit/push/tag/release。
+
+2026-12-15 G8a 实施沿革：唯一 writer 仅在批准的四个生产文件追加 public/private `LDRSW`、wire ID 38 exact raw/detail 投影，并在既有 ORR ID 36 下并列接受 X64 `LSL #32`；旧 W32 零移位路径与既有 wire ID 均未移动，效果、dataflow 与 recipe 未改。定向 wire 与效果门首轮分别为 3／0／0／0、19／0／0／0。实现复查发现新受支持 raw class 的 Capstone ID/detail 矛盾曾会降为 `Other`，以及初修 raw 谓词未排除 Rn=31 alias；广门冻结前已定点改为“受支持 LDRSW unsigned-offset／非 alias ORR X LSL32 的矛盾→decoder Failed，shift31/33、LDRSW 其它寻址与 Rn31 alias→Other”，补相应 wire/native 反例，受影响 wire 3／0／0／0、androidTest 编译与 native build 通过，非作者按原条件复核阻断 CLOSED。首次调用隔离 consumer 编译时误用了不存在的根 project path，任务选择失败且无 XML；该入口已停止，不改写为 PASS。完整适用门、固定 Image 单方法、正式发布、PID／TGID effect／usable 与偏移仍 `NOT_RUN`。
+
+**R2-G8a 冻结产品门与固定 Image 扫描门（2026-12-15）。** 冻结生产四文件 SHA-256 分别为 public instruction `ff5aee…a6a`、private SPI `65fd21…8ab`、native decoder `c5a5b5…ed4a`、Android adapter `feb3a8…638`；`git diff --check` 通过。唯一完整适用门首轮在 engine 全套 **896／1 failure／0 errors／42 skipped** 后停止，唯一失败是 `ApiSurfaceTest` 的 exact enum oracle 仍止于 STLXR；该数值来自原始 Codex session `01a278ef-a555-7151-a53c-ebb86eae1e89` JSONL line 461 的当轮 Gradle 输出，是失败读数而非完整 PASS。按非作者定点复核仅追加 LDRSW 后，受影响 ApiSurface 为 **20／0／0／1**，未把首轮改写成整套 PASS，也未重跑完整 engine；该 targeted 运行已覆盖 engine XML，故现存 XML 只能复算 20／0／0／1，不能独立复算首轮 896／1／0／42。随后只运行未到达的门并排除已具证据的 engine test：Android host **31／0／0／3**，K1/K2 其余 contract、API jdeps、no-CLI、168 API／70 engine source boundary、debug/release native 与 AAR、AndroidTest APK、Capstone provenance、release resources、publication metadata、隔离 Java consumer 均通过；隔离 Android consumer **17／0／0／0**、坐标及 target/test APK 组装通过。其 test APK API31 检查首轮发现 test-only `Stream.toList()` 为 API34，改用 collector 并补安全 typed 日志后只重跑该 consumer/API 门，最终通过；无第二次同 gate 失败。冻结 production artifacts：engine JAR `6a33dc…de1`、release AAR `13ecdd…6a4`；最终 sample target/test APK 为 `6921a6…e71`／`7036f1…3c3`。
+
+固定 Image SHA `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`、版本 `0.1.0-SNAPSHOT`、请求修订 R2-G8a、窗口 `[0x263e1c,0x263e40)` 在唯一 API31／arm64-v8a／4096-byte-page 临时 AVD 单方法中为 **1／0／0／0**。安装 target/test bytes 分别与上述本地 APK SHA 一致。完整终态为 `Completed`、唯一来源 `READY`、`rawCoverageComplete=true`、`emittedWords=9`、`recognized=8 / other=0 / undecoded=1`；九个 CodeWord 的 PC/imageOffset 各自唯一，provider/source begin/end 成对且终态完成。八个可达 typed 站点依次为 MRS X8 SP_EL0、CBZ X8、LDR W9 `[X8+1564]`、LDRSW X8 `[X8+1560]`、ORR X0,X8,X9 LSL32、RET、MOVN X0 #21、RET；日志只含这些 typed 标量，不含 raw word 或路径。该结果只证明固定输入上的 typed scan parity，不证明 LDRSW/ORR 私有效果、PID/TGID offset 或 usable 关系。原始 runner、typed logcat、身份与清理保存在外部持久证据 `evidence/r2-g8a-20261215`；敏感扫描 PASS。两条卸载前 absence probe 因 adb `sh -c` 参数问题无效并如实记录；显式删除 app-private 与 `/data/local/tmp` 输入、两包卸载及临时 AVD 删除均执行，最终 adb、匹配 emulator 进程与 AVD 路径缺席。未 commit／push／tag／release／Maven Central publish；G8b/G8c、物理设备、完整 boot.img、downstream production 与正式发布仍 `NOT_RUN`。
+
+#### R2-G8c · PID／TGID 公共关系接线（L 级设计与适用门已完成）
+
+**基线、目标与非目标。** G8a 已在固定 Image 上证明 `bpf_get_current_pid_tgid [0x263e1c,0x263e40)` 的 typed 站点，G8b 仅以合成输入证明私有 `PackedTwoSources`／`KnownConstant` 和三门完整性；PID/TGID 在生产 `CodeMemberRelationRecipes.forId` 仍返回 null，真实 Image 的内部见证与字段偏移均 `NOT_RUN`。本批让现有阻塞 Android `analyzeCodeMemberRelations` 对 PID、TGID 或共同请求，在**一次同 Image 有界函数分析**里把未移位 signed 来源映射 PID、左移 32 的 zero-extended 来源映射 TGID，交付两个可分别请求、可审查且完整才 usable 的 `MEMBER_VALUE` 候选。数值只从 Image 的 4B 读取位移来；生产不得写入 `0x618`／`0x61c`、`MOVN #21` 或 kernel-family fallback。只支持下面的窄指令／路径 grammar；其它编译形态保守不足，后续另增 grammar。不在本批做 CRED/REAL_CRED、其它成员、完整 boot.img、物理设备、downstream 业务配置或发布。
+
+**参考概念及双向反查。** [Android BPF helper](https://android.googlesource.com/kernel/common/+/refs/tags/android15-6.6-2025-03_r33/kernel/bpf/helpers.c#225) 把左移输入表述为 `task->tgid`、未移位输入表述为 `task->pid`，零 task 时另返常量；[sched.h](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/include/linux/sched.h) 声明两个成员。源码负责解释函数和输入槽，**不**提供该 Image 的位移。Arm LDRSW／ORR 的官方指令语义和 G8a typed parity、G8b raw/typed 效果共同约束符号扩展与移位；因 signed PID 可把高 32 位扩成全 1，报告不得声称返回高半无条件等于 TGID。[angr 定义传播](https://docs.angr.io/en/v10.0.0/api/angr.analyses.reaching_definitions.reaching_definitions.html) 的 return-point 双来源与本批私有 token 对应，但其 Python 全程序状态／运行时不适合本库有界同步 owner；[drgn offsetof](https://drgn.readthedocs.io/en/latest/api_reference.html) 的类型元数据前提在无 BTF 输入下不成立。反向评价：G8b 已持有两个物理来源、ORR 输入槽和 RET 分类，G8c 只做同一函数族调度与公开投影；不新增 public witness DTO、Python 依赖、第二 decoder 或全局缓存。若真实 Java caller 对既有观测无法核双源，则先修本 L 设计，不靠日志替代公开证据。
+
+**真实 caller 与一次分析 owner。** `CodeMemberRelationQuery` 的显式窗口仍按 relationId 标记：单请求提供该 ID 的一个 `bpf_get_current_pid_tgid` 半开窗口；共同请求提供 PID 与 TGID 各一个，坐标转换后须同名且 canonical `(start,end,imageOffset,textImageOffset)` 相同，才一起分析。两个均有效却不同则两关系各为 `INSUFFICIENT_EVIDENCE`，诊断 `code().value()` 固定为新增 `code_member_relation.paired_window_conflict`；不选择一个、也不各扫描一次，`message` 只作说明而非分类键。缺某 ID 的有效窗口或该 ID binding pending 仅使该 ID 不足；另一有效 ID 仍可单独分析完整双源。优先级是全调用显式窗口输入校验→各 ID binding／窗口资格→仅两者都合格时核 pair conflict→见证；现有 binding pending 稳定码保持不变。所有显式窗口先沿现有入口只读验证，非法坐标／越界仍是调用级 Rejected，不改变为关系不足。无显式窗口时对每个请求从同 Image embedded symbol 解析唯一函数和**下一函数边界**；缺/重名/末符号无下一界为该关系不足，不扫到 Image 末尾。KERNEL_VIRTUAL 仍须同 Image `_text` 锚点。coordinator 在 sorted relationIds 遇 PID/TGID 家族时做一次资格/窗口归一与一次 graph：使用本次调用既有唯一 reader、decoder、checkpoint 和 `CodeFixedBudgetLedger` 建图，**同一本 ledger** 传给 `analyzePackedWitness`，再按请求 ID 投影并跳过第二次建图；单请求也分析两个来源但只返回该 ID 候选。与 CRED/PRIO 混合请求仍按 enum 序消费全调用账本，无静默重置。所有内部结果在同步返回前定型，decoder/read lease/owner 与取消、native failure、cleanup 优先级沿现有入口；无共享全局 map。
+
+**第一版可用语义。** 窄 grammar 要求同一完整 CFG 中 `SP_EL0` 建 task base，CBZ 的零目标到一条已核 `KnownConstant` RET，非零路径到两次物理独立的 task-relative READ4（zero-extended W 与 sign-extended X）、X64 `ORR` 的未移位 signed 与 LSL32 zero 输入及一条 Packed RET；恰一 Packed 和恰一常量 RET，二者路径分离，所有可达 RET 被分类，graph/task/value 三门与同一次 ledger 均完整。常量值来自 raw/typed 指令，不要求生产固定为 -22；固定 Image 测试另以 `MOVN #21` 核 -22。额外返回、别名来源、未知可达效果、窗口不完整、预算耗尽、路径合流或不符 grammar 为 `INSUFFICIENT_EVIDENCE/usable=false`，不凭两偏移相邻、大小排序或源码结构给候选。若同一个完整 witness 有两个不同的 pair，保守不足而不选 winner。关系 binding pending 仍只影响对应 ID；一关系不足可使外层 PARTIAL，同时另一关系仍可 MATCH/usable。
+
+**公开证据与结构门。** 每个已请求关系最多一个 `CodeMemberRelationCandidate`：PID 的 `byteOffset` 来自 `unshiftedSigned` LDRSW，TGID 来自 `shiftedZeroExtended` LDR W；两者均 `MEMBER_VALUE/HIGH/CODE_INFERRED`，numeric proof 四项 true，corroboratingSites 命名两 source、ORR 与 guard。**每个候选恰两条** `CodeAccessObservation`，分别锚两个独立 READ4 物理读取；稳定 `accessRole` literal 冻结为 `task_pid.packed_unshifted_signed`（PID 的 LDRSW）和 `task_tgid.packed_shifted_zero_extended`（TGID 的 LDR W）。观测列表按自身角色在前、peer 在后：PID 候选是 PID→TGID，TGID 候选是 TGID→PID。各条含自己的 PC/imageOffset/displacement/SP_EL0 origin；candidate.byteOffset 只等于该 ID 自身角色的位移，peer 是配对来源的 corroboration，绝非第二候选。即使调用者按角色而非列表位置读取，也应得到相同映射。两观测共享同一按物理 PC 排序的有界 typed/encoded 证据集：MRS、CBZ、LDR W、LDRSW X、ORR X LSL32、正常 RET、MOVN X64 常量、guard RET；这是**两条路径的站点集合**，不是一条线性 use-def。`CodeAccessObservation`／`CodeMemberRelationCandidate` Javadoc 说明该关系与两个角色 literal；生产 owner 验两路径、raw/typed、同 Image、唯一站点和三门完整性，公开构造器不假装重跑 Image。`CodeMemberRelationResult` 的 PID/TGID usable 构造门核标签、shape/confidence/verification、两 READ4/独立 PC+imageOffset、角色与 own offset、同 origin/函数/SP_EL0 source、相同有序 chain/encoded count、typed 操作数中的两 source 到 ORR 槽及两个 RET／guard 常量结构；只有 `accessRole` 字符串或非空 chain 不能构造 usable。单请求的证据仍会暴露 peer READ 的位移，但不返回 peer relation 或 candidate；这与证明 ORR 配对所需信息一致。若现有 DTO 无法忠实表达两个分支，须先回 L 设计门，不把分支假写成第二次字段 access。
+
+```mermaid
+flowchart TD
+  Q[Android caller: PID/TGID 与同 Image 有界窗口] --> W[按 relationId 资格与 canonical 窗口]
+  W -->|相同| G[一次 CFG/reader/decoder/ledger]
+  W -->|冲突/缺角色| U[对应关系不足]
+  G --> P[同本 ledger 的 Packed witness: graph/task/value 三门]
+  P --> R[一 Packed RET + 一 guard constant RET]
+  R --> E[两条 READ4 公共观测/候选]
+  E --> O[仅请求的 PID/TGID MATCH/usable]
+  G -->|取消/read/native/close 失败| F[调用级终态]
+```
+
+**逐文件范围、兼容和门（设计已批准；实施态 NOT_RUN）。** 生产拟改 `engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeMemberRelationCoordinator.kt`（家族一次调度、窗口/账本）、`CodeMemberRelationRecipes.kt`（角色与候选投影）、`CodeValueUseShadow.kt`（在同一次 packed 结果携带已核 source observations 供 recipe 精确匹配 token，不重跑 task）、`engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/CodeMemberRelationResult.java`（PID/TGID usable 结构门）、`CodeAccessObservation.java`、`CodeMemberRelationCandidate.java` 与 `CodeRelationDiagnostic.java`（公开 chain/peer/稳定诊断 Javadoc）；Javadoc 须声明有序 chain 只供 caller 核选定站点，完整 CFG 路径和三门由生产者证明，不能仅从 DTO 重放。若需改 decoder/JNI、其它 public 组件或构建发布身份，先回设计。现有 Java 方法仍阻塞且只返回终态；0.x 公开行为从 recipe_not_implemented 到可返回 MATCH，新稳定窗口冲突码、两个 role literal 与 usable 构造约束写 release note。测试拟改 engine coordinator/recipe/public model 的同输入正反例（含稳定 code/优先级/role literal）、现有隔离 Android consumer 新增固定 Image opt-in 方法与完整脱敏报告输出、README、release note、本唯一计划及 MASTER。合成矩阵包括单 PID、单 TGID、共同请求一次 decode/预算、两显式窗口同 canonical/冲突、无关/相关 binding、缺 next symbol/KVA `_text`、两 RET/第三 RET/错误常量、交换输入/符号扩展、同源两槽、位移错配/恶意 public DTO、0/1/MAX/MAX+1 budget、取消/cleanup 与 CRED/PRIO 回归。先定向 engine，再冻结生产只跑一次 L 级适用 engine/Android host/JNI/AAR、isolated Java/Android consumer、publication metadata 门；失败只重跑受影响项。冻结版本/产物后在固定 Image SHA `ab8c…bce9` 的 API31 arm64-v8a 4 KiB AVD 上**单一方法**共同请求 PID+TGID，硬断言完整 terminal report、各唯一候选和 offset `0x618/0x61c`、两观测/两 RET、source origin/PC/chain/证明与 usable，留存首轮原始 runner、完整脱敏报告（raw words 仅 count+REDACTED）、输入指纹、library version、R2-G8c revision、安装 bytes、四计数与清理。单请求行为由 synthetic/public contract 证明，设备共同请求不能外推任意 kernel、完整 boot.img 或物理设备。作者自检：真实 caller 提供两个 relationId 和两个同 canonical 窗口，得到同步报告且 owner 关闭后可读；异常路径不交付部分可用候选，未请求字段只作 peer 证据。参考项目反查已在上文逐职责映射；没有现成 Java/Android 无 BTF 库可直接替代本次 typed 见证。非作者 caller 体验两项缺口（稳定冲突码及角色 literal）已按原关闭条件原位修订并定点复核 CLOSED；独立只读 design-critic 初审及修订后复审均阻断 0。Lead 按用户既有自批授权批准本 R2-G8c L 级设计，指定 Daybreak Blue medium 为唯一编码 writer；批准不代表实施、产品门、真实 Image 偏移、物理设备或发布 PASS，当前仍 `NOT_RUN`。
+
+2026-12-15 实现复核暂停沿革：Lead 在定向 engine **108／0／0／0** 后冻结写入；两路非作者只读复核要求关闭窄 grammar 全站点 raw↔typed、public usable 的 RET／寻址／精确 origin、G8c renderer revision/version 与固定 Image 完整硬断言，随后仅授权在上述已批准文件和直接负例内恢复定点修复，适用产品门与真实 Image 仍 `NOT_RUN`。
+
+2026-12-15 Android sample 定向 compile 两次均在任务依赖解析前因直启 child 未继承 root `sdk.dir` 且未注入 Android SDK 环境失败，未进入 javac、无测试 XML；按连续失败停批后只读确认 root SDK 目录有效，Lead 仅授权显式设置同一 `/Users/nickji/Library/Android/sdk` 的 `ANDROID_HOME`／`ANDROID_SDK_ROOT` 后对原两个 compile task 恢复一次，若再失败立即停批。
+
+恢复的一次 child compile 已正确进入 AGP，但因手工传入错误的空 `build/staging-repository` 而在 `processDebugNavigationResources` 解析 Android artifact 时失败，仍未进入 javac；只读核实唯一 root staging 为 `build/staging-deploy`，现存 70 个文件均是可再生旧发布快照且无 symlink。Lead 停止 standalone child compile，要求 reviewer 关闭后只经既有 root publication／isolated-consumer 依赖链重建当前 staging 并传递 SDK；本次错误路径失败不记作产品门通过。
+
+2026-12-15 R2-G8c 实施与复核收口：唯一 writer 只改批准的七个生产文件；冻结 SHA-256 依次为 coordinator `8f191649…e0cb`、recipes `ef9f134e…6371`、packed witness `87cefa13…1535`、public result gate `1ec9dca8…1a69`、observation Javadoc `1b143512…4e0`、candidate Javadoc `0c5e4ed0…82fa`、diagnostic Javadoc `a42f4d2…d296`。共同请求只建一次 graph 并共用同一本 ledger；单 PID／单 TGID 仍核完整双来源而只投影所请求关系；稳定冲突码为 `code_member_relation.paired_window_conflict`，角色 literal 为 `task_pid.packed_unshifted_signed`／`task_tgid.packed_shifted_zero_extended`。Recipes 在批准范围内对 MRS／CBZ／两 load／ORR／MOVN／两 RET 的 raw 与 typed 关键字段逐站 exact 核验，public usable 门另核精确 `SP_EL0@MRS-PC`、两条 OFFSET/no-index/no-writeback READ4、source-to-ORR 槽、两个 X30 RET 与 guard。实现复核原列 raw↔typed、公开结构门、renderer revision/version 与固定 Image 硬断言阻断均由原两路非作者 reviewer 定点确认 CLOSED；最终受影响 engine 六套回归为 coordinator 31、model 4、value shadow 26、effects 19、fixed point 26、PRIO 2，合计 **108／0／0／0**，`git diff --check` 通过。
+
+唯一完整 L 级适用门按核准入口一次运行：`./gradlew -Pkse.externalJvmBuild=true -Pkse.externalAndroidBuild=true -Pkse.externalIsolatedJavaConsumerBuild=true verifyK2Contract :android:testDebugUnitTest :android:verifyAndroidNativeAar verifyPublicationMetadata verifyIsolatedConsumers --no-daemon --max-workers=2 --no-build-cache --console=plain`，**BUILD SUCCESSFUL**，128 actionable tasks（40 executed／88 up-to-date）。XML 实数为 engine **905／0／0／42**、Android host **31／0／0／3**、隔离 Android **17／0／0／0**；K1/K2、168 API／70 engine source boundary、jdeps/no-CLI、debug/release native/AAR、library AndroidTest APK/API、publication metadata、隔离 Java 与隔离 Android target/test APK/API 均通过。冻结 engine JAR SHA-256 `41647f475d2353c1a091b5874dc76c9a6eb23e0852e2e1fa1d4554006a397f34`、release AAR `13ecddfedb4fa6bf0923d190d64e41477ee196236755fca87810914a77f566a4`、sample target APK `99ceff6aeded5a25a6c44679a5aa054edb5c5ffeeffc35d79c5f2b79570f494a`、test APK `babec28080eda5249e7f6ee809340e092addf9395d10954fc0304e3003d6bcde`。门后第一次汇总计数命令用了 BSD awk 不支持的 capture 语法而失败，随后只读 Perl 复算 XML；这不是产品 gate 失败且未重跑任何产品项。
+
+固定 raw Image SHA-256 `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`、library `0.1.0-SNAPSHOT`、请求修订 R2-G8c、共同窗口 `[0x263e1c,0x263e40)` 在唯一 API31／arm64-v8a／4096-byte-page 临时 AVD 上只运行 `analyzesPackedPidAndTgidOnOptInGkiImage` 一次，原始 runner **1／0／0／0**。完整 689 行脱敏报告所有行均标 R2-G8c，terminal `COMPLETE`，PID/TGID 各一 `MATCH/usable` 候选，offset 分别 `0x618`／`0x61c`；共四条 READ4 观测，own/peer 角色、`SP_EL0@263e1c`、各自 PC/imageOffset/displacement、共享八站 typed chain、两 X30 RET、guard 与四项 numeric proof 均由方法硬断言。四份 raw words 仅记录 count 8 与 `REDACTED`，敏感扫描 PASS；原始 runner、完整报告、输入／安装身份、实际结果与清理证据保存在 `/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/r2-g8c-20261215/`，22 个证据文件已有 SHA-256 清单。方法前首次 app-private copy 因全新安装尚无 `files/` 目录失败，按授权以同一 app `run-as` 创建标准目录后复制并核 SHA；方法后采集 wrapper 试图写 zsh 只读变量 `status` 而失败，原始 runner 已先完整落盘，故未重跑方法并单列两项证据采集沿革。最终 app-private 与 `/data/local/tmp` 输入、test/target 两包、serial、匹配 emulator 进程及临时 AVD 目录／ini／注册均缺席，adb 恢复运行前 0 device。此证据只证明该固定 raw Image 在临时 API31 模拟器的公共关系结果；完整 boot.img、物理设备、其它 kernel／boot、downstream production、正式 Maven 发布仍 `NOT_RUN`。未 commit／push／tag／release／publish。
+#### R2-G9a · COMM 目标前缀的指令投影与精确效果（实施与适用门已完成）
+
+**基线、目标和范围。** R2-G8c 已在固定 Image 完成 PID/TGID；余下 COMM 尚为 `recipe_not_implemented`。同 Image/System.map 指纹限定的 `bpf_get_current_comm [0x263e60,0x263eac)` 只读人工反汇编显示目标调用前依次有栈前序、`MRS SP_EL0`、`CBZ`、task-relative `ADD`、64-bit immediate `AND`、`MOV X1` 和 `BL` 到同 Image `strscpy_pad`；人工 `ADD` 位移 `0x830` 只是下一批 oracle，**不是 KSE 已证 COMM 偏移**。当前 STP 已有 public/JNI typed 但私有效果 Unknown，`MOV X29,SP` 是当前 effect Unknown，AND immediate 连 public/JNI typed 枚举都没有；这三处会在实际函数前缀打断 task 来源。本批只补这三种窄形式的 raw/detail→public typed 与私有 GPR 效果，并收紧 BL raw/typed 目标一致性；不做地址到调用参数见证、前缀完整性、COMM recipe/candidate/usable、X2 入口或跨先前调用。窗口不能裁掉未知站点。所有新增形式默认旧模式不得误升其它关系。实际效果、native parity 与固定 Image scan 都是待验。
+
+**参考调查与反向评价。** [Arm STP pre-index](https://support.arm.com/documentation/ddi0596/2021-09/Base-Instructions/STP--Store-Pair-of-Registers-)规定 64-bit pair 的有符号 scaled imm7 与基址写回；仅固定目标的 `X29/X30`、`SP`、pre-index 形态可判“对受追踪 X0..X30 无写”，不能把任意 STP 当 PreserveGprs。[Arm MOV to/from SP](https://support.arm.com/documentation/ddi0602/2025-09/Base-Instructions/MOV--to-from-SP---Move-register-value-to-or-from-SP--an-alias-of-ADD--immediate--) 是 ADD immediate-zero 别名；此处只对 raw 64-bit `ADD X29,SP,#0` 且 typed `MOV X29,SP` 判 `GprWrites{29}`，不把 SP 当 task token。[Arm AND immediate](https://support.arm.com/documentation/ddi0602/2022-12/Base-Instructions/AND--immediate---Bitwise-AND--immediate--) 的 mask 由 `N:immr:imms` 编码；首版只支持 raw 64-bit mask `0xffffffff`、一般 GPR 源/目标和相同 typed immediate，效果只杀目标 GPR、不复制 task 来源。[Arm BL](https://support.arm.com/documentation/ddi0602/2022-06/Base-Instructions/BL--Branch-with-Link-) 的 signed imm26×4 约束本次 raw opcode/typed `PcTarget` 校验。现有 vendored Capstone 5.0.9 adapter 及公共 `Aarch64Decoder` SPI 已拥有单一 native 句柄与 projection owner；本批在其上追加一个 wire ID，不引入第二 decoder、汇编文本 regex、ABI ordinal 依赖或新 public DTO。反查固定 Image：0x263e64 是 SP pre-index pair，0x263e68 是 MOV SP alias，0x263e78 是该 AND immediate，0x263e80 BL 的 raw 目标为同 Image `strscpy_pad`；这些只是人工筛选，产品扫描结果另行验。既有 `CodeTaskDataflow` 能消费 `PreserveGprs`／`GprWrites`，不应为本批改其 solver 或宣布调用前见证完成。
+
+**精确合同、失败与 owner。** Public/private `Mnemonic.AND` 均**尾部追加**，native wire 只追加 ID 39，旧 wire/枚举值不重排；JNI immutable DTO 仍投影现有 `Register`、`Immediate`。AND 只有 raw 64-bit logical-immediate class/mask、Capstone id/detail 寄存器宽度、即时数与无额外 operand 完全一致才 Recognized；同 raw class 且细节矛盾为 typed `Failed`，有效但未支持的 AND 宽度、mask、register form/aliases 为 Other。STP/MOV 已 typed 的窄效果在 `CodeInstructionEffects` 逐位核 raw addressing/class/寄存器/位移与 typed memory/alias 一致后才给上述效果；其它 STP/MOV 保持 Unknown，不把不确定栈访问误当 task 成员观察。BL 的 Capstone detail `PcTarget` 必须在 adapter 丢弃 wire immediate 前，和 raw BL class／signed imm26×4 加 PC 的无溢出目标逐值核对；已支持 raw/detail 矛盾形成 typed `Failed`，不得由 adapter 从 raw 重算一个同源目标来掩盖矛盾。私有效果再对投影后的 raw／typed 一致性设门，合格才保留 `DIRECT_CALL`，否则 Unknown；这不证明 callee 返回，也不消除 CFG 的 `MAY_RETURN`。raw 与 typed 失配绝不生成精确效果。Android/Java 阻塞入口和 reader、decoder、mapping、native handle 的既有 owner/取消/close 顺序不变，native 错误仍 typed failure，不落回 objdump/regex。图示是本批的实际两条投影路径：
+
+```mermaid
+flowchart LR
+  I[有界 Image word] --> N[Capstone/JNI: AND 新 wire 与既有 STP/MOV/BL]
+  N --> T[公共 typed scanCode DTO]
+  I --> R[CodeWordRecord 原字+typed 投影]
+  T --> R
+  R --> E[私有精确效果]
+  E --> D[既有 task 数据流保留/杀 GPR]
+  D --> U[后续 G9b 调用前见证，当前 NOT_RUN]
+  T --> V[固定 Image/API31 typed parity 门]
+```
+
+**逐文件、调用体验和验证门。** 生产范围严格是 `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/Aarch64Instruction.java`、`engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/bridge/Aarch64Decoder.java`、`android/src/main/cpp/decoder.cpp`、`android/src/main/java/io/github/nickji2019/kernelsymbolextractor/android/internal/CapstoneAarch64Decoder.java`、`engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeInstructionEffects.kt` 五文件；若需动 CFG、TaskDataflow、recipe/Result 或发布身份，先回设计。对应 engine wire/effect/fixed-point/API surface、Android native/adapter 边界测试、隔离 consumer API oracle、README/release note（明示新 enum 常量可能令调用者穷尽 switch 在重编译时需补分支）、本唯一计划与 MASTER 同批更新。合成正反例覆盖 AND mask/宽度/寄存器/alias/detail 矛盾，STP SP pre-index/错 base/位移/写回，MOV SP alias/普通 MOV 冒充，BL opcode/正负 imm26/目标/溢出及伪 wire detail 与 raw 矛盾，且 CRED/PRIO/PID/TGID 旧语义不漂移。先定向回归，冻结 production 后只跑一次适用 L 级 engine/Android/JNI/AAR/isolated consumers/publication 门；失败仅重跑受影响项，同 gate 两次失败停批。固定 SHA raw Image、`0.1.0-SNAPSHOT`、R2-G9a 在临时 API31 arm64-v8a 4 KiB AVD 上仅跑一个 opt-in `scanCode` 方法，对完整 19-word 半开窗口的 `emitted=19`、`rawCoverageComplete=true`、recognized+other+undecoded=19，以及 0x263e64 STP X29/X30 SP 前索引 -16、0x263e68 MOV X29/SP、0x263e78 AND X2/X1 mask、0x263e80 BL 到 0x702640 四个站点的完整 typed operand/PC/imageOffset 硬断言；三分类各自实际值只留证不预置 oracle，原始 runner、简短脱敏站点报告、输入/安装 bytes、四计数及限定清理留存；不把 raw coverage 当 CFG 完整，不写 Image/raw word/用户路径到日志。真实 caller 只见追加的 typed `AND` 和旧方法终态；`COMM` 仍返回不足，不会从此批得到 offset。作者自检已沿真实 caller 核输入、同步返回、失败、取消和关闭顺序：新 wire 只影响解码投影，私有效果不拥有资源或修改共享事实；固定 Image 缺失/指纹不符不得伪作通过。参考机制没有可直接复用的 Java/Android 无 BTF 成员证明组件，Arm 语义和现有 Capstone 足以约束这批。非作者 caller 体验审查未见阻断；独立只读 critic 的 BL detail 自证阻断已按原条件修订并定点复审 CLOSED，图和 19-word oracle 的机械复核也无新阻断，最终阻断 0。Lead 按用户既有自批授权批准 R2-G9a L 级设计，指定 Daybreak Blue medium 为唯一编码 writer；实施、产品门、固定 Image 与设备门仍 `NOT_RUN`，不得把设计 PASS 写成 COMM 偏移支持。
+
+2026-12-15 实施冻结候审：唯一 writer 已仅在批准的五个生产文件完成 `AND` public/private enum 尾加、wire 39 的窄 X64 `0xffffffff` raw/detail 投影、BL detail/raw imm26 target 双核，以及 STP X29/X30 SP pre -16、MOV X29/SP、AND destination 和 BL direct-call 的私有 raw/typed exact 效果；CFG、TaskDataflow、recipe/Result 与发布身份未改，`MAY_RETURN` 保留。首轮定向组合门中 engine contract 因 authored corpus 新增 AND 而 fake decoder oracle 未同步出现 1 failure；只补该测试映射并仅重跑受影响 contract 后为 3／0／0／0。最终冻结定向 XML 为 Effects **21／0／0／0**、FixedPoint **27／0／0／0**、ApiSurface **20／0／0／1 skipped**、decoder contract **3／0／0／0**、Android wire **4／0／0／0**；Debug native/AAR 与 library AndroidTest APK 编译通过，`git diff --check` 通过。固定 corpus 32 条含 AND parity，native synthetic 另含 AND unsupported→Other、BL 正负 target 与既有 overflow；隔离 sample 已加入单一 19-word opt-in hard oracle，但其编译须由后续完整 staging/consumer 门证明。production 现冻结，等待非作者只读实现复核；完整 L 产品门、native 设备执行、固定 Image/API31 方法和 COMM offset 仍 `NOT_RUN`。
+
+2026-12-15 实现复核暂停与定点关闭候复审：两路非作者只读复核各提出 1 个阻断——raw BL class 若被 native/伪 wire 映成非 ID 2 会绕过双向身份门；固定 Image 单方法只输出四站常量标签，原始 runner 不能独立重建实际 typed 站点与完整 scan/producer/provider 终态。Lead 暂停后仅授权在原批准生产/测试范围内修复。native 与 adapter 现均先执行 raw BL→ID 2 反向门，伪 wire `OTHER`／错误 branch ID 负例均为 `DECODE_FAILED`；正向 detail target、effect target 与 `MAY_RETURN` 保持不变。G9a sample 现逐站输出实际 typed PC、imageOffset、mnemonic 和安全 operand 标量，并输出 range、四计数、raw coverage、analysis emitted/diagnostic/source counts、完整 producer identity 与每项 provider kind/terminal/reason；仍不输出 raw word、Image 内容或路径。README 同批删除已被 G8b/G8c 取代的 shifted ORR/LDRSW effect 旧句。受影响 Android wire **4／0／0／0**，Debug native/AAR 与 library AndroidTest APK 重编通过；以当前 staging 只编译隔离 Android target 与 AndroidTest javac 通过。当前再次冻结，等待原两路 reviewer 按原条件定点复核；完整 L 门和设备门仍 `NOT_RUN`。
+
+2026-12-15 唯一完整 L 门首轮失败沿革：按核准命令运行 128 actionable tasks（30 executed／98 up-to-date），在 engine 全套结束为 **908／3 failures／0 errors／42 skipped**；三项均位于 `CodeValueUseShadowTest` 的 BL 输入／返回传播。失败前 Android host/native/AAR、publication metadata、隔离 Java／Android consumer 与两 APK API 门均完成。只读根因确认共用 test helper 把每个 typed `BL target=1000` 的 raw word 固定成 `1`，与 G9a 新增的 raw/typed target exact 门矛盾；生产行为正确，旧 fixture 不再合法。按“失败只补受影响门”规则，只把 helper 改为由 `(target-pc)/4` 生成合法 signed imm26 raw BL，生产冻结不变；下一步仅重跑 `CodeValueUseShadowTest`，不把首轮完整门改写成 PASS。
+
+2026-12-15 首轮失败定点关闭与 K2 补门：原两路非作者 reviewer 已按各自原条件确认 raw BL 反向身份门和固定 Image 安全 renderer 均 **CLOSED／新阻断 0**。旧 fixture 的合法 signed imm26 修正后，只重跑受影响 `CodeValueUseShadowTest`，XML 为 **26／0／0／0**；原完整门 **908／3／0／42 FAIL** 仍按实保留，未被该定点 PASS 改写。随后核对根任务依赖发现首轮 engine 失败使 `verifyK1Contract` 及其后的 `verifyK2Contract` 未完成；Lead 更正“无需广项”的判断并批准只补这一项。相同三外置开关下先作 `verifyK2Contract --dry-run`，确认任务图没有 `clean`／`Delete`、staging 或 isolated-consumer clean；再只运行 `./gradlew -Pkse.externalJvmBuild=true -Pkse.externalAndroidBuild=true -Pkse.externalIsolatedJavaConsumerBuild=true verifyK2Contract --no-daemon --max-workers=2 --no-build-cache --console=plain` 一次，**BUILD SUCCESSFUL**（5m59s，104 actionable tasks：12 executed／92 up-to-date），输出实际到达 `:engine:test`、`:verifyK1Contract`、`:verifyK2Contract`。最终 engine 74 个 XML suite 为 **908／0 failures／0 errors／42 skipped**；42 项环境条件仍保持 skipped，不外推为运行证据。此前首轮已通过的 Android host **32／0／0／3**、隔离 Android **17／0／0／0**、debug/release native 与 AAR、library AndroidTest APK/API、publication metadata、隔离 Java及隔离 Android target/test APK/API 证据继续分别成立，未重跑这些已通过项。冻结 engine JAR SHA-256 `84a42001440affe2a500d452b8402dec78305e21e0128297909464dcc3860c1f`、release AAR `e89c4c9edc124a7f81a6014241400139323b25514423d339cabf400223a42122`、实际 sample target APK `7570ad11b9ac6224056c9d3ea3dcc9890ab59377512a91c3354e9947df2c8b09`、test APK `fa579f311a4ad7dbc5459a584a7b80f2bedeee8ea776d02792c609d237ab55fc`。产品文件继续冻结；固定 Image/API31 单方法、COMM offset、物理设备和发布仍 `NOT_RUN`，须另经核准后执行。
+
+2026-12-15 固定 Image/API31 唯一单方法门：Lead 核准后创建无名称碰撞的临时 `kse_r2_g9a_api31`，平台实测 API 31、arm64-v8a、4096-byte page；既有四个 AVD 均未触碰。冻结输入 `kernel-6.6` 为 36,317,696 bytes、SHA-256 `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`。安装后回读 target/test APK bytes 分别保持 `7570ad11b9ac6224056c9d3ea3dcc9890ab59377512a91c3354e9947df2c8b09`／`fa579f311a4ad7dbc5459a584a7b80f2bedeee8ea776d02792c609d237ab55fc`；先由 `run-as` 建立 app-private `files/` 再复制，设备侧输入摘要一致。只运行 `StagedRuntimeTest.scansCommPrefixTypedParityOnOptInGkiImage` **一次**，原始 runner 为 **1／0 failures／0 errors／0 skipped**。实际扫描为 `Completed`，半开窗口 `[0x263e60,0x263eac)`、`emittedWords=19`、`recognized=18`、`other=0`、`undecoded=1`、`rawCoverageComplete=true`、`emittedRecordCount=23`、`diagnosticsTruncated=false`、`sourceCounts={READY=1}`；producer 是 `LOCAL io.github.nickji2019:kernel-symbol-extractor 0.1.0-SNAPSHOT`、source commit `9d4a7778bff8a386428d6b369f8192d7b9c4d7b3`、tree state `DIRTY`，唯一 provider 为 `ARM64_DISASSEMBLY / COMPLETED / provider.completed`。四站实际 typed parity 全部由方法硬断言并输出安全标量：`0x263e64`／imageOffset 同值为 `STP X29,X30,[SP,#-16]!`，`0x263e68` 为 `MOV X29,SP`，`0x263e78` 为 `AND X2,X1,#4294967295`，`0x263e80` 为 `BL 0x702640`。原始 runner、安全 log、完整摘要、输入／APK／平台身份、敏感扫描与清理证据共 9 个文件，`SHA256SUMS` 自身 SHA-256 为 `20940497209fdbfc17dea7ad9fcfbcb894a4dda1026926a08391060ca023263b`；敏感扫描确认没有 host/device 路径、encoded/raw word 或 Image bytes。方法未重跑。结束前显式删除 app-private 和 `/data/local/tmp` 输入、卸载 test/target 两包、关闭模拟器并删除临时 AVD；最终 adb device、匹配进程与临时 AVD 注册均为 0，AVD 目录和 ini 均缺席。该门只证明此固定 raw Image 的 19-word public typed parity；**不证明 COMM offset、recipe、candidate/usable、CFG 完整、任意 kernel、物理设备或发布**。未 commit／push／tag／release／publish。
+
+#### R2-G9b · COMM 私有目标调用入状态见证（M 级私有适用门已完成）
+
+**动机与裁剪。** G9a 证明固定 Image 的四个 typed 站点，却未证明 `SP_EL0 → ADD → MOV X1 → BL` 的控制／数据流。只读复核该 Image 的 `bpf_get_current_comm [0x263e60,0x263eac)`：入口至目标 BL `0x263e80` 的非零路径依次经过 PACIASP、STP、MOV X29/SP、MRS X8/SP_EL0、CBZ X8→`0x263e94`、ADD X8,#`0x830`、AND X2、MOV X1,X8；零路径经另一 BL 和 B 跳到目标调用**之后**的返回段，`0x263ea8` 为当前不可达 undecoded word。目标 BL 的地址和 `0x830` 只是固定样本人工 oracle。现有 `buildFixedPoint` 给每个 BL `MAY_RETURN`，全函数 `complete=false`；`analyzeFixedPointWithTrace` 可观察最终固定点入状态，但只投影来源／位移，不能独自证明生产链。本批增加**未接公共入口**的私有目标前缀见证，不新增 COMM recipe、member observation、candidate、usable、符号名绑定、X0/X2 实参角色、设备支持或真实偏移声明。G9a 已通过的公开 typed/JNI、native owner 与 K1/K2 保持冻结。
+
+**参考项目双向对照。** [Arm BL](https://support.arm.com/documentation/ddi0602/2022-06/Base-Instructions/BL--Branch-with-Link-) 定义直接目标与调用前寄存器状态的边界；[Arm CBZ](https://support.arm.com/documentation/ddi0602/2022-12/Base-Instructions/CBZ--Compare-and-Branch-on-Zero-) 与 [MRS](https://support.arm.com/documentation/ddi0602/2022-12/Base-Instructions/MRS--Move-System-register--) 约束 guard 与 `SP_EL0` 的 raw 来源，普通 MOV 的 ORR alias 与 ADD immediate 需 raw/typed 一致。[angr Reaching Definitions observation point](https://docs.angr.io/en/latest/api/angr.analyses.reaching_definitions.reaching_definitions.html) 与本批 BL 入状态 watch 同职责；[angr CFGFast FakeRet](https://docs.angr.io/en/v10.0.0/analyses/cfg.html) 提醒调用后继是有条件推测，不能把目标 BL 后的 `MAY_RETURN` 误作调用前缺口。现有 KSE 有界 CFG、task lattice、同一 budget ledger 已覆盖这些机制的本地职责；引入 angr/VEX 或第二 solver 会增加平台与资源 owner，且不能直接复用 Java/Android 路径。反向评价：只对目标 BL 设停止点，仍探索同一入口的其它分支；仅排除与目标入边无关的后继不完整，不能把全窗或所有关系宣布完整。现有截断至 32 条的 frontier 只作诊断，不作证明。此范围没有需新增的第三方库。
+
+**私有合同与数据流。** 输入是一个 caller 有界函数半开窗口、入口、目标 PC、同一 `decodeRecord`、同一本 `CodeFixedBudgetLedger` 与 checkpoint；目标必须是窗口内唯一指定的 raw/typed 一致直接 BL，且 PC/imageOffset 坐标一致。`CodeControlFlow` 在目标 BL 保留节点及入边、停止其出边；默认旧模式不变。除该停止点，完整探索入口可达的所有分支，记录**不截断**的结构缺口资格状态与站点（受节点／边预算约束，不能由最多 32 条公开诊断反推）：预算／坐标／越界／未知或缺失控制边／其它不确定效果均拒绝正见证；唯一可豁免的是已建图且按边可证明不能回到目标的其它 BL 的 `MAY_RETURN`。目标停止模式不要求整函数 `RETURN_MISSING` 成立。需显式证明入口可达目标、每个可能入边都已建立，guard 的另一支不回到目标；若另一支会回流，必须参加固定点 join，不能用一条人工选择的路径代替。所有可达 target-predecessor 节点上的值影响必须可判，任何先前 call／unknown effect／不确定合流／状态、来源或边预算耗尽拒绝正见证。取消及 decode failure 沿既有 typed failure/资源关闭路径，不产正见证。
+
+在目标 BL **转移前**用现有 task 数据流的最终入状态观察 X1，仅当其来源是唯一 `SP_EL0@MRS-PC`、位移由 checked arithmetic 得到、值非 Unknown 且完整性门成立，才返回私有数值见证。现有 `dataflow.complete` 合并 `!graph.complete` 与 solver 本身的缺口，不能直接复用；本批在同一次 solve 中另留**不截断的 solver 自身资格状态**，覆盖状态／来源／观察预算、取消、未知效果和不确定合流。即使目标 watch 已 `PROCESSED`，其它可达路径后续触发 solver 缺口也拒正；仅由图中不回流的 error BL `MAY_RETURN` 导致的整图 incomplete 不污染调用前资格。若结果同时声称特定 `MRS → ADD → MOV X1` 链，需从同一次最终固定点把 lattice 已有的 producer PC 安全投影到私有 watch，并核它们的 raw/typed 寄存器／立即数及对目标所有入口路径的支配关系；相同位移但不同 producer 只能证明数值，不能冒称该链。私有 target 模式须对**每个入口可达节点**作 raw 指令类与 typed mnemonic／operand 的**双向身份认证**，包括非目标分支及普通非控制指令；只要某一端不属于当前窄允许语法或不一致，就拒绝正见证，不能以 typed 普通指令的顺序边遮住 raw B/CBZ/RET/BL，也不能以 typed 内存／其它效果替代原字的寄存器写入。该认证仍由 `CodeInstructionEffects` 唯一 owner 承担，CFG 仅消费认证状态；本 Image 路径的 PACIASP、STP、MOV SP alias、MRS SP_EL0、CBZ、ADD、AND、普通 MOV、BL、MOV zero／move-wide、B、LDP、AUTIASP、RET 均须逐站核 raw/typed，未认证的 LDR/STLR、非 SP_EL0 MRS、STR 或其它形式一律拒正。不得扩大公共 decoder/JNI；默认旧模式不受私有窄语法限制。ADD、BL、G9a STP/AND 已有的精确门继续复用。私有结果必须区分 `witness=false` 的原因与数值／链事实，不能靠裸布尔、空列表或诊断条数推断完整；不进入公共 `FactReport`。同一 ledger 贯穿图、数据流及见证，不重置额度、不新增 reader、线程、mapping 或 native handle。图示为本批实际边界：
+
+```mermaid
+flowchart LR
+  W[同一窗口 CodeWordRecord] --> E[既有 effects raw/typed 窄核验]
+  E --> G[目标 BL 停止的有界 CFG]
+  G --> C[不截断的目标入边完整性判定]
+  G --> D[既有 task 固定点与 BL 入状态]
+  C --> P[私有数值与生产链见证]
+  D --> P
+  P --> U[后续 G9c 公共 COMM 设计；当前不接线]
+```
+
+**范围、caller 自检与门禁。** 只允许 `CodeControlFlow.kt`、`CodeTaskDataflow.kt`、`CodeInstructionEffects.kt` 与对应 `CodeFixedPointTest.kt`／`CodeInstructionEffectsTest.kt`；若需改 public API、JNI、coordinator、recipe、symbol index 或真实支持判据，回到新 L 级设计。本批真实 caller 是未来 recipe 可复用的私有函数调用；现有公共调用仍返回 `recipe_not_implemented`。输入及返回均在一次同步分析内，资源仍由原 facade/decoder 持有并终结；失败和取消不能输出正见证，测试只使用合成 `CodeWordRecord`，不把人工 Image 解读写成产品结果。合成门至少覆盖：正路径与 guard 非回流；guard 回流且 X1 冲突、先前 BL、target 缺失／错 raw target、MRS/CBZ/MOV/B/RET raw↔typed 矛盾（含假 B/RET 隐藏回流）、raw B/CBZ/RET/BL 分别伪装 typed 非控制且跳过 producer 的负例、未认证 LDR/STLR／非 SP_EL0 MRS／STR、ADD 溢出、同位移异 producer、目标前 Unknown/Other/Undecoded、未解边、32 条诊断后才出现图或 solver 自身缺口、watch 已处理但其它路径再耗尽状态预算、node/edge/state/provenance 的 0／1／MAX／MAX+1 适用边界和取消。冻结后只跑一次受影响 effects、CFG/dataflow、value shadow 与旧 CRED/PRIO/PID/TGID 的定向 engine 回归；失败仅补受影响项，同 gate 连续失败两次停批，不因本私有批重跑 Android／publication 全门。Android、设备、AAR、isolated consumers、publication 与固定 Image 私有真门均为 `NOT_RUN`，不得借 G9a 设备 typed parity 升格。初次独立复审的 `G9B-CTRL-01`、`G9B-COMPLETE-02` 已经原非作者 critic 按关闭条件定点复审 **CLOSED／新增阻断 0**。实施复核新阻断 `G9B-RAW-IDENTITY-01` 源于 raw 跳转伪装 typed 非控制，已暂停收口并定点修订每个可达节点双向身份门；原 critic 已复审设计方向 CLOSED、实现阻断仍 OPEN。另一实施阻断 `G9B-DEFAULT-JOIN-02` 是私有改动误放宽默认 join 的 `complete=false` 合同，须恢复默认无条件 frontier 并补冲突终态回归。首轮定向 137 项为 132 pass／5 fail／0 error，修复默认模式污染后受影响 81／0／0／0，入口与窗口起点定点 33／0／0／0；这些测试不关闭两项实现阻断，不改写首轮 FAIL。作者自检已重核唯一 effects owner、同步 caller 和 fail-closed 边界；Lead 依用户既有授权自批同五文件范围的定点修复，Daybreak Blue medium 继续为唯一 writer。真实 Image、COMM offset 仍 `NOT_RUN`。
+
+2026-12-15 实施阻断定点关闭与最终 M 门：唯一 writer 在原五文件内增加私有 target 允许语法，对每个入口可达 recognized 站点先核 raw/typed；未认证 LDR/STLR/STR／非 SP_EL0 MRS 等给 `Unknown`，CFG 在生成 typed 顺序边前记录结构缺口并停止该节点，raw B/CBZ/RET/BL 伪装 typed STLR 的负例均拒正。`joinFixed` 恢复默认无条件 `JOIN_CONFLICT` frontier，新增默认冲突仍有稳定 observation 但 `complete=false` 的回归。原非作者 critic 对 `G9B-RAW-IDENTITY-01`、`G9B-DEFAULT-JOIN-02` 按关闭条件定点复审均 **CLOSED／新增阻断 0**。修复后首次 Effects+FixedPoint 门 **57 项：56 pass／1 failure／0 error／0 skipped**，唯一失败是旧负例期待 solver 缺口、现于 CFG 结构门提前拒正；只修该终态断言并重跑受影响 FixedPoint **35／0／0／0**，Effects 首轮 **22／0／0／0**。默认 join 修复会影响旧关系共享入口，故在最终冻结快照只补跑**一次**七套定向组合门，exit 0／`BUILD SUCCESSFUL`、13 actionable tasks（2 executed／11 up-to-date）；现存外置 engine XML 逐套为 Effects **22／0／0／0**、FixedPoint **35／0／0／0**、ValueShadow **26／0／0／0**、ScanCoordinator **21／0／0／0**、CallArgumentCoordinator **2／0／0／0**、MemberRelationCoordinator **31／0／0／0**、PrioRecipe **2／0／0／0**，合计 **139／0 failures／0 errors／0 skipped**。`git diff --check` 与五文件尾随空白检查通过。前述 137 项中 5 失败及 57 项中 1 失败均保留为原始历史，不由最终 PASS 改写；未重跑全 engine 或 Android／设备／AAR／isolated／publication。私有合成门 CLOSED；固定 Image 私有真实见证、COMM recipe/candidate/usable/offset 与完整 boot.img／物理设备／发布仍 `NOT_RUN`。未 commit／push／tag／release／publish。
+
+最终七套精确命令：
+
+```text
+./gradlew -Pkse.externalJvmBuild=true :engine:test --tests 'io.github.nickji2019.kernelsymbolextractor.internal.code.CodeInstructionEffectsTest' --tests 'io.github.nickji2019.kernelsymbolextractor.internal.code.CodeFixedPointTest' --tests 'io.github.nickji2019.kernelsymbolextractor.internal.code.CodeValueUseShadowTest' --tests 'io.github.nickji2019.kernelsymbolextractor.internal.code.CodeScanCoordinatorTest' --tests 'io.github.nickji2019.kernelsymbolextractor.internal.code.CodeCallArgumentCoordinatorTest' --tests 'io.github.nickji2019.kernelsymbolextractor.internal.code.CodeMemberRelationCoordinatorTest' --tests 'io.github.nickji2019.kernelsymbolextractor.internal.code.CodePrioRecipeTest' --no-daemon --max-workers=2 --no-build-cache --console=plain
+```
+
+#### R2-G9c · COMM 目标调用的公共关系闭环（L 级设计审查 PASS，Lead 批准实施）
+
+**基线、目标与必要边界。** R2-G9b 只在 engine 合成输入证明指定 BL 入状态的 `X1=SP_EL0+displacement` 和 `MRS→ADD→MOV` 生产链；当前 `COMM` 请求仍在 `CodeMemberRelationCoordinator` 返回 `recipe_not_implemented`。G9a 的固定 raw Image 19-word typed 门以及外部 System.map 的 `strscpy_pad` 坐标，都不等于 G9b 在该 Image 运行。真实 Android caller 通过同步 `AndroidKernelExtractors.analyzeCodeMemberRelations` 传 `Arm64Image`、`CodeMemberRelationQuery` 与 caller 有界窗口，只有 `Completed → COMM MATCH/usable → candidate.byteOffset` 才取得可用偏移。本批让同一 prepared Image、reader、decoder、checkpoint、预算与报告 owner 接入 COMM，不改变 `FactQuery.MemberOffset`、下游配置、native/JNI、发布坐标或线程模型。完成本批也只说明代码推断的 `COMM` 关系，不把它冒充 BTF 布局事实；完整 boot.img、其它内核、物理设备、下游端到端和正式发布另证。
+
+**参考调查及反向评价。** [drgn `offsetof`/TypeMember](https://drgn.readthedocs.io/en/latest/api_reference.html) 与 [调试符号说明](https://drgn.readthedocs.io/en/latest/getting_debugging_symbols.html)从已有类型元数据取成员偏移；[Volatility 3 object template](https://volatility3.readthedocs.io/en/stable/volatility3.framework.objects.html)也由类型／符号表给相对成员位置，其 [Linux symbol table 说明](https://volatility3.readthedocs.io/en/v2.4.0/symbol-tables.html)明确配置可改变结构。这两者提示 KSE 必须报告证据来源，不能用内核版本套常数；无 BTF/DWARF 的 Image 无法直接复用其类型查询。[angr Reaching Definitions 的调用前 observation](https://docs.angr.io/en/latest/api/angr.analyses.reaching_definitions.html)对应 G9b 的 BL 入状态，[CFGFast FakeRet](https://docs.angr.io/en/v10.0.1/analyses/cfg.html)提示调用后继不是调用前事实；本批继续用已有目标停止图，不导入 VEX 或第二 solver。[CLE 的符号 owner／地址坐标](https://docs.angr.io/en/v9.2.183/core-concepts/loading.html)提示把目标绑定到本 Image 的 text-relative 与 image-offset 坐标，枚举唯一值而不 first-match；但不能把外部 System.map 的命中写成 Image 自证。[AAPCS64](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst)只证明 X1 为第二参数；同构建 [BPF helper 源码](https://android.googlesource.com/kernel/common/+/807ce3b4f02f/kernel/bpf/helpers.c#256)解释本固定样本为何调用 `strscpy_pad(buf, task->comm, size)`，泛用 KSE 不依赖该源码或 `0x830` 常数。反查设计：已有 KSE symbol parser、typed decoder、G9b CFG/dataflow 和单次 owner 已足够；`CodeCallArgumentCoordinator` 的局部常量 trace 始终 `UNRESOLVED/all_paths_unproved`，只可对照坐标检查，不能成为第二证据权威。drgn（Python/C、LGPL）、Volatility 3（Python/VSL）、angr/CLE（Python/VEX 等）在语言、Android 资源和许可边界均不适合直接作为依赖；不复制其代码或改本库许可。
+
+**公开合同。** `CodeAccessObservation.Direction` **尾加** `ADDRESS`：仅此方向必须 `accessWidthBytes=0`，旧 READ/WRITE/READ_WRITE 仍必须正宽度；它表示 caller 中形成并传递成员地址，没有虚构字段读取。现有 CRED 虽为 `CodeAccessShape.MEMBER_ADDRESS`，其真实 READ/WRITE 观测保持原义。`CodeNumericProof` 增 `ProofScope { BOUNDED_FUNCTION, TARGET_CALL_PREFIX }` 组件，旧五参构造器委托到 `BOUNDED_FUNCTION`；两个 complete 布尔只对 scope 指定的范围成立。旧 CRED/PRIO/PID/TGID usable 必须继续是 `BOUNDED_FUNCTION`，COMM usable 只接受 `TARGET_CALL_PREFIX`，其 `rangeComplete/cfgComplete=true` 指目标 BL **所有调用前可能入边**已闭合，不声称整函数完整。`CodeMemberRelationCandidate` 增不可变的 `List<CodeRelationSymbolEvidence>` 组件，旧七参构造器默认空；每项是角色 `CALLER/TARGET/TEXT_ANCHOR`、符号名、规范 text-relative PC、Image offset 和真实来源 `EMBEDDED_KALLSYMS/CALLER_ASSERTION`。同角色同来源不得有冲突地址；存在两来源时同角色地址必须一致，不能静默择一。报告中的 `EMBEDDED_KALLSYMS` 只能由本次 Image 实际解析产生，不能照信 query 中 caller 填的 enum。旧记录的 component/equals 与 enum 穷尽 switch 在重新编译时可能变更，须在 0.x release note 明示并由隔离 Java/Android caller 验证；保留旧构造器描述符只降低迁移成本，不假称完全二进制兼容。
+
+COMM 唯一可用候选是 `memberLabel=comm`、`MEMBER_ADDRESS`、`CODE_INFERRED`，恰一条 `ADDRESS/width0` observation，`textRelativePc/imageOffset` 指向实际 ADD 站，`effectiveDisplacement=byteOffset`，`taskBaseOrigin=SP_EL0@<MRS-PC>`；其按物理 PC 排序的选定 raw/typed 链含 MRS、ADD、MOV X1、目标 BL，BL raw/typed target 与目标符号证据一致。`accessRole` 固定 `bpf_get_current_comm.strscpy_pad.x1_address`。`CodeMemberRelationResult` 为 COMM 增专门 usable 结构门：核 scope、四项 numeric 条件、候选标签/shape/verification、ADDRESS 语义、寄存器与位移／目标关系、唯一 caller/target 坐标及证据来源；它只检查公开结构，完整路径、来源真伪、唯一性与预算由生产 owner 证明。嵌入表同时唯一绑定 caller 和 target 且与显式窗口一致时语义置信度 `HIGH`；任何必要名称只来自明确的 caller assertion 时为 `MEDIUM`，来源逐项留在候选，不把调用者断言写成 Image 自证。两者在同一前缀与绑定门通过时均可 `MATCH/usable=true`；这不是布局验证。若局部数值可见而闭包或绑定不足，保留可构造的 LOW 暂定候选、`INSUFFICIENT_EVIDENCE/usable=false` 与具体诊断，不把可能值升为终态事实；不能安全构造 selected typed/raw 链时不造候选。
+
+**绑定、唯一站点与一次调用的数据流。** `CodeMemberRelationRecipes.forId(COMM)` 增一个 caller role `bpf_get_current_comm`，`strscpy_pad` 是独立目标名称，不作为第二 caller role。COMM 请求无论显式窗口与否，在同一 reader/checkpoint 中尝试一次内嵌符号索引；`requiredNames` 精确加入 `_text`、caller 和 callee，沿用现有结构唯一 kallsyms parser。索引状态需保留 READY／ABSENT／UNSUPPORTED／CORRUPT／AMBIGUOUS／LIMIT 等差异，不再以 null 混掉本关系的原因；旧关系的既有终态保持。每个内嵌名称独立核唯一性与 FUNCTION 类别；已找到唯一项时必须与同角色显式 assertion 地址相同，不能以 assertion 覆盖重复、冲突或坏表。READY 表中某个必要名称确实缺失时，允许该角色由明示 `CALLER_ASSERTION` 提供，并降为 `MEDIUM`；ABSENT／UNSUPPORTED 也可走此路径，但 CORRUPT／AMBIGUOUS／LIMIT 一律不足。caller 与目标地址均须非零、4B 对齐；有 `_text` 锚时目标地址不小于 `_text`，checked text-relative 与 `textImageOffset+relative<effectiveSize`，caller 窗口起点须吻合且终点不得越过已知下一函数边界。显式 `CodeSymbolBinding` 仅接收本关系 `TARGET`=`strscpy_pad` 和必要的 `TEXT_ANCHOR`=`_text`；caller 由既有 caller role/window 输入绑定，显式 role 不能冒充它。显式 caller 窗口若用于填补内嵌 caller 缺失，也必须有非空 query `sameImageAssertion`，并以 `CALLER_ASSERTION` 记账；不能仅凭窗口名字生成 `EMBEDDED_KALLSYMS` 证据。其它 `CALLER_ASSERTION` binding 必须 `sameImageAsserted=true` 且 query `sameImageAssertion` 非空，TEXT_RELATIVE/IMAGE_OFFSET/KERNEL_VIRTUAL 坐标均按同一映射 checked 换算，virtual 坐标须有唯一 `_text` 锚。调用者填 `EMBEDDED_KALLSYMS` 只有与本次实际 parser 相符才能列为内嵌证据；缺失、重复、越界、歧义、与 parser 或其它 assertion 冲突均拒正，不能 first-success 或隐式回退。没有唯一 caller 窗口或目标绑定时只给具名不足，不猜 callee 名称。
+
+绑定后，对**完整 caller 半开窗口**做一次有界 raw BL 普查，仅以 checked signed `BL imm26×4+PC` 与目标 text-relative 地址比较，0 或多于 1 个匹配都不足，绝不选择第一项。普查的原字放在本次调用拥有的有界缓存中，G9b `decodeRecord` 只从此缓存取原字并对入口可达节点 typed 解码，因此每个窗口 word 只经同一 reader 物理读取一次；不可达 undecoded padding 不直接污染 CFG。一个共享 `CodeFixedBudgetLedger` 增私有 census-word 额度，默认不超过现有 4,096 node 上限，测试 0/1/MAX/MAX+1；超额拒正且不裁短窗口，固定点 node/edge/state/provenance 额度继续累积。取消 checkpoint 贯穿符号扫描、普查、建图、求解和投影。唯一 raw 站点交 G9b 目标停止图，要求实际可达、raw/typed 直接目标与绑定一致、`X1=SP_EL0+checked displacement`、唯一 MRS→ADD→MOV 生产链及支配、图与 solver 自身不截断资格均成立。G9b 在同一结果附上选定 immutable `CodeWordRecord` 供 recipe 投影，不重读／重解码。多个 COMM 请求仍只运行一次该关系；与其它关系同请求共用 coordinator ledger/decoder/reader，provider 仅产 evidence。公共 terminal 仍由现有 coordinator 投影：缺／重名／错来源／目标不符、0 或多 BL、未知效果／budget／不完整均为 `Completed(PARTIAL, COMM INSUFFICIENT_EVIDENCE/usable=false)` 加稳定分层 diagnostic；输入窗口越界仍 `Rejected(INPUT_ACQUISITION)`，decode/read/cleanup 仍具名 `Failed`，取消仍 `Cancelled`。不得把单窗口无匹配写成成员不存在或 `NO_MATCH`。
+
+```mermaid
+flowchart LR
+  Q[阻塞 Java COMM 请求] --> O[coordinator: prepared Image/reader/decoder/ledger]
+  O --> S[一次 embedded 索引或明示 caller assertion]
+  S --> B[唯一 caller/callee 坐标绑定]
+  B --> C[有界 raw BL 普查与本次缓存]
+  C --> W[G9b 一次目标停止 CFG/同 ledger 入状态]
+  W --> R[COMM recipe: ADDRESS 观测与来源证据]
+  R --> P[immutable MATCH/usable 或分层不足报告]
+```
+
+**逐文件、验证与保留。** 生产候选文件为 `CodeAccessObservation.java`、`CodeNumericProof.java`、`CodeMemberRelationCandidate.java`、新 `CodeRelationSymbolEvidence.java`、`CodeMemberRelationResult.java`、`CodeMemberRelationCoordinator.kt`、`CodeMemberRelationRecipes.kt`、`CodeControlFlow.kt`（同账本 census 额度）、`CodeTaskDataflow.kt`（同次选定记录投影）；仅在确需暴露入口扫描状态时定点更新已有私有 DTO，不增 public request 组件、JNI/native 或另一 decoder。测试为 public model/API surface、coordinator/recipe/固定点、混合请求的旧 CRED/PRIO/PID/TGID 无漂移、取消/read/decode/close，及隔离 Java/Android Maven consumer；README、unreleased 0.x、唯一计划与 MASTER 同批更新。正反例覆盖 ADDRESS/0 与旧方向宽度、旧构造器/旧 scope、caller/target/_text 缺失或重复、FUNCTION 类别／地址边界、三坐标与溢出、虚假 `source=EMBEDDED_KALLSYMS`、embedded 与 caller 冲突、显式窗口触发索引、0/1/2 个 raw target BL、不可达 padding、raw/typed 目标不一致、G9b 所有负门、同 ledger 阶段预算合计 MAX+1、第 33 条之后的缺口、混合请求与其它关系 binding 不干扰、取消及资源终结。先定向 affected 回归，冻结后一次适用 L 级 engine/Android host/JNI/AAR/isolated consumers/publication metadata 门；失败只补受影响项，同门两次失败停批。真实门锁定 input Image fingerprint、library version、request revision、完整脱敏 terminal report，在临时 API31 arm64 4KiB AVD 上对固定 raw Image 只运行一个 COMM opt-in 方法，断言目标绑定来源、同 Image 坐标、唯一 raw BL、选定站点、`0x830` 作为独立 oracle、`MATCH/usable` 及限定清理；若该 Image 无可用内嵌目标，显式 `CALLER_ASSERTION` 分支须与外部 System.map 指纹分别留证，报告不能写为 Image 自证。完整 boot.img、物理设备、其它内核、downstream production 与正式发布继续 `NOT_RUN`，不得用本门外推。作者自检已沿真实 Android 阻塞入口核对：prepared Image 与本次 reader/decoder/ledger 属 coordinator；explicit window 和 symbol binding 是 caller 输入，候选只返回 evidence；拒绝、失败、取消和 decoder close 仍经同一终态出口；新增 public DTO 不反向依赖 Android，参考调查与设计反向评价见本节。待非作者无源码调用体验、独立只读 critic 与 Lead 自批；目前实现、产品门、真 Image 见证均 `NOT_RUN`。
+
+非作者无源码调用体验：从现有 public API 可以构造 `Arm64Image`、`CodeMemberRelationQuery`、COMM 有界 `CodeFunctionWindow`、独立 TARGET `CodeSymbolBinding`，通过 Android 阻塞入口取得 `Completed → MATCH/usable → candidate.byteOffset`；无需阅读实现即可走通预定调用形状，设计阻断 0。现有 README 尚未说明 `TARGET`／`TEXT_ANCHOR` role literal、同 Image assertion 与来源分级，实现同批必须补 README/Javadoc 及隔离 Android Maven consumer 示例后再关闭 caller 体验门。当前生产仍返回 `recipe_not_implemented`，上述为设计体验而非运行通过。
+
+独立只读 design-critic 复审 **PASS／阻断 0**：核对了真实 Android 阻塞 caller、单 owner 与清理、嵌入／断言来源、完整窗口 raw BL 唯一性、G9b 目标入状态、同账本预算、参考项目双向对照和适用门。非阻断边界是 COMM 仍为 `CODE_INFERRED` 命名关系，不是 BTF 布局证明；本节已明确。Lead 按用户此前对本库的自批准授权，在 2026-12-15 批准 **仅 R2-G9c 设计所列实施范围**，交指定编码代理实施；产品门、固定 Image 公共见证仍 `NOT_RUN`。本批不授权发布或 downstream 集成。
+
+**实现与定向验证状态（2026-12-15）。** 批准范围现已写入：public `ADDRESS/0`、带后向构造器的 proof scope 与 immutable symbol evidence、COMM recipe／usable gate、embedded／caller binding provenance、完整 caller 窗口 raw BL census cache 与共享 ledger、G9b selected target witness 投影，以及 README、0.x release note、隔离 caller 示例和固定 Image opt-in Android 方法。未增加 JNI/native、public request component、第二 decoder 或其它关系语义。实现复审曾阻断两个真实问题：已出现的 embedded／显式 binding 坐标无效时不得被当作缺席并由 assertion 顶替；public usable gate 必须以已核符号 mapping 检查 `ADDRESS.imageOffset == mapping + ADD.pc`。两项均已按原条件关闭；公开层不重解码 MRS/ADD/MOV raw word，完整 raw/typed 身份仍由 G9b 单一 producer 负责。caller 复审要求的 owner 内 Android facade 调用、`Completed→COMPLETE→MATCH/usable`、proof scope 与按角色来源检查、稳定诊断说明和 synthetic 坐标免责声明均已补齐；固定 Image 方法的来源断言按预期角色检查，不使用枚举恒真条件。
+
+首次冻结 affected engine 组合（`ApiSurfaceTest`、`CodeMemberRelationModelTest`、`CodeMemberRelationCoordinatorTest`、`CodeFixedPointTest`、`CodeScanCoordinatorTest`）XML 为 114 tests／0 failures／0 errors／1 skipped。复审修正后的 Model＋Coordinator 首轮为 38／1／0／0；失败是新坐标负例破坏 embedded `_end` 结构几何，随后仅跑同方法仍为 1／1／0／0，依同门连续失败规则停止并只读定位。fixture 恢复既有 READY 几何、方法内直接断言 parser `READY` 与 required names 后，该方法 XML 为 1／0／0／0；先前两次失败保留，未重跑其余已通过 37 项。隔离 Java consumer 的编译、外部 provider 合同及 resolved-artifact 门通过（无 JUnit XML）；隔离 Android consumer clean build、debug／androidTest 编译与 unit test 通过，XML 为 17／0／0／0。该 consumer 命令虽然 exit 0，但执行前只核了目标 `stat`／`realpath`、目标内 nested symlink（无）和生成物 inventory，并从 task source／dry-run确认固定路径；未逐层核祖先 symlink／canonical containment，也未从 Gradle 实际模型读取 Android child `Delete.targetFiles`。这是 AGENTS §8 的流程缺口，不能补写成事前 PASS，且此结果不授权后续含 clean 的 full L gate；实际执行的清理目标是固定 Java Gradle home、固定 Java sample build、仓内 isolated Android Gradle home 与 `samples/android-consumer/build`，未请求回滚或额外清理。事后只读影响核查确认现存固定目标及祖先 raw＝canonical、nested symlink 为 0、内容均为生成物，历史 `build/e5-798-evidence` 与 `build/e5b-final-evidence` 仍存在；这不能倒证事前合规，也不能完全排除已执行清理的范围外影响。随后通过 Gradle model 实读：parent `cleanIsolatedJavaGradleHome` 仅指向固定 Java home，parent `cleanIsolatedAndroidGradleHome` 仅指向仓内 isolated Android home，Java child `clean` 仅指向固定 Java sample build，Android child `clean` 仅指向 `samples/android-consumer/build`；root model 另列 `prepareStagingRepository` 的仓内 `build/staging-deploy`，以及未由该 consumer task graph请求的 engine／Android module clean 目标。未来 full L 仍须以其实际 dry-run task graph为准，复核上述目标、祖先、symlink、containment 与当时 inventory 后才能运行。`git diff --check` 通过。完整适用 L 门尚未运行；固定 raw Image `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9` 的 opt-in 方法仅已写入，真实 Image 与 API31 设备执行均 `NOT_RUN`，因此没有真实 COMM `0x830`、Image 或设备 PASS。正式发布、物理设备、完整 boot.img、其它内核和 downstream production 继续 `NOT_RUN`。
+
+完整适用 L 命令事前 dry-run 确认不会请求 `:engine:clean` 或 `:android:clean`；实际五个 Delete 目标为精确 `build/staging-deploy`、固定 Java Gradle home、固定 Java sample build、仓内 isolated Android Gradle home 与 `samples/android-consumer/build`。运行前五目标及逐层现存祖先均为目录、raw＝canonical、nested symlink 为 0，inventory 均为 staging／Gradle cache／classes／generated／intermediates／reports 等生成物；两个 `build/e5*` 历史证据目录为 `staging-deploy` 的 sibling 且仍存在。首次完整命令随后 exit 1：在 `:android:compileDebugAndroidTestJavaWithJavac` 编译阶段，`CapstoneAndroidLoadTest` 三处 Java 调用仍以单参调用带 Kotlin default 的 `CodeInstructionEffects.effect(record, exactTargetWitness)`，编译器报告 required `CodeWordRecord,boolean`／found `CodeWordRecord`；27 actionable tasks 中 4 executed、23 up-to-date，本轮产品 XML 尚未到达，不能沿用旧 XML 宣称本门 PASS。三处均按其原有普通效果语义显式传 `false`；只补跑 `:android:compileDebugAndroidTestJavaWithJavac` 后 exit 0，23 actionable 中 2 executed、21 up-to-date。完整适用 L 门当前为 `FAIL`，未整门重跑；固定 Image／AVD 仍 `NOT_RUN`。
+
+Lead 授权同一固定命令作为首轮编译失败后的续跑；续跑前对同五个 Delete 目标再次确认目录、raw＝canonical、nested symlink 0，两个 `build/e5*` 历史证据仍存在。续跑 exit 1：`:verifyAndroidTestApis` 报 API31 test APK 从 `CodeMemberRelationResult` 引入 API34 `java.util.stream.Stream.toList()`；精确源码为 caller／target evidence 两处 `.toList()`。失败时 67 actionable tasks 中 15 executed、52 up-to-date；`verifyApiJdeps`、`verifyNoCliSurface` 与 source boundary（169 API／70 engine files）已通过，但 engine/Android host/isolated consumer 等未到达项不能据此宣称 PASS。由于同一 full L gate 连续两次失败，按 AGENTS §2 停批回到根因定位；未修 API34 调用、未进行第三次试跑，固定 Image／AVD 继续 `NOT_RUN`。关闭条件是将这两处投影改为 API31 可用且保持 immutable list 的既有 Java 写法，完成定点 API test APK 检查，再由 Lead 决定未到达门的后续验证；不得把当前状态记为完整 L PASS。
+
+Lead 随后仅授权上述根因的定点修复：两处 caller／target 局部筛选改用项目既有 `collect(Collectors.toList())`，不改变 record constructor 对候选／诊断的 `ModelSupport.copyList` immutable 报告边界。只运行 `:verifyAndroidTestApis`，exit 0；输出为 test APK minSdk 31、407 exact platform-method matches、142 without exact SDK entries，64 actionable tasks 中 12 executed、52 up-to-date。此结果只关闭 API34 方法边界，不把先前两次 full L 失败改写为 PASS；完整门仍等待只读边界复核与 Lead 对未到达项的下一步安排，固定 Image／AVD 仍 `NOT_RUN`。
+
+API31 边界经非作者只读复核 CLOSED 后，Lead 批准重新进入验证阶段并用原固定命令续完未到达门。运行前再次确认同五个 Delete 目标为原目录、raw＝canonical、nested symlink 0，两个 `build/e5*` 历史证据仍在。续跑 exit 0，128 actionable tasks 中 34 executed、94 up-to-date；实际 XML 为 engine 74 suites／921 tests／0 failures／0 errors／42 skipped，Android host 7 suites／32／0／0／3，隔离 Android 1 suite／17／0／0／0。隔离 Java无 JUnit XML，其 compile、external provider analyzer contract 与 resolved artifacts 通过；K1/K2、API31 APK、`jdeps`、no-CLI、169 API／70 engine source boundaries、JNI/native AAR、publication metadata、isolated consumers 与 sample API checks 均到达并通过。前两次 full L 失败及定点关闭证据继续保留，不改写为 PASS；在根因关闭后的适用 L 门现为 PASS。`git diff --check` 通过。固定 Image opt-in 方法、真实 Image／API31 AVD／物理设备、完整 boot.img、其它内核、正式发布与 downstream production 均仍 `NOT_RUN`。
+
+**固定 raw Image／API31 单方法见证（2026-12-15）。** 只读盘点时 adb device 为空，既有 `GhostLock_6_1`、`GhostLock_6_6`、`GhostLock_6_6_16K`、`Pixel_5` 四个 AVD 均未触碰；创建无名称碰撞的唯一临时 `kse_r2_g9c_api31`。设备实测 API 31、`arm64-v8a`、4096-byte page、AVD name 精确匹配且唯一 serial 为 `emulator-5554`。固定 `kernel-6.6` 为 36,317,696 bytes、SHA-256 `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`；System.map 为 4,682,565 bytes、SHA-256 `4363df902a7af6c2ff4a6c9e5431f289a6049d5e845e1e97d029271786907f10`，独立坐标 `_text=ffffffc080000000`、caller `ffffffc080263e60`、target `ffffffc080702640`。host／设备回读 target APK SHA-256 均为 `e531de171912dd101903ee291753197bd5121bae0c368b178b9bf54d590cdea8`，test APK 均为 `4fc025d744c13b03d79474aca2eb9eb25890d794cb13a0596567337c7590ec0b`；engine JAR 为 `5daca1e4dd506480f364e1d5329a43b56316e813c30ac06d00351a2f0585447f`，release AAR 为 `e89c4c9edc124a7f81a6014241400139323b25514423d339cabf400223a42122`。library identity 为 `LOCAL io.github.nickji2019:kernel-symbol-extractor 0.1.0-SNAPSHOT`、source commit `9d4a7778bff8a386428d6b369f8192d7b9c4d7b3`、tree state `DIRTY`；request revision 为 `R2-G9c-redacted-v1`，COMM window `[0x263e60,0x263eac)`、target `0x702640`。
+
+仅运行 `StagedRuntimeTest.analyzesCommRelationOnOptInGkiImage` **一次**；原始 instrumentation runner 为 **1 test／0 failures／0 errors／0 skipped**，耗时 2.793 s。146 行完整脱敏报告 SHA-256 为 `bcd5241c3cdbeb0c1e4155212556cba35503cce1ba7738f02c55c80bff0ef65f`，敏感扫描未发现 host/device path、未脱敏 encoded word 或 Image bytes。报告 `terminal=COMPLETE`、单一 COMM `status=MATCH`、`usable=true`、diagnostic 0、单候选 `memberLabel=comm`、`byteOffset=2096 (0x830)`、`MEMBER_ADDRESS`、`HIGH`、`CODE_INFERRED`；numeric proof 四布尔均 true、scope `TARGET_CALL_PREFIX`。唯一 ADDRESS/width0 观测位于 text/image `0x263e74`，task base `SP_EL0@263e6c`，selected chain 为 MRS `0x263e6c`、ADD `0x263e74`、MOV `0x263e7c`、BL `0x263e80→0x702640`，encoded values 保持 `REDACTED`。symbol evidence 真实列出 embedded caller `bpf_get_current_comm@0x263e60`、embedded＋caller-asserted target `strscpy_pad@0x702640`、embedded＋caller-asserted `_text@0`；因此 HIGH 来自 Image 内嵌 caller/target，外部 System.map assertion 只作同坐标交叉绑定，未冒充 Image 自证。
+
+清理 owner 限于该临时 AVD、其 PID 3305／serial `emulator-5554`、两测试包、`/data/local/tmp/r2-g9c-kernel-6.6` 与 app-private `files/r2f1-kernel-6.6`。方法未重跑；先显式删除 private/tmp 输入并核缺席，卸载 test／target 两包，关闭唯一模拟器并删除临时 AVD。最终 adb device 为空、PID 缺席、包与设备输入缺席、AVD 注册及 `.avd`／`.ini` 路径均缺席。此门证明固定 raw Image 在该临时 API31 模拟器上的 COMM 公共关系终态与 `0x830` oracle；不外推完整 boot.img、其它 kernel、物理设备、正式发布或 downstream production，后四者继续 `NOT_RUN`。
+
+**第一次见证的证据资格纠正。** 独立 evidence auditor 随后在 docs／build 的定点检索只找到上述计划摘要与 report hash，没有找到原始 runner 或 146 行 report 文件。作者确认第一次 raw runner／logcat 只存在于当时 tool-call transcript；没有可程序化导出的原始 byte handle，不能从渲染上下文安全重建，也不能复算旧 SHA-256 `bcd5241c3cdbeb0c1e4155212556cba35503cce1ba7738f02c55c80bff0ef65f`。因此第一次见证现只记为 **transcript-observed／plan-narrated**，不是独立可检的持久证据；上述旧 hash 未被后续复现，不得把后续文件冒充第一次原件。Lead 仅为关闭此证据缺口授权相同冻结 production artifacts 下再运行同一单方法一次，不授权广门、其它方法或设备。
+
+**持久证据补跑。** 在创建 AVD 前建立明确持久外部目录 `/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/r2-g9c-20261215/`，先写冻结 identity；六个 artifact/input hash 与第一次完全相同。新临时 AVD `kse_r2_g9c_evidence_api31` 与既有四个 AVD 无碰撞，实测 API 31、`arm64-v8a`、4096-byte page、fingerprint `google/sdk_gphone64_arm64/emulator64_arm64:12/SE1A.220630.001.A1/9056438:userdebug/dev-keys`。installed target/test APK bytes 分别仍为 `e531de171912dd101903ee291753197bd5121bae0c368b178b9bf54d590cdea8`／`4fc025d744c13b03d79474aca2eb9eb25890d794cb13a0596567337c7590ec0b`，app-private Image 仍为 `ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9`。仅再次运行 `StagedRuntimeTest.analyzesCommRelationOnOptInGkiImage` 一次，runner exit 0、**1／0 failures／0 errors／0 skipped**、耗时 3.285 s；`runner.txt` 是 instrumentation stdout/stderr 的直接重定向，`complete-report.log` 是清空 logcat 后固定 tag／`threadtime` 的直接重定向，无手工重建或格式化。
+
+持久 report 为 146 行，敏感扫描 PASS；完整字段再次证明 terminal `COMPLETE`、COMM `MATCH/usable`、diagnostic 0、单一 HIGH／CODE_INFERRED `comm` 候选、offset `2096 (0x830)`、四项 proof true、scope `TARGET_CALL_PREFIX`、ADDRESS/width0、MRS `0x263e6c`→ADD `0x263e74`→MOV `0x263e7c`→BL `0x263e80→0x702640`，以及 embedded caller、embedded＋asserted target、embedded＋asserted `_text`；raw words 仍仅记 count 并 `REDACTED`。四个内容文件 hash 为：`runner.txt` `6c21d278fbaa323b9549320fb0ea1b722fe81825d1ada7520567def099d77126`，`complete-report.log` `a6963cc21552fe5bf5ab5249e90c3511ac6245f6393ee775f4f8649c328a2ea6`，`identity-and-platform.txt` `e3664b1a20ba05f2d6e989741310cda11b9b756122d69f6161e9d3bd1b667562`，`cleanup.txt` `72d7b76ff8ca1480be07037e1234a28f4a88674559206e9cb7498088c05d942c`。`SHA256SUMS` 对四文件逐项 `OK`，其自身 SHA-256 为 `bffa62b4d2b4ec43e5258c07e7de37fe3e1511bf5701623df7449bc436e43113`。
+
+本次 cleanup owner 仅为 `kse_r2_g9c_evidence_api31`、PID 4350／serial `emulator-5554`、同两包与两处输入；`cleanup.txt` 记录 private/tmp 输入缺席、两包卸载成功、adb／PID／AVD 注册／目录／ini 全部缺席，剩余 AVD 精确为原四个。持久补跑只关闭第一次 raw evidence 未留存的问题，不改变适用 L 产品门，也不外推完整 boot.img、其它 kernel、物理设备、正式发布或 downstream production；这些仍 `NOT_RUN`。
+
+#### R2-G10a · Mondrian 完整 boot 的现有关系门禁（G10c 后硬门补跑 PASS）
+
+**基线、目标与范围。** G7/G8c/G9c 已分别在一份 GKI raw Image 上证明 PRIO、PID/TGID、COMM 的公共可用结果；同一份完整 Android boot.img 的原始 15 项目标仍 OPEN。本批只给现有阻塞 Android caller 增一个 opt-in 的完整 boot 真实输入门，不修改 engine、公共 Java object model、decoder/JNI/native、recipe、Maven 身份或下游业务配置。目标是在一份历史记录无嵌入 BTF 的 Mondrian boot 上实际运行 `KernelResources.prepare(KernelSource.androidBoot(source)) → Ready Arm64Image → analyzeCodeMemberRelations`，让真实终态及不足可独立复核。本批不把历史“无 BTF”记录当本次重新扫描结论；本次路径不读取 BTF，故可证明 BTF-independent 行为。关系结果只绑定此 boot／版本／请求，不外推其它内核、物理设备或 15 项全部可用。
+
+**预注册输入与独立 oracle。** 固定 `build/test-input/mondrian-boot_b.img` 为 201,326,592 B、SHA-256 `9448f9d78460a07a2be3abb71786c75178c2c78a7fb394e3beb8d91fe26a1713`；保存的 `mondrian-proc-kallsyms.txt` 为 17,630,504 B、SHA-256 `624aba99c83eb111577220ec7d99bfda075385d8de38764da95b576294c9adf2`。boot 头为 v4、`kernel_size=44,443,132`，root `+4096` 的 raw ARM64 kernel slice SHA-256 `137771a458f52e5c882631b406259136f56e2e54827238839491a1ffa4d31b37`，Image 头声明 size 42,139,648；这些头部事实不代替运行时 `ResourceOrigin`／`BOOT_KERNEL_SLICE` 核对。保存的 snapshot 是 caller 提供的地址断言，`_text=ffffffe08b600000`；同源关系由 caller 保证、经站点形状交叉检查，库不附加全局同核身份。独立有界 LLVM MC 反汇编、在查询之前冻结的数值 oracle 是 PRIO LDR `+132=0x84`、PID LDRSW `+1480=0x5c8`、TGID LDR `+1484=0x5cc`；COMM 当前代码在 `0x37d23c` 构成 X1=`SP_EL0+1936 (0x790)`、`0x37d240` BL 到 `strncpy@0x9d7678`，不是现有 recipe 的 `strscpy_pad@0x9d7334`。人工值只作断言／诊断 oracle，不能注入生产候选或按失败 fallback。
+
+**参考项目双向对照。** [Volatility 3 layers](https://volatility3.readthedocs.io/en/stable/volatility3.framework.layers.html)把映射后的字节视图与[符号表](https://volatility3.readthedocs.io/en/stable/volatility3.framework.symbols.html)分开；本批复用 KSE 已有 boot root→Image origin mapping，并把 `/proc/kallsyms` snapshot 保持为 caller assertion，不能照抄 Volatility 的 Python layer／ISF 类型语义来替代无 BTF 成员证据。[angr/CLE loader](https://docs.angr.io/en/latest/core-concepts/loading.html)显式管理 blob base address，本批对应 `_text` 虚拟基址、text-relative PC 和 Image offset 的 checked 换算；首轮真实输入证明运行时地址和 Image 内嵌静态地址不能混作同一 KERNEL_VIRTUAL 空间，因此 caller 先相减为 TEXT_RELATIVE，不引入 Python/VEX 运行时或另一 loader。[drgn 调试符号说明](https://drgn.readthedocs.io/en/latest/getting_debugging_symbols.html)说明类型成员查询需要相应调试信息，故不能由它直接给这份 boot 的 15 项布局。反向评价：现有 prepared owner、decoder、符号索引、四关系 recipe 和完整脱敏 renderer 已够本门，新增框架或依赖会重复 owner；现有 COMM 的目标名称及 MRS→ADD 同寄存器→MOV X1→BL 链**不适配** Mondrian 的 `strncpy`／直接 ADD，测试必须保留这个能力缺口而非悄悄改 recipe。历史 [Android common `helpers.c`](https://android.googlesource.com/kernel/common/+/f4083a752a3b7dc2076432129c8469d02c25318e/kernel/bpf/helpers.c#223) 的 `strncpy(buf, task->comm, size)` 仅佐证这一类语义，未证明是 Mondrian 精确源码提交。
+
+**真实 caller、数据流与判据。** 隔离 Android sample 的唯一新 opt-in 方法从 app-private 的固定 boot 文件建立有界 `ArtifactSource.ReadLease`，先核完整 root SHA；同一个 `PreparedResources` owner 内取唯一 `Arm64Image`，断言实际 origin 为 `ANDROID_BOOT`、单个 `BOOT_KERNEL_SLICE` 映射的 root offset 4096／slice length 44,443,132 和有效 Image size，再以 `textImageOffset=0` 同步调用 facade 一次，owner 关闭后读取 immutable 完整报告。一个 `CodeMemberRelationQuery` 同时请求 PRIO、PID、TGID、COMM：外部 snapshot 给 `task_prio [0x1b4d8c,0x1b4da0)`、`bpf_get_current_pid_tgid [0x37d16c,0x37d198)`（PID/TGID 各一项）、`bpf_get_current_comm [0x37d214,0x37d27c)` 四个 TEXT_RELATIVE 半开窗口。仅 COMM 给一个 `TARGET=strscpy_pad@0x9d7334` 的 TEXT_RELATIVE／`CALLER_ASSERTION` binding；它是保存 snapshot 的运行时 `strscpy_pad@ffffffe08bfd7334 - _text@ffffffe08b600000`，`sameImageAsserted=true` 与非空 `sameImageAssertion` 写明两输入 SHA、snapshot 来源和归一化。**不传运行时 `_text` 的 KERNEL_VIRTUAL TEXT_ANCHOR**：此 boot 内嵌 kallsyms 使用静态地址基址，coordinator 优先用内嵌 `_text`；把运行时 `_text` 作为静态锚点会在调用扫描前产生 `comm_binding_invalid`。这个 TARGET 是 snapshot 的真实符号相对地址，却不是该 caller 实际 BL；禁止把 `strncpy` 地址假标成 `strscpy_pad`。若 Image 内嵌索引另产来源，报告仍须逐项真实标记，不能由 caller enum 冒充 embedded。
+
+取得 `Completed` 后立即保存并用现有完整脱敏 renderer 输出四项 relation/candidate/diagnostic/observation、proof scope、symbolEvidence、origin mapping 和 terminal；准备阶段另输出 `PreparationOutcome` 与输入身份。报告投影固定为 `R2-G10a-redacted-v1`，且须在任何关系断言与 owner close 之前落盘，避免断言或关闭失败丢失原报告；原字、Image bytes、host/device 路径与 snapshot 内容均不输出。准备不为 Ready、关系调用非 `Completed`、owner close 出错、输入 SHA 不符均为实际失败；缺 opt-in 文件记 `NOT_RUN`，不能计入通过。正向硬门要求 report 精确含四个 ID，PRIO/PID/TGID 各 `MATCH/usable=true`、唯一 `CODE_INFERRED` 候选且 byteOffset 分别等于上述独立 oracle；这若失败即保留完整报告和实际失败，回到根因，不把合成／GKI 通过替代它。COMM 当前必须 `INSUFFICIENT_EVIDENCE/usable=false`，保留具名诊断与可能候选；修订后还要排除 `comm_binding_invalid`，确保不再停于已知错误坐标，不能误给 `MATCH/0x790`。具体调用诊断未由首轮证明，不在运行前伪造。整个 report 因 COMM 可为 `PARTIAL`，不得硬要求 `COMPLETE`。无候选时 symbolEvidence 可为空，不能据此声称内嵌来源已获证明。此门即使前三项成功，也只证明该 boot 上三项，而非四项或 15 项。
+
+```mermaid
+flowchart LR
+  B[完整 boot root 与 SHA] --> P[既有 prepare: boot slice/Arm64Image]
+  S[保存的 kallsyms snapshot 与 SHA] --> Q[caller 四个函数窗口/COMM 目标断言]
+  P --> O[同一 PreparedResources owner]
+  Q --> O
+  O --> A[阻塞 Android facade: 四关系一次请求]
+  A --> R[完整脱敏 report 与独立数值 oracle]
+  R --> V[PRIO/PID/TGID 可用门；COMM 具名不足门]
+```
+
+**文件、资源与验证。** 唯一生产外写入范围为 `samples/android-consumer/src/androidTest/.../StagedRuntimeTest.java` 的一个 opt-in 方法及必要的同文件私有测试辅助、唯一计划与 MASTER；不复制 boot/snapshot 到源码树，不新增通用 public 入口。先冻结 test APK 和已发布到固定 staging 的本地 JAR/AAR 身份；按该文件改动跑一次隔离 Android consumer 组装／unit／API31 sample APK 检查，若这会执行既有 task-owned `clean`，执行前按 AGENTS §8 只读核实际 task graph、`Delete.targetFiles`、目标与逐层祖先/nested symlink、canonical containment、生成物 inventory，保留 `build/e5*`。不因 test-only 变更重跑无关 engine 921 项。真实门只在新建 API31／arm64-v8a／4096-byte-page 临时 AVD 上运行本方法；先核 host 与 installed APK bytes、设备输入 SHA／足够空间，唯一借用/decoder 随阻塞调用返回收束。**在启动 AVD 前**建立明确持久外部证据目录，直接重定向原始 runner 与清空 logcat 后的完整脱敏报告，另保留输入／产物／平台／请求身份、四关系结论、敏感扫描、限定清理和 checksum；原始文件不得事后凭 transcript 重建。清理只限本批输入、两包与自建 AVD，核 serial/PID/AVD/文件缺席及原有 AVD 保留。测试报告写实际 tests/failures/errors/skipped；同门连续失败两次停批。完整 boot 的 boot→Image 路径、三项可用、COMM 不足、物理设备、正式发布和 downstream production 分开结论。首轮实施与失败已按下文记载；修订后的 COMM caller 输入待非作者与独立 design-critic 定点复审，后续门按失败根因选择，不覆盖首轮记录。
+
+原批准时的作者自检：真实 Android caller 已有 `KernelSource.androidBoot`、阻塞 facade、可关闭的唯一 prepared owner 与关闭后可读的 immutable report；新方法只借用同一 Image，不自建 decoder、线程、全局 map 或第二准备路径。按真实输入到返回逐项核了 root SHA→Ready／单 Image→BOOT_KERNEL_SLICE→四窗口／来源断言→Completed 或具名失败→先持久报告→owner close→断言与 runner；缺输入、身份不符、资源失败和关系级不足不混为一类。四个成员中前三项的独立 raw oracle 与 COMM 不适配事实均在运行前冻结；未把 snapshot/source 解释写成 production 常数。对照 Volatility/CLE/drgn 后，现有 owner／坐标足够；当前未进入的 `strncpy` recipe 和 native BTI/STR 闭包留到独立批次。非作者无源码 caller 体验静态 PASS；独立只读 design-critic 阻断 0，认为共享预算在四个短窗口内不构成阻断，但预先嵌入符号扫描若抛错只能归为联合调用失败，不能给前三项作否定结论。Lead 按用户既有自行批准授权通过原设计与适用门；当时实现和运行均 `NOT_RUN`。
+
+**首轮实现与真实门沿革，2026-12-15。** 指定编码代理仅增 `StagedRuntimeTest.analyzesExistingRelationsOnOptInMondrianBoot` 与同文件辅助；非作者只读实现复核阻断 0。构建前实际 parent／child dry-run 读到的 `Delete.targetFiles` 仅为 root `build/staging-deploy`、root `build/isolated-consumer-gradle-home/android`、sample `build`；祖先、目标、nested symlink、canonical containment 和生成物 inventory 已核，iCloud 带编号副本仅在这些可再生目标内随既有 Gradle clean 清理，不触及 `build/e5*`。一次隔离 Android consumer／API31 APK 门 exit 0，单元测试 **17／0 failures／0 errors／0 skipped**。单个新建 API31／arm64-v8a／4 KiB AVD 上一次新方法原始 runner 为 **1／1 failure／0 errors／0 skipped**，`am instrument` 进程 exit 0 不代替 runner 的失败结论；完整脱敏 175 行报告在断言前持久保存：boot Ready、唯一 slice/精确 mapping、`PARTIAL`，PRIO `MATCH/usable/0x84`，PID/TGID `INSUFFICIENT_EVIDENCE`，COMM `INSUFFICIENT_EVIDENCE` 且公开码 `comm_binding_invalid`。原始 runner、报告、输入／APK／staging 身份、敏感扫描和限定清理在 `/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/r2-g10a-20261215/`，`SHA256SUMS` 自身 SHA-256 `4876ed68b6ad3d5d151d109020d4499ec724ae918ce885c552a7dc52a213fe32`；私有／暂存 boot、两包、serial/PID、自建 AVD 均缺席，原四台 AVD 保留。此门为 **FAIL**，不能用构建 PASS、PRIO 单项通过或人工 oracle 覆盖。
+
+**首轮失败的根因与定点修订。** 保存 snapshot 的 `bpf_get_current_pid_tgid - _text = 0x37d16c`，窗口正确；boot 首 11 字为 BTI c／MRS／CBZ／PACIASP／LDR／LDRSW／AUTIASP／ORR／RET／MOVN／RET。native 尚无 BTI 投影，入口被记为 OTHER 前沿；即使补 BTI，现有 packed recipe 的八节点硬序列仍排斥 PACIASP/AUTIASP。需另立 L 级生产能力批；本批不得裁掉函数头、软化三项正向断言或重复已知失败的模拟器门。COMM 则是本测试把运行时 `_text` 当内嵌静态 `_text` 的 KERNEL_VIRTUAL 锚点：内嵌相对表静态 base `0xffffffc008000000`，与 snapshot 的运行时 `_text` 差 `0x2083600000`；coordinator 先用内嵌 `_text`，于调用 census 前拒绝 caller 锚点，具体路径按源码与表几何推得 `comm_text_binding_coordinate_invalid`，公开报告只证明大类 `comm_binding_invalid`。修订 caller 输入为上述单个 TEXT_RELATIVE target 并排除该诊断。非作者 caller 静态体验 PASS，确认公开 query 可表达、归一化在 Image 内且内嵌 target 冲突仍 fail closed；独立只读 L design-critic PASS／实质阻断 0，核了首轮原始失败、参考项目双向对照及不重复已知失败门，特别要求检查 COMM **全部**诊断而非首项。Lead 按用户既有授权批准本次定点测试修订。指定 Daybreak Blue 编码代理已仅在原测试方法删去运行时 `_text` binding、改为 TEXT_RELATIVE target，并遍历全部 COMM diagnostics 排除 `comm_binding_invalid`；PRIO/PID/TGID 硬门和报告输出顺序未动。修订后只跑一次受影响 Android test Java 编译，**25 task 中 1 executed、24 up-to-date，exit 0**；此定向编译不证明修订后的真实运行。由于 PID/TGID 的生产缺口仍确定存在，不立即重建 AVD 重复已知硬门失败；待新生产能力批通过适用门后再跑一次完整 boot 硬门。首次失败记录保留，G10a 真实门仍 **FAIL**；正式发布、物理设备、downstream production 与 15 项完整结果均 `NOT_RUN`。
+
+**G10c 后原硬门补跑（2026-12-15）。** 原首轮 FAIL 与修订过程如上保留；在 G10b/G10c 纠偏及适用门完成后，保持同一 boot SHA、四窗口、COMM 的 TEXT_RELATIVE caller assertion 与原硬断言，仅重跑 `analyzesExistingRelationsOnOptInMondrianBoot` 一次。API31／arm64-v8a／4096-byte page 临时 AVD 的原始 runner 为 **1 test／0 failures／0 errors／0 skipped**。`KernelResources.prepare` 实得 `READY`、唯一 `ANDROID_BOOT`→`BOOT_KERNEL_SLICE`、root +4096 exact mapping／44,443,132 B slice；865 个唯一键的完整 867 行脱敏报告以 `report.complete=true` 结尾，terminal `PARTIAL`。四关系分别为 PRIO `MATCH/usable/0x84`、PID `MATCH/usable/0x5c8`、TGID `MATCH/usable/0x5cc`，各单一 `CODE_INFERRED` 候选和四项 numeric proof true；PID/TGID 各两条 READ4 observation，四条均为完整 11 站 chain。COMM 为 `INSUFFICIENT_EVIDENCE/usable=false`、单一 `comm_call_site_incomplete`、无候选，报告全部无 `comm_binding_invalid`。这满足**本批预注册 G10a 硬门 PASS**，但不证明 COMM offset 或其它 12 项。原始 runner／完整报告／boot 与 snapshot SHA、target/test APK、staged AAR/JAR、平台和设备安装身份、限定清理与敏感扫描保存在 `/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/r2-g10a-g10c-20261215/`；报告 SHA-256 `ba92404a4329757167c37747ab73d9b3175a3c5922a5280006c466c8a54f3e81`，`SHA256SUMS` 自身 SHA-256 `7cf13f1d84ca83d50f666d605c77f2c2d1d521cdbbd0f3b340b88add218db3e6`。运行时私有／暂存输入删除、两包卸载，临时 AVD、serial、匹配进程和目录／ini 均缺席，原四个 AVD 保留。独立只读证据审计按九文件 checksum、原始 runner、全部 report key、身份、实际 XML 与清理复算 **PASS／缺口 0**；设备已删除，设备内包／输入的缺席以当时清理记录为证，不冒充事后重读。正式发布、物理设备、downstream production 和 15 项完整结果仍未完成。
+
+#### R2-G10b · BTI c 的精确解码与通用寄存器效果（L 级纠偏实施与适用门已完成）
+
+**职责与范围。** G10a 首轮真实 boot 的 PID/TGID 首字 `0xd503245f` 为 `BTI c`，当前 JNI wire 将其落为 `OTHER`，有界 CFG 在入口记录未知前沿；独立 oracle 的 `0x5c8/0x5cc` 不因此成为库结果。本批只扩充 vendor-neutral AArch64 decoder SPI／public typed 指令及精确效果，令这个固定编码能在正常顺序路径形成有证明的 fallthrough。不改 PID/TGID recipe、协调器、预算、报告终态、boot query 或 COMM recipe；即使本批 native 站点通过，G10a 的三个正向硬门仍因现有八节点 packed grammar 而为 FAIL。G10a 的真实输入门继续 FAIL，正常下一项功能的阶段门暂停；G10b 和后续 G10c 仅是关闭该**同一失败门**的两个纠偏阶段，分别按 decoder 与 PID/TGID recipe 类别独立设计、审查和验证，不能以局部通过代替 G10a PASS。G10c 才处理**同一真实函数的完整 11 节点**配方；不得在 G10b 顺手放宽八节点 grammar。这样的纠偏是对 G10a 失败的根因修复，不开展新的 roadmap 功能；本阶段公共枚举／JNI 边界均为 L 级。
+
+**参考概念调查与双向评价。** [Arm BTI 指令说明](https://documentation-service.arm.com/static/6245c734b059dc5ff9a8bdab#page=711)将它定义为间接分支落点检查，受保护情况下可产生 Branch Target Exception；对正常继续执行路径它不写通用寄存器，不代表任意 HINT 都安全。[仓内 Capstone 5.0.9](../../android/src/main/cpp/vendor/capstone-5.0.9.properties) 已提供 `ARM64_INS_BTI`，其生成 alias 表把内部 `AArch64_HINT` 的立即数 34 映成 `bti c`；`AArch64InstPrinter.c` 设置公开 BTI ID，源码静态推得 detail operand 数为 0，仍须 Android DSO 实测。独立有界 LLVM MC 对同一 boot 站点给 `bti c`，只作外部 oracle，不能替代本库 JNI 实际投影。可直接复用既有 Capstone/JNI handle、wire 校验、`CodeInstructionEffects` 和 CFG 的普通顺序边，不引入新 decoder、VEX 执行器或字节文本 regex；与 Capstone 原始 ID 的差异是仅把精确 `0xd503245f` 投影为 vendor-neutral `BTI`，不泄露 Capstone enum，也不承认 `BTI j/jc`、普通 HINT 或其它编码。反向评价：只加 enum 而无 raw/detail 核验会允许伪造 wire；把 BTI 全家族视为 NOP 会扩大证明范围；现有 `PACIASP/AUTIASP` 已有 wire 27/28 与只写 X30 的精确效果，本批无重复实现理由。
+
+**真实 caller 与数据流。** 本批立即可由真实 Android Java caller 观察的入口是现有同步 `AndroidKernelExtractors.scanCode(CodeInput, CodeRange, KernelRecordSink)`：caller 给一个测试内构造的 68B 合法 raw ARM64 Image（64B 头中 declared size 68、flags/reserved 为零、56..59 为 `ARMd`，同一冻结站点原字放在 image offset 64），以 `textImageOffset=64` 和半开 `CodeRange[0,4)` 扫描，同一次调用的 `KernelRecord.CodeWord` 应含 `CodeWordRecord.Decode.Recognized(Aarch64Instruction.Mnemonic.BTI)`、零 operand、确切 raw word，终态 `Completed`／coverage 为 1 recognized、0 other、0 undecoded，source lease 在返回前关闭。`analyzeCodeMemberRelations(image, query)` 仍是 G10a 的最终关系入口，但本批不改八节点 recipe，故不得用其 PID/TGID 不足来否定 BTI 投影，也不得称本批已让关系可用。adapter 对同一 4B raw word 调 Capstone 5.0.9：只有 Capstone 公共 ID 为 `ARM64_INS_BTI` 且 word 恰为 `0xd503245f`、detail 零显式 operand 时，映成新的固定 private wire ID 40；Java adapter 再核 wire 长度／状态／零 operand／零尾字段／raw exact，构造 SPI `Mnemonic.BTI`，engine 只按同名映为 public `Aarch64Instruction.Mnemonic.BTI`。`CodeInstructionEffects` 再核 public typed 零 operand 与 exact raw，给 `PreserveGprs`；否则保留现有 typed `Other`、具名 decode failure 或 `Unknown` 的原分层，不从 `opStr`／raw 字节绕过 Capstone 失败。`BTI c` 可能异常退出，关系证明仅覆盖正常可返回路径；若 decoder 实测与静态 alias 推断不符，本批停止并修设计，不兜底冒认成功。prepared owner、decoder handle、reader 与调用完成／取消／清理顺序沿现有入口；新增枚举值沿用同步 immutable DTO，不改变已有 wire ID、枚举 ordinal 语义或资源 owner。公开 enum 增项可能影响调用者的 exhaustive switch，0.x release note 必须明示。
+
+```mermaid
+flowchart LR
+  W[boot 中固定 BTI c 原字] --> N[现有 JNI Capstone handle]
+  N -->|ID、raw、detail 一致| A[private wire 40]
+  A --> J[Java adapter 严格核验]
+  J --> S[neutral SPI 与 public BTI]
+  S --> R[68B 合法 Image 的 public scanCode: 唯一 CodeWord 与完整覆盖]
+  S --> E[精确 PreserveGprs]
+  E --> C[正常路径 CFG 顺序边]
+  N -->|不一致或失败| F[Other／typed failure／Unknown]
+```
+
+**逐文件范围与兼容。** 生产限 `android/src/main/cpp/decoder.cpp`（Capstone ID→固定 40）、`android/src/main/java/.../internal/CapstoneAarch64Decoder.java`（wire 上界、shape、raw/detail、enum）、`engine/src/main/java/.../internal/bridge/Aarch64Decoder.java` 与 `.../api/Aarch64Instruction.java`（只加 BTI 枚举）、`engine/src/main/kotlin/.../code/CodeInstructionEffects.kt`（仅 exact BTI c 的通用寄存器效果）。同批只改直接对应的 `android/src/test/java/.../CapstoneAarch64DecoderWireTest.java`、`android/src/androidTest/java/.../CapstoneAndroidLoadTest.java`、`engine/src/test/kotlin/.../CodeInstructionEffectsTest.kt` 与 `CodeFixedPointTest.kt`、`engine/src/test/java/.../api/ApiSurfaceTest.java`、release note、唯一计划与 MASTER；`CodeDecoderProjection` 现有同名映射若静态核查成立无需编辑。若实际 Capstone detail 需要额外 operand 或现有 DTO 不能忠实表示，先修本设计和门，不扩散到 recipe/报告/public 新字段。旧 GKI PID/TGID、PRIO、COMM 结果不得漂移。
+
+**验证与身份。** 先定向核 wire 40 正例与伪造 ID、错误 word、`BTI j/jc`、普通 HINT、非零 operand／尾字段、decoder failure；engine 精确 effect 正反例及入口 BTI 的正常顺序 CFG，保证 `Other`、预算／取消、PAC 现有效果不回归。再冻结代码，只执行一次 L 级全部适用 gate：engine 合同/API、Android host/native/JNI/AAR、K1/K2、publication metadata 和隔离 Maven Java／Android consumer，失败只重跑受影响项并保留首轮读数。固定原 Mondrian boot SHA、R2-G10b revision、library version 与本批 AAR/APK hash；host 独立读取 root `4096+0x37d16c` 的四字节并核 `0xd503245f`。在 API31／arm64-v8a／4 KiB 临时 AVD 上只跑 `CapstoneAndroidLoadTest` 的一个定点方法，对同一已冻结原字先核 JNI typed `BTI`／零 operand／exact effect，再用上述 68B 合法测试 Image 经公开 `AndroidKernelExtractors.scanCode` 核唯一 recognized `BTI`、PC 0/imageOffset 64、1/0/0 原字覆盖完整和 read lease/decoder 关闭；保存原始 runner、脱敏证明、四计数与限定清理。该方法是**真实 boot 站点原字的 native 与 public 扫描见证**，不冒充完整 boot prepare 或 PID/TGID 关系结果。需要 clean 时先核实际 `Delete.targetFiles`、目标和祖先／nested symlink／canonical containment／inventory，保全 `build/e5*`。不因一个枚举变化反复重跑已通过的无关设备门；正式发布、物理设备及 downstream production 不在本批。
+
+作者自检：本纠偏阶段即时真实 caller 是 Android `scanCode` 的阻塞 Java 方法，输入为 68B 有效测试 Image、`textImageOffset=64` 与 `[0,4)` 半开 range，同步唯一 CodeWord、终态/coverage 及 lease/decoder 收束都有现成 owner；后续关系 caller 仍由 G10a/G10c 承担。没有新增线程、跨 repo 依赖或第二 decoder。输入 4B→Capstone ID/detail→private wire→adapter DTO→public BTI/engine exact effect→正常 CFG 边均有拒绝分支；取消和 native/cleanup failure 保持调用级失败，`OTHER/Unknown` 不伪造完整性。对照 Arm/Capstone/LLVM 后使用现有组件，未把安全检查指令泛化为任意 HINT，也未在 G10b 绕过 G10a 的八节点失败。非作者无源码 caller 体验的即时 public 入口、68B 合法 header 与坐标均定点复核 CLOSED；独立只读 design-critic 的 4B 非法 Image 与 G10a 阶段门解释两项原阻断均 CLOSED，新增实质阻断 0，确认 G10b/G10c 是仍 FAIL 的同一 G10a 门的分类纠偏，无需用户越过。Lead 按用户既有授权自批本纠偏阶段 L 级设计与适用门。测试不得仅凭 CFG 顺序边推断伪造 BTI 可用，必须经 raw/detail adapter 与 engine effect 的拒正门；此处为实施前自检记录，实际结果见下文。
+
+**实施与实际门禁（2026-12-15）。** 指定编码代理在批准范围内增补 Capstone `ARM64_INS_BTI`／固定 raw word 到私有 wire 40、严格 Java adapter、vendor-neutral SPI／public BTI 枚举及精确 `PreserveGprs` 效果；未改 G10a 查询、八节点 PID/TGID recipe 或 COMM 目标前缀。独立只读实施复查发现错误扩大 COMM target witness 与 Android 方法缺少脱敏结果标记，代理定点修正后原 critic 复审两项 CLOSED、新增阻断 0。受影响 engine 三类 XML 为 **80 tests／0 failures／0 errors／1 skipped**，Android wire 为 **5／0／0／0**。冻结后完整 L 门只执行一次，exit 0，128 actionable tasks（51 executed／77 up-to-date）；实际 XML 为 engine **923／0／0／42**、Android host **33／0／0／3**、隔离 Android consumer **17／0／0／0**，K1/K2、native AAR、publication metadata、Java／Android isolated consumer 同门通过。原 Mondrian boot SHA-256 为 `9448f9d78460a07a2be3abb71786c75178c2c78a7fb394e3beb8d91fe26a1713`；host 独立读取 root `+4096+0x37d16c` 为 `0xd503245f`。本批 test APK SHA-256 `0cbb5d7e7b6d8faf36b5ac30692f7d7d87e0425964d67d20c3939d7f8eadf853`、AAR `57568fbc94fd482d9682ab423661a0526a4719b800fc82c1206f2b94305447dd`、engine JAR `c1d9474f0307ee439ef65b4adaf490ed94f8a07f69886ad24146382aafac01d5`，版本 `0.1.0-SNAPSHOT`／request `R2-G10b`。
+
+唯一临时 `kse_r2_g10b_api31` AVD 实测 API 31、arm64-v8a、4096-byte page，安装 APK bytes 的 SHA 与上述一致。仅运行 `CapstoneAndroidLoadTest.mondrianBtiCWordKeepsNativeAndPublicScanParity` 一次，原始 runner **1／0／0／0**；单条 `KSE_R2_G10B` 证明 native/public BTI 均 true，`emitted=1/recognized=1/other=0/undecoded=0/rawCoverageComplete=true`，lease opens/closes 为 1/1 且 decoder 已关闭。原始 runner、脱敏 logcat、输入／产物身份、XML 计数、敏感扫描与限定清理保存在 `/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/r2-g10b-20261215/`；`SHA256SUMS` 自身 SHA-256 为 `973d7869c4e2b9dda7abe4148459616d542a859490934ac078c8c153a4599f77`。测试包已卸载，临时 AVD、serial、匹配 emulator 进程和 `.avd`／`.ini` 均缺席，原四个 AVD 保留。此门只证明固定 boot 站点原字在 JNI／公开扫描中的识别；G10a 完整 boot 的 PID/TGID 正向关系门仍 **FAIL**，待 G10c 修订完整 11 节点 recipe 后重跑。15 项、物理设备、downstream production 与正式发布未完成；未 commit／push／tag／release／publish。
+
+#### R2-G10c · Mondrian 完整 PID/TGID 函数的双形状证明（L 级纠偏实施与适用门已完成）
+
+**失败证据与职责。** G10a 完整 boot 门仍 FAIL；G10b 只关闭了入口 `BTI c` 的 native／public 解码缺口。固定 boot SHA-256 `9448f9d78460a07a2be3abb71786c75178c2c78a7fb394e3beb8d91fe26a1713` 的 `bpf_get_current_pid_tgid [0x37d16c,0x37d198)` 共 11 个可达站点，按 PC 升序为 `BTI c, MRS SP_EL0, CBZ, PACIASP, LDR W, LDRSW X, AUTIASP, ORR LSL32, RET, MOVN, RET`；CBZ 空 task 分支到第 9 站 MOVN。独立 LLVM MC 反汇编冻结 PID `LDRSW [task+0x5c8]`、TGID `LDR W [task+0x5cc]`，只作后续真实报告 oracle。现有私有 [recipe](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeMemberRelationRecipes.kt) 和公开 [usable 结果构造门](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/CodeMemberRelationResult.java)都固定八站及位置；只修其中一处无法产出可用公开结果。本批是关闭同一 G10a 失败门的 recipe／DTO 形状纠偏，保留旧 GKI 八站形状，仅增加上述十一站形状。不改 decoder、JNI、通用 CFG/dataflow、预算、COMM、查询、序列化 owner 或发布身份。
+
+**参考项目双向对照。** [Arm A-profile 手册](https://documentation-service.arm.com/static/6245c734b059dc5ff9a8bdab)定义 BTI c、PACIASP、AUTIASP；现有 exact raw/typed effect 可用于正常继续路径，异常路径不算可返回结果。[Android common helper](https://android.googlesource.com/kernel/common/+/refs/tags/android15-6.6-2025-03_r33/kernel/bpf/helpers.c#224)佐证非空时双字段拼接和空指针错误分支，但不是 Mondrian 精确源码，不能注入偏移。[angr CFG](https://docs.angr.io/en/latest/analyses/cfg.html)与 [reaching definitions](https://docs.angr.io/en/v10.0.0/api/angr.analyses.reaching_definitions.reaching_definitions.html)区分可达路径、观测和迭代完整性；KSE 对应复用现有有界 fixed CFG、同账本 task/value 双源及所有 RET 分类，不引入 Python/VEX 或全程序符号执行。[CLE loader](https://docs.angr.io/en/latest/core-concepts/loading.html)提醒虚拟基址与 Image offset 分离；G10a 已实际遇到运行时／内嵌静态 `_text` 混用，故继续使用 caller 的 TEXT_RELATIVE 窗口和既有 origin mapping。[Volatility 3 layers／symbols](https://volatility3.readthedocs.io/en/stable/volatility3.framework.interfaces.layers.html)的映像层与符号来源分离对应 KSE prepared Image／caller assertion，其类型模板需要已解析成员，不能在没有可用类型元数据时给出成员位移；无须引入 Python/ISF。[drgn 调试符号说明](https://drgn.readthedocs.io/en/latest/getting_debugging_symbols.html)也说明 `offsetof` 需要可查 Type；当前没有为本输入提供可用 BTF/DWARF。反向评价：现有 reader owner、graph、双物理来源和两 RET 结果已覆盖本次语义；新增 loader、通用模式 DSL、类型表或 IR 会重复能力；忽略任意 `PreserveGprs` 则会放宽形状并冒认完整性。
+
+**形状、数据流与公开合同。** 旧八站输入／输出逐项保持。新形状须精确 11 个升序可达节点，三处新增 marker 只准为入口 `BTI c`、CBZ 非空落点 `PACIASP`、LDRSW 后 `AUTIASP`；各自 exact raw、typed 零显式 operand 及正常路径效果均验证，不能把任意 HINT、BTI j/jc 或 PAC 变体当可忽略节点。私有 recipe 继续要求唯一 MRS task 来源、CBZ 真实两 successor、TGID 零扩展 READ4 与 PID 有符号 READ4 的不同物理源、ORR X0 LSL32、空分支 MOVN 常量、恰好两条分类 RET、graph/task/value 三门完整和同一预算账本；新形状额外核 BTI→MRS、CBZ→PAC、PAC→LDR、LDRSW→AUT、AUT→ORR 的 PROVEN 边。以一处受限布局选择映射共同八个语义角色，复用现有 raw↔typed load、branch、ORR、MOVN、RET 证明。公共 observation 对新形状携带完整 11 站 chain／encoded words 和真实两个 load PC，不能裁成八站；候选 role、proof、来源、位移和终态沿现有合同。[`CodeAccessObservation`](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/CodeAccessObservation.java) 已允许任意等长链；`CodeMemberRelationResult` 的 public constructor 只复核 caller 可见的两种精确链、两 observation 一致性、三 marker 原字与 typed 零 operand、guard target、load/ORR/RET 关系，不能冒充 producer 的 CFG／值传播证明。无新 public 字段／枚举，但 `usable` DTO 扩大接受的证据形状，仍按 L 级公共合同审查并在 `0.x` release note 明示。
+
+```mermaid
+flowchart LR
+  W[既有有界窗口与 boot Image] --> G[同一 fixed CFG]
+  G --> T[task 双源与 return value shadow]
+  T --> S{精确 8 或 11 站形状}
+  S --> R[共同 raw typed 证明]
+  R --> P[完整 chain 的 PID/TGID 结果]
+  P --> V[public usable 结构门]
+  V --> B[G10a 完整 boot 硬门重跑]
+```
+
+**失败、owner 与验收。** 在 producer 分析路径中，非法 marker 原字／typed 形状、额外／缺失节点、错误落点或顺序边、错序 PAC/AUT、一个源复用两字段、任何未分类 RET 或预算前沿都要得到具名 `INSUFFICIENT_EVIDENCE`／`usable=false`，不能丢节点后给 `MATCH`；decoder/native 失败仍是具名调用级 failure。调用者若直接构造伪造的 `usable=true` 公开结果，`CodeMemberRelationResult` 构造器沿现有合同抛 `ModelConstructionException(INVALID_VALUE, usablePackedTaskIdRelationProof)`，不返回 relation。沿用 `PreparedResources`、reader、decoder 和阻塞 Java facade 的唯一 owner，逐节点 checkpoint 及返回前 close；不新增 handle、线程或临时文件。生产预计只动 `CodeMemberRelationRecipes.kt` 与 `CodeMemberRelationResult.java`，加对应 engine 正反例、release note、唯一计划与 MASTER；若发现需扩出生产范围，先修设计。先跑受影响 recipe／public model 测试一次，含旧八站保持、精确十一站正例、三 marker 原字／位置／边、两源与 public 伪造链抛异常负例；冻结后跑一次适用 L 门（engine 合同、Android host/JNI/AAR、K1/K2、publication metadata、隔离 Java／Android consumer）。门通过后，才在原 SHA 完整 boot／API31 arm64 4 KiB 临时 AVD 上**重跑一次**现有 G10a 四关系 caller 方法并保存完整原始 runner、脱敏 report、身份与清理。PRIO/PID/TGID 必须各 `MATCH/usable` 且位移 `0x84/0x5c8/0x5cc`；COMM 必须为无 `comm_binding_invalid` 的具名不足。只有 G10a 实际通过才关闭该失败门；其余 12 项、物理设备、正式发布和 downstream production 仍 OPEN。失败仅修根因并重跑受影响项，同一 gate 连续两次失败即停批诊断。
+
+作者自检：从真实 `AndroidKernelExtractors.analyzeCodeMemberRelations` caller 的同一 prepared Image／两项同窗请求追至唯一 graph 与 packed witness、两个公开 `MATCH/usable` 或具名不足、同步返回和 owner close；G10c 不改变输入形式、调用失败／取消、reader/decoder 生命周期或 origin 坐标。私有 recipe 证明完整路径，public DTO 只验证报告可见结构，二者的职责不同；两处都要接受精确十一站而不能遗漏其中一处。旧八站正例和公共构造必须保持，新十一站不裁链、不借人工 oracle 填候选；marker 和分支的拒正与真实 boot 硬门覆盖失效风险。对照 Arm/Android helper/angr/CLE/Volatility/drgn 后，现有组件足够且无新依赖；测试只在两个受影响生产文件的合同面增加，完整门一次，失败时定向重跑，不重复设备门。
+
+非作者 caller 体验首轮发现把 producer 不足与 public DTO 手工伪造的构造异常混同，作者已直接修正上述失败合同；复审 **PASS／实质阻断 0**，确认同步入口、完整十一站 evidence 的可检查范围、旧八站兼容及真实 boot 门独立。独立只读 L design-critic 核了 Arm／Android helper／angr／CLE／Volatility／drgn 双向对照、两个八站硬门、精确 marker／CFG／双源／两 RET／owner／验收，结论 **PASS／实质阻断 0**；其证据措辞与 MASTER 顺序非阻断建议已定点修正。Lead 按用户此前对该工程的自行批准授权批准 G10c 设计与适用门；当时这只授权按设计进入实施，G10a 原失败和未运行门的状态没有因此改变。
+
+**实施与适用门（2026-12-15）。** 指定 Daybreak Blue medium 编码代理仅改批准的两个生产文件 `CodeMemberRelationRecipes.kt`、`CodeMemberRelationResult.java`，加对应 `CodeMemberRelationCoordinatorTest.kt` 正反例与 `unreleased-0.x.md` 公共证据链兼容说明。私有受限 layout 将旧八站与新十一站映到共同语义角色；新形状核 BTI `PreserveGprs`、PACIASP/AUTIASP `GprWrites(X30)` 的 exact raw／typed 零 operand、CBZ→PAC／MOVN 两出口和五条 PROVEN 边；旧双源、ORR、两 RET、同账本完整性原门保留。public 构造门接受完整八或十一站链，手工篡改 marker／裁链仍抛既有 `INVALID_VALUE`。非作者 caller 实施复核及独立只读实现复核均 **PASS／实质阻断 0**。开发中首轮测试编译因测试 fixture 构造错误失败、首轮运行 **39／1／0／0** 因 guard fallthrough 错映到 load 而失败，均按根因定点修复并保留沿革；最终受影响两个 XML 为 coordinator **34／0／0／0**、model **5／0／0／0**，合计 **39／0／0／0**。冻结后只跑一次完整 L 门，exit 0／128 actionable tasks（39 executed／89 up-to-date）；实际 XML engine **924／0／0／42**、Android host **33／0／0／3**、隔离 Android consumer **17／0／0／0**，K1/K2、JNI/native AAR、publication metadata 与隔离 Java／Android consumer 同门通过。`git diff --check` exit 0。其后 G10a 原完整 boot 硬门单次补跑及独立证据审计 PASS，细节见 G10a 补跑段。G10c 关闭这个 PID/TGID 函数形状缺口；不将三项成功外推 COMM、其它 12 字段、其它 boot、物理设备或正式发布。未 commit／push／tag／release／publish。
+
+#### R2-G11a · Mondrian COMM 窗口的真实 typed census（M 级诊断实施与单方法门已完成）
+
+**问题、职责与当前证据。** G10a 在固定 Mondrian boot 上得到 COMM `INSUFFICIENT_EVIDENCE`、公开码 `comm_call_site_incomplete`，而 PRIO/PID/TGID 已通过；报告未公开脱敏的内部 detail。现有 caller 绑定 `TARGET=strscpy_pad@0x9d7334`，独立有界反汇编及保存的 snapshot 指向该窗口唯一实际 BL `strncpy@0x9d7678`；[协调器](../../engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeMemberRelationCoordinator.kt)先按目标做全窗 raw BL census，故旧绑定找不到调用，尚未证明真实 `strncpy` 路径在 native typed、CFG 或值流中可用。直接给现有库传 `TARGET=strncpy` 会先被目标名校验拒绝。即使将来支持该目标，静态调查还见入口 BTI、X30 post-index STR、SP -32 STP、直接 `ADD X1,X8,#0x790` 而无 MOV X1，及 CBZ 空分支上的另一个 BL／尾部 STRB；当前 target whitelist／effect、旧 producer chain 和公开 COMM 四站构造门均可能阻断。**本批只读取固定完整 boot 的 26-word COMM 窗口，冻结实际 public typed 覆盖和 operand 形状，不改生产能力，不推断 comm 位移或提前改 binding。**
+
+**参考项目双向对照。** [Arm AAPCS64](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst)把 X1 定为第二参数；历史 [Android common helper](https://android.googlesource.com/kernel/common/+/f4083a752a3b7dc2076432129c8469d02c25318e/kernel/bpf/helpers.c#222)以 `strncpy(buf, task->comm, size)` 作语义参照，较新 [helper](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/ca20d5a011d35fc25e328fe31ac47f7aae557c5a/kernel/bpf/helpers.c#266)使用 `strscpy_pad`；两版参考源码均将 `task->comm` 作为第二参数，因此提示在 boot 指令中证明 X1 来源；两个字符串函数的复制／填充／返回语义不同，而两版 BPF helper 在成功分支都返回 0。参考提交不能证明 Mondrian 精确源码或位移。[angr CFG](https://docs.angr.io/en/latest/analyses/cfg.html)区分确定边与推测调用返回，映射到现有有界 scan 与后续 target-prefix 图，不能拿本地反向 trace 代替 all-path 证明。[CLE loader](https://docs.angr.io/en/latest/core-concepts/loading.html)的基址区分对应 KSE 已有 boot root→Image／text-relative 映射；[Volatility 3 layers](https://volatility3.readthedocs.io/en/stable/volatility3.framework.interfaces.layers.html)对应现有 source/owner 终结；[Volatility 3 symbols](https://volatility3.readthedocs.io/en/stable/volatility3.framework.symbols.html)与 [drgn](https://drgn.readthedocs.io/en/latest/getting_debugging_symbols.html) 的类型成员查询需要当前未提供的可用调试／类型材料，不能填字段位移。反向评价：本批只需既有 `CodeInput.AndroidBoot`、同步 `scanCode` 和 typed DTO；增加另一 decoder、IR、loader 或公共诊断 API 会重复 owner，直接改生产 recipe 会在未知真实 native 投影上押注。
+
+**唯一方法、记录与验收。** 只在隔离 Android consumer 现有 `StagedRuntimeTest.java` 增一个显式 opt-in Android test 方法，复用 G10a 的同一 app-private boot 输入约定：先核 201,326,592 B 与 SHA-256 `9448f9d78460a07a2be3abb71786c75178c2c78a7fb394e3beb8d91fe26a1713`，以有界 `ArtifactSource.ReadLease`、`CodeInput.AndroidBoot(source, textImageOffset=0)` 和半开 `CodeRange[0x37d214,0x37d27c)` 调 `AndroidKernelExtractors.scanCode` 一次。同步收齐 SourceBegin/End、26 个 `CodeWord` 与 Completed summary；硬断言单一 `SourceBegin.kind=ANDROID_BOOT`、`SourceEnd.format=ANDROID_BOOT/state=READY`，唯一 `BOOT_KERNEL_SLICE` conversion step 的 inputOffset=4096、inputLength/outputByteCount=44,443,132，26 个唯一连续 PC 与各自 Image offset=PC、`rawCoverageComplete=true`、26=`recognized+other+undecoded`，但不预设各类计数，更不把 `Other`／`Undecoded` 当测试失败。对每站输出一条结构化脱敏行：相对 PC／image offset、recognized/other/undecoded、typed mnemonic、operand kind 与必要的寄存器编号／宽度／role、memory displacement/addressing/writeback、PC target；原字、Image bytes、宿主／设备路径、snapshot 正文不输出。`scanCode` 返回后先输出 outcome 类型、SourceEnd、summary 与全部 26 站脱敏行；若返回 Failed/Cancelled/Rejected，先输出具名 stage/code/reason 类别再硬断言失败。记录方法终结行和实际计数，在任何诊断性断言前形成可复核日志；资源 read lease 随同步调用收束，失败/取消保持原 `ExtractionOutcome`，不得把日志当产品候选。先跑受影响 Android test Java 编译及 sample API 边界一次；若该 task 实际触发 clean，先只读核 `Delete.targetFiles`、目标/祖先/nested symlink、canonical containment 与生成物 inventory，并保全 `build/e5*`。冻结 APK 与输入身份后在唯一新建 API31／arm64-v8a／4 KiB 临时 AVD 上只运行该方法一次，直接保存原始 runner、筛选后的完整脱敏 logcat、身份／hash、敏感扫描、实际四计数和限定清理到持久外部证据目录。若任何现场门失败，保留原证据并只修受影响项；同一 gate 连续失败两次停批定位。此诊断只回答 native/public typed 事实，后续再按结果拆分 decoder/effect、target graph 与直接 ADD recipe／public DTO 的 L 级设计；COMM 和剩余字段保持 OPEN。
+
+作者自检：真实 caller 只需已有阻塞 `scanCode`，输入是已冻结的 boot root 与半开相对窗口，输出是 26 个不可变记录和同步终态；source lease、decoder 与映像资源仍由既有入口关闭，本方法不持有返回后的 native handle。boot→Image offset 由现有转换提供，测试用每站 PC／Image offset 与 source terminal 核它，而不假设 root 字节可以直接当 Image。诊断明确不把扫描覆盖推成可用关系，也不把 snapshot 地址当内嵌来源；记录全窗 26 站能显示空分支及调用后路径，避免只看目标 BL 前几站。对照上述参考后没有新增库或公开合同。
+
+**后续 11 项能力盘点（只读线索，不是本批实现或真实位移）。** 公开 `CodeMemberRelationId` 已列原始 15 项；除本次已证 PRIO/PID/TGID 与待做 COMM，`CRED` 有生产 recipe 但尚无 Mondrian 可用结果，其余 `normal_prio`、`sched_task_group`、四个 PI 字段、`atomic_flags`、`real_cred`、`tasks`、`seccomp` 共十项仅有枚举入口，协调器返回 `recipe_not_implemented`。保存的 snapshot 可为 `set_user_nice`、`sched_move_task`／`inherit_task_group`、rtmutex 家族、`prepare_creds`／`commit_creds`／`get_task_cred`、seccomp 家族提供 caller 窗口线索，均需回到 boot 字节证明具体访问；`tasks`／`atomic_flags` 暂无安全专属窗口。参考 [Android common `task_struct`](https://android.googlesource.com/kernel/common/+/f81cbfc4f82a75ca0a2dc181a9c93b88f0e6509d/include/linux/sched.h) 仅说明字段类型及 `CONFIG_CGROUP_SCHED`／`CONFIG_RT_MUTEXES` 条件存在性，不能推出 Mondrian offset。`cred`／`real_cred` 为两个指针槽、`seccomp` 和 `tasks` 是内嵌对象，后续不能把 mode/filter 或相邻 list 成员位移直接冒充其基址。下一调查可先用已有 CRED recipe 做一次 Mondrian 有界真实输入诊断，再按标量／指针、调度、PI、内嵌结构／列表／位操作分批；每批先冻结函数窗口和反例，再实施验证。
+
+非作者 caller 只读复核首轮指出 boot→Image 身份硬断言不足，作者直接在上文补齐 SourceBegin/End、唯一 conversion step 和逐站 image offset；复审原阻断 **CLOSED／新增实质阻断 0**，并确认阻塞 Java 入口、资源终结、失败先记录与 clean preflight 可执行。另一非作者对 Arm/Android helper、angr/CLE、Volatility/drgn 的双向对照及 11 项盘点复核 **实质阻断 0**；关于 X1 见证、helper 返回与 Volatility 类型来源的三处证据措辞已定点修正。Lead 按用户既有自行批准授权通过此 M 级测试诊断设计与适用门；当时不批准任何生产 COMM 能力变更，也不把未来扫描记录当作 offset 证明。实际实施与诊断结果见下段。
+
+**实施与真实输入诊断（2026-12-15）。** 指定 Daybreak Blue medium 编码代理仅在既有 `StagedRuntimeTest.java` 增一 opt-in 方法及三个同文件日志辅助，生产、JNI、Gradle、公共 API、COMM binding 和旧 G10a 方法均未改。非作者 caller/API 与实施只读复核均 **PASS／实质阻断 0**，确认 26 站和 boot→Image identity 门、先脱敏日志后断言及 `Other`/`Undecoded` 仅计数。唯一 `verifyAndroidSampleTestApis` 构建命令 exit 0，Android test Java 编译与 minSdk31 sample API 检查通过；root 54 tasks（17 executed／37 up-to-date）、child 71/71 executed 为**编码代理报告**，未持久保存原始构建日志，不能冒充独立复算。先按 AGENTS 只读核清理目标为固定隔离 Android Gradle home 与 sample `build`，祖先／nested symlink／canonical 路径和生成物 inventory 合格，root `build/e5*` 保留。测试 APK 的 DEX 已独立核到新旧两个方法。
+
+固定 boot SHA-256 `9448f9d78460a07a2be3abb71786c75178c2c78a7fb394e3beb8d91fe26a1713`、`0.1.0-SNAPSHOT`、request `R2-G11a-typed-census-v1` 的唯一 API31／arm64-v8a／4096-byte page 临时 AVD 单方法原始 runner **1／0 failures／0 errors／0 skipped**。原始 32 条 typed 结构行和方法终结证明 `Completed`、唯一 `ANDROID_BOOT/READY` SourceBegin/End、唯一 `BOOT_KERNEL_SLICE` root+4096／44,443,132 B，半开 `[0x37d214,0x37d27c)` 的 26 个连续 PC 均有 Image offset=PC，`rawCoverageComplete=true`，**25 recognized／1 other／0 undecoded**。目标前 BTI、X30 post-index STR、PACIASP、SP -32 STP、MRS、CBZ、直接 `ADD X1,X8,#1936` 和 `BL@0x37d240→0x9d7678` 均为实际 typed；唯一 `OTHER` 为 `0x37d24c`，公开扫描不能给它 mnemonic，独立 LLVM 静态反汇编的 STRB 解释不得冒充 native typed 结果。26 站中不形成 COMM candidate 或 offset。原始 runner、完整筛选 logcat、boot／APK／staged artifact 身份、设备安装哈希、平台、实际结果、敏感扫描及限定清理在 `/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/r2-g11a-20261215/`；typed log SHA-256 `5b5bd8e6f090f23e6b0441bfbce4bea52e5d019cee1890e62eabc10cc9063496`，`SHA256SUMS` 自身 SHA-256 `5003de6823549fb06f766eda00e1a45e73e8a6fb433e9ee8150cefc263165d7e`。独立只读审计九项 checksum、26 个 PC／分类、输入／安装身份、敏感内容与清理为 **PASS／阻断 0**；设备已删除，包和输入缺席以运行时清理记录为证。此批 typed census 完成，COMM 生产证明和其余 11 字段仍 OPEN；未 commit／push／tag／release／publish。
+
+#### R2-G11b · COMM 目标见证的固定内存指令效果（M 级实施与定向门已完成）
+
+**基线、范围和失败语义。** G11a 的真实 typed census 确认目标前序及空分支尾部有六个当前目标见证未精确认可的站点：`BTI@0x37d214`、`STR X30,[X18],#8@0x37d218`、`STP X29,X30,[SP,#-32]!@0x37d220`、`STR X19,[SP,#16]@0x37d224`、`LDR X19,[SP,#16]@0x37d250`、`LDR X30,[X18,#-8]!@0x37d260`。G10b 已认证 BTI c 的固定原字，但 target 白名单未放行；STP 仅接受 SP -16；STR/LDR 要么未在白名单，要么仅用 typed 细节推 effect。该批只改私有 `CodeInstructionEffects.kt`、`CodeTaskDataflow.kt` 和对应 `CodeInstructionEffectsTest.kt`／`CodeFixedPointTest.kt`：在 `exactTargetWitness=true` 时对六个固定原字及完整 typed 形状逐站一致核对，拒绝任一位移、寄存器、宽度、SP 角色、寻址模式或 writeback 矛盾；目标模式的观测循环使用同一 effect 投影，不能重新调用默认模式形成虚假的 task 内存观测。默认非目标 effect 与观测保留现有路径；不改 public DTO、decoder/JNI、CFG 拓扑、recipe、coordinator、binding 或报告。原字推导必须在实施前用 SHA 匹配的同一 boot、Image root+4096+PC 六站只读核对；G11a 脱敏日志本身未记录原字，不能代替此核对。非作者只读核对已确认同一 boot SHA-256 `9448f9d78460a07a2be3abb71786c75178c2c78a7fb394e3beb8d91fe26a1713`，上述六站各自的完整原字与 Arm 编码推导逐字一致（六项 true）；没有复制或记录镜像原字。
+
+**参考与反向评价。** Arm 官方 [STR immediate](https://support.arm.com/documentation/ddi0602/2025-03/Base-Instructions/STR--immediate---Store-register--immediate--?lang=en)、[LDR immediate](https://support.arm.com/documentation/ddi0602/2025-06/Base-Instructions/LDR--immediate---Load-register--immediate--)、[STP](https://support.arm.com/documentation/ddi0602/2022-12/Base-Instructions/STP--Store-Pair-of-Registers-) 和 [BTI](https://support.arm.com/documentation/ddi0487/mb/-Part-C-The-AArch64-Instruction-Set/-Chapter-C6-A64-Base-Instruction-Descriptions/-C6-2-Alphabetical-list-of-A64-base-instructions/-C6-2-50-BTI) 的编码／Operation 是 raw 与 typed 双核依据；写回时 base/value 重叠可能为受约束不可预测，本批固定 X18 与 X30 不重叠，`Rn=31` 指 SP。G11a 所对照的 angr CFG、CLE loader、Volatility layer 与 drgn 类型查询继续约束后续图、映射与证据 owner；本批仅补现有局部 effect 及同一效果在观测循环的投影，没有理由导入另一 decoder、IR 或调试符号库。相同点是采用 Arm 指令定义的操作数与写集合；差异是只认证已核六站，避免把未验证的整个 STR/LDR 编码类当作通用支持。`OTHER@0x37d24c` 位于目标 BL 之后，而现有目标 BL 为 CFG sink，本批不把 STRB 解码当作前置工作。
+
+**效果、验收与下一门。** 固定 BTI 无 GPR 写；STR POST 只使 X18 写回，STP PRE 仅使 SP 写回而现有效果追踪不建模 SP，STR OFFSET 无 GPR 写；LDR OFFSET 使 X19 载入，LDR PRE 使 X30 载入且 X18 写回。目标模式可用现有 `PreserveGprs`／`GprWrites` 保守清除受影响通用寄存器，并在 `CodeTaskDataflow` 的观测循环传递 `exactTargetWitness`，使 off-target SP/X18 读取不产生虚假的 task 访问观测；不新增 effect DTO；因此这只证明不会凭未认证指令沿用旧值，不声称知道加载值。测试覆盖六个正形态、每个 raw/typed 不一致的定点负例、旧 STP -16 与默认模式原 LDR 观测／终态不漂移、目标前缀与空分支特别是 `LDR@0x37d250` 在零观测预算下不产生 task 观测或 `UNKNOWN_BASE`、伪造目标效果不得产生正观测，以及既有未认证指令继续得到 `UNKNOWN_EFFECT`。仅执行受影响 engine effect/fixed-point 类及 `git diff --check`；若失败只修受影响项，同一门连续两次失败则停批定位。通过后需按真实窗口与现有 CFG 复评是否仍有控制／值流缺口，再处理直接 `ADD X1,X8,#1936` 和 `strncpy` 公共关系合同；后续 G11c 已复评取消无已证需求的 CFG／目标祖先投影修改。本批不得声明 COMM candidate、可用位移或真实 kernel 支持。
+
+作者自检：真实 caller 仍从同一阻塞关系入口提交固定窗口和 binding，本批无新入参、返回值、资源 owner、取消点或终态；效果函数只对已到达的不可变 `CodeWordRecord` 做原字与 typed 双核，失败返回现有 `Unknown` 并由既有图记录具名 frontier。当前 `CodeTaskDataflow.kt` 的目标转移与观测循环效果模式不一致；同一模式传入观测循环是修订后的唯一修正，不改变默认任务字段观测。六站效果只在目标见证分支生效，旧 G9b／G10c 形状与默认非目标观测保持。若后续真实关系仍 `INSUFFICIENT_EVIDENCE`，这是本批预期允许的结果，不能改记 `PASS` 或扩大当前批到 CFG／公共 recipe。
+
+非作者只读 design-critic 初审发现 `CodeTaskDataflow` 的转移使用目标模式而观测循环使用默认模式，可能在旁支 SP LDR 制造 `UNKNOWN_BASE`，记录为 `G11B-OBS-MODE-01`；作者在原批次补入该私有文件、同模式观测和正反测试，取代原“只改 effect 文件”的范围，保留 M 级及后续批次边界。定点复审按原条件给出 **CLOSED／新增实质阻断 0／设计 PASS**；此前仅 effect 文件版本的 PASS 不再有效。Lead 按用户既有自行批准授权批准修订后的 G11b M 级私有实施与受影响定向门；实施、测试与真实 COMM 结果此时均 `NOT_RUN`。
+
+**实施停批与根因回访（2026-12-15）。** 指定 Daybreak Blue medium 在批准的四个文件内完成定点实现并运行同一 engine effect/fixed-point 定向门；首轮 exit 1，实际 62 tests／2 failures／0 errors／0 skipped，新增负例构造了 DTO 本身禁止的 OFFSET+writeback，另一新增合成 CFG 窗口外继承边失败。代理只修两处新增 fixture 后第二轮仍 exit 1，实际 **62／1／0／0**；effect 类 24／0／0／0，fixed-point 类 38／1／0／0。第二轮唯一失败是合成旁支末端 `BL@600` 的 `MAY_RETURN` 落到 exclusive end=604，产生 `SUCCESSOR_OUT_OF_WINDOW`；witness 的 X1 值流已形成、solverIssues 为空，但总体仍为 `STRUCTURAL_INELIGIBLE`，后续零观测断言尚未运行。按“同门两败”立即停批，实施和适用门保持 FAIL，未改成 PASS。Lead 只读核对测试与 CFG：此测试要覆盖空分支两条 LDR 的效果和零观测，并不需要末端再调用其它函数；将合成 `BL@600` 改为已认证的 `RET X30@600` 可在同一半开窗口内合法终结，不改生产代码、窗口或测试目标。此为明确根因后的定点 fixture 修复，Lead 依据用户既有自行批准授权重启受影响门一次；第三次结果必须记录实际值，若仍失败则重新停批定位，不连环试错。
+
+**根因修正后适用门（2026-12-15）。** 指定编码代理仅把新增 synthetic 空分支末端改为已认证 `RET X30@600`，保持 exclusive end=604、两条旁支 LDR 和全部生产实现不变；获批一次重启的相同 engine 两类定向命令 exit 0、`BUILD SUCCESSFUL`。root 独立读取外置本轮 JUnit XML：`CodeInstructionEffectsTest` **24／0 failures／0 errors／0 skipped**，`CodeFixedPointTest` **38／0／0／0**，合计 **62／0／0／0**；G11b 固定形态、空分支零观测／无 `UNKNOWN_BASE`、伪造拒正与 BTI 目标前缀 testcase 均为无失败完成。`git diff --check` exit 0。非作者对四个批准文件的实施与本轮 XML 只读复核 **PASS／新增实质阻断 0**：目标模式 raw／typed 双核和保守写集合、默认模式保留、观测与转移同模式、synthetic `RET` 窗口内终结均核过。G11b 的 M 级本地适用门至此 CLOSED；首两轮失败及停批沿革仍如上保留。未执行真实 COMM 关系、完整 engine suite、设备端到端、发布或下游 production，不能声明 COMM candidate、可用位移或其它 kernel 支持；下一批 G11c 先按 G11b 后的实际效果复评控制闭包，再设计仍有证据支持的公共关系差异。未 clean／commit／push／tag／release／publish。
+
+#### R2-G11c · COMM 直接 ADD 与 strncpy 公共关系（L 级适用门与固定 boot 门 PASS）
+
+**前序复评与范围裁剪。** G11b 后，两路非作者只读分析按 G11a 真实 26 站 typed 记录、同一 boot 六站原字布尔核对及当前源码复评：目标 `BL@0x37d240` 已是 CFG sink，故后续 `OTHER@0x37d24c` 不进入目标前缀；`CBZ@0x37d234` 的空分支经第二个 BL、已认证双 LDR 和 RET 终结，不回到目标。`CodeControlFlow` 现有反向可达集过滤仅排除不通目标的 `MAY_RETURN`，其它未知、跨窗、预算、回流依旧 fail-closed。G11b 定向合成门已在零观测预算证明固定前缀与旁支双 LDR 不制造 task 访问或 `UNKNOWN_BASE`。因此原计划中的 CFG 改造和目标祖先 solver 投影**没有已证需求，本批取消这两项生产修改**；若真实完整关系门出现相应新阻断，再依原证据重开设计。真实 boot 的私有 witness reason 尚 `NOT_RUN`：隔离 Android sample 不能调用私有分析入口，现有公开 COMM 绑定又拒绝 `strncpy`；上述结论是静态控制审查与局部合成回归，不能写成真实 `PRODUCER_CHAIN_UNPROVEN` 结果。当前需解决的已证差异是目标符号 `strncpy` 和 `MRS X8,SP_EL0 → ADD X1,X8,#1936 → BL` 三站直接 ADD 形状，同时保留原 `strscpy_pad` 四站路径。
+
+**职责、参考与双向评价。** [Arm AAPCS64](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst) 将 X0–X7 用作顺序参数，X1 因而是第二参数；历史 [Android common helper](https://android.googlesource.com/kernel/common/+/f4083a752a3b7dc2076432129c8469d02c25318e/kernel/bpf/helpers.c#222) 用 `strncpy(buf, task->comm, size)`，较新 [Linux helper](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/ca20d5a011d35fc25e328fe31ac47f7aae557c5a/kernel/bpf/helpers.c#267) 用 `strscpy_pad(buf, task->comm, size)`。两者在该 helper 中都以第二实参接收 `task->comm` 地址，因而可共用 X1 的来源、控制流和位移证明；复制、填充与返回语义并不相同，也不能把任意三参 BL 当成 COMM。两个符号与两种编译形状是正交的受限维度：允许 `{strscpy_pad,strncpy}` × `{MRS→ADD 同寄存器→MOV X1→BL, MRS→ADD X1→BL}` 四个组合，每一个均需相同的证明门；旧样本和 Mondrian 各只见一个组合，不能据此排除另两个。[angr CFG](https://docs.angr.io/en/latest/analyses/cfg.html) 对确定边与推测返回的区分继续映射到现有全入口可达目标前缀图，[CLE loading](https://docs.angr.io/en/latest/core-concepts/loading.html) 的基址区分映射到现有 Image/text-relative 坐标，[Volatility layers](https://volatility3.readthedocs.io/en/stable/volatility3.framework.interfaces.layers.html) 的来源 owner 与 [drgn 类型查询](https://drgn.readthedocs.io/en/latest/getting_debugging_symbols.html) 的调试材料要求说明本批应复用现有同步 source/decoder owner，而不能靠缺席的 BTF／调试类型直接声明成员布局。反向检查：不引入新 decoder、IR、符号选择 DSL、公共回调或 kernel-family 常量；完整 CFG 和预算的现有门保留，公开结果只扩展有限的可证明形状。
+
+**公共输入与目标选择。** 保持现有阻塞 Java `CodeMemberRelationQuery`、`CodeFunctionWindow`、`CodeSymbolBinding` 和 caller-owned `sameImageAssertion`；不增加字段或让调用者传可执行逻辑。`TARGET` 只接受 `strscpy_pad`／`strncpy`，`TEXT_ANCHOR` 仍只接受 `_text`；调用者可从自己的有界代码窗口与目标地址给出同 Image 断言。有显式 `TARGET` 时严格只选择所给名称，同名 embedded 与 assertion 必须按现有坐标／来源规则一致，另一名称存在不构成冲突也不得自动回退。无显式 `TARGET` 时从同一已准备 Image 的唯一 embedded 函数候选中收集两个受支持名称，先对 caller 的单个有界窗口只做一次完整 raw BL census，然后只在“符号名、坐标、物理 BL 站点”三元组唯一时选择；零个为不足、多个为歧义，不按遍历顺序或优先级选 winner。已出现的坏坐标、非函数、伪 embedded、重复同名、跨函数窗口、缺同 Image 断言和冲突继续具名拒绝，不能退化成另一个来源的默认值。全窗 census 的预算、缓存、取消、decoder failure、raw BL 与 typed target 双核、同一 ledger 均沿用现有 owner。为避免链失败遮蔽真实原因，私有 witness 单独保留已到达目标 BL 的 typed record 供协调器验证；`selectedRecords` 仍只代表已证生产链，链未成立时进入 `comm_prefix_incomplete` 的具名原因，不伪报 `typed_target_mismatch`；若目标 record 因未到达／预算而缺席，也先保留该前缀不足原因，只有已到达 typed BL 与选中 raw 目标矛盾才报告 `typed_target_mismatch`。
+
+**生产链与公开证据。** 在私有 `CodeTaskDataflow` 将目标 X1 的 producer chain 表示为明确的 `ViaMove(mrs,add,move)` 与 `DirectAdd(mrs,add)` 两种内部不可变形状；旧形状要求原同寄存器 ADD 再 MOV X1，新形状要求 MRS 目标为 X64 task 寄存器、ADD 的 source 为该寄存器、destination 为 X1 X64、位移来自已核 raw/typed immediate。两者均要求同一次最终固定点的 `SP_EL0` 来源、精确 producer 集合、支配关系、checked arithmetic、目标 BL 入状态、全部结构／solver 资格和同一预算。`selectedRecords` 分别为按 PC 升序的四站或三站；位移从证据产生，生产代码不得写 `0x790`。`CodeMemberRelationRecipes` 依目标名称与链形状生成同一 `MEMBER_ADDRESS`／`ADDRESS width=0`／`CODE_INFERRED`／`TARGET_CALL_PREFIX` 的唯一候选、完整性四布尔与 HIGH/MEDIUM 来源等级；accessRole 为 `bpf_get_current_comm.<目标名>.x1_address`，证明站点精确对应 `mrs_sp_el0`、`add_comm`、按形状必须存在或必须缺席的 `mov_x1`、以及 `call_<目标名>`；三站不得声称不存在的 MOV，四站不得省略 MOV。旧 `strscpy_pad` 四站的字符串和值完全保留。`CodeMemberRelationResult` 的 usable 构造门同步按两个正交受限维度核三／四站 typed 次序、X1 来源、位移、raw BL 索引与 typed target、TARGET 同名证据和单一 Image mapping；任何 accessRole／proof call token／TARGET 名／raw 或 typed BL 的交叉矛盾都拒绝。公共 `CodeNumericProof`、`CodeAccessObservation`、`CodeRelationSymbolEvidence` 与 candidate DTO 已足够，无新字段或枚举。构造门不重做私有 decoder 的全部指令原字认证，实际取证 owner 仍唯一在 `CodeInstructionEffects`；公共构造只守既有的结构与交叉一致性边界。
+
+```mermaid
+flowchart LR
+  Q[caller bounded window and optional TARGET assertion] --> S[same Image symbol and coordinate resolution]
+  S --> B[one complete raw BL census]
+  B --> T[unique named target and typed BL]
+  T --> G[existing full target prefix CFG and fixed point]
+  G --> C{X1 producer chain}
+  C --> V[ViaMove four sites]
+  C --> D[DirectAdd three sites]
+  V --> R[one COMM evidence recipe]
+  D --> R
+  R --> U[public usable constructor gate and terminal report]
+```
+
+**逐文件范围与兼容。** 生产仅限 `CodeTaskDataflow.kt`、`CodeMemberRelationCoordinator.kt`、`CodeMemberRelationRecipes.kt`、`CodeMemberRelationResult.java`；公共说明限 `CodeSymbolBinding.java`、`CodeMemberRelationQuery.java` 的 Javadoc，`README.md` 的 Java 调用示例（按 prepare→Ready owner→Arm64Image→同步关系调用及各失败分支更新）及 `docs/release-notes/unreleased-0.x.md` 的 0.x 公共行为说明。测试限 `CodeFixedPointTest.kt`、`CodeMemberRelationCoordinatorTest.kt`、`CodeMemberRelationModelTest.java`、必要的 API 表面／隔离 Java 与 Android caller 示例及现有 `StagedRuntimeTest.java` 的一个新 opt-in 方法。确有新增测试依赖须先回此范围审查。旧 `strscpy_pad` 四站输入、role 字符串、结果与已有构造有效性保持；新三站与 `strncpy` 是加法式扩展。无 Maven identity、JNI/native、decoder SPI、CFG 算法、线程/owner、序列化协议或其他字段关系修改。用户看到的是现有同步终态 `MATCH/usable` 或 `INSUFFICIENT_EVIDENCE` 加具名诊断；不能把 symbol absent 当 `NO_MATCH`，也不以 raw BL 名称、source helper 或一个 ADD 常数单独宣布字段成立。
+
+**作者 caller 自检与验收矩阵。** 无源码 Java caller 按 `KernelResources.prepare(KernelSource.androidBoot(source))` 检查 `PreparationOutcome.Ready`／Rejected／Failed／Cancelled；在 Ready 的 `try (PreparedResources owner = ready.resources())` 内选出 `Arm64Image`，构造 COMM 有界窗口、`TARGET=strncpy` 的地址坐标与同 Image 断言，再调用阻塞 `AndroidKernelExtractors.analyzeCodeMemberRelations(image, query)`，保持 owner 至调用返回。返回 `Completed` 后按该 COMM relation 的 status/usable 决定是否消费候选 byteOffset、scope、三／四站链、TARGET 来源和诊断；整份报告可因其它 relation 不足而为 PARTIAL，不能用外层 COMPLETE 代替 COMM 的局部判据。返回的 report 为 immutable，owner 随后关闭；调用级失败／取消不产正候选，caller 自有配置序列化不进入库。`CodeInput.AndroidBoot` 只属于独立 `scanCode` 入口，不作为关系调用的输入。定向私有测试保留 G9b 四站并补直接 ADD 的多个非固定 immediate 正例，以及 raw/typed ADD 矛盾、X1 覆盖、不同来源／producer、旁支回流 join、先前 BL、未知边和节点／状态／来源预算负例。协调器／public model 测四个目标×形状组合、embedded-only 和 assertion、两个 embedded 目标但唯一 raw BL、两个实际 BL 歧义、同名冲突、假 embedded、坐标越界、typed BL 错配、role／proof／target 名错配与旧四站回归；修订诊断须证明链失败不再伪称 typed target 错。先跑受影响 engine 合同/recipe/coordinator/API 类，修正开发失败只重跑受影响项。冻结后一次 L 级适用门覆盖 engine/API、Android host/JNI/AAR、K1/K2、publication metadata 和隔离 Maven Java／Android consumer；若涉及 clean，事前按实际 task graph 逐目标／祖先／nested symlink／canonical containment／生成物 inventory 核查并保全 root `build/e5*`。固定 Mondrian 完整 boot SHA `9448f9d78460a07a2be3abb71786c75178c2c78a7fb394e3beb8d91fe26a1713`、库版本与 request revision 后，API31 arm64 4 KiB 临时 AVD 只跑新 COMM opt-in 方法，完整脱敏 terminal report 先落盘，再硬断言 COMM `MATCH/usable`、唯一 `CODE_INFERRED` 候选、byteOffset `0x790`（独立核验 oracle）、三站 `MRS/ADD/BL`、四项 proof 真值、TARGET=`strncpy` 的实际来源；旧 G10a 失败历史保留，不改写为新门。若需宣称旧实镜能力在本代码冻结后仍成立，可在同次 AVD 会话只补跑既有 G9c 单方法回归并分别计数。真实 Image、APK/AAR/JAR hash、输入 fingerprint、版本、revision、runner、完整报告与限定清理分开存持久外部证据；不记录镜像内容或用户路径。设备端到端、物理设备、其它 boot、其余 11 字段与正式发布不在本批。实施前须完成非作者无源码 caller 体验及独立只读 L design-critic，二者阻断按原条件关闭后 Lead 依据既有自行批准授权决定编码；设计审查不冒充真实门。
+
+非作者无源码 caller 体验首轮发现 `G11C-CALLER-ENTRY-01`：作者自检误把 `CodeInput.AndroidBoot` 写成关系入口，但公开关系方法实际收 `Arm64Image`；若据此写 README 会类型不符或丢 prepared owner。作者已在上文改为 `KernelResources.prepare(KernelSource.androidBoot(source)) → Ready.resources() → Arm64Image → try-with-resources 内阻塞调用`，并明确非 Ready 分支、局部 COMM usable 与外层 PARTIAL 的区分；原 reviewer 已按关闭条件定点复审 **G11C-CALLER-ENTRY-01 CLOSED／新增实质阻断 0／无源码 caller 体验 PASS**；README 实施和产品门仍 `NOT_RUN`。
+
+独立只读 L design-critic 对修订后的 G11c 逐项核了 Arm／两版 helper 与 angr/CLE 等双向参考、两目标×两形状、唯一物理 BL/同 Image 来源、target record 与生产链分离、现有 CFG 资格、公开构造与真实门，结论 **PASS／实质阻断 0，可进入对应批准 gate**；提醒已在上文明确目标 record 缺席不能伪报 typed mismatch。Lead 依据用户此前对本工程的自行批准授权，批准**仅本 G11c L 级设计所列范围**交指定 Daybreak Blue medium 编码代理实施；不授权发布、下游集成或未验证字段声明。此时实现、受影响测试、完整 L 门和真实 boot COMM 关系均 `NOT_RUN`。
+
+**G11c 编码中 compileTest 停批与根因（2026-12-15）。** 唯一编码代理在四个批准生产文件完成首轮改造后作两次同类测试编译检查：首轮 `:engine:compileKotlin :engine:compileJava :engine:compileTestKotlin :engine:compileTestJava` 于 `CodeFixedPointTest.kt:193` 旧 `CodeTargetCallProducerChain(...)` 构造处失败；第二轮 `:engine:compileTestKotlin :engine:compileTestJava` 于新增测试 `Mnemonic.NOP` 不存在处失败。两轮均是 **compile FAIL／JUnit 0 项未运行**；生产 Kotlin/Java 编译已到达通过，不代表整个门通过。代理分别把旧断言改为内部 `ViaMove`、把新增占位改为已认证 `BTI` raw/typed；停令到达前已启动第三次同类检查，收到后中断，虽观察到 `compileTestKotlin` 结束，但 `compileTestJava` 和 BUILD SUCCESSFUL 未证，记 `INTERRUPTED/NOT_PASS`，不能倒填为成功。Lead 只读核测试源码当前确为 `ViaMove(76,84,92)` 与存在的 `Mnemonic.BTI`，且 `git diff --check` exit 0；根因是测试迁移与新增 fixture 的两处独立编译错误，尚无生产语义阻断。按同门两败规则已停批定位；Lead 依据既有自行批准授权仅恢复原 G11c 批的剩余编码，要求先完成全部测试／文档再运行一次受影响定向门，若再失败重新停批，不反复做中途同类编译试探。
+
+**G11c 首轮受影响 JUnit 门与定点修订（2026-12-15）。** 根因回访后唯一编码代理完成批准范围的首轮代码、测试与文档，执行受影响 engine 四类定向门一次，exit 1。root 独立复算本轮 XML：`CodeFixedPointTest` **39／0／0／0**、`CodeMemberRelationCoordinatorTest` **34／1／0／0**、`CodeMemberRelationModelTest` **6／0／0／0**、`ApiSurfaceTest` **20／0／0／1**，合计 **99 tests／1 failure／0 errors／1 skipped**；不能把该门记 PASS。唯一失败是新 coordinator 测试末尾累计解码次数断言 expected 12、actual 11。root 只读核 fixture：首次有效关系解码 4 站；伪造 MOV 的 raw/typed 冲突在第 3 站即 fail-closed，贡献 3 次；其余 missing/ambiguous/false-embedded/strict-miss 不解码，direct-strncpy 再解码 4 站，合计 11。`reads=24` 的六次全窗 census 断言尚未到达，不能声称已通过。该失败属于 oracle 计数误写，不涉及生产范围或语义；Lead 依既有自批授权仅批准把此新增断言改为 11、只重跑该受影响方法并核 `reads=24` 与其前述行为断言。若单项仍失败，立即停批定位，已通过的 97 个其它 testcase 不重跑。
+
+**G11c 实施复核阻断与定点修订（2026-12-16）。** 非作者只读实施 critic 给 **BLOCK**：`G11C-PROOF-SITES-01` 是 public usable 构造门仅用 `contains`/call 数，允许额外或重复 proof token；须按目标×形状核精确站点序列并补拒正。`G11C-TYPED-REG-01` 是 public 门只比 number/width，允许编号 31 ZERO/SP 或带 shift/extend 的伪 task→X1 链；须核 task/ADD/MOV 相关寄存器为对应 GENERAL、无不适用修饰并补反例。`G11C-EXPLICIT-TARGET-01` 是 coordinator 在取得显式 TARGET 前校验另一未选中符号的重复、非函数和坏坐标；须让显式路径只验证所选名，无绑定时仍对两个已出现的 embedded 坏候选 fail-closed，并补正反例。验收覆盖还缺 coordinator→recipe 的 `strncpy+ViaMove`、`strscpy_pad+DirectAdd` 两个交叉组合，以及非固定 `0x830` 的另一个合法 direct immediate。另一路非作者 caller/API 实施复核给 `G11C-TERMINAL-EVIDENCE-01`：新 `StagedRuntimeTest` 在记录前断言 prepare Ready 与关系 Completed，失败/取消缺具名脱敏终态；须在断言前输出 preparation/outcome 的类型、stage/code/detail 或 reason，Completed 时先完整 report 与完成标记，再核 COMM 正值，不伪造失败报告。以上均在原批准的四个生产文件、两类测试、同一 Android test 文件范围内，属原 G11c 合同的定点纠偏，不新增 API/JNI/CFG/owner。Lead 依据用户既有自行批准授权批准唯一 Daybreak Blue medium writer 一次修齐；先跑 public model/coordinator/fixed-point 受影响定向测试，若单门失败按根因处理，不重跑已通过的无关门；Android test Java/API31 编译并入代码冻结后唯一完整 L 门，避免额外重复构建。完整 L 门与真实 boot 当前仍 `NOT_RUN`。原首轮 99／1／0／1 和单方法 1／0／0／0 只作实际沿革，不改记本批 PASS。
+
+**G11c 定点纠偏与复审（2026-12-16）。** 唯一编码代理在原批准范围内一次修齐四项：public COMM proof site 改为目标名×三／四站的精确有序列表，task/ADD/MOV typed 寄存器须 plain X64 GENERAL；coordinator 显式 TARGET 只校验所选名、无绑定仍对两名坏 embedded fail-closed；Android opt-in 方法在断言前输出具名 preparation/outcome，Completed 先输出完整脱敏 report 与完成标记。新增 extra/duplicate/reorder token、ZERO/SP/shift/extend、非所选坏符号与 embedded-only 拒正、两个交叉组合及 `0x790/0x830` 两种 direct immediate 测试；0.x release note 明示手工构造 usable DTO 的 proof 列表收紧。仅一次受影响 engine 三类门 exit 0，root 独立核外置 XML：Model **7／0 failures／0 errors／0 skipped**、Coordinator **35／0／0／0**、FixedPoint **39／0／0／0**，合计 **81／0／0／0**；`git diff --check` exit 0。原非作者实施 critic 按原条件将 `G11C-PROOF-SITES-01`、`G11C-TYPED-REG-01`、`G11C-EXPLICIT-TARGET-01` 全部定点复审 **CLOSED／新增阻断 0**，并核两交叉组合及双 immediate；原无源码 caller reviewer 将 `G11C-TERMINAL-EVIDENCE-01` 定点复审 **CLOSED／新增阻断 0**，静态核 Java17/API31 用法和报告先行。四项审查只关闭实施差异，Android test 编译、完整 L 适用门和真实 boot COMM 仍 `NOT_RUN`；首轮 99／1／0／1 与单项 1／0／0／0 仍保留各自实际沿革，不重写为一次全通过。
+
+**G11c 完整 L 门与固定 boot 实证（2026-12-16）。** 代码冻结后只运行一次 `verifyK2Contract :android:testDebugUnitTest :android:verifyAndroidNativeAar verifyPublicationMetadata verifyIsolatedConsumers` 完整适用门，三个固定外置 CLI 开关均为 `true`，`--offline --no-daemon --no-configuration-cache --no-watch-fs --no-build-cache --max-workers=1`；exit 0，128 actionable tasks（40 executed／88 up-to-date）。运行前根任务图 dry-run 与 parent／Java child／Android child 的实际 Gradle `Delete.targetFiles` 核实：仅清理仓内 staging、外置 Java Gradle home、外置 Java sample build、仓内 Android isolated home、仓内 Android sample build 五个目标；root／engine／Android 外置 build、Java project cache 与 root `build/e5*` 均不在清理图。五目标及祖先无 symlink、内部无 nested symlink、raw/canonical 路径一致，内容为可再生 Maven／Gradle／AGP 产物；清理后 staging、外置 Java home/cache/sample、Android isolated home/sample 的编号文件计数均为 0。root 独立读取 JUnit XML：engine **930 tests／0 failures／0 errors／42 skipped**，Android host **33／0／0／3**，隔离 Android consumer host **17／0／0／0**；Java consumer 的 `verifyExternalProviderAnalyzerContract` 与坐标校验、Android consumer 编译／安装包/API31 表面、K1/K2、JNI native AAR、publication metadata 均由同次成功 task graph 覆盖。早期两次 compile FAIL 与首轮 99／1 的历史如上保留，不将它们改称 PASS。
+
+同一冻结产物的临时 API31／arm64-v8a／4 KiB AVD 只执行新增 `analyzesDirectStrncpyCommOnOptInMondrianBoot` 一次，原始 runner **1 test／0 failures／0 errors／0 skipped**。输入为完整 Mondrian `boot_b.img` 201,326,592 bytes、SHA-256 `9448f9d78460a07a2be3abb71786c75178c2c78a7fb394e3beb8d91fe26a1713`；library `0.1.0-SNAPSHOT`、请求修订 `R2-G11c`，boot 准备 `READY`，唯一 `BOOT_KERNEL_SLICE` 从 root +4096 映射 44,443,132 bytes。132 行筛选日志含 129 行完整脱敏报告键，报告键区以 `report.complete=true` 收尾，terminal `COMPLETE`；唯一 COMM relation `MATCH/usable=true`、唯一 `CODE_INFERRED` 候选 byteOffset `1936 (0x790)`，task base、displacement、range、CFG 四项 numeric proof 全真，精确三站 `MRS/ADD/BL`，TARGET `strncpy@0x9d7678` 为 caller assertion 且与该 Image 绑定。target/test APK 安装 bytes 的 SHA-256 分别与本机 `3ade8159ea231a1f8b8f1bd9071ecc935aa9ea5f887046f3e58e1822758dc8f5`／`4c95dee2c67c6b9ccc8e4ba671ec18d1d6424bebf448a349a767d0695658981d` 一致；staged AAR／engine JAR 分别为 `8f9919fbb781fa1451ca62ba501f1cbf231428224ff178b2a29ed3f790a69b24`／`fcb73f02cfafe925f6ee01961ec1519a3db5afe0f55cf544a3083dacf693dd2c`。完整门日志、身份、runner、报告、实际结果、清理与 SHA-256 清单在持久外部 `evidence/r2-g11c-20261216/`，清单自身 SHA-256 `ee10fe43ad883861d1157dc73be2d77d69664b5aa57697bd85dc73dd9ba13983`；脱敏扫描无用户路径、设备路径或 raw encoded word。设备输入暂存／app-private 副本已删、两包已卸载、foreground emulator exit 0、自建 AVD／serial／进程均缺席，原四个 AVD 保留。此证据只证明固定 boot、固定请求和冻结版本上的 COMM 关系；其它 kernel／boot、物理设备、downstream production、其余 11 字段与正式发布仍未验证。未 commit、push、tag、release 或 publish。
+
+非作者只读最终证据审计复算清单八项全 OK、清单自身 SHA、runner 真四计数、129 个连续唯一 report key、boot／APK／staged 制品 hash、外置 XML 三组计数、平台、脱敏扫描和限定清理，结论 **PASS／新增阻断 0**。精确地说，132 是整个筛选日志行数：1 行准备状态、129 行完整报告键（以 `report.complete=true` 结束）、1 行 Completed outcome、1 行正向摘要。安装 bytes 与清理状态是设备仍在运行时留下的持久记录；设备删除后不能从证据包重新读取当时设备状态。
+
+#### R2-G12 · CRED／REAL_CRED 分离的前置调查（L 级预设计，未批准实施）
+
+**职责与当前缺口。** `CRED` 当前虽有双角色 recipe，却仅以 `commit_creds` LDR／STLR 和 `prepare_creds` LDR 的同位移、物理独立三站形成候选；`REAL_CRED` 只有枚举，协调器交付 `recipe_not_implemented`。固定 GKI raw Image 的旧真实门仅得 `0x818`／`0x820` 两个 LOW、不可用暂定候选；其 `prepare_creds` 读→调用和 `get_task_cred` 读→返回只是 native typed 局部站点，私有 value-use 在真实 Image 上尚未证明。`get_task_cred` 的 task 来源为入口 X0，而协调器目前仅对 PRIO 启用入口 X0 task base；CRED/REAL_CRED 的 public usable 门也未分别约束语义使用证据。原 G6 L 草案因调用后路径完整性、REAL_CRED 角色输入和 public 不变量阻断而撤回，不能照旧执行。固定 Mondrian 完整 boot 的同源 snapshot `_text` 给出候选半开窗口：`prepare_creds [0x1963a0,0x196794)`、`get_task_cred [0x1969b4,0x196ab0)`、`commit_creds [0x196b88,0x197058)`；只读 root+4096 字节与 LLVM 静态反汇编观察到 prepare 的 `MRS SP_EL0 → LDR [task+1920] → MOV X1 → BL`、get_task 的 `ADD X10,X0,#1912 → LDAR X19,[X10] → MOV X0,X19 → RET`、commit 的 `MRS SP_EL0 → LDR [task+1912]` 与 `LDR [task+1920]`。这些是**静态线索而非 KSE native typed、控制流/语义见证或可用 offset**；LLVM 在三个完整窗口还各有未解码字，不能以静态工具的计数替代 KSE 分类。
+
+**参考双向对照与下一门。** [Android common cred.h](https://android.googlesource.com/kernel/common/+/52f476a323f9efc959be1c890d0cdcf12e1582e0/include/linux/cred.h#101)区分 objective `real_cred` 与可临时覆盖的 subjective `cred`；[cred.c](https://android.googlesource.com/kernel/common/+/b61b6f74f9055abecd41968465afc403efccb3d8/kernel/cred.c)使 `prepare_creds`、`get_task_cred`、`override_creds` 成为不同语义角色，但源码和同值／相邻槽均不能给目标 Image 的位移。[drgn](https://drgn.readthedocs.io/en/latest/user_guide.html)的类型／对象来源分离可借鉴，缺 BTF/DWARF 的 boot 无法直接用其 offsetof；[Volatility 3](https://volatility3.readthedocs.io/en/stable/volatility3.framework.interfaces.layers.html)的 layer owner/失败和精确 [ISF 匹配](https://volatility3.readthedocs.io/en/v2.4.0/symbol-tables.html)可借鉴，boot 不是 RAM layer 且 Python／VSL 集成扩大范围；[angr CFGFast](https://docs.angr.io/en/stable/analyses/cfg.html)的 FakeRet 提醒调用后继是推测，[CLE](https://docs.angr.io/en/stable/core-concepts/loading.html)的相对／映射地址区分与本库坐标门相符，不能照搬其整图或推测边作 usable 证明。现有同步 coordinator、同 Image 有界窗口、一次读取、账本、typed failure、immutable report 可复用，无需新增依赖或让 caller 传可执行逻辑。下一步先以**非公共测试 M 级诊断**在固定 Mondrian boot 上核三个窗口的 native typed 站点、raw coverage、现有 CRED 完整终态和前沿，保留所有正负结果，不先写入 1912／1920；随后按真实 source→sink／目标前缀证据分别完成 CRED 与 REAL_CRED 的 L 级合同、owner/失败/usable 设计、作者 caller 自检、同组参考反向评价及独立 critic，再决定生产实现。若诊断触及新公共 API、JNI/native 或真实支持判据，先回 L 级设计门；当前 L 实现与真实字段结论均 `NOT_RUN`。
+
+**G12a 固定 boot 非公共诊断 M 级设计（2026-12-16；仅准测试实施）。** 动机是区分上一段 LLVM 静态站点、KSE native typed 分类与现有 CRED 关系终态，不把任何一层替代另一层。唯一源码改动限隔离 Android consumer 的既有 `StagedRuntimeTest.java`：新增一个显式 opt-in 方法及必要的同文件脱敏日志辅助；不改 engine、公共 API、JNI/native、Gradle、旧方法或 release notes。调用者先核 app-private 完整 boot 201,326,592 B 与 SHA-256 `9448f9d78460a07a2be3abb71786c75178c2c78a7fb394e3beb8d91fe26a1713`，以既有有界 `ArtifactSource.ReadLease` 对同一输入分三次调用 `AndroidKernelExtractors.scanCode(CodeInput.AndroidBoot, CodeRange)`，半开窗口依次为 prepare `[0x1963a0,0x196794)`、get_task `[0x1969b4,0x196ab0)`、commit `[0x196b88,0x197058)`。每次先记录 Completed／Rejected／Failed／Cancelled 具名终态、SourceBegin/End、conversion、summary 和指定站点的相对 PC／Image offset／typed mnemonic／安全 operand 标量或 Other/Undecoded 类别，日志完整标记后才断言；原字、Image bytes、完整 DTO 字符串与路径不输出。三个窗口分别应有 253／63／308 个唯一连续 CodeWord，source `ANDROID_BOOT/READY`、唯一 root+4096 `BOOT_KERNEL_SLICE`、rawCoverageComplete；recognized／other／undecoded 的实际数值只作诊断，三者总和须等于 emitted。固定站点只硬断言每个 PC 在对应窗口恰一条，分类与 operand 均先记录，不把 LLVM 推测强写成 native oracle：prepare `0x1963d0/d4/e0/e4`，get_task `0x1969dc/e0/a7c/a90`，commit `0x196ba8/bac/bb0`。尤其公开 `Aarch64Instruction.Mnemonic` 当前不含 `LDAR`，`get_task+0x2c` 的 LLVM LDAR 很可能在 native 投影为 Other；记录实际分类，不将此测试的成功解读为 LDAR 语义已经实现。
+
+随后通过 `KernelResources.prepare(KernelSource.androidBoot(source))` 取得 `Ready.resources()`，在 `try-with-resources` 内选唯一 `Arm64Image`，以空 bindings 和 prepare／commit 两个 CRED 窗口调用既有同步 `AndroidConsumerSmoke.analyzeCodeMemberRelations`；get_task 仅作扫描线索，不伪装成已实现的 REAL_CRED 查询。准备和分析的非 Completed 具名终态先脱敏记录；Completed 时先用既有完整报告 logger 输出每键与 `report.complete=true`，再断言单一 CRED relation/调用完成，保留实际 `MATCH/AMBIGUOUS/INSUFFICIENT_EVIDENCE`、候选与前沿，不预设可用位移。`ArtifactSource` 的逐调用 lease 由相应入口关闭，prepared owner 在关系调用返回后关闭；记录失败也不得泄漏输入内容。此批只验证真实输入在**当前代码**中的分类与报告，不得用这些日志宣布 CRED/REAL_CRED 的支持。
+
+验证仅运行一次受影响的隔离 Android consumer test 编译／API31 扫描门，先 dry-run 和实际 `Delete.targetFiles`／路径、祖先、nested symlink、canonical 与生成物 inventory 预检其 staging、isolated home、sample build 清理；若构建失败只补受影响项，同门两败停批。产物冻结后在唯一新建 API31／arm64-v8a／4 KiB 临时 AVD 上仅运行新增方法一次，保存原始 runner、完整脱敏记录、输入／APK／staged artifact 身份、安装哈希、真实四计数、敏感扫描与限定清理到持久外部证据。M 级参考反向评价：这批复用现有 source owner／typed observation／immutable report，避免引入 drgn/Volatility 的外部类型来源或 angr 的推测返回作为事实；它只能回答分类和当前前沿，仍缺 source→sink 语义、LDAR effect 与全路径资格，须由后续 L 级设计处理。作者沿真实 caller 核过同步输入／返回、失败、lease／prepared owner 终结及依赖方向；当前 test 实施、构建、真实方法均 `NOT_RUN`。
+
+Lead 依据用户已授权自行批准工程批次的决定，仅批准 **G12a 非公共诊断测试**按上列单文件范围实施；不批准 CRED／REAL_CRED 生产 recipe、JNI/native、公开合同、支持声明或发布。编码委派给指定 Daybreak Blue medium；共享树保持单一代码 writer，独立只读复核可并行。
+
+**G12a 实施复核阻断与定点批准（2026-12-16）。** 非作者只读复核发现 `G12A-FRONTIER-REDACTION-01`：新增 frontier logger 直接输出公共 DTO 的 `sourceReference`／`message`（模型允许任意非控制字符文本），可泄漏路径或未知角色，并把绝对 text-relative PC 标为 `relativePc`；typed-site logger 也应改为窗口相对 PC。复核其余固定 boot 身份、三窗／11 站、先日志后断言、资源 owner、CRED 双角色与真实报告均符合本 M 级设计；构建和设备仍 `NOT_RUN`。Lead 停止受影响验证，依据既有自行批准授权仅批准同一测试文件内定点修正：role 从固定 prepare／commit 白名单映射，未知为 `UNMAPPED`；PC 必须在对应窗口内再计算 `pc-start`，否则 `UNMAPPED`；展示原因只允许已知有限 frontier token，不能原样打印 message；保留稳定 code、16 行上限、截断风险和 Image offset 安全数值。原 reviewer 复核关闭前不运行编译／设备门；不扩大生产或公共范围。
+
+**G12a 日志纠偏复审（2026-12-16）。** 唯一 Daybreak Blue medium writer 仅在同测试文件把 stableCode（公共构造器也未校验其文本）限为本 CRED 路径三项已知 code，否则 `UNCLASSIFIED`；role 仅固定 prepare／commit，reason 仅已知 frontier token，否则各用 `UNMAPPED`／`UNCLASSIFIED`；frontier 和 typed-site PC 均按各自已知半开窗口核后投影相对值，未匹配时 `UNMAPPED`，仍保留安全 Image offset、16 条上限和截断标记。原非作者 reviewer 按原条件定点复审 **`G12A-FRONTIER-REDACTION-01 CLOSED／新增实质阻断 0`**，确认不再原样输出公共 DTO 任意文本。`git diff --check` 与未跟踪测试文件的 `git diff --no-index --check` 均无 whitespace 问题；编译、API31 门和真实方法仍 `NOT_RUN`。上述首轮实施阻断作为实际沿革保留，不改称首轮通过。
+
+**G12a 受影响构建、真实诊断与审计（2026-12-16）。** 代码冻结后根 `verifyAndroidSampleTestApis` 仅运行一次，JVM／Android 固定外置 CLI 开关为 `true`，exit 0：root 54 tasks（17 executed／37 up-to-date），隔离 Android consumer child 71/71 executed，host XML **17 tests／0 failures／0 errors／0 skipped**，API31 test APK 方法名在 DEX 中核到。事前根/child dry-run 与实际 Gradle `Delete.targetFiles` 只涉及仓内 staging、Android isolated home、Android sample build；三目标、祖先和 nested entries 无 symlink，raw/canonical 路径一致，仅含可再生 Maven／Gradle／AGP 产物，root `build/e5*` 保留。固定完整 boot 201,326,592 B、SHA-256 `9448f9d78460a07a2be3abb71786c75178c2c78a7fb394e3beb8d91fe26a1713`；临时 API31／arm64-v8a／4096-byte-page AVD 仅运行新增 `diagnosesCredOnOptInMondrianBoot` 一次，原始 runner **1／0／0／0**。三窗口均 `Completed`、`ANDROID_BOOT/READY`、唯一 `BOOT_KERNEL_SLICE` root+4096／44,443,132 B、rawCoverageComplete=true：prepare **253=221 recognized+32 other+0 undecoded**，get_task **63=50+13+0**，commit **308=263+45+0**。11 个预登记站点各唯一、PC/imageOffset 匹配；prepare `+0x30 MRS`、`+0x34 LDR [task+1920]`、`+0x40 MOV X1`、`+0x44 BL` 和 commit `+0x20 MRS`、`+0x24 LDR [task+1912]`、`+0x28 LDR [task+1920]` 为实际 native typed；get_task `+0x28 ADD X10,X0,#1912`、`+0xc8 MOV X0,X19`、`+0xdc RET` typed，而 `+0x2c` **OTHER**，不能把 LLVM 静态 LDAR 分类冒充 KSE typed。现有 CRED 公共关系为 `Completed / PARTIAL / INSUFFICIENT_EVIDENCE / usable=false / candidates=0 / diagnostics=16`；16 条已交付前沿含 `reachable_other`、`exception`、`may_return` 且 `truncationRisk=true`，首条 role 不可映射，不能推断 prepare 无前沿或穷尽全部失败原因。
+
+冻结 target/test APK 安装 bytes 与本机 SHA-256 各自一致（`3ade8159ea231a1f8b8f1bd9071ecc935aa9ea5f887046f3e58e1822758dc8f5`／`948a257e38f0bed28d4de7c5be930769867a91afdc6079c5fa276fcbc7dbbaf7`），staged AAR／engine JAR 分别仍为 `8f9919fbb781fa1451ca62ba501f1cbf231428224ff178b2a29ed3f790a69b24`／`fcb73f02cfafe925f6ee01961ec1519a3db5afe0f55cf544a3083dacf693dd2c`。持久外部 `evidence/r2-g12a-20261216/` 保存 build、身份、runner、154 行筛选诊断、106 个唯一完整报告键、清理和七文件 SHA-256 清单，清单自身 SHA `1900f1ec9a9c94c810a98ccefff20d797a76dce91309dc6a94648a01d5ad35b1`；敏感扫描 PASS。输入暂存/app-private 副本、两包、自建 AVD、serial 和进程已清理，原四 AVD 保留。非作者只读证据审计复算清单、真实四计数、窗口和 11 站、报告终态、输入/APK/制品身份及脱敏清理，结论 **PASS／缺口 0**；设备已删除，安装 bytes/清理状态以当时持久记录为证，不能事后重读。此批只回答当前 boot 的分类与 CRED 不足，未证明 CRED/REAL_CRED 位移，也未运行生产 recipe 修订、物理设备或发布。
+
+### R2-G12b — LDAR typed 解码闭包（L 级实施与适用门已完成）
+
+**沿革与门。** G12a 的真实 boot 诊断取代先前依赖 LLVM 静态分类来判断 KSE 能力的推测，保留其三窗及 CRED 终态证据；`get_task_cred+0x2c` 的公开扫描实际为 `OTHER`。本批只修这一个通用 decoder 能力缺口，完成 L 级设计、自检、非作者 caller 体验及只读 design-critic 后才可由 Lead 按既有自行批准授权进入编码。共享树只有一个代码 writer，其余 agent 只读。用户对测试次数的纠正落实为一次覆盖 host/构建的适用 L 门和一次临时 AVD 会话内各一次 native 向量与真实 boot 定点方法；失败先定位，不因小改动机械重跑已通过门。
+
+**基线、目标与非目标。** 固定完整 Mondrian boot SHA-256 `9448f9d78460a07a2be3abb71786c75178c2c78a7fb394e3beb8d91fe26a1713` 的 `get_task_cred [0x1969b4,0x196ab0)` 中，`+0x28 ADD X10,X0,#1912`、`+0xc8 MOV X0,X19`、`+0xdc RET` 已经 native typed，而 `+0x2c` 为 `OTHER`；静态 LLVM 将该站归为 `LDAR X19,[X10]`，尚未由 KSE 证明。已有 `ARM64_INS_LDAR` 的 Capstone 5.0.9 与 ABI/JNI adapter 可复用，不新增解码库。本批支持 A64 `LDAR Wt,[Xn|SP]` 与 `LDAR Xt,[Xn|SP]` 的精确零位移、无写回形式，使 vendor-neutral SPI 与公开 `Aarch64Instruction.Mnemonic` 能投影 `LDAR`，包括目的零寄存器；后者仍是读内存、写入被丢弃的架构行为。相邻 `LDARB/H`、`LDAXR`、`LDXR`、普通 `LDR` 和其它 acquire 类不因本批改变。私有 `CodeInstructionEffects`、`CodeTaskDataflow`、CFG、CRED／REAL_CRED recipe、public usable 条件、provider、请求、报告、制品身份和发布流全部冻结；typed 只表示类别/operand 已核，未知 effect 与 `OTHER` 前沿收敛都不能直接证明字段值。
+
+**参考概念映射与取舍。** [Arm A64 LDAR 定义](https://documentation-service.arm.com/static/67e40f3398aa3c3b6eea6a85#page=464)给出 W/X、`[Xn|SP]`、零位移及 acquire 语义；[锁定的 Capstone 5.0.9 枚举](https://github.com/capstone-engine/capstone/blob/5.0.9/include/capstone/arm64.h)、[operand 映射](https://github.com/capstone-engine/capstone/blob/5.0.9/arch/AArch64/AArch64MappingInsnOp.inc)和[官方 MC 样例](https://github.com/capstone-engine/capstone/blob/5.0.9/suite/MC/AArch64/basic-a64-instructions.s.cs#L906)说明现有 native adapter 可以复用独立 LDAR ID、寄存器写/内存读的 detail；仍须核对原字，不能把 Capstone enum ordinal 泄入 SPI。与 [drgn 的调试类型来源](https://drgn.readthedocs.io/en/latest/getting_debugging_symbols.html)相比，本镜像无可依赖 BTF/DWARF；与 [Volatility 3 的符号表及内存层](https://volatility3.readthedocs.io/en/v2.4.0/symbol-tables.html)相比，本批读取的是调用者有界 code window，不能把 ISF 当输入前提；与 [angr CFG](https://docs.angr.io/en/stable/analyses/cfg.html)相比，本批既不推测返回边也不做值流。反向评价：现有 Capstone 已覆盖实际指令家族，另造 A64 decoder、引入新依赖或动态 opcode registry 会重复造轮子；直接把 LDAR 当 LDR 会把 acquire 语义和当前只识 LDR 为 READ 的私有效果路径混淆。本批的正确抽象层是 JNI adapter 的严格 typed 分类，效果和语义见证待后续批次。
+
+**逐文件范围与数据流。** `android/src/main/cpp/decoder.cpp` 把 `ARM64_INS_LDAR` 映射到新的私有 wire ID `41`，不移动旧 `0..40`；在已有 exact-family 分支显式处理该 ID，按原字类别 `W:0x88dffc00 / X:0xc8dffc00`、`Rt/Rn`、`op_count=2`、目的寄存器 `CS_AC_WRITE`、基址内存 `CS_AC_READ`、零位移、无 index/shift/extend/writeback/post-index 对照 Capstone detail，然后只输出 Register 与 Memory immutable 标量。原字属于 LDAR 但 Capstone 映成其它 ID／detail 矛盾、或映成 LDAR 而原字不属这两类，均为 native failed wire，不能降级 `OTHER`；原有未支持类别保持原策略。`android/src/main/java/io/github/nickji2019/kernelsymbolextractor/android/internal/CapstoneAarch64Decoder.java` 将私有上界延到 41，加入 ID41→SPI `LDAR`、`{Register,Memory}` shape 与从原字独立重算的 W/X、Rt/Rn、SP/ZR、全字段零尾核验；原字是 LDAR 类而 wire ID 不为 41 时在构造 DTO 前拒绝，ID41 原字/detail 不符或尾字段非零也为 `DECODE_FAILED`。`engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/bridge/Aarch64Decoder.java` 与 `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/Aarch64Instruction.java` 均在末尾追加 `LDAR`，不重排既有常量；`CodeDecoderProjection` 复用现有同名投影，无文件修改。测试文件为 `engine/src/test/java/io/github/nickji2019/kernelsymbolextractor/api/ApiSurfaceTest.java`、`android/src/test/java/io/github/nickji2019/kernelsymbolextractor/android/internal/CapstoneAarch64DecoderWireTest.java`、`android/src/androidTest/java/io/github/nickji2019/kernelsymbolextractor/android/internal/CapstoneAndroidLoadTest.java` 与固定向量 `docs/testing/k5d-aarch64-vectors.tsv`，只添加相应正反例；已有 G12a 隔离 consumer 的 `samples/android-consumer/src/androidTest/java/io/github/nickji2019/kernelsymbolextractor/sample/android/StagedRuntimeTest.java` 增一条同输入的 LDAR 站点断言，严守脱敏与完整输入身份。`docs/release-notes/unreleased-0.x.md` 说明 0.x enum 追加可能要求 exhaustive-switch caller 重编和 `OTHER`→recognized 计数变化；唯一计划与 `MASTER-PLAN.md` 记录批准和实测状态，不另建活动设计文件。未列出的 production 文件不得编辑。
+
+```mermaid
+flowchart LR
+  Caller[bounded boot code window] --> Facade[Android scanCode]
+  Facade --> Native[Capstone adapter plus raw parity]
+  Native --> Wire[private wire 41]
+  Wire --> Java[wire parity and neutral LDAR]
+  Java --> Projection[public immutable LDAR record]
+  Projection --> Caller
+  Java -. unknown effect kept .-> Relation[member relation remains conservative]
+```
+
+**真实 caller 与失败/生命周期。** 隔离 Android caller 通过既有阻塞三参 `AndroidKernelExtractors.scanCode(new CodeInput.AndroidBoot(source, textImageOffset), range, sink)` 传完整 boot 的调用者有界 `ArtifactSource.ReadLease`；`KernelRecord.CodeWord` 同步送到调用者的 sink，其中目标站的 `CodeWordRecord.Decode` 应为 `Recognized(LDAR)`。返回的 `ExtractionOutcome.Completed<CodeScanSummary>` 只含覆盖/分类计数，不含逐字记录；失败、取消按旧 terminal outcome 交付，sink 在终态前可能已收到前缀记录。无新参数、异步回调注册或库拥有的写入；读取和 native decoder handle 仍由该调用拥有并在返回前关闭，不持有 caller stream。一般 Java caller 只看到中性枚举和 DTO，不能接触 JNI/Capstone；旧二进制与既有枚举顺序保持，重新编译的穷尽 `switch` 需要处理新常量，按 0.x release note 明示。若该真实站点 raw/detail parity 不成立，保持具名失败并记录，不改写成可用偏移。作者沿该调用链核对了入口、输入、sink 副作用、同步返回、失败/取消、lease/handle 终结及 engine→SPI→adapter 依赖方向，并已将逐文件范围、效果冻结和一次适用门直接修入本设计；无另立自检报告。
+
+**验证矩阵与保留。** 一次适用 L 门内的 host wire 单测覆盖 W/X、Xn/SP、Wt/Xt=ZR、合法 typed 投影，以及错宽度、错 Rt/Rn、非零尾字段、伪造 ID、`LDARB/H`/`LDAXR` 相邻类拒正；同时检查原有 ID0..40、JNI close/失败与 `CodeScanSummary` 计数契约。构建前只读预检受影响 Gradle task graph、实际 `Delete.targetFiles`、目标/祖先/nested symlink 与生成物 inventory；冻结后只执行一次适用 L 门（engine/Android host、K1/K2、native/AAR、isolated consumers、API/source boundary、publication metadata），若失败按原因定点补验，不重跑已通过部分。编译门不运行 instrumentation，故随后在**同一次**新建 API31 arm64-v8a 4 KiB 临时 AVD 会话依次各运行一次 `CapstoneAndroidLoadTest#projectAuthoredVectorParityAndLifecycle` 和新增隔离 consumer opt-in 固定 boot 站点方法，分别保存原始 runner 四计数。前者读取 `k5d-aarch64-vectors.tsv`，以现有 native vector 测试真正覆盖 W/X、Xn/SP、Wt/Xt=ZR 及相邻类，新增行时同步更新该方法的固定行数 oracle（当前 32）；后者以同 SHA 完整 boot 只要求 get_task 窗口的 sink 中 `+0x2c` 唯一 typed LDAR、`X19,[X10]`、PC/Image offset、覆盖和 source 身份。保存完整 terminal summary 与所需逐字记录、安装/输入/制品 hash 及限定清理的持久证据。设备门只证明固定 boot/version/request 的 decoder parity，不断言 CRED 或 REAL_CRED offset；私有效果、source→sink、call/return 资格与两个字段的公共 recipe 在后续独立批次设计。所有实施、构建、真实方法与发布在本设计阶段均为 `NOT_RUN`。
+
+**独立设计审查沿革（2026-12-16）。** 非作者只读 critic 初审提出 `G12B-CALLER-SINK-01`：设计误写两参 `scanCode` 且把逐字记录放进 Completed；以及 `G12B-NATIVE-VECTOR-GATE-02`：构建门不执行 native 向量方法，单 boot 站不能证明 W/SP/ZR。作者停止编码入口，直接把三参同步 sink／summary 终态、同一 AVD 两个定点方法及各自四计数、向量行数 oracle 修入原设计；critic 按原条件定点复审两项均 **CLOSED**，最终 **“可进入对应批准 gate；阻断 0”**。critic 对 Java 防降级早拒绝的非阻断精确化建议也已写入逐文件范围。此 PASS 只涉及设计，实现、构建、真实 boot 与发布仍 `NOT_RUN`。
+
+**调用者复审与实施批准（2026-12-16）。** 非作者仅凭本设计及 MASTER 指针、未读源码的 Android/Java caller 体验为 **PASS／阻断 0**：三参入口、同步 sink、副作用、terminal summary、前缀记录、owner、0.x 枚举影响及 typed 与字段位移边界均可理解；同一 AVD 内两条方法各有独立验收作用。Lead 依据用户已给的自行批准授权，在作者自检、caller PASS 与独立 critic PASS 后，**仅批准 G12b 的 LDAR typed decoder 范围**交由指定 Daybreak Blue medium 唯一代码 writer 实施。效果、CRED/REAL_CRED recipe、其它字段、发布及真实支持声明未获本批批准；实施与适用门仍 `NOT_RUN`。
+
+**G12b 实施复核阻断与定点修正批准（2026-12-16）。** 唯一 Daybreak Blue medium writer 已按批准清单完成十文件源码/测试/向量/release note 修改，仅静态 `diff --check`，所有编译和设备门仍 `NOT_RUN`。非作者只读实施复核提出 `G12B-LOG-REDACTION-01`：新增 consumer 测试原样记录 `SourceEnd.reason().value()` 与失败 `code/detailCode`；公开 `StableCode` 构造器允许任意文本，虽当前 CodeScan 路径只产固定码，仍违反 G12a 已收紧的诊断脱敏边界。Lead 暂停构建和设备，仅批准原 writer 在新增 G12b 日志内把这些字段投影到当前路径已知的有限白名单，未知值显示 `UNCLASSIFIED`；保留 terminal state/stage 与其它已脱敏标量。原 reviewer 按此条件定点复核关闭前不启动门；不借修日志改生产、API、native 或其它测试。
+
+**G12b 定点复审（2026-12-16）。** 原 Daybreak Blue medium writer 仅修新增 G12b consumer 日志，source-end reason、Rejected/Failed code/detailCode 均由当前 CodeScan 已知有限 literal 白名单投影，未知为 `UNCLASSIFIED`；既有 G12a 与生产等均未动。原非作者 reviewer 按关闭条件只读复审，`G12B-LOG-REDACTION-01 CLOSED／新增同范围阻断 0`；`git diff --check` 与未跟踪测试文件的 no-index whitespace check 均通过。允许进入预定构建预检，编译与设备仍 `NOT_RUN`。
+
+**G12b 首次适用门失败与定点修订（2026-12-16）。** 根、Java child 与 Android child 的 dry-run 已核实际 Gradle `Delete.targetFiles` 仅为根 staging、外置 Java Gradle home/sample build、仓内 Android isolated home/sample build 五个生成目标；目标/祖先/nested symlink 为零，raw/canonical 路径一致。Android isolated home 曾含编号 Gradle 缓存文件，手动 child dry-run 因不可变 workspace 被修改及未继承 SDK 环境而失败；只读 inventory 证明该 home 仅有 Gradle 生成目录后，既有 `cleanIsolatedAndroidGradleHome` 单 task exit 0，再以根脚本同一 SDK 环境重做 child dry-run exit 0，实际 `:clean` 仅指向 sample build。随后按原批准的三个 CLI 外置开关运行一次完整 L 门，**exit 1**：`:engine:test` 报 **930 tests／1 failure／0 errors／42 skipped**，后续 Android/consumer/publication 门未到达。唯一失败 `Aarch64DecoderContractTest#sameProjectVectorCorpusThroughFakeFactory` 为共享 39 行向量新增 LDAR 后，旧 fake decoder 仍返回 OTHER，且旧总行数 oracle 仍为 32；这不说明 native 或真实 boot 已通过或失败。Lead 停止广门，定点扩大测试文件清单至 `engine/src/test/java/io/github/nickji2019/kernelsymbolextractor/internal/bridge/Aarch64DecoderContractTest.java`，只允许把四个 LDAR 正向原字映成 SPI `LDAR`、把固定行数改为 39，并可在既有同一测试的 public projection 列表末尾追加 `LDAR`；不得动生产、向量、效果或 recipe。原实现 reviewer 按此具体条件复核后只重跑此受影响测试及首次未到达的门，首轮已通过项不重复；同门若再次失败，停批查根因。此次定点测试 oracle 同步是原 G12b 向量验收的必要闭包，不改公共合同、owner 或真实支持判据；用户关于新 recipe 每项单测试和暂不查边界的裁定不覆盖此前已批准的 decoder 批。
+
+### R2-G13 — 十一项未完成 recipe 的独立 worktree synthetic MVP（单正例窄门完成，待集成）
+
+**目标和建立时的基线。** 用户要求 `CRED` 的已有未完成真实路径及 `REAL_CRED`、`NORMAL_PRIO`、`SCHED_TASK_GROUP`、`PI_LOCK`、`PI_WAITERS`、`PI_TOP_TASK`、`PI_BLOCKED_ON`、`ATOMIC_FLAGS`、`TASKS`、`SECCOMP` 各由一个专属子 agent 负责；每项从 canonical 当时未提交基线 fork 独立 worktree，以便并行写入，先得到不依赖 BTF 的 synthetic 最小正向可用性。canonical HEAD 为 `9d4a7778bff8a386428d6b369f8192d7b9c4d7b3`，建立时基线含 66 个已跟踪文件的未提交差异和 15 个未跟踪源码/测试文件；十一棵 `codex/recipe-*-mvp` worktree 均在 `/Users/nickji/.codex/worktrees/recipe-*/KernelSymbolExtractor`，已跟踪基线 `git diff --binary HEAD` SHA-256 均为 `f40324c6a5be6c056223855ce535d3cc6488efe40afe74ab6d76e861f509d43a`，未跟踪清单已同步，并逐棵关联会话。各树独立写入，canonical 一次只由 Lead 写计划/执行门；同一 buildDirectory 不并发写。并发槽最多容纳三名子 agent 同时运行，十一名按槽位分批启动，每项 agent 与其 worktree 一一对应。建立时各 agent 只准研究与在各自唯一计划草拟设计；此后各项设计、实施与窄门状态按下文逐批沿革推进。
+
+**测试覆盖知情越过（2026-12-15 Toronto／确认者：用户）。** 用户在获悉项目原创 `docs/development/软件工程守则.md:64` 要求覆盖正常、异常、有效/无效等价类及相关 `0/1/MAX/MAX+1` 边界、且本批“每 recipe 只做一个正向 unit test、暂不查边界”与之冲突后，明确选择**知情越过该条的本轮测试覆盖**：各 worktree MVP 阶段只新增一个正向 synthetic unit test，边界和反例均记 `NOT_RUN`，不能把单测通过称为完整合同、任意 boot 或真实设备支持。风险是零/多候选、错误 width/direction/task-base、伪造 public usable candidate、不完整 CFG、输入/资源失败等可能在未测路径产生误报或漏报。**偿还时机：合并各 recipe worktree 到 canonical 前补测异常、无效等价类和相关边界，并完成适用阶段门；不能以 MVP 正例替代。** 该确认不越过先设计后实现、单一权威、前批 G12b gate、独立审查、产物身份、资源终态或真实输入判据；如其它冲突出现须分别指出。用户此项裁定取代各草案中“需等知情确认”的测试范围阻断，保留其尚未实现/验证状态和合并前偿还门。
+
+**G12b 定点夹具复审（2026-12-16）。** 指定 Daybreak Blue medium writer 仅把共享 `Aarch64DecoderContractTest` 的固定向量行数同步为 39，FakeDecoder 的四个新 LDAR 正向原字映到 SPI `LDAR`，并在既有 public projection 列表末尾追加 `LDAR`；三条相邻负向原字仍走 OTHER。非作者 reviewer 按原条件静态定点复核 **CLOSED／新增阻断 0**，目标文件 `git diff --check` 通过。首轮完整门的 930／1／0／42 仍保持 FAIL，定向重跑及未到达的门尚未执行；此复审不改写测试结果。
+
+**G12b 复验与关闭（2026-12-16）。** 首轮 engine 的 930 项／1 failure／0 errors／42 skipped 保持原始证据，唯一失败的 `Aarch64DecoderContractTest` 定向重跑 **3／0 failures／0 errors／0 skipped**；没有把首轮 FAIL 记录改写成 PASS。对首次未到达的任务按同一三个 CLI 外置开关、排除 `:engine:test` 单次运行剩余 L 门，dry-run 与实际 `Delete.targetFiles` 预检限定五个既有生成目标且均无 symlink，结果 **exit 0**：K1/K2、Android host **34／0／0／3**、native AAR、API/source boundary、publication metadata、隔离 Java/Android consumer 与隔离 Android host **17／0／0／0** 均到达；根任务 124 项（39 executed／85 up-to-date）。同一新建 API31／arm64-v8a／4096-byte-page AVD 上 native authored vector 方法原始 runner **1／0／0／0**，固定完整 Mondrian boot 的 consumer LDAR 方法原始 runner **1／0／0／0**。boot 201326592 B／SHA-256 `9448f9d78460a07a2be3abb71786c75178c2c78a7fb394e3beb8d91fe26a1713`，app 私有输入同 hash；native 与 consumer 三包的本地／安装 SHA-256 分别一致，身份、runner 与脱敏终态留在 `/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/r2-g12b-20261216/`，`SHA256SUMS` 自身 SHA-256 为 `2024d41a9f4294a3b759da5e1da27483288a1642f04f8767cd985f7bcca35a41`，脱敏日志未发现用户绝对路径、boot 文件名或私钥标记。真实扫描为 `COMPLETED`、唯一 `ANDROID_BOOT/READY` 与 `BOOT_KERNEL_SLICE`（inputOffset 4096／44,443,132 B）、63 words＝54 recognized＋9 other＋0 undecoded、rawCoverageComplete=true；`get_task_cred+0x2c` 唯一公开站点是 `RECOGNIZED LDAR X19,[X10]`，imageOffset `0x1969e0`。app data、设备暂存输入和三包已清理，自建 AVD 已删除，原四台 AVD 保留且 `adb devices` 为空；`git diff --check` 通过。G12b 的**通用 typed decoder 批次门 CLOSED**；该 LDAR 站点不证明 CRED/REAL_CRED offset、其它 kernel、物理设备或 downstream production 集成。
+
+**G13 第一轮独立 design-critic（2026-12-16）。** 非作者只读核十项专属 worktree 草案、现有 effect/dataflow/value-use 与公开 Result 构造门，并对照 Linux／Android 上游语义：`REAL_CRED`、`NORMAL_PRIO`、`PI_LOCK`、`PI_WAITERS`、`PI_TOP_TASK`、`PI_BLOCKED_ON`、`SECCOMP` 的窄版 synthetic 设计无实质阻断，可进入各自剩余批准 gate；`SCHED_TASK_GROUP` 的 `G13-SCHED-OBS-01` 因普通 STR 未进入现有 task observation 而阻断，须补 opt-in STR observation 与文件/测试闭包；`ATOMIC_FLAGS` 的 `G13-ATOMIC-VALUE-01` 因 LDXR→ORR#1→STXR scalar value chain、回边/join 未有 owner/transfer 而阻断；`TASKS` 的 `G13-TASKS-VALUE-01` 因双 LDR 值到交叉 STR 的 def-use 未实现、三文件范围不足而阻断。三位原作者已受命只修各自设计，待定点复审。`CRED` 现有 coordinator synthetic 正例已从生产入口断言 `MATCH/usable` 与动态 `0x780`，本 MVP 无需重复测试；公开 `CodeMemberRelationResult` 的 CRED-specific usable 防伪门仍是集成设计债务，真实 Mondrian `PARTIAL/0 candidates` 保持 OPEN。十项共享 Coordinator／Recipes／Result 等源码，集成设计须冻结共享 effect、入口 seed、value sink 与 proof role 的唯一 owner 和顺序，不能以各隔离 worktree 的并行写入代替最终单一权威。该 critic 未编辑文件、未运行产品门；以上通过仅指设计窄版，非 caller-read／实施／真实支持批准。
+
+**G13 共享合同与集成草案（待独立复审）。** 每棵 worktree 只实现自己 relation 的窄版正向 slice，source/effect/入口 seed/值 token/候选选择各保留单一 owner：`CodeInstructionEffects` 只认证 raw/typed 指令与 effect；`CodeTaskDataflow` 只拥有 task-relative 地址、受限入口 seed 和 relation-scoped memory observation；`CodeValueUseShadow` 只拥有普通 memory-loaded value 到 return/store/call sink 的链，ATOMIC_FLAGS 的 exclusive retry scalar automaton 若获批准则局限于 `CodeTaskDataflow` 私有模式，不与普通 value-use 给同一 token 两个 owner；Coordinator 复用同一 Image reader、decoder、CFG、budget 和观测账本，按 relation 打开最窄模式；Recipes 消费已交付 evidence 做语义与唯一性判断，不第二次解码/读 Image；公开 Result 仅验证可观察的 relation-specific `usable` 不变量，不选 winner。所有数值位移均来自 Image 指令，不从 Linux 字段顺序或其它 recipe 的结果推算。仅在完整 graph/solver 中、recipe 已对两个以上位移分别形成完整且独立的语义见证并能穷尽候选集合时返回 `AMBIGUOUS/usable=false`，保留这些已证明候选；多条原始站点或相互竞争的链若破坏 recipe 所需的唯一拓扑，无法把其中任一条独立证明为该字段，则返回 `INSUFFICIENT_EVIDENCE/usable=false`，不选 winner，局部候选只作证据且不宣称穷尽；CFG、来源、raw/typed、值链或预算不完整也返回 `INSUFFICIENT_EVIDENCE/usable=false`；具名调用级 I/O／decode 失败和取消沿现有 terminal/owner 结束。CRED 现有 public 构造门债务须在合并前单独设计并补齐，不借 REAL_CRED 的结果代替。并行 worktree 只隔离写入，最终由一个指定编码 agent 按共享 effect/seed/sink 依赖和 recipe 文件冲突顺序集成，每一步保留 prior diff；任何分支的单正例及 `NOT_RUN` 边界不能在合并前被记为完整门。drgn／Volatility 3 的类型/符号表机制需要此输入缺少的 BTF 或 profile，angr/CLE 的地址与 CFG 观念已由现有有界 Image/ledger 承担，现阶段不引入框架依赖或第二套事实权威。
+
+```mermaid
+flowchart LR
+    Caller[阻塞 Java caller] --> Coordinator[Coordinator: 单次 reader/decoder/ledger]
+    Coordinator --> Effects[InstructionEffects: raw/typed effect]
+    Effects --> Address[TaskDataflow: task 地址与观测]
+    Address --> Values[ValueUseShadow: 普通值到 sink]
+    Address --> Atomic[私有 exclusive retry token]
+    Values --> Recipes[Recipes: 语义与候选唯一性]
+    Atomic --> Recipes
+    Address --> Recipes
+    Recipes --> Result[Result: relation usable 构造门]
+    Result --> Report[immutable terminal report]
+```
+
+**G13 REAL_CRED 独立 worktree 设计批准（2026-12-16，Lead 按用户既有自行批准授权）。** 原作者已沿真实阻塞 caller、自身六文件生产范围、失败／取消／资源终结与 upstream `get_task_cred` 语义完成自检；非作者只读 design-critic 对该窄版 `ENTRY_X0→ADD→LDAR→MOV→RET` 动态证据阻断 0，无源码 Java/Android caller-read `PASS`，G12b 前批门及 G13 共享 owner/status 集成阻断均 CLOSED。专属 worktree 的唯一计划已把旧 `NOT_RUN` 入口、用户单正例 waiver 和合并前偿还条件同步为当前状态。现**仅批准**指定 Daybreak Blue medium 原 recipe agent 在 `codex/recipe-real-cred-mvp` 独立 worktree 实施其计划列出的 `CodeInstructionEffects.kt`、`CodeTaskDataflow.kt`、`CodeValueUseShadow.kt`、`CodeMemberRelationCoordinator.kt`、`CodeMemberRelationRecipes.kt`、`CodeMemberRelationResult.java` 与一个 `CodeRealCredRecipeTest.kt` 正向方法，以及同批既有 release note/计划必要更新；位移只能从 Image 指令提取。若需要改 decoder/JNI、公共 DTO 结构或扩大字段语义，先停批修 L 设计。该批准不授权其它 recipe 编码、worktree 合并、真实内核支持或发布；负例/边界 `NOT_RUN` 必须在合并前偿还。MVP 先只运行该新方法的定向 unit，记录实际计数；不因这一小改动重复跑已通过的 G12b 广门。
+
+**G13 SECCOMP 独立 worktree 设计批准（2026-12-16，Lead 按用户既有自行批准授权）。** 原作者沿真实阻塞 caller 核对现有请求、`prctl_get_seccomp` 的上游 mode-first-member 语义、同步返回、失败/取消、资源终结与三文件范围；非作者 design-critic 对窄版 `SP_EL0→READ4→RET W0` 见证阻断 0，无源码 caller-read `PASS`，G12b 及 G13 共享合同门均 CLOSED。现**仅批准**原 Daybreak Blue medium recipe agent 在 `codex/recipe-seccomp-mvp` worktree 定点修改 `CodeMemberRelationRecipes.kt`、`CodeMemberRelationCoordinator.kt`、`CodeMemberRelationResult.java` 与既有 `CodeMemberRelationCoordinatorTest.kt` 的一条 SECCOMP 正向方法；原 unsupported 断言的缺失 ID 可随之机械调整。先同步 worktree 唯一计划中的 G12b、waiver、critic、caller 与本批准为当前直接入口，再编码；只运行新增单方法定向 unit 并记录四项计数。无需新增 public DTO 字段、JNI/native、依赖或独立发布身份；发现上述范围不足则停批回设计。负例/边界在合并前偿还，真实镜像与设备支持均未授权声明。本项与 REAL_CRED 在各自 worktree 独立写入，最终共享 Coordinator/Recipes/Result 差异须经单 writer 顺序集成，不能互相覆盖。
+
+**G13 STR 原字交叉复核（2026-12-16，先停受影响设计批准）。** TASKS 的 `G13-TASKS-VALUE-01` 双指针值链与 `G13-TASKS-STR-01` 精确 X64 store 设计均经原独立 critic 定点复审 CLOSED／新增同范围阻断 0；无源码 caller-read 对修订交接 PASS。由该原字问题反查其它草案，`CodeInstructionEffects.store` 对普通 OFFSET STR 进入未读取 raw word 的 `baseMemoryAccess`：SCHED_TASK_GROUP 新增 `G13-SCHED-STR-01`，须由 effect owner 增 relation-scoped exact X64 STR 原字核验并同步范围、正例与公开门；NORMAL_PRIO 新增 `G13-NPRIO-STR-01`，须同样核 W32 STR 值流 sink、范围与公开门；PI_TOP_TASK 私有效果已规划精确 X64 STR，但公开 Result 门须明示 raw class/Rt/Rn/imm12*8 对照；PI_BLOCKED_ON 已同时规划私有效果和公开核验，无新增该类阻断。REAL_CRED 的 G12b LDAR 精确路径与 SECCOMP 的三站公开 raw/typed 门未因此重开。SCHED/NORMAL/PI_TOP 的受影响设计与委派均保持未批准编码，原作者修原计划、独立 critic 定点复审后再作批准决定；不把上一轮局部 PASS 冒充当前总通过。
+
+**G13 五项独立 worktree 设计批准（2026-12-16，Lead 按用户既有自行批准授权）。** `PI_LOCK`、`PI_WAITERS`、`PI_BLOCKED_ON`、`ATOMIC_FLAGS`、`TASKS` 的各自唯一计划已具真实 caller／上游职责、动态位移 witness、失败/取消/资源终结、参考项目双向评价及 Mermaid；非作者第一轮 design-critic 与无源码 caller-read 均 PASS，后续 `G13-ATOMIC-VALUE-01`、`G13-ATOMIC-FILES-01`、`G13-TASKS-VALUE-01`、`G13-TASKS-STR-01` 均经原 critic 按关闭条件定点 CLOSED，PI_BLOCKED_ON 的 STR raw/typed 交叉复核无新增阻断；G12b 与 G13 共享合同门 CLOSED。现仅批准各原 Daybreak Blue medium recipe agent **在各自 `codex/recipe-*-mvp` 独立 worktree** 按该树唯一计划的逐文件范围实施本 relation 的窄版纵向 slice 与一个正向 synthetic coordinator unit，先在直接入口同步 G12b/waiver/critic/caller/本批准；测试只跑该新方法的定向 unit 并记录四项计数，负例/边界 `NOT_RUN` 且合并前偿还。PI_LOCK 的范围限 Effects/TaskDataflow/Coordinator/Recipes/Result；PI_WAITERS 限 TaskDataflow/Coordinator/Recipes/Result 及既列三份公共 Javadoc；PI_BLOCKED_ON 限 Effects/TaskDataflow/Coordinator/Recipes/Result；ATOMIC_FLAGS 限 Effects/TaskDataflow/ValueUseShadow/Coordinator/Recipes/Result；TASKS 限 Effects/ValueUseShadow/Coordinator/Recipes/Result。不得把本批准扩到其它 recipe、JNI/native、公共 DTO 结构、真实 Image、设备、合并或发布；获批范围不足须停批修设计。五树可并行写入，但各自默认 module build 目录独立，任何共有构建目录或最终 canonical 集成仍仅一名 writer；共享源码在集成时按单一 owner 顺序移植，不能以后一分支覆盖前一分支。
+
+**G13 第一批 worktree MVP 实施复核状态（2026-12-16）。** REAL_CRED 原 Blue medium agent 已在获批六文件加一个新正向 unit 内实施，首次 Gradle 配置因 worktree 缺 SDK 环境未进入测试（0），以 canonical 已登记 SDK 经进程环境注入后同一方法 JUnit **1／0／0／0**；此正例不等于实施复核通过。非作者只读实施 reviewer 阻断三项：`G13-REAL-COMPLETE-01` 正向候选未硬检查 `role.complete && valueUse.complete`，可能把局部链报 usable；`G13-REAL-TERMINAL-01` 多 RET／token 覆写／链形不符在 complete 时误报 NO_MATCH 而非具名不足；`G13-REAL-SCOPE-01` LDAR observation 全局开启会消耗旧 recipe 共用账本预算，应仅 REAL_CRED opt-in。原作者已停止受影响生产动作，先修 worktree L 计划，待独立设计定点复审和 Lead 续批后再改代码；现有 1／0／0／0 保留，实施门 **BLOCKED**。LDAR effect 与公开 Result 均已核 raw class/Rt/Rn／零位移，紧急 raw parity 怀疑未复现。SECCOMP 原 Blue medium agent 亦已在获批三文件和既有测试一正向方法内实施，SDK 配置首轮未入测试（0），环境注入后同一方法 **1／0／0／0**；其 Result 构造门实际从原字核 MRS、W32 LDR class/Rt/Rn/imm12*4 和 RET，故先前基于 typed-only 通用 effect 的“可伪造 usable”紧急疑虑经独立 critic 读取实现后撤回。SECCOMP 对 fake decoder 矛盾输入的实际调用级 failure 语义已在 worktree 计划同步；非作者实施复核仍进行，不能把正例通过称为最终实施 PASS。两树负例/边界及广门、真实输入、设备均 `NOT_RUN`，合并前偿还与顺序集成限制保持。
+
+**G13 SECCOMP 实施复核与 REAL_CRED 修订续批（2026-12-16）。** SECCOMP 非作者只读实施 reviewer 对照 canonical 共享基线核出增量只在获批三份生产文件及现有测试的一条正向方法和旧 unsupported ID 机械替换；唯一 `RET_W0`、完整 task/value flow、物理源链、公开 Result 的 MRS/LDR/RET 原字交叉门、owner/close 均符合窄版设计，**实施复核 PASS／阻断 0**，已执行 JUnit **1／0／0／0** 保持原证据。generic LDR effect 仍仅 typed，矛盾 DTO 可在公开构造门被拒并由现有 Coordinator 投为调用级 `Failed(RESOURCE/read_failed)`；worktree 计划已写实该失败语义，未获准宣称关系级不足。SECCOMP synthetic MVP 完成，但负例/边界及完整 L 门、真实 boot、设备、合并仍 `NOT_RUN`。REAL_CRED 三项实施阻断经原作者仅修 worktree L 计划后，原独立 design-critic 定点复审 `G13-REAL-COMPLETE-01`、`G13-REAL-STATUS-02`、`G13-REAL-OBS-SCOPE-03` 均 **CLOSED／0**；修订不扩原六生产文件或公共 DTO，仍一个正向 unit。Lead 按用户既有自行批准授权仅续批原 Blue medium agent 定点修 `CodeMemberRelationRecipes.kt` 的 complete/具名不足终态、`CodeTaskDataflow.kt` 默认关闭的 LDAR observation opt-in 与 `CodeMemberRelationCoordinator.kt` 仅 REAL_CRED 开启；不得碰其它 relation 行为。修后只重跑受影响的一个正向 unit，记录四计数，再由原非作者 implementation reviewer 按三项原条件只读复核；现有首次 1／0／0／0 与 BLOCKED 沿革不改写。负例/边界仍按用户 waiver 在合并前偿还。
+
+**G13 PI_LOCK 停批与 REAL_CRED 单正例重接线（2026-12-16）。** PI_LOCK 原 Blue medium agent 在专属 worktree 首次定向门于 Gradle 配置期缺 SDK（JUnit 0），注入 canonical SDK 后第二次到 `:engine:compileKotlin` 失败（JUnit 0）；按“同一 gate 连续失败两次即停批”未第三跑，未记 `0/0/0/0` 为通过。根因涉及新 sealed CASA effect 引起 ValueUseShadow exhaustive 兼容和 dataflow 分支错误，原作者停止代码并只修 L 计划：改用受限 `BaseMemoryAccess` 的可选 stored-value register 表示 READ_WRITE CASA、PI_LOCK relation-scoped exact atomic opt-in、旧 caller 默认仍 UNSUPPORTED；原独立 critic 正按 raw/typed、旧行为和 owner 关闭条件定点复审，Lead 续批前不得恢复构建。REAL_CRED 按三项设计复审续批修 production 后，原一条正向方法首次定向重跑 **1 test／1 failure／0 errors／0 skipped**（预期 MATCH、实际 INSUFFICIENT）：旧 unit 直接调 `CodeTaskDataflow.analyzeFixedPoint`，未传新默认关闭的 REAL_CRED LDAR opt-in，未经过 production Coordinator。Lead 仅批准在**同一**已获批正向方法内改用现有真实 Coordinator 入口验证其 relation-scoped 接线及原 offset/证据断言，不增第二测试或扩生产；失败证据保留，不将其改写为 PASS，修后只重跑该单方法。两分支负例/边界仍 `NOT_RUN`、合并前偿还。
+
+**G13 PI_LOCK 停批后续批（2026-12-16，Lead 按用户既有自行批准授权）。** 原独立 critic 对 worktree 原计划的两项合同修订定点复审阻断 0：CASA 的 exact raw/typed 类别、Rs/Rt/Rn/W32 与 task-relative 动态地址仍由 Effect/TaskDataflow/Result 各守单一责任；`BaseMemoryAccess` 仅加私有可选 stored-value register（默认 null），CASA 为 READ_WRITE 且只杀 compare/load `Rs`；PI_LOCK-only opt-in 默认关闭，旧 relation 仍得原 UNSUPPORTED/frontier，不使共享账本漂移。Lead 仅续批原 Blue medium agent 在原五生产文件与一个正向测试文件内修这两项并将“六文件生产”机械改为“五生产＋一测试”，随后恢复**一次**同一单方法定向门。两轮先前 JUnit 0／配置、编译 FAIL 仍保持历史；新门实际四计数和是否 PASS 必须另记。若第三次再失败，停止并定位根因，不机械重复。广门、真实 boot、边界及合并仍未授权为通过。
+
+**G13 REAL_CRED 与 PI_WAITERS synthetic MVP 定点状态（2026-12-16）。** REAL_CRED 原 Blue medium agent 已按续批把 LDAR observation 改为仅本 relation opt-in、正向 complete 硬门与非唯一/未知/结构不符的具名不足终态；为覆盖 production 接线，原**同一个**正向 unit 改走 `KernelScan→Coordinator`。旧直接 dataflow 测试在 opt-in 默认关闭后重跑为 **1／1／0／0**，新接线仅一次定向重跑 **1／0／0／0**；原非作者实施 reviewer 按三项原关闭条件复核 `CLOSED／新增阻断 0`，限定 diff-check 通过。REAL_CRED synthetic MVP 已具正向证据，真实 Mondrian／其它 kernel、负例/边界、广门、设备、合并仍 `NOT_RUN`。PI_WAITERS 原 Blue medium agent 按批准范围实施 `ENTRY_X0→ADD X1,#D→` 同 Image、caller asserted `rb_erase` BL target 的单角色见证与公开 `TARGET_CALL_PREFIX` 严格 usable 门；首次 SDK 配置未入 JUnit（0），首次定向方法 **1／1／0／0** 发现旧 generic proof-scope gate 先拒非 COMM target prefix，定点修正为进入 PI_WAITERS 专属严格门后同一方法 **1／0／0／0**，历史失败保留。非作者实施复核进行中；该 synthetic 正例不证明真实 helper 可发现或真实位移。两者均未合并，反例/边界合并前偿还。
+
+**G13 PI_LOCK 续批实测与 PI_WAITERS 实施阻断（2026-12-16）。** PI_LOCK 原 Blue medium agent 在 critic CLOSED 后按续批仅改五 production＋一正向 unit，CASA exact raw/typed `READ_WRITE/4` 与可选 stored-value register、PI_LOCK-only opt-in 默认关闭，未改 ValueUseShadow；只恢复一次原定向方法，JUnit **1／0／0／0**、Gradle exit 0，前两轮配置/编译未入 JUnit 的失败保持原状。非作者只读实施复核进行中，故仍不能称最终实施 PASS。PI_WAITERS 原 Blue medium agent 已按批准范围产 `ENTRY_X0→ADD X1,#D→rb_erase BL` 正例，配置期 0 项、首次方法 **1／1／0／0** 的 generic proof-scope gate 修正后 **1／0／0／0**；非作者实施 reviewer 发现 `G13-PIWAIT-ADD-SH-01`：既有 `CodeInstructionEffects` 将 A64 ADD immediate `sh` 误读 bit23（架构 bit22），公开门对 typed imm12／有效位移的比较和 bit23 固定位校验不一致，shifted ADD 可导致调用级 Failed 而非预定关系不足，且伪造保留位可能过公开门。原作者已停受影响代码，仅修独立计划把本 MVP 限为 raw sh=0 且 bit23=0，并拟在候选前不足终态及公开门拒错；Effects 不在该分支获批范围，shifted 支持须另批。待原 critic 定点复审/Lead 续批前，PI_WAITERS 实施门 **BLOCKED**，保留现有正例 PASS 与负例/边界 `NOT_RUN`，不得声称真实支持。
+
+**G13 共享 ADD/SUB immediate 原字缺口与窄版隔离（2026-12-16）。** PI_WAITERS／PI_LOCK 实施复核独立发现既有 `CodeInstructionEffects.addSubtractImmediate` 从 bit23 读取 A64 `sh`，而 ISA 定义 bit23 固定 0、bit22 选择 `LSL #12`；未移位的当前单正例仍可通过，但合法 shifted 或保留位异常会使模型位移／公开门不一致。该 shared defect 不因用户暂不跑边界而自动合规，也不能把合成正例外推到 shifted 指令。PI_WAITERS 的专属 design 修订先限 direct `ADD X1,X0,#imm12` raw bit23:22=00，并由 producer 的唯一 `ENTRY_X0` chain 与 recipe/public 双门拒错；PI_LOCK 原作者正修设计，须拒其完整角色中任何可达的非00 ADD/SUB immediate，避免较早误算污染最终未移位见证。两项实施门均暂 `BLOCKED`，原 critic 定点复审/Lead 续批前不续代码。完整修复共享 ADD/SUB effect、既有 PRIO/COMM 等消费者及对应 raw/typed/边界回归须作为单独设计门在合并或任何扩展真实支持声明前完成，不能在某一个 recipe worktree 偷改通用语义；固定 Mondrian 既有四项证据仍限其已观察的具体原字与终态。
+
+**G13 PI_WAITERS 原字形状收窄续批（2026-12-16，Lead 按用户既有自行批准授权）。** 原独立 design-critic 定点复审 `G13-PIWAITERS-ADD-SHIFT-01` 的设计关闭条件已满足：专属 `EntryDirectAdd` 链要求 `originPc==entry` 且 producer set 仅 entry 与选定 ADD，排除更早被误算的 task-base arithmetic；新计划在候选前仅接受 raw `ADD X1,X0,#imm12` 的 bit23:22=`00` 并核 Rd/Rn/imm12，偏离给具名关系级不足，公开 Result 独立拒错，三个已获批 Javadoc 同步。Lead 仅续批原 Blue medium agent 在获批 `CodeMemberRelationRecipes.kt`、`CodeMemberRelationResult.java` 与同一正向测试/计划范围内实现该窄版拒错；不改全局 `CodeInstructionEffects`、不新增第二测试。修后只重跑原一个单方法并记录四计数，再由原非作者实施 reviewer 按原 blocker 只读复核。既有 1／0／0／0 与实施 BLOCKED 沿革保留，负例/边界及共享 ADD/SUB 完整修正仍须在合并前偿还。
+
+**G13 PI_LOCK 未移位语法续批（2026-12-16，Lead 按用户既有自行批准授权）。** 原独立 critic 对 `G13-PILOCK-ADD-SHIFT-01` 的定点设计修订 `CLOSED／0`：原 Recipe 可用已读取的 role.nodes 在候选前扫描全部可达 raw ADD/SUB immediate，bit23:22 非 `00` 一律具名不足，保守排除更早 task-base 污染；公开 Result 独立拒选中 ADD 非00，不复用错误的共享 shift 解释。Lead 仅续批原 Blue medium agent 在原获批 `CodeMemberRelationRecipes.kt`、`CodeMemberRelationResult.java` 与同一正向测试/计划范围内做该拒错，不改通用 Effects、不新增第二测试；只重跑原单方法一次并交原实施 reviewer 定点复核。先前 1／0／0／0 和 BLOCKED 沿革不改，shifted 支持、负例/边界与共享 effect 正确修复仍是合并前债务。
+
+**G13 SCHED_TASK_GROUP 设计批准（2026-12-16，Lead 按用户既有自行批准授权）。** 原作者沿真实同步 caller、自身独立 worktree 的 `sched_change_group` 唯一有界角色、ENTRY_X0 task base、失败/取消与资源终结、参考双向对照及 Mermaid 自检；非作者无源码 caller-read PASS，原独立 design-critic 对 `G13-SCHED-OBS-01` 与后续 `G13-SCHED-STR-01` 两项均按原条件定点 CLOSED／0，G12b 和共享状态/owner 门 CLOSED。Lead 仅批准原 Daybreak Blue medium recipe agent 在 `codex/recipe-sched-task-group-mvp` 独立 worktree 按修订五生产文件 `CodeInstructionEffects.kt`、`CodeTaskDataflow.kt`、`CodeMemberRelationCoordinator.kt`、`CodeMemberRelationRecipes.kt`、`CodeMemberRelationResult.java` 与既有 coordinator 测试的一条正向方法实施：relation-scoped exact X64 unsigned-offset STR raw/typed effect，唯一 task-relative WRITE8 observation 与公开 raw 门；无 stored-value 来源证明时仅 MEDIUM，不能声称真实 Image 支持。先同步 worktree 直接执行入口，再只跑该单方法定向 unit/记录四计数，负例边界合并前偿还。旧普通 STR 默认 effect、JNI/native、公共 DTO 结构、其它 relation、真实 boot、合并和发布不在本批准范围。
+
+**G13 PI_WAITERS／PI_LOCK 定点实施复审与 PI_BLOCKED_ON 停批（2026-12-16）。** PI_WAITERS 原 author 在续批范围内仅修 Recipes/Result 候选前与公开 raw ADD 未移位拒错，同一正向方法 **1／0／0／0**；原非作者实施 reviewer 按 `G13-PIWAITERS-ADD-SHIFT-01` 关闭条件核 raw bit23:22、Rd/Rn/imm12、ENTRY_X0 producer set 与未修改 Effects，**CLOSED／新增阻断 0**。PI_LOCK 原 author 在续批范围内仅修 Recipes 对 role 所有可达 raw ADD/SUB immediate 的 bit23:22 检查与 Result 对选中 ADD 的独立门，同一正向方法 **1／0／0／0**；原实施 reviewer 按 `G13-PILOCK-ADD-SHIFT-01` 关闭条件复核 **CLOSED／新增阻断 0**。两项均只完成窄版 synthetic MVP，历史失败、负例/边界、共享 ADD/SUB 正式修复、广门、真实 Image、设备和合并仍按原状态保留。PI_BLOCKED_ON 原 author 首轮 direct X1/X2 store 正向 **1／0／0／0**，但非作者实施 reviewer 阻断三项：`G13-PIBO-WAITER-LINEAGE-01` 未证明 X1 未覆写而伪称 entry waiter；`G13-PIBO-DIRECT-X2-02` 派生 X2 总位移与公开 raw immediate 门矛盾会漏为调用级 Failed；`G13-PIBO-NONTARGET-STR-03` 其它 waiter STR 被专属 exact effect 错列 Unknown/frontier。该分支**实施 BLOCKED**；原作者仅修唯一计划为 entry-X1 全路径 token、候选前 direct-X2 限制、Exact/NotTarget/Contradictory effect 分类与关系级不足终态，原 design-critic 定点复审中，Lead 续批前不得续代码。首轮正例不能关闭这三项。
+
+**G13 PI_BLOCKED_ON 三项停批修订续批（2026-12-16，Lead 按用户既有自行批准授权）。** 原独立 design-critic 对 `G13-PIBO-WAITER-LINEAGE-01`、`G13-PIBO-DIRECT-X2-02`、`G13-PIBO-NONTARGET-STR-03` 的唯一计划定点复审均 `CLOSED／0`。Lead 仅续批原 Blue medium agent 在原五生产文件与同一正向 coordinator 测试/计划范围内定点修：TaskDataflow 私有 entry-X1 waiter token 在全部到达目标 store 的路径经覆写/调用/unknown/join/budget 保守传播，X2 只认未派生入口 seed；Effects 对 PI 模式的 STR 从 raw 与 typed 双侧先分 Exact/NotTarget/Contradictory，非目标保持旧 effect，不能由错误 typed mnemonic 绕开 raw 候选检查；Recipes 在候选前把身份不足映关系级具名不足，Result 只核可见原字链。修后只重跑原一条正向方法并记录四计数，再由原非作者实施 reviewer 按三项原条件复核。首轮 1／0／0／0 与 BLOCKED 沿革不改；负例/边界、广门、真实输入和合并仍未完成。
+
+**G13 NORMAL_PRIO 修订设计批准（2026-12-16，Lead 按用户既有自行批准授权）。** 原作者沿阻塞 caller、`rt_mutex_setprio` 的 normal baseline `A` 与 prio peer `B`、失败/取消/资源、单一 owner、参考双向对照和 Mermaid 自检；非作者无源码 caller-read 对修订后 A/B 与同步 report `PASS／0`，原独立 design-critic 对 `G13-NPRIO-STR-01` 的 W32 exact STR 效果/值 sink/公开门/六文件范围定点 `CLOSED／0`，G12b 与 G13 共享合同 CLOSED。Lead 仅批准原 Blue medium recipe agent 在 `codex/recipe-normal-prio-mvp` worktree 的 `CodeInstructionEffects.kt`、`CodeTaskDataflow.kt`、`CodeValueUseShadow.kt`、`CodeMemberRelationCoordinator.kt`、`CodeMemberRelationRecipes.kt`、`CodeMemberRelationResult.java`，既有 `CodeMemberRelationCoordinatorTest.kt` 中一条正向方法，以及计划已列的 `CodeAccessObservation.java` Javadoc/release note 必要说明，实施 relation-scoped exact W32 unsigned-offset STR raw/typed 门，task/value sink 同源消费，public Result 独立复算；不改变既有 PRIO recipe。先同步该树直接入口，再只跑新单方法定向 unit/记录四计数，负例边界合并前偿还；新 public DTO 字段、JNI/native、其它 relation、真实 Image、合并和发布不在范围。若需扩围停批回设计。
+
+**G13 TASKS 三项实施阻断修订续批（2026-12-16，Lead 按用户既有自行批准授权）。** 原独立 design-critic 对 `G13-TASKS-PATH-01`、`G13-TASKS-DIRECT-X0-02`、`G13-TASKS-SOURCE-RAW-03` 的原计划修订定点复审均 `CLOSED／新增阻断 0`；原首版正例 `1／0／0／0` 仍只属历史，实施审查继续 `BLOCKED`。Lead 仅续批原 Blue medium TASKS agent 在原五个 production 文件和既有 CoordinatorTest 同一正向方法内修正：ValueUseShadow 用同一 PROVEN 路径的 phase 证明两个交叉 STR 顺序相连，source LDR 仅接受未派生入口 X0；Effects 的 TASKS-only 模式在候选前精确核 LDR/MOV/STR 原字与 typed 一致，Recipes 将不完整映射具名关系不足，Result 守公开不变量。保留默认旧 relation 效果和现有公共 DTO/CFG/JNI；只重跑同一正向方法并记录四计数，再交原非作者实施 reviewer 按三项原条件复核。反例、边界、广门、真实 Image、合并仍 `NOT_RUN`，合并前偿还用户知情越过。
+
+**G13 SCHED_TASK_GROUP 两项实施阻断修订续批（2026-12-16，Lead 按用户既有自行批准授权）。** 原独立 design-critic 对 `G13-SCHED-BASE-01`、`G13-SCHED-UNIQUE-02` 在原计划的定点修订均判 `CLOSED／新增阻断 0`；首版正例 `1／0／0／0` 不构成实施 PASS。Lead 仅续批原 Blue medium SCHED agent 在原五个 production 文件和既有 CoordinatorTest 同一正向方法内修正：TaskDataflow 在候选前只允许未派生入口 X0 的直接 base，派生 base 映具名关系不足；Recipes 先统计完整 role 的所有 task-relative WRITE8，再要求唯一且入口来源正确，不能在统计前过滤 SP_EL0；Result 独立核公开 raw STR。仅重跑该单方法、记录四计数，随后由原非作者实施 reviewer 按两项关闭条件复核。其它 relation、反例／边界、广门、真实 Image、合并与发布均不借此通过。
+
+**G13 ATOMIC_FLAGS 设计回访暂停编码（2026-12-16）。** 独立 PI_WAITERS／PI_LOCK 实施复核暴露的共享 ADD/SUB immediate `sh` bit23/bit22 缺口也可能影响 ATOMIC_FLAGS 的 `ENTRY_X0→MOV→ADD +D` 子链。其原 design-critic 关闭的是 scalar setter 与 sealed-effect consumer 闭包，未覆盖这项新发现。Lead 暂不启动 ATOMIC_FLAGS 编码；原作者须先在独立 worktree 定点修订计划，说明选中 ADD 的 raw bit23:22、typed immediate 与 task-base 生产链如何在候选前和公开 usable 门各自防错，保守排除其它可达受影响 ADD/SUB 对子地址的污染；由原 critic 按该新增问题复审后再决定是否续批。不得在该 recipe 分支直接修改共享 ADD/SUB effect，既有设计 PASS 与单正例预算也不自动关闭新问题。
+
+**G13 SCHED_TASK_GROUP 续批实现待非作者复核（2026-12-16）。** 原 Blue medium agent 报告在原批准范围内把 TaskDataflow 的 exact WRITE8 前置门收紧为未派生 ENTRY_X0（origin=entry、disp=0、producer 仅 entry），不符则记录 UNKNOWN_BASE 且不观察；Recipes 先统计完整 role 的所有 task-relative WRITE8，再核唯一站来源和 exact store，并把不足映具名终态。同一正向 CoordinatorTest 单方法在独立 SCHED worktree 的 XML 为 **1／0／0／0**、Gradle exit 0，`git diff --check` 通过；此为作者报告，尚待非作者按 `G13-SCHED-BASE-01`／`G13-SCHED-UNIQUE-02` 原条件只读复核，故实施状态仍 `BLOCKED`。负例／边界、广门、真实 Image 和合并仍 `NOT_RUN`。
+
+**G13 TASKS 续批实现待非作者复核（2026-12-16）。** 原 Blue medium agent 在 TASKS 独立 worktree 报告仅按五 production 文件与既有 CoordinatorTest 单方法完成定点纠偏：Effects 的 TASKS-only exact LDR/MOV/STR，ValueUseShadow 的 direct-X0 source 与同一 PROVEN 路径 phase，Recipes 的候选前具名不足，Result 的公开交叉 store 顺序门；Coordinator 沿原接线。同一正向方法仅重跑一次，JUnit XML **1／0／0／0**、Gradle exit 0，`git diff --check` 通过。原三个实施 blocker 的非作者只读复核正在进行，当前实施仍 `BLOCKED`；互斥路径、raw/typed 矛盾等反例／边界、广门、真实 Image 与合并仍 `NOT_RUN`。
+
+**G13 NORMAL_PRIO 首版实现待非作者复核（2026-12-16）。** 原 Blue medium agent 报告仅在 NORMAL 独立 worktree 的批准六 production 文件、CodeAccessObservation Javadoc、release note 和既有 CoordinatorTest 单正例接入 exact W32 STR raw/typed effect、task/value sink、NORMAL-only coordinator、A/B recipe 与 Result 公开 raw 门。作者在定点收紧后最终单方法 XML **1／0／0／0**；该方法本批实际执行两次，未运行其它门。非作者实施审查正在进行，当前只能称作者 synthetic 正例通过；负例／边界、广门、真实 boot、设备与合并仍 `NOT_RUN`。
+
+**G13 SCHED_TASK_GROUP 非作者实施复审关闭（2026-12-16）。** 非作者只读 reviewer 对 `G13-SCHED-BASE-01`、`G13-SCHED-UNIQUE-02` 按原条件核得 **CLOSED／新增同范围阻断 0**：TaskDataflow 在 STR observation 前核 direct ENTRY_X0 的 origin、零 base displacement 和 producer 集；不符形成 UNKNOWN_BASE/不完整，Recipes 映关系级不足；完整 role 的全部 WRITE8 先计数，超一站给具名唯一性不足，Result 仍独立复算 raw/typed STR 与 candidate offset；coordinator 的 opt-in 限 SCHED。作者同一单方法 **1／0／0／0** 可作为该 synthetic MVP 正向证据。用户 waiver 下的反例／边界、广门、真实 Image、合并仍 `NOT_RUN`；本复审不把它们改成 PASS。
+
+**G13 TASKS／NORMAL_PRIO 实施阻断与合同内纠偏续批（2026-12-16，Lead 按用户既有自行批准授权）。** 非作者只读 reviewer 对 TASKS 原三项复核：`G13-TASKS-PATH-01`、`G13-TASKS-SOURCE-RAW-03` CLOSED，`G13-TASKS-DIRECT-X0-02` 仍 BLOCKED；ValueUseShadow 的 source 资格虽核 ENTRY_X0/origin/raw Rn0，却未核 `producerPcs=={entry}` 和 observation 总位移等于 exact raw LDR imm12*8，先调整 X0 后读会通过私有候选并在 Result 构造异常。该两项前置条件已在 TASKS 获批修订设计中明定，Lead 仅续批原 Blue medium agent 在 `CodeValueUseShadow.kt` 与原同一正向方法/计划内补 source 资格门，偏离给 `DIRECT_ENTRY_X0_REQUIRED`、关系级不足，不改 Result/TaskDataflow/Effects；只重跑原方法一次、记录四计数，交同一非作者 reviewer 定点复核。NORMAL_PRIO 非作者首轮实施复核对 `G13-NPRIO-STR-01` 判 BLOCKED：Effects 只在 typed 已是 W32/OFFSET/无 writeback 时进入 exact 路径，raw W32 候选加矛盾 typed 可退旧泛型 STR、漏为 `NO_MATCH`。获批设计已有“相关 raw/typed 矛盾 Unknown/frontier、具名不足、不能 fallback”的明确要求；Lead 仅续批原 Blue medium agent 在 `CodeInstructionEffects.kt` 与原同一正向方法/计划内把 NORMAL 模式相关 STR 先统一分类，raw W32 候选的 typed 矛盾给 Unknown/frontier，并保持旧 relation 默认路径不变；只重跑原方法一次、记录四计数，交同一非作者 reviewer 定点复核。两项均无设计目标、公共合同、owner 或失败语义的新变更，故按已批准原设计纠正实施，不另立 L 设计；不得新增第二测试或跑边界/广门。两项历史 `1／0／0／0` 仍只为作者正例，当前实施 BLOCKED，合并前偿还 waiver。
+
+**G13 PI_TOP_TASK 三项设计阻断关闭与实施批准（2026-12-16，Lead 按用户既有自行批准授权）。** 原独立 design-critic 对 direct ENTRY_X0 LDR/STR 候选前 `origin=entry/disp=0/producers={entry}`、PI_TOP-only exact X64 LDR/MOV/STR raw/typed 与 public peer/copy/STR/roles/proof 独立门、record 后矛盾关系级不足而真实 I/O/decode/cleanup 调用级 Failed 三组修订逐项定点判 `CLOSED／新增阻断 0`。原无源码 caller 体验、参考双向评价、作者 owner/失败/取消/资源自检与六文件闭包沿原 L 设计保留。Lead 仅批准原 Blue medium agent 在 PI_TOP 独立 worktree 的 `CodeInstructionEffects.kt`、`CodeTaskDataflow.kt`、`CodeValueUseShadow.kt`、`CodeMemberRelationCoordinator.kt`、`CodeMemberRelationRecipes.kt`、`CodeMemberRelationResult.java`、计划/release note/MASTER 和一个 `CodePiTopTaskRecipeTest.kt` 正向方法内实施修订 synthetic MVP；默认其它 relation 不漂移，若需 decoder/JNI/新 public DTO/第七生产文件先停批回设计。只跑该一方法定向 unit 并报四计数，交非作者实施审查。反例／边界合并前偿还，真实 boot、设备、广门、合并与发布不由本批准通过。
+
+**G13 ATOMIC_FLAGS 共享 ADD 缺口设计关闭与实施批准（2026-12-16，Lead 按用户既有自行批准授权）。** 原独立 design-critic 对新发现的 ADD/SUB `sh` bit23/bit22 缺口定点复审 `CLOSED／新增阻断 0`：原计划在候选前只认 selected ADD raw bit23:22=`00`，核 X64 ADD/S0、Rn/Rd/imm12、typed 与 D，并将其它可达 child arithmetic 可能污染链且无已证覆盖者映具名关系不足；公开 Result 从 selected record 独立重核 ADD 原字与 typed，保持地址 owner/scalar owner 分离和六文件 sealed-effect consumer 闭包。原 scalar setter/loop 设计 critic 已 CLOSED，非作者 caller-read PASS，作者参考双向评价和资源/终态自检无新 owner。Lead 仅批准原 Blue medium agent 在 ATOMIC_FLAGS 独立 worktree 的六 production 文件 `CodeInstructionEffects.kt`、`CodeTaskDataflow.kt`、`CodeValueUseShadow.kt`、`CodeMemberRelationCoordinator.kt`、`CodeMemberRelationRecipes.kt`、`CodeMemberRelationResult.java`，既有 CoordinatorTest 一个正向方法及计划/release note 必要说明内实施窄版 synthetic MVP；不改共享 ADD/SUB effect 的通用语义，不增 API/JNI/decoder，若范围不足先停批回设计。只跑该单方法、记录四计数并交非作者实施审查；shifted/malformed/边界反例、广门、真实 boot、设备和合并仍 `NOT_RUN`。
+
+**G13 TASKS 定点实施复审关闭（2026-12-16）。** 原非作者只读 reviewer 对唯一残余 `G13-TASKS-DIRECT-X0-02` 按原条件复核 **CLOSED／新增同范围阻断 0**：ValueUseShadow 在 source 资格阶段要求 ENTRY_X0、origin=entry、producer 集仅 entry，并要求 observation 总位移等于 exact LDR raw imm12*8；ADD/MOV 派生 X0 在候选前形成 `DIRECT_ENTRY_X0_REQUIRED`，exact effect 缺席仍按 `SOURCE_ENCODING_CONFLICT`，Recipes 都投影为关系级不足。原已关闭的 PATH-01/SOURCE-RAW-03 未被该修正破坏，作者只重跑同一单方法 **1／0／0／0**。TASKS 因而达到本轮 synthetic MVP 的设计/单正例/实施复核范围；反例、边界、广门、真实 Image、合并与发布仍 `NOT_RUN`，不能据此称完整支持。
+
+**G13 NORMAL_PRIO 合同内纠偏待非作者复核（2026-12-16）。** 原 Blue medium agent 报告仅在 NORMAL worktree 的 `CodeInstructionEffects.kt` 与计划内修复 `G13-NPRIO-STR-01`：NORMAL flag 下先分 raw W32 unsigned STR candidate 与 typed W32 OFFSET candidate，任一侧候选都进入 exact 闭包，矛盾给 Unknown/frontier，不再落回普通 `baseMemoryAccess()`；默认 flag=false 路径不变。只重跑原正向方法一次，JUnit XML **1／0／0／0**、Gradle exit 0，diff-check 通过。原非作者 reviewer 尚未复核，故实施仍 `BLOCKED`；反例／边界、广门、真实 boot 与合并仍 `NOT_RUN`。
+
+**G13 NORMAL_PRIO 非作者实施复审关闭（2026-12-16）。** 原非作者只读 reviewer 对 `G13-NPRIO-STR-01` 按关闭条件复核 **CLOSED／新增同范围阻断 0**：NORMAL flag=true 下 raw W32 STR 或 typed W32 OFFSET 任一是目标候选，都强制进入 exact raw/typed 闭包；raw W32+typed W64/错地址与 typed W32+错误原字均给 Unknown，TaskDataflow 形成 UNKNOWN_EFFECT/不完整，Recipes 交付具名 `INSUFFICIENT_EVIDENCE/usable=false`，不再因旧泛型 fallback 得 `NO_MATCH`；flag=false 旧路径不变。作者同一正向方法最终 **1／0／0／0**。这关闭本轮 NORMAL synthetic MVP 的实施阻断，不证明用户 waiver 下暂缓的反例／边界或任何真实 boot 支持；广门、合并和发布仍 `NOT_RUN`。
+
+**G13 CRED 沿用正例的本树单方法证据（2026-12-16）。** CRED 独立工作树没有本批新增 production/test 源码，沿用既有 `credRecipeRequiresSpEl0AndFullTypedOperationFlow` 的 synthetic `MATCH/usable/0x780` 正例。首次 Gradle 在 Android SDK 未配置时于 `:android` 配置阶段 exit 1，目标 JUnit 未启动且无 XML；原 recipe agent 只用进程级 `ANDROID_HOME` 恢复配置，实际仅运行该目标方法一次，Gradle exit 0、JUnit XML **1／0／0／0**，未改仓内配置或源码。此证据补齐本轮每 recipe 一项正向 unit 的工作树记录，不改变固定 Mondrian boot 上 CRED `PARTIAL/INSUFFICIENT_EVIDENCE/0 candidates` 的真实观察；CRED 新真实 recipe、反例/边界、广门与合并仍 `NOT_RUN`。
+
+**G13 PI_TOP_TASK 首版实现与配置期失败（2026-12-16）。** 原 Blue medium agent 报告仅在获批六 production 文件、一个新 `CodePiTopTaskRecipeTest.kt` 正向方法及计划/MASTER/release note 范围实现 PI_TOP exact LDR/MOV/STR、direct ENTRY_X0、ENTRY_X1 donor store lineage、Recipe 与独立 public 构造门；非作者实施审查已启动，不能先记 PASS。原定向 Gradle 首次在独立工作树的 `:android` 配置期因 SDK 环境未设 exit 1，**JUnit 0 项、无 XML**，不是一次测试失败也不构成方法通过。Lead 仅准原代理用进程级 `ANDROID_HOME` 恢复并实际运行同一方法一次，记录四计数；若编译/方法再失败则停批定位，不扩大到其它测试。反例／边界、广门、真实 boot 与合并仍 `NOT_RUN`。
+
+**G13 ATOMIC_FLAGS 连续两次配置／编译失败后的根因续批（2026-12-16，Lead 按用户既有自行批准授权）。** 首次 Gradle 在 `:android` 因 SDK 路径未配置 exit 1，第二次进程级 `ANDROID_HOME` 已到 `:engine:compileKotlin`，因 Effects 宽泛替换把 `zeroSourceMove` 误改为引用不存在的 memory/width，以及 TaskDataflow nullable membership 表达式语法错误 exit 1；两次 **JUnit 均 0、无 XML**。原 Blue medium agent 按同门两败纪律停批，静态还发现 `subtractShiftedRegister` 同类误替换，已将两个非 LDXR helper 恢复旧 `GprWrites`，只保留 LDXR/STXR/ORR 的原获批 structured effect，并把 nullable expression 明确改为 `written != null && written in chainRegisters`；Lead 只读核获批位置与 `git diff --check`，根因已定位且修正限原六文件合同。Lead 仅恢复一次原单方法定向 Gradle 门，使用进程级 SDK，记录实际编译/测试终态与 XML 四计数；若仍失败，再停批定位，不机械重复。独立实施复核、反例/边界、广门、真实 Image 与合并仍未通过。
+
+**G13 ATOMIC_FLAGS 恢复门真实失败（2026-12-16）。** Lead 在原代理因模型使用额度终止后只读检查 ATOMIC worktree 现存 `engine/build/test-results/test/TEST-io.github.nickji2019.kernelsymbolextractor.internal.code.CodeMemberRelationCoordinatorTest.xml`：唯一 `atomicFlagsCopySeccompTestAndSetWitnessProducesUsableCandidate` 已进入 JUnit，实际 **1 test／1 failure／0 errors／0 skipped**，断言期望 report `COMPLETE`，实际为 `PARTIAL`、ATOMIC_FLAGS `INSUFFICIENT_EVIDENCE`、具名 `code_member_relation.atomic_flags_incomplete` 且无候选。此第三门不能记 PASS；生产编译至少到达该测试执行，但尚未有根因定位或非作者实施复核结论。按续批失败条件立即停批，保留原 XML 与源码，不自行改测试 oracle、扩大语法或重跑。指定编码代理额度恢复并完成根因定位／适用审查后才可决定下一次定点修正；负例、边界、广门、真实 Image、合并仍 `NOT_RUN`。
+
+**G13 PI_TOP_TASK 非作者实施初核阻断与停批（2026-12-16）。** 同一方法两次尝试分别在 SDK 配置和 javac 缺失私有 `validPiTopAccess(...)` helper 时失败，JUnit 均 0；原作者在停令到达前已在原 `CodeMemberRelationResult.java` 定点补 helper，但尚未重新编译，不能改记 PASS。非作者只读实施 reviewer 在冻结文件上指出至少三项同范围实质阻断：① Recipes 将完整 role.nodes 纳入 public chain，但 Result 强制首站 LDR、倒数第二站 STR、末站 RET；合法 BTI 前缀或 store 后额外站点可能在私有候选通过后抛 public 构造异常并漏为调用级 `RESOURCE`，需在候选前只交可公开精确链或将不符合公开形状映关系级不足；② 完整且无读／写／donor witness 被一律 `INSUFFICIENT`，获批合同要求完整无匹配为 `NO_MATCH`、多个完整匹配为 `AMBIGUOUS`，需在候选前按完整性／见证数分层；③ PI_TOP exact LDR/STR effect 对 raw Rt31 可接受 typed XZR，而 Result 只认 plain GENERAL，需在 effect/recipe 候选前拒零寄存器并保持关系级不足。原 reviewer 尚未给最终审查结论，以上条件不得据此自行标记 CLOSED；原作者已冻结，不第三次跑门，不回退 helper。指定编码代理额度恢复、原审查条件完整收口并获 Lead 定点续批前不续实现。反例／边界、广门、真实 Image 与合并仍 `NOT_RUN`。
+
+**外部参考回访：LSPrivilege PR #721 的 Code 分析启示（只读调查，不改本批设计/批准，2026-12-16）。** [PR](https://github.com/LSPosed/LSPrivilege/pull/721) 用 kallsyms 唯一符号和有界反汇编定位 `mm_cache_init→kmem_cache_create_usercopy`，从目标 BL 的 W1/X1 最后有效定义恢复大小，遇未解析写入／中间调用则放弃测量；`rt_mutex_init_waiter` 的入参也用类似的 call-site seed。其审查曾发现先取首次 MOV、忽略 W/X alias、MOVK lane、无关 BL 等会误报，说明 KSE 应复用已有 typed decoder、固定 CFG 与定义链，在语义 sink 处判读，并把 unknown/join/截断保持不足；不能照搬该 PR 的 objdump 文本 regex 和固定 12 行回看。[derive.rs](https://github.com/LSPosed/LSPrivilege/blob/7f07ca5742ffd7b6428b7957b2fc2890076ce107/tools/extract_rs/src/derive.rs#L61-L164) 中测得的 `mm_struct` SLUB stride 是真实代码推导，但 [symbols.rs 的十五个 task 位移](https://github.com/LSPosed/LSPrivilege/blob/7f07ca5742ffd7b6428b7957b2fc2890076ce107/tools/extract_rs/src/symbols.rs#L150-L167) 来自 reference BTF 家族常量，[main.rs](https://github.com/LSPosed/LSPrivilege/blob/7f07ca5742ffd7b6428b7957b2fc2890076ce107/tools/extract_rs/src/main.rs#L545-L553) 在 release train gate 下补空值，不是逐 Image 的 `CODE_INFERRED`；家族 profile、镜像测量和调用者设备成功须保留不同来源与判据。该调查不授权 KSE 加家族 offset fallback、文本 regex 或扩展当前 G13 recipe 范围。
+
+**G13 编码代理模型更换与权限记录。** 用户将原指定 Daybreak Blue medium 改为 `gpt-5.6-sol` medium，并在被告知当前代理接口只有 model/reasoning、没有可设置或核验的 Daybreak 运行标识后，明确允许使用目录中的 `gpt-5.6-sol` medium 编码且接受 Daybreak 状态无法核验。Lead 仍只负责设计、协调、计划与审查，PI_TOP_TASK／ATOMIC_FLAGS 后续代码仅交此指定编码模型的独立代理；原实施 blocker、两次失败停批、ATOMIC 第三门 1／1／0／0、PI_TOP JUnit 0、单正例 waiver 与合并前偿还均保持原状。此模型授权不代替任何设计复审、实施复核或测试通过。
+
+**G13 PI_TOP_TASK 三项实施 blocker 的设计修订待复审。** 原非作者实施 reviewer 在冻结 PI_TOP worktree 最终判 `BLOCKED`：私有全 role chain 与公开 `LDR/MOV*/STR/RET` 形状不一致可能漏为调用级 RESOURCE，PI_TOP exact 访存接受 raw Rt31/XZR 而 public 拒绝，且完整零／多见证被一律归不足。Lead 已在该 worktree 原 L 计划定点修订直接入口：MVP 只认全角色恰为 `LDR/MOV*/STR/RET` 且相邻 PROVEN、单入口/唯一 RET 的窄 grammar；PI_TOP-only exact effect 在候选前拒 Rt31/ZERO；Coordinator 将全部 eligible store PCs 送同一次 value solve，Recipe 在完整性之后按零／唯一／多物理匹配分类 `NO_MATCH/MATCH/INSUFFICIENT`，多匹配空 candidates；恰一匹配还须过精确全角色链门与末站 RET X30 的私有及公开 raw/typed/PC 双重核验，任何私有/public 不一致先映具名关系不足。原 `validPiTopAccess` helper 是两次 JUnit 0 后的未编译静态修正，不记 PASS。该修订需原独立 design-critic 定点复审并由 Lead 续批，之前 PI_TOP 不续代码/测试；用户单正例 waiver、真实 Image 和合并门不变。
+
+**G13a 三项实施阻断设计复审与 Lead 续批（2026-12-22）。** 非作者无源码 caller 定点复审 PASS／阻断 0；非作者只读 design-critic 对 `G13-PITOP-CHAIN-01`、`G13-PITOP-ZERO-02`、`G13-PITOP-STATUS-03` 逐项判 CLOSED、新实质阻断 0。Lead 按用户已授权的自行批准机制，批准仅由 `gpt-5.6-sol` medium 编码代理在本隔离 PI_TOP worktree 的原六 production 文件、同一个 `CodePiTopTaskRecipeTest` 正向方法及本计划／release note 内修正上述三项，Daybreak 状态无法核验已获用户知情允许。仅重跑该同一正向方法并记录实际四计数、exit 和终态，之后交非作者只读实施复审。此批准不扩大为多链、真实 boot、Android/设备、广门、合并或发布；负例和边界仍按已记录 waiver 在合并前偿还。
+
+**G13 ATOMIC_FLAGS 四项实施阻断的 L 修订待复审（2026-12-22）。** 同一正向方法实测 **1／1／0／0**，关系不足，非作者实施 reviewer 指出 terminal RET 假冲突、scalar 未按 CFG 全入边 fixed point、child producer 集仅做包含检查、公开门仅逐字核 ADD 四项。Lead 已在 ATOMIC_FLAGS 隔离树的原 L 计划定点写 `G13-ATOMIC-REPAIR-01..04`：仅已认证无后继 RET 的无消费者 task/scalar 合流例外；同一图/账本四阶段 scalar 全入边传播；选中 ADD/LDXR/STXR 的精确 producer 集；公开九站 raw/typed/PC 独立门。caller/critic 复审和 Lead 续批未完成前不续码。用户单正例 waiver 须合并前偿还，真实 boot、设备和发布仍 `NOT_RUN`。
+
+**G13 ATOMIC_FLAGS L 修订复审与 Lead 续批（2026-12-22）。** 非作者无源码 caller 体验 PASS／阻断 0；非作者只读 design-critic 对 `G13-ATOMIC-REPAIR-01..04` 判 CLOSED／新增同范围阻断 0，并确认私有 candidate 前九站 exact raw/typed gate 与公开 Result 九站独立门各有 owner。Lead 按用户既有自行批准授权，仅批准 `gpt-5.6-sol` medium 代理在 ATOMIC 隔离树原六 production 文件、同一正向方法和计划/release note 内实施四项修复；Daybreak 状态无法核验获用户知情允许。先定点确认原失败首因，只重跑该方法并记四计数/exit/terminal，后交非作者实施审查。用户单正例 waiver 合并前偿还；广门、真实 boot、Android/设备、合并、发布不由本批宣布通过。
+
+**G13 PI_TOP_TASK 窄实施门 CLOSED（2026-12-22）。** 指定 `gpt-5.6-sol` medium writer 按三项复审批准修复 PI_TOP 隔离树；同一个 synthetic 正向方法一次实际执行，JUnit XML **1／0／0／0**、exit 0、断言 terminal `COMPLETE`。Lead 只读核 XML 与 `git diff --check` exit 0；非作者只读实施 reviewer 逐项复核私有 exact RET/Rt31、全角色单链及 PROVEN、全部 store sink/零多终态和公开 RET 门，判 PASS／新增同范围实质阻断 0。此结论只关闭 PI_TOP synthetic 正向窄门；用户 waiver 的反例/边界须合并前偿还，广门、真实 boot、Android/设备、合并与发布 `NOT_RUN`。
+
+**G13 ATOMIC_FLAGS 窄实施门 CLOSED（2026-12-22）。** 指定 `gpt-5.6-sol` medium writer 按四项复审批准在 ATOMIC 隔离树修复：先只读确认原正例 `RET X30` 无消费者合流首因，再定点实现 task/scalar 专属终端例外、全 PROVEN 入边 scalar fixed point、精确 child producer 和私有/公开九站原字门。同一正向方法最终 XML **1／0／0／0**、exit 0、测试断言 `COMPLETE/MATCH/usable=true`；Lead 只读核 XML 与 `git diff --check` exit 0。非作者只读实施 reviewer 对 `G13-ATOMIC-REPAIR-01..04` 判 CLOSED／新增同范围阻断 0。原失败 **1／1／0／0** 保留沿革。此结论仅关闭 ATOMIC synthetic 正向窄门；负例/边界按用户 waiver 合并前偿还，广门、真实 boot、Android/设备、合并、发布仍 `NOT_RUN`。
+
+**G13 十一树单正例证据复核（2026-12-22）。** Lead 从当前 `git worktree list --porcelain` 复核 `CRED`、`REAL_CRED`、`SECCOMP`、`PI_WAITERS`、`PI_LOCK`、`PI_BLOCKED_ON`、`TASKS`、`SCHED_TASK_GROUP`、`NORMAL_PRIO`、`PI_TOP_TASK`、`ATOMIC_FLAGS` 十一棵 recipe 独立树均仍存在且各自 branch HEAD 为建立时 `9d4a7778...`；逐树读取现存唯一目标 JUnit XML，十一项各为 **1 test／0 failures／0 errors／0 skipped**，且对应测试源码中的单一方法覆盖本 relation 的 `MATCH/usable` 断言。canonical、PI_TOP 和 ATOMIC 三树 `git diff --check` 均 exit 0。此核对只确认当前隔离工作成果和 synthetic 正向证据；各树尚未顺序集成，用户 waiver 的反例/边界和适用广门仍为合并前债务，真实 boot/设备与发布证据不能由这十一项推断。
+
+**G13 测试例外解除与下一批直接入口（2026-12-22，用户裁定）。** 用户明确说“解除测试限制，继续”，取代 2026-12-15 仅为 synthetic MVP 准许的“每 recipe 只做一个正向 unit、暂不查边界”测试覆盖例外；该历史确认与原单正例结果保留为沿革，不再限制后续编写/运行测试。下一批先在各隔离树补齐《软件工程守则》§8、`engineering-standards.md` §7 对相应 recipe 的正常／异常、有效／无效等价类与相关 `0/1/MAX/MAX+1` 边界，重点验证 raw/typed 矛盾、来源/值链、CFG/join/预算、public usable 门及关系级与调用级失败分层；不把测试数量机械等同覆盖质量。每项沿其现有 owner/测试入口写 M 级变更说明与期望终态，测试揭出实质公共合同、owner 或失败语义变化时停止该项并回 L 级设计/独立 critic；测试充分性及实施由非作者复核。隔离树可并行写入且各 build 目录独占，共享源码最终仍需 L 级顺序集成设计、无源码 caller 体验、独立 critic、Lead 批准和单一 writer。此裁定没有自动证明真实 boot offset、Android 设备行为、下游消费或发布，也没有授权 commit/push/tag/release。
+
+**G13 下一批 M 级测试设计与 Lead 窄批批准（2026-12-22）。** 三名非作者只读调查者已逐树核当前合同、原正例、测试夹具和实施审查；本批只修改相应隔离树既有 `CodeMemberRelationCoordinatorTest.kt`／`CodeRealCredRecipeTest.kt`／`CodePiTopTaskRecipeTest.kt`、公开对象反例的既有 `CodeMemberRelationModelTest.java`，或共享既有 `CodeFixedPointTest.kt`，不改 production。作者沿真实 `KernelScan→Coordinator→Result` 自检：用独立 raw word 与 typed DTO、断言 terminal、relation status、candidate 数、usable、具名诊断和 owner close；输入/decoder/cleanup/取消分别断言调用级终态，不能把拒正仅写成“不抛异常”。与本 G13 已登记的 Linux/Arm、drgn、Volatility、angr/CLE 概念反向对照：测试只检现有有界 Image/CFG/definition-use、类型与 bytes 来源分离，不引入外部 IR、profile、第二 decoder、测试专用 production fallback 或新依赖。P0 探针先运行，若复现合同或失败语义缺口即冻结受影响树并回原等级设计，保留失败 XML；其余树独立推进。各树一 writer／buildDirectory，先运行目标测试类和受影响 shared tests，最后按改动面执行适用 gate 并报四计数；两次连续同门失败停批定位。
+
+| 隔离 recipe | 首批 P0 探针与预期 | 相关正常／异常边界及补偿 |
+|---|---|---|
+| CRED | 先运行已有 MATCH／NO_MATCH／AMBIGUOUS、frontier、物理冲突、失败/取消/close 与 fixed-budget 0/1/MAX/MAX+1 corpus，核当前结果；公开 `usable` 缺 CRED 专属构造门，不以测试批次直接改公共对象。 | CRED-specific label/READ8/WRITE8/同位移/原字/typed/proof 防伪先走另立 L 设计和独立 critic，再补公开伪造与 producer 拒正。 |
+| REAL_CRED | ADD/LDAR/MOV/RET 任一 raw/typed、来源、覆写、额外 RET 或裁窗矛盾须具名不足、空候选，不漏为调用级 RESOURCE。 | 未移位 ADD 的 D=0/1/4095 有效，4096 超 grammar；预算前沿、公开四站原字/role/proof 篡改和 owner 终结。 |
+| SECCOMP | W0 返回来源被覆写、错 MRS base、重复 RET/裁窗须关系不足；伪 raw LDR 与 typed 矛盾的**现行**调用级 Failed 须先记录，若要改为关系不足需 L 级失败语义设计。 | W32 unsigned LDR D=0/4/0x3ffc 有效；1/0x4000 无法编码；公开 MRS/LDR/RET、方向、宽度、proof/PC 篡改和失败/取消资源终态。 |
+| PI_WAITERS | 位移 raw bit23:22 非 00、Rn/Rd/imm12 与 typed 错配须 `pi_waiters_add_unshifted_required`；错误 `rb_erase` 绑定/BL target、两个 BL、X1 覆写不得 usable。 | ADD D=0/1/4095 有效、4096 拒；公开 BL target、symbol evidence、imageOffset 极值与 proof/PC、裁窗/预算/close。 |
+| PI_LOCK | selected 或更早可达的 shifted/保留位 ADD/SUB 须 `pi_lock_add_sub_immediate_unsupported`，CASA 寄存器/宽度/基址矛盾不得 usable。 | ADD D=0/1/4095 有效、4096 拒；CASA 访存偏移恒零，重复/缺 CASA 与公开 proof/原字伪造、预算/资源。 |
+| PI_BLOCKED_ON | X1 覆写/call/join、派生 X2、raw/typed contradictory、非目标 STR、重复同位移 store 各守其具名不足；两个独立完整位移按现合同 AMBIGUOUS/不可用。 | X64 STR D=0/8/0x7ff8 有效；1/0x8000 拒；公开方向/宽度、role、offset、原字/PC 与失败/取消。 |
+| PI_TOP_TASK | 零 MOV 是有效下界；无 donor 或错位移的完整单链为 NO_MATCH；额外节点/站点、Rt31、伪 MOV/RET、派生 X0 均具名不足且空候选，不能泄为调用级 Failed。 | X64 LDR/STR 同位移 D=0/8/0x7ff8 有效、1/0x8000 拒；裁窗/预算与公开 chain/role/proof/原字反例。 |
+| NORMAL_PRIO | 两条 LDR 的 raw imm12 与 typed A/B 不一致**可能伪造 MATCH**，先以真实入口探针复现；raw W32 STR+typed 矛盾须具名不足，不能 fallback。 | A/B 各为 W32 4-byte 对齐且不同：0/4/0x3ffc，有效最大 A 配较小 B；1/0x4000 拒；完整无三元组 NO_MATCH，多三元组/错 peer/CMP/join 不足；公开三站与 proof 篡改。 |
+| SCHED_TASK_GROUP | 派生 X0、第二条 task-relative WRITE8（含 SP_EL0 来源）、raw/typed STR 矛盾不得 usable；Rt31/XZR 按已批准合同单独核。 | X64 STR D=0/8/0x7ff8 有效，1/0x8000 拒；完整零 WRITE8 NO_MATCH，未知/裁窗/预算不足；公开 MEDIUM/role/offset/原字篡改。 |
+| ATOMIC_FLAGS | 完整但无满足项的合同是 NO_MATCH，先探测当前 recipe 是否误投不足；额外边进入 ORR/STXR、终端前 join、retry 绕过 LDXR 与九站 raw/typed 矛盾均不得 usable。 | ADD 与 current X64 LDR 的交集 D=0/8/…/4088；1/4095 不对齐、4096 超 ADD 上限；bit0/status/base/producer/retry 与公开九站/预算/资源反例。 |
+| TASKS | 互斥/逆序交叉 STR、派生 X0、source token 覆写、raw/typed 矛盾须具名不足；缺链按本合同也为不足。 | 双 X64 LDR 的 base D=0/8/…/0x7ff0；1/0x7ff8 不符合双读取；公开 checked D+8、四站 proof、顺序/原字/PC、预算/取消。 |
+
+共享 `CodeFunctionWindow` 零长/未对齐/越 Image、数值 checked overflow、reader I/O、decoder Failed、close failure、中断及账本 limit/limit+1 由现有 contract/fixed-point 测试只覆盖一次；每个 recipe 另取至少一例将相关 frontier 投影到其 relation，不复制数千条指令。上述边界来自相关指令**可编码交集**，不是把任意 64-bit 最大值强加给字段；每项 `MAX+1` 必须能以相邻合法编码/错误 DTO 或共享预算实现，不能写不可表示的正常正例。此设计只批准测试补偿与诊断，不预先批准公共/共享 production 修复、真实 Image 支持、合并或发布。
+
+**G13 第一轮 P0 实测停批（2026-12-22）。** NORMAL_PRIO 隔离树的两项定向反例首轮 Gradle exit 1、JUnit **2／2 failures／0 errors／0 skipped**：baseline LDR raw 位移 `0x7c` 而 typed `0x80` 时，实际仍 `COMPLETE/MATCH/1 candidate/usable=true/diagnostics=[]`，证实两条 LDR 缺私有/public raw/typed 双门，可伪造 usable；该项保持阻断测试，不改生产或 oracle。另一 raw W32 STR＋typed X64 反例实际 `PARTIAL/INSUFFICIENT_EVIDENCE/0/usable=false` 且 `unknown_effect`、`join_conflict`，符合 fail-closed 合同；作者误断言 `COMPLETE` 后按 Lead 定点纠正仅该测试 terminal oracle，单独重跑 exit 0、当前 XML **1／0／0／0**，首轮失败数留本段和分支计划沿革而不冒充当前 XML。ATOMIC_FLAGS 隔离树的完整十站 CFG、READ8 改 child base 的无匹配反例定向 exit 1、XML **1／1／0／0**：合同预期 `COMPLETE/NO_MATCH`，实际 `PARTIAL/INSUFFICIENT_EVIDENCE`、`atomic_flags_current_read_unproven`；证据完整与语义无匹配被同一 reason 混归不足。两项均暂停受影响测试/生产，须各自先修 L 级 owner/失败语义设计、无源码 caller 和独立 critic，再续编码；其余树不受此停批影响。单正例历史 PASS 不覆盖这些实测反例。
+
+**G13 NORMAL_PRIO P0 的 L 设计修订待复审。** Lead 已在 NORMAL 隔离树原计划定点写 `G13-NPRIO-LDR-RAW-02`：NORMAL-only effect 对两条 W32 LDR 也以 raw/typed 双侧分类并核 class/Rt/Rn/imm12×4，不得退 typed-only；TaskDataflow/ValueUseShadow 消费同一 exact effect，三条访存 observation 在候选前须 direct ENTRY_X0/零 base displacement/单一 entry producer 且 total 位移等于原字；public Result 独立核公开链两个 LDR 原字与 A/B，保留原 STR 门。该修订改变 public usable/failure 闭包，原 P0 false usable 测试保留，非作者无源码 caller 和独立 design-critic 复审、Lead 续批前 NORMAL 不续代码/测试。其它 relation/default effect、真实 boot 与合并门不借此改变。
+**G13 第二轮 P0 实测分流（2026-12-22）。** SECCOMP 隔离树补足 W0 覆写、错误 MRS base、双 RET、裁窗/未知 CFG、raw/typed、D=0/4/0x3ffc 有效及 1/0x4000 无效、公开 DTO 篡改和 decoder close；首次 P0 **2／1／0／0** 仅因测试误判未知 CFG 的主诊断，修正 oracle 后 P0 **2／0／0／0**，新增目标 **5／0／0／0**，最终受影响 Coordinator **39／0／0／0** 加 Model **8／0／0／0**，合计 **47／0／0／0**、Gradle exit 0，仅该树测试补偿完成，未合并。REAL_CRED 首轮类 **7／5／0／0**，其中三项 ADD/MOV/RET raw/typed 矛盾漏为调用级 Failed 而非预定关系不足，LDAR 矛盾已有 fail-closed；另两项额外 RET/token 覆写是测试 terminal 误判，改为实际 PARTIAL 后各单方法 **1／0／0／0**。其余矩阵与生产修复暂停，须先 L 级失败分层设计。PI_WAITERS P0 **4／3／0／0**：公开 UInt64 imageOffset/PC 映射可被回绕坐标骗过 usable，为真实公共门缺口；两项 producer 反例已关系级拒绝，但测试误把具名 message 当 `code()`，待核合同后仅修该测试 oracle，公开坐标修复须 L 设计。PI_TOP_TASK P0 **4／1／0／0**：零 MOV、额外站点、伪 MOV/RET 等探针通过；完整三站无 donor 应 `COMPLETE/NO_MATCH`，实为 PARTIAL，源码只读定位到 ValueUseShadow 把该 STORE_VALUE 的 Unknown 直接置 `complete=false`，Recipe 因此在 donor-null 判断前返回不足。错位移子项及后续边界仍 `NOT_RUN`，须 L 终态设计。所有原始失败保留沿革，不以单正例历史覆盖；以上均未改受阻树 production。
+
+**G13 PI_LOCK／TASKS 补测完成，待非作者复核（2026-12-22）。** PI_LOCK 隔离树只改既有 Coordinator/Model 测试和树计划；P0 更早 shifted ADD 污染且随后有合法 ADD→CASA 的拒正 **1／0／0／0**，D=0/1/4095 有效与 4096 无效、selected shifted/保留位、CASA raw/typed、来源、重复/冲突、join、预算和 public usable 伪造补齐；最终受影响两类 XML **45＋8＝53／0／0／0**、exit 0、diff-check 0。期间两次不同测试编译入口错误均 JUnit 0、定点修 fixture 后通过，保留沿革。TASKS 隔离树 P0 错 token、第二 STR、raw/typed、无匹配 **4／0／0／0**；补 D=0/8/0x7ff0 有效、1/0x7ff8 无效、互斥 CFG、crop、预算及 public proof/overflow；首次组合 **9／1／0／0** 为 crop 测试诊断 oracle 误判，定点修后该单项 **1／0／0／0**，最终受影响 Coordinator **44／0／0／0**、Model **9／0／0／0**，另共享 budget **2／0／0／0**、exit 0、diff-check 0。两树均无 production 修改、未合并，非作者只读测试充分性复核进行中；广门、真实 boot/设备、发布不由这些定向结果证明。
+
+**G13 NORMAL_PRIO L 复审与首轮修复验证（2026-12-22）。** `G13-NPRIO-LDR-RAW-02` 在独立 NORMAL 树获非作者只读 design-critic **PASS／0 阻断**和无 internal 源码 caller-read **PASS／0 阻断**；Lead 按用户既有自行批准授权续批指定 `gpt-5.6-sol` medium 在原六 production 文件、现有测试与必要说明定点实施。首门原 LDR P0＋原正例 XML **2／1／0／0**：原正例通过，LDR 矛盾现在实际为 `PARTIAL/INSUFFICIENT_EVIDENCE/0 candidates/usable=false`、`unknown_effect/unknown_base`；唯一失败是 P0 原先误写外层 `COMPLETE`。该错误与既有 Coordinator 的关系不足→PARTIAL 投影及同类 STR P0 相冲突，Lead 据实把测试 terminal oracle 定点纠正为 PARTIAL，保留关系/空候选/不可用/具名诊断断言，原首轮失败沿革不改写。编码代理正继续本树边界/public 反例与说明；其余结果尚 `NOT_RUN`。
+
+**G13 PI_LOCK／TASKS 非作者补测复核阻断（2026-12-22）。** 前段两树定向通过计数只代表已运行范围，独立只读 reviewer 按各树 M 矩阵判两树测试充分性 **BLOCKED**。PI_LOCK 缺可达 shifted/保留位 SUB（含更早的 SUB）及真实 `KernelScan` 入口 raw CASA 与 typed 矛盾反例；public DTO raw CASA 防伪不能替代生产路径，需补 terminal/relation/诊断/decoder close。TASKS 缺逆序 STR、派生 X0、source 覆写、LDR/MOV raw/typed 和 public PC 篡改；仅现有第二 STR 矛盾及互斥 CFG 不覆盖这些 owner。TASKS 最后跑共享 budget 后，当前 build/test-results 仅余该门 XML，先前 44＋9 计数仍是当时已读取并写计划的历史结果，补测后须重跑受影响两类以留下当前可复核四计数。上述关闭条件不要求重复无关广门；旧通过不改写，未见生产缺口前只续 M 测试。PI_TOP `G13-PITOP-NODONOR-04` 与 ATOMIC `G13-ATOMIC-NOMATCH-05` 的 L 设计各经非作者只读 critic **PASS／阻断 0**，但仍须无源码 caller 体验与 Lead 续批才编码；原 P0 失败保持。
+
+**G13 其余 P0 的 L 草案入口（2026-12-22）。** PI_TOP 隔离计划 `G13-PITOP-NODONOR-04` 将“已到达有效 STORE_VALUE sink、入口未知且无 donor”从 value completeness 缺口中分出，仅完整单链给 NO_MATCH；ATOMIC 隔离计划 `G13-ATOMIC-NOMATCH-05` 将零 SP_EL0 READ8 与多个分开，零个须先遍历可达 MRS/LDR 的 raw/typed 双侧与来源、前沿资格，才给 NO_MATCH。两项均经非作者只读 design-critic **PASS／0 阻断**，无源码 caller 体验与 Lead 续批尚未完成。PI_WAITERS 隔离计划 `G13-PIWAIT-COORD-02` 拟修 public unsigned 映射回绕，并澄清 witness 形成前 generic 稳定码与 message 边界；REAL_CRED 隔离计划 `G13-REALCRED-PREGATE-02` 拟在四站候选构造前核 raw/typed，防已解码矛盾漏成调用级 Failed。后二项仅作者草案，未审未批准编码；所有对应 P0 失败、矩阵未测与实镜/设备/发布状态保持原值。
+
+**G13 PI_LOCK／TASKS M 补测阻断定点关闭（2026-12-23）。** 原非作者只读 reviewer 按原关闭条件复核两树均 **CLOSED／新增同范围阻断 0**。PI_LOCK 新增可达 shifted SUB 与保留位 SUB 位于有效 ADD→CASA 前，以及 raw CASA Rs=W3／typed W1 矛盾的真实 `KernelScan` 反例；均核 PARTIAL/关系不足/空候选/不可用/首诊断/decoder close。受影响类当前 XML Coordinator **47／0／0／0**、Model **8／0／0／0**，合计 **55／0／0／0**、diff-check 0。TASKS 新增逆序 STR、派生 X0、source MOV 覆写、LDR raw Rt 与 typed 不同、MOV raw Rm 与 typed 不同五个真实入口反例及 public PC 重叠伪造，均按合同拒正；当前 XML Coordinator **49／0／0／0**、Model **9／0／0／0**，合计 **58／0／0／0**、diff-check 0。两树原 BLOCKED、旧计数与测试夹具错误保留为沿革；本关闭只针对各自 M 测试矩阵，不代表共享源码已集成、广门、真实 boot、设备或发布通过。
+
+**G13 PI_TOP／ATOMIC 完整无匹配设计复审与续批（2026-12-23）。** PI_TOP `G13-PITOP-NODONOR-04` 与 ATOMIC `G13-ATOMIC-NOMATCH-05` 各获非作者只读 design-critic **PASS／0 阻断**及非作者无 internal 源码 caller 体验 **PASS／0 阻断**；原设计和 Mermaid 已同步无匹配/不足分流。Lead 按用户既有自行批准授权分别仅批准指定 `gpt-5.6-sol` medium 在对应隔离树计划列出的私有生产闭包、现有测试及必要说明修 P0 并续相应 M 矩阵，不扩公共 DTO、JNI/native、其它 relation、真实支持或发布。PI_TOP 修复编码进行中；ATOMIC 待独立 writer 槽位。原 P0 失败不改写，实施/补测/集成/广门仍需各自证据。
+
+**G13 NORMAL_PRIO 144 项通过后的实施阻断（2026-12-23）。** 六类定向 XML 合计 **144／0／0／0**、diff-check 0，仅证明已运行矩阵；非作者只读 implementation reviewer 判 `G13-NPRIO-ORIGIN-03` **BLOCKED**：公开 Result 只核三条 `taskBaseOrigin` 相等且带 `ENTRY_X0@` 前缀，未核其 PC 等于公开六站链首站，三条同时改错可能仍构造 `usable=true`。原 private recipe 校验不弥补手工 public DTO 门。Lead 已在 NORMAL 树原计划定点修 L 设计及 Mermaid：Result 独立将三条 origin 精确对照 `ENTRY_X0@unsignedHex(chain[0].pc)`，ModelTest 加三条一起改错反例，不加新 DTO/owner；原 design-critic 定点复审中，Lead 续批前不改 production。先前 false usable P0 修复、144项通过与本阻断并存，不得称该树实施 PASS。
+
+**G13 三树定向续批状态（2026-12-23）。** PI_TOP `G13-PITOP-NODONOR-04` 按批准范围修 ValueUseShadow/Recipes，原失败 P0＋正例由 **2／1／0／0** 转 **2／0／0／0**，单类 **7／0／0／0**；非作者只读 implementation reviewer 判代码/测试设计 **PASS／新增阻断 0**，但最后单类重跑覆盖了四类历史合计 **75／0／0／0** 的现存 XML，已交原 writer 只重跑受影响四类留可复核计数，不将 7 冒称 75。PI_BLOCKED_ON 隔离树 P0 **5／0／0／0**、P1 **3／0／0／0**，受影响 Coordinator **42／0／0／0**、Model **8／0／0／0** 加共享 fixed-point **3／0／0／0**，合计 **53／0／0／0**；首次测试夹具编译失败 JUnit 0，定点修复后执行。作者在 P0 前把错误 COMPLETE/关系不足组合改为现行 PARTIAL 投影，生产未改，待非作者测试复核。NORMAL `G13-NPRIO-ORIGIN-03-CALLER-01` 因一般公开 chain 只含 selected sites 曾获无源码 caller 阻断；计划现明确仅 NORMAL 可用窄六站链首=窗口 entry，有合格三元组而额外站点→不足、完整零三元组→NO_MATCH、有前沿→不足。原 design-critic 与 caller-read 各自定点复审 **PASS／CLOSED**，Lead 仅续批 Result/ModelTest/NORMAL 专属 Javadoc/说明修公共 origin 精确锚；原实施 BLOCKED 沿革保留，生产续码中。均未集成或验证真实 boot/设备。
+
+**G13 PI_TOP／PI_BLOCKED_ON 定向门关闭、ATOMIC 续码（2026-12-23）。** PI_TOP `G13-PITOP-NODONOR-04` 的原 P0 经生产修复转绿，非作者只读 implementation reviewer 对 ValueUseShadow/Recipes 的 no-donor 完整性、exact 全链先核、其它 Unknown/frontier 仍不足及反例设计判 **PASS／0 新阻断**；四类现存 XML 已补录并由同 reviewer 核 testcase 数：**7＋26＋35＋7＝75／0／0／0**，diff-check 0，故该隔离树本窄 L/M 门 CLOSED。PI_BLOCKED_ON 测试树 P0/P1、边界、raw/typed、来源、AMBIGUOUS、public 伪造与共享预算经非作者只读 M reviewer **PASS／CLOSED**，现存 XML Coordinator **42／0／0／0**、Model **8／0／0／0**、FixedPoint **3／0／0／0**，合计 **53／0／0／0**、diff-check 0；无 production 修改。ATOMIC `G13-ATOMIC-NOMATCH-05` 原 critic/caller PASS 且 Lead 已批准，现交指定 `gpt-5.6-sol` medium 在独立树修 P0 与续边界/反例测试，尚无实施结论。三项的真实 boot、设备、共享集成、广门和发布不由隔离 synthetic 证据证明。
+
+**G13 NORMAL_PRIO ORIGIN-03 定点实施待复审（2026-12-23）。** 原独立 design-critic 与无源码 caller-read 对窄六站窗口入口澄清均 PASS/CLOSED 后，原指定 writer 只在 NORMAL 树 Result public 门、ModelTest、NORMAL 专属 CodeAccessObservation Javadoc、计划/release note 改三条 `taskBaseOrigin` 精确等于 `ENTRY_X0@unsignedHex(chain[0].pc)`，新增三条一起伪改 `@44` 而链首 `0x40` 的公开对象拒绝反例；原单条伪改仍保留。现存 `normalPrio*` Coordinator **10／0／0／0**＋Model 全类 **8／0／0／0**，合计 **18／0／0／0**、Gradle exit 0、diff-check 0。先前六类 144 项与 reviewer BLOCKED 留沿革；原非作者 implementation reviewer 正按唯一关闭条件定点复核，本段不预判 CLOSED。广门、真实 boot、设备与共享集成未运行。
+
+**G13 NORMAL_PRIO ORIGIN-03 实施阻断关闭（2026-12-23）。** 原非作者只读 implementation reviewer 按原关闭条件定点复核 `CodeMemberRelationResult` 的三条 origin 精确链首 PC 门、ModelTest 三条同改 `@44` 伪造反例与正常 `0x40`、NORMAL 专属 Javadoc/release note，判 **CLOSED／剩余阻断 0**；现存 XML `normalPrio*` Coordinator **10／0／0／0**、Model **8／0／0／0**，合计 **18／0／0／0**、diff-check 0。此前六类 **144／0／0／0** 是修 origin 前的历史定向门，不能合并冒充一次 162 项；本窄修复已关闭，但共享集成后仍须按改动面执行一次适用广门。真实 boot、设备、下游消费和发布仍未由该 synthetic 结果证明。
+
+**G13 PI_WAITERS／REAL_CRED L 草案独立复审（2026-12-23）。** 非作者只读 design-critic 对 `G13-PIWAIT-COORD-02` 的 unsigned caller 映射/两站 checked-add、高位非回绕、pre-witness generic 与已选 ADD 专属稳定码边界判 **PASS／0 阻断**；对 `G13-REALCRED-PREGATE-02` 的四站候选前 raw/typed/ENTRY_X0/LDAR 门、public 构造异常避免、共享 ADD shift 窄版隔离及 owner 判 **PASS／0 阻断**。两项无源码 caller 体验进行中，Lead 未批准编码；原 public 回绕 P0、三项 REAL_CRED 调用级 Failed P0 与其它未测矩阵保持 BLOCKED/NOT_RUN。共享 ADD/SUB 正式修复仍是合并前独立债务。
+
+**G13 PI_WAITERS／REAL_CRED 复审续批与 SCHED 停批（2026-12-23）。** 两项原 L 草案的无 internal 源码 caller 体验均 **PASS／阻断 0**；Lead 依用户既有自行批准授权，仅批准指定 `gpt-5.6-sol` medium 在各隔离树各自已列范围修 P0、续已登记 M 矩阵，Daybreak 状态不可核验已获用户知情允许。PI_WAITERS 编码进行中，REAL_CRED 等独立 writer 槽位；原失败史保留，广门／真实输入／集成未声明通过。SCHED_TASK_GROUP 的新增 P0 XML **4／1／0／0**，SP_EL0 基址第二 WRITE8 被私有 exact effect 先行排除，违背完整 role 全来源唯一性；测试代理按预登记停批，未改生产或测试 oracle。SCHED 隔离计划已直接修订 `G13-SCHED-CENSUS-03` L 设计和 Mermaid：exact effect 对 X0..X30 GENERAL 基址做双侧校验，task dataflow 仅将证明 task-relative 的 WRITE8 入 census，recipe 仍只选唯一未派生 ENTRY_X0 X0 站。非作者 critic 与无源码 caller 复审进行中，未批准修生产；其它边界仍 `NOT_RUN`。
+
+**G13 ATOMIC_FLAGS NOMATCH-05 定向实施待复核（2026-12-23）。** 指定 `gpt-5.6-sol` medium 代理仅在 ATOMIC 隔离树新增私有可证明无 current READ8 的分类及相应测试，P0＋原正例 **2／0／0／0**，受影响 Coordinator **39／0／0／0**＋Model **8／0／0／0**，合计现存 **47／0／0／0**、Gradle exit 0、diff-check PASS。零 current READ8 只有可达 MRS/LDR raw/typed 双侧与 task provenance 全证明才投 `NO_MATCH`，多站、矛盾、未知、frontier 仍不足；此为 writer 交付与定向门计数，独立实施复核未完成前不称 CLOSED。广门、真实 boot/设备、共享集成及发布仍 `NOT_RUN`。
+
+**G13 SCHED 复审通过与原树续批（2026-12-23）。** `G13-SCHED-CENSUS-03` 经非作者只读 design-critic **可进入批准 gate／0 阻断**，无 internal 源码 caller-read **PASS／0 阻断**。Lead 按用户既有自行批准授权，仅批准 `gpt-5.6-sol` medium 在 SCHED 隔离树修 relation-scoped exact STR 的 X0..X30 GENERAL census 分类、既有 Coordinator/Model 测试和必要计划/release note；原 P0 **4／1／0／0** 保留，先转绿再补 M 矩阵。public 仍只接受唯一未派生入口 X0 站；若需扩 dataflow/recipe/public 生产语义，停批回 L 设计。正式交付前须补 README/诊断说明，不能以设计 PASS 宣称真实支持。
+
+**G13 PI_WAITERS 同门二败根因续批（2026-12-23）。** `G13-PIWAIT-COORD-02` public unsigned 防回绕 P0 由 **1／1／0／0** 转 **1／0／0／0**；其后 Coordinator 两方法仍 **2／2／0／0**，与前次同门失败构成连续二败，writer 已停批。Lead 只读定位 shift bit22 在 `EntryDirectAdd` witness 形成前结构拒绝，属已审 generic `code_member_relation.incomplete` 边界；wrong binding 发生在 coordinator 统一 decoder open 后，应断言 open/close **1/1**。两项为测试 oracle/owner 时序错误，不改生产合同。PI_WAITERS 隔离树已记失败、根因与新测试定点续批；原 writer 仅修现有测试、续已登记 M 矩阵，Result public fix 保持冻结，未跑项目广门。
+
+**G13 ATOMIC_FLAGS M 复核阻断与补测续批（2026-12-23）。** 非作者只读 reviewer 判 `G13-ATOMIC-NOMATCH-05` 生产逻辑无新增阻断，但 M 矩阵 **BLOCKED／M-TEST-01、02**：现有零 current READ8 fixture 仍有 MRS，缺零 MRS 完整 `NO_MATCH`；额外 ORR/STXR 入边、终端前 join、绕过 LDXR、九站 raw/typed 矛盾只在私有或未覆盖，缺真实 caller terminal/status/候选/诊断/close 及 public 伪造反例。当前 **47／0／0／0** 仅为已运行范围。Lead 续批原指定 writer 只补本树既有 Coordinator/Model 测试并重跑定向类，production 冻结，补后交原 reviewer 定点复核；原 P0 失败史与真实输入/集成/发布 `NOT_RUN` 保留。
+
+**G13 PI_WAITERS M 定向门待非作者复核（2026-12-23）。** 第二次停批后，Lead 只读核 public TARGET-wrap 测试 fixture 的四字节对齐前置条件，定点续批将 `callerPc=0`、mapping/caller Image offset `0xffffffffffffff80`、`targetPc=0x84`、target Image offset `0x4` 组成 BL 可编码的回绕反例；单方法重跑 **1／0／0／0**。writer 最终受影响 Coordinator **40／0／0／0**＋Model **10／0／0／0**，合计现存 **50／0／0／0**、Gradle exit 0、diff-check PASS；此前 50／2 与方法 2／1 的测试 fixture/oracle 失败仍保留沿革。Result public UInt64 caller/access/TARGET 防回绕、D 边界、raw/typed、BL/binding、裁窗/预算和 decoder owner 已测，但非作者实施/M 矩阵复核未结束，不称 CLOSED。广门、真实 boot/设备、共享集成与发布仍 `NOT_RUN`。
+
+**G13 ATOMIC M 新三方法两败与根因续批（2026-12-23）。** 原 writer 补零 MRS 真实入口、额外 ORR/STXR、终端 join、绕过 LDXR、九站原字伪造；新增三方法连续两轮均 **3／1／0／0** 后按规则停批。首轮 ORR 期望过粗，现合同实际 `scalar_join_conflict`；第二轮绕过 LDXR 在 task/dataflow 完整性硬门先返回 `atomic_flags_incomplete`，测试误要求深层 `retry_unproven` message。外层 PARTIAL/关系不足/空候选/不可用及 close 不变，不需改 L 失败优先级。ATOMIC 树计划已记根因和新 M 定点续批，production 冻结，原 writer 将修该 oracle 后重跑新增方法及受影响两类、交原 reviewer 复核；先前 47／0 仅历史范围。
+
+**G13 SCHED 新 Rn 边界揭 Recipe 投影缺口（2026-12-23）。** CENSUS-03 effect 窄修后原 P0 **4／0／0／0**，边界/终态三方法 **3／0／0／0**、public Model 一方法 **1／0／0／0**，但再加 X1/X30/SP 基址 census 的 Coordinator 批 **4／1／0／0**：唯一 SP_EL0 task-relative 站已入 census，Recipe 仍把非 ENTRY_X0 误投 `entry_x0_unadjusted_required`，原合同要求 `entry_x0_required`。writer 按停批条件未改 Recipe/测试 oracle。SCHED 树已直接写 `G13-SCHED-REASON-04` L 修订与 Mermaid：唯一站先核 source kind，非 ENTRY_X0 给原 `entry_x0_required`；ENTRY_X0 的 producer 非直接入口才给原 `unadjusted`；零/多站及 public usable 不变。非作者 critic/无源码 caller 复审中，未批准修 Recipe；最终两类/广门及真实输入仍 `NOT_RUN`。
+
+**G13 SCHED REASON-04 定向门待实施复核（2026-12-23）。** 非作者 design-critic **可进入批准 gate／0 阻断**、无源码 caller-read **PASS／0 阻断** 后，Lead 仅批准指定 `gpt-5.6-sol` medium 在 SCHED 隔离树把唯一站 Recipe 的 source/producers 条件拆分，保留 CENSUS-03 effect 与公共门。原 Rn census 批 **1／0／0／0**、原 P0 **4／0／0／0**、完整 SCHED M **9／0／0／0**；当前受影响 Coordinator **43／0／0／0**＋Model **8／0／0／0**，合计 **51／0／0／0**、Gradle exit 0、diff-check 0。历史失败保留，非作者只读 implementation/M reviewer 正复核，未称 CLOSED；广门/真实输入/设备/发布仍 `NOT_RUN`。
+
+**G13 PI_WAITERS BL-U64-03 设计复审与窄实施（2026-12-23）。** 非作者只读 implementation reviewer 对 50 项旧定向门判 `PIWAIT-IMPL-01` **BLOCKED**：public Result signed `Math.addExact` 会误拒合法 UInt64 跨 signed 边界的 raw BL；另 `PIWAIT-M-02` 指出 caller window/name、CALLER evidence、proof flags/sites 反例缺失。PI_WAITERS 隔离计划已写 L 级 BL-U64-03 规则、Mermaid、Arm/Volatility/CLE 反向评价与四象限验证，独立 design-critic **PASS／0 阻断**、无源码 caller-read **PASS／0 阻断**。Lead 按用户既有自行批准授权仅批准指定 `gpt-5.6-sol` medium 修 public Result 的 unsigned BL 目标门及既有 Model/Coordinator 反例并续 M-02；旧 50／0 与 BLOCKED 保留，新的编码和门尚无结论，真实镜像/设备/发布仍 `NOT_RUN`。
+
+**G13 ATOMIC selected raw/typed 诊断 oracle 续批（2026-12-23）。** 原 writer 在零 MRS/九站 public/控制流新三方法门两轮各 **3／1／0／0** 后停批；Lead 定位 retry 绕过 LDXR 的 task/dataflow 完整性硬门先给 `atomic_flags_incomplete`，测试修正后第三轮仍 **3／1／0／0**，失败推进到 selected MOV raw/typed 矛盾，同一上游硬门先给相同 `atomic_flags_incomplete`，而测试误要求深层专属 message。外层关系不足、空候选、不可用与 close 均合合同。ATOMIC 树已记根因和新 M 定点续批，production 冻结，原 writer 将仅修该过强 oracle、重跑新增三方法与受影响两类，交原 reviewer 复核；不能把历史 47／0 冒称补测门。
+
+**G13 ATOMIC_FLAGS NOMATCH-05 M 阻断关闭（2026-12-23）。** 原 writer 按根因仅修 selected MOV 反例的不可达深层诊断 oracle，新增三方法 **3／0／0／0**，当前受影响 Coordinator **41／0／0／0**＋Model **8／0／0／0**，合计 **49／0／0／0**、diff-check PASS。原非作者只读 reviewer 逐项核零 MRS 真实入口、ORR/STXR/join/retry/selected raw-typed 真实入口 fail-closed、public 九站原字伪造，判 `M-TEST-01/02 CLOSED／PASS`；原 P0 **1／1** 及三轮 **3／1** 失败沿革保留。该 ATOMIC 隔离树窄 L/M 门已关闭，不代表完整 engine/真实 boot/设备/共享集成/发布通过。
+
+**G13 PI_WAITERS BL-U64-03 与 M-02 阻断关闭（2026-12-23）。** writer 仅在 PI_WAITERS public Result 加 BL delta 正负 UInt64 checked add/sub，四象限修前 **1／1／0／0**、修后 **1／0／0／0**；并补错误 caller window 真实入口、CALLER evidence/proof 伪造。当前 Coordinator **41／0／0／0**＋Model **12／0／0／0**，合计 **53／0／0／0**、diff-check PASS。原非作者 reviewer 对 `PIWAIT-IMPL-01`、`PIWAIT-M-02` 按原条件判 **CLOSED／PASS**，旧 50／0 和失败史保留。仅合成及手工 public DTO 门，不声明极高 PC 可由真实 Image reader 访问；广门、真实 boot/设备、集成和发布仍 `NOT_RUN`。
+
+**G13 SCHED M 预算验证路径修订与续批（2026-12-23）。** 原非作者实施 reviewer 确认 CENSUS-03/REASON-04 生产缺口关闭，但原 M-01 **BLOCKED**：SCHED opt-in observation/state budget 两种前沿未测；现存 Coordinator43＋Model8＝**51／0／0／0** 不能替代。SCHED 树 M-BUDGET-05 设计说明 Coordinator 固定 ledger 不可注入小预算，故以同一生产 CFG、exact STR opt-in TaskDataflow、同一 graph/flow→CodeRoleEvidence→Recipe 的分层真实函数测试两种低预算，再由现有真实 SCHED Coordinator 反例覆盖关系不足→PARTIAL/decoder close；不增 production 测试 seam。原 reviewer 只读核此替代 **设计 PASS／M-01 待实跑关闭**；Lead 仅批准指定 `gpt-5.6-sol` medium 补既有 FixedPoint/必要 Coordinator/Model 测试并报三类定向四计数。尚无实跑结果，广门/实镜/发布 `NOT_RUN`。
+
+**G13 SCHED M-01 预算补测关闭（2026-12-23）。** SCHED 隔离树在既有 FixedPointTest 新增 observationLimit=0、stateChangeLimit=0 两项，以同一生产 graph/ledger、exact STR opt-in dataflow、真实 Recipe handoff 核前沿/关系不足/空候选/不可用/具名诊断；新方法 **2／0／0／0**，当前 FixedPoint **41／0／0／0**＋Coordinator **43／0／0／0**＋Model **8／0／0／0**，合计 **92／0／0／0**、Gradle exit 0、空白检查 PASS。原非作者 reviewer 按已审替代路径判 `M-01 CLOSED／PASS`，原 51／0 与旧失败历史保留。该 SCHED 隔离树窄 L/M 门关闭，广门、真实 boot/设备、共享集成和发布仍 `NOT_RUN`。
+
+**G13 CRED M inventory 闭门与 public L 债务（2026-12-23）。** CRED 隔离树只读核现有 Coordinator/FixedPoint 方法后，首次 Gradle 因该树未定位 Android SDK 在配置期 exit 1/JUnit 0；仅以进程 `ANDROID_HOME` 重跑，当前 Coordinator **35／0／0／0**＋FixedPoint **39／0／0／0**，合计 **74／0／0／0**。非作者只读 M reviewer 逐项核完整 MATCH/NO_MATCH/AMBIGUOUS、前沿单/多/空候选、物理冲突、失败取消清理及预算 0/1/MAX/MAX+1，判 **PASS/CLOSED／0 阻断**；未新增重复测试或改 production。CRED public usable 专属防伪门仍需独立 L 设计、独立 critic/无源码 caller 与实跑，不由 74 项关闭。真实 boot/设备、集成与发布仍 `NOT_RUN`。
+
+**G13 REAL_CRED PREGATE-02 两败与 M oracle 定点续批（2026-12-23）。** 指定 writer 仅在 REAL_CRED 隔离树 Recipe 加 selected 四站候选前 exact gate，原 P0 **7／0／0／0**，原 ADD/MOV/RET 调用级 Failed 转关系不足；新增 D/裁窗/预算/public 伪造后受影响两类连续两轮 **21／1／0／0**，唯一 D4096 反例外层已正确 PARTIAL/关系不足/空候选/不可用/close，测试误要求上游分析不完整时不可达的下层诊断。Lead 只读核 Recipe `role/valueUse.complete` 先于 token/access，实际先达 `real_cred_analysis_incomplete` 合原 L 设计；REAL_CRED 树已保留二败与新 M 定点续批，仅允许原指定 writer 修这一 test oracle、重跑单方法和受影响两类。production 冻结，共享 ADD/SUB shift 仍是独立集成前债务，未声明广门或真实支持。
+
+**G13-SHARED-ADD-SUB-06 L 级设计草案（2026-12-23；待独立审查）。** 十一棵 recipe 树的窄版 arithmetic witness 多已自行要求 raw bit23:22=`00`，但 canonical 共享 `CodeInstructionEffects.addSubtractImmediate` 当前把 bit23 当 `sh`，且现有 class mask 不核 bit23，致合法 `ADD X0,X1,#0x123,LSL #12` raw `0x91448c20` 被解释成有效位移 `0x123`，而 bit23=1 的 `0x91848c20` 被误当成 shifted `0x123000`。`rawImmediate=(word ushr 10)&0xfff` 本身正确。Arm 版权所有的 [A64 ADD/SUB immediate 编码页](https://www.scs.stanford.edu/~zyedidia/arm64/encodingindex.html#addsub_imm)和 [ADD 单指令页](https://www.scs.stanford.edu/~zyedidia/arm64/add_addsub_imm.html)标明 bit23 固定 0、bit22=`sh`、bits21..10=`imm12`；bit23=1 已不属于本指令类，可能是带 tag 的编码，不能视为另一种 ADD immediate。锁定 Capstone 5.0.9 archive 的 `AArch64InstPrinter.c` `printAddSubImm` 将 detail.imm 设为未移位 imm12、另把 LSL12 置于 detail.shift；本项目 `android/src/main/cpp/decoder.cpp` 的 generic `ARM64_OP_IMM` wire 只投 op.imm，Java/engine DTO 无 immediate shift 字段，故 typed Immediate 只可与 raw imm12 对照，不能独自证明实际有效位移。
+
+本批选择**保守可证明的未移位 grammar**：共享 effect 先完整核 raw ADD/SUB-immediate 类别、bit23=0、bit22=0，再核既有 sf/op/S、Rd/Rn/SP-ZR 角色、imm12 与 typed Immediate 一致，才交 `AddSubtractImmediate(..., immediate=imm12, shift=0)`；bit23=1 归具名 `CONTRADICTORY_ENCODING` Unknown，bit22=1 即使是合法 ISA shifted 也归具名 `UNSUPPORTED_INSTRUCTION` Unknown，不产数值 effect，不回退 typed-only。此阶段不宣称 shifted 支持；未来若要接纳 bit22=1，须另行确认其所有 relation 的 candidate/public 有效位移门，尤其 COMM 的 typed Immediate 仍是未移位值，不能单独把 effect 改为 `imm12<<12` 后让公共构造异常冒充 `RESOURCE/read_failed`。对使用该 effect 的 task-address／value shadow，Unknown 形成原有 frontier 并按各 recipe 完整性/无匹配合同处理，不能伪造有效偏移或改变真实 decoder/I/O/cancel/cleanup 的调用级终态。默认其它指令效果不变；固定 kernel offset 或 family 分支不得引入。
+
+仅修私有 effect 不足以保护手工 public usable DTO：现 `CodeMemberRelationResult.validCommCandidate` 的 selected ADD 只看 typed immediate，`validPrioCandidate` 的 selected SUB 未核原字。作为同一 ADD/SUB identity 闭包，public COMM 门应独立核 selected raw ADD 为 X64 未移位 immediate、bit23:22=`00`、Rd/Rn 与 typed/链来源一致、raw imm12=typed immediate=candidate displacement；public PRIO 门应独立核 selected raw W32 SUB 为未移位 immediate、bit23:22=`00`、op/S/Rd/Rn/imm12 与 typed 一致，保留既有 LDR/RET 与 proof 合同，不错误地把 SUB immediate 与候选 LDR offset 等同。另有现存 COMM 四站 public 链条件写反：私有 `ViaMove` 要求 `MRS.Rt=ADD.Rn=ADD.Rd=MOV.Rn`、`MOV.Rd=X1`，公开门却要求 `ADD.Rd!=MRS.Rt` 且 `MOV.Rn=MRS.Rt`，会容许绕开 ADD 的伪 X1 来源并误拒真实 ViaMove；本批将 public 条件修到私有已批准形状，三站 DirectAdd 则要求 `MRS.Rt=ADD.Rn`、`ADD.Rd=X1`，两者均核相应 selected raw ADD Rd/Rn。不得为求绿反改私有 producer chain 或将真实候选构造异常当调用级 RESOURCE。Result 任一伪造继续用既有 `ModelConstructionException(INVALID_VALUE, usable*RelationProof)` 拒绝；生产数据若在 candidate 前因共享 effect Unknown，必须交关系不足/不可用而非通过公共构造异常漏成调用级 RESOURCE。其它公开 recipe 的已有 raw 00 专属门保持；CRED public 全证据门另列独立 L 债务，本批只修 arithmetic 身份。
+
+作者沿真实 caller 自检：Java/Android 阻塞有界 Image/query/window 不增字段，private decoder→effect→task/value→recipe→immutable report 与 public 手工构造是两个入口；正常未移位 ADD/SUB 合成正例结果不变，合法 shifted 和 bit23 其它类转 Unknown/不可用，人工伪造 public shift 被拒；COMM ViaMove 正形状改为可构造、伪绕过 ADD 被拒；一次调用的 reader/decoder/lease、取消和 cleanup 由原 owner 在终态前收束，默认效果不变。参考双向评价：Arm 编码表给原字资格，锁定 Capstone detail 给 typed imm12 语义但不携带 shift 到本 DTO；angr/CLE 的定义使用与地址空间分层提醒不能把错算位移交给后续阶段，drgn/Volatility 的匹配类型/profile 在无 BTF 输入中不能代替原字，且引入其 Python IR/ISF 是错误抽象层。只复用现有 effect/Result/CFG，既不扩 JNI wire/公共 DTO，也不为此造通用位域 DSL。原 `CodeInstructionEffectsTest` 的数个“shifted 正例”实际使用 bit23=1，必须修 oracle：保留 raw `00`、分别测 raw `01` 合法 shifted 但本批 Unknown、`10/11` 类别不符 Unknown，覆盖 W/X、SP/ZR、D=0/1/4095/4096、typed/raw Rd/Rn/imm/op/S 矛盾；`CodeValueUseShadowTest` 错 raw fixture 同步修，另经真实 coordinator 的 COMM/PRIO 负例及公开 COMM/PRIO 伪造门证明不漏 `MATCH/usable` 或调用级 Failed。COMM 四站 ViaMove 真链与仅改 MOV 来源/ADD 目的的伪链各有公开正反例，且真实 coordinator 不得把合法真链包装为 RESOURCE。变更范围预计 `CodeInstructionEffects.kt`、`CodeMemberRelationResult.java`、既有 Effects/ValueUse/Coordinator/Model tests、本计划/Mermaid 与 release note；不改 decoder/JNI/native、其它 recipe/public DTO shape、构建/发布身份。该共享 batch 应在各树集成前经独立 critic、无源码 caller、Lead 批准后由单一 `gpt-5.6-sol` medium writer 实施并按影响面跑 engine/Android host 与隔离 consumer 门；设计/编码/广门、实镜/设备、集成和发布现在均 `NOT_RUN`。
+
+```mermaid
+flowchart LR
+  Raw[A64 ADD/SUB raw bit23:22] --> Class{00 exact grammar?}
+  Class -->|yes| Effect[shared exact immediate effect]
+  Class -->|01 shifted or 10/11 other class| Unknown[named Unknown frontier]
+  Effect --> Flow[task and value flow]
+  Flow --> Recipe[relation candidate or insufficiency]
+  Recipe --> Public[public COMM/PRIO raw ADD/SUB usable guard]
+  Public --> ViaMove[COMM ViaMove ADD same task register then MOV X1]
+```
+
+**G13-SHARED-ADD-SUB-06 独立复审与 Lead 续批（2026-12-23）。** 非作者只读 design-critic 核 Arm/Capstone 锁定来源、bit23:22 保守 grammar、task/value frontier、COMM/PRIO public 门及失败/owner，初审 **可进入批准 gate／阻断 0**。无 internal 源码 caller 初审提出 COMM ViaMove 链 `G13-SHARED-VIAMOVE-01` **BLOCKED**：现 public 条件把 ADD.Rd 写成不等于 MRS.Rt，却把 MOV 来源仍指向原 task 寄存器，允许绕过 ADD 的伪地址且可能拒绝生产真链。作者已在原 L 设计与 Mermaid 直接明确 ViaMove/DirectAdd 寄存器等式、raw ADD Rd/Rn 校验及真伪链正反例；原 caller 按条件定点复审 **CLOSED/PASS**，原 critic 复核新增范围 **可进入批准 gate／新增阻断 0**。Lead 按用户已给的自行批准授权，仅批准指定 `gpt-5.6-sol` medium 在 canonical checkout 的 `CodeInstructionEffects.kt`、`CodeMemberRelationResult.java`、既有 Effects/ValueUse/Coordinator/Model tests、本计划与 release note 内实施保守 raw `00` 分类、COMM/PRIO selected ADD/SUB public guard 和 COMM ViaMove 条件修复；不修改私有 producer chain、decoder/JNI/native、公共 DTO 形状、其它 recipe 或发布身份。canonical 同时只允许此一个 writer；先 P0 原错 bit/真伪 ViaMove/public 反例，再受影响定向类及按改动面适用 engine/Android host/isolated consumer 门，每门真实四计数、失败保留。CRED public 全证据门和共享 recipe 集成仍另批；本批准不是 broad/实镜/设备/发布 PASS。
+
+**G13-SHARED-ADD-SUB-06 P0、实现后定向两败与停批（2026-12-23）。** writer 先将旧 bit23 shift 正例改成 raw bit23:22=`00/01/10/11` 独立 oracle，并补 COMM／PRIO selected raw 与真伪 ViaMove public 反例；P0 Gradle exit 1，**57／4／0／0**，四个失败准确落在共享 effect 分类及两个 public raw guard。批准的两个 production 文件定点实现后，四类定向第一次因新增 Coordinator test 的 `ByteBuffer view` 声明晚于使用而 `compileTestKotlin` exit 1、JUnit `NOT_RUN`；修正测试声明顺序后第二次 Gradle exit 1，**92／1／0／0**。唯一失败是 COMM 测试 instrumentation 计数预估 `27`、实际 `23`；新增 shifted／other-class relation 断言已先执行通过。只读根因是两条 raw ADD Unknown 均在第二条指令即停止，每次 census 仍读四字但只 decode 两字，所以旧 19 加 4 应为 23，而非加 8；read 预期 40 因前一断言中止尚未执行。按同门连续二败规则已停批，production 冻结；只有 Lead 明确续批后才可把该 test-only oracle `27→23`、保留 reads 40 并重跑同门。release note、广门、Android host、isolated consumer、真实 Image／设备／发布均仍 `NOT_RUN`，不得由 P0 或已通过的局部断言冒称 PASS。
+
+**G13-SHARED-ADD-SUB-06 两败根因与测试定点续批（2026-12-23）。** Lead 只读核 COMM instrumentation 的两个新增负例均在第二条 raw ADD 的 effect Unknown 后终止前缀解码；每个调用仍有完整四字 raw census，故已实跑的 decoder `19+2+2=23` 是该 fixture 的现行计数，测试误写 27。此是新增计数 oracle 错误，不改变共享 effect、public guard、caller 合同或资源 owner。按用户既有自行批准授权，仅续批原指定 `gpt-5.6-sol` medium canonical 唯一 writer 将该既有 Coordinator 测试的 decode 期望 `27→23`，保留尚未执行到的 reads=40 断言，先重跑同一四类门并记录实际四计数；如 reads 再失败须停批定位，不预改。通过后才按原 L 计划继续受影响 engine/Android host/isolated consumer 适用门，记录实际 JUnit/runner 四计数及 diff-check、交非作者实施复核；production 冻结、release note 仅同步已验证事实，原 P0/编译失败/92／1 历史保留。CRED public 07 设计虽已获 critic/caller 定点 PASS，但必须待本共享门关闭后再批准编码，不能在 canonical 两个 writer 并行。
+
+**G13-SHARED-ADD-SUB-06 续批实施与适用门（2026-12-23）。** writer 仅把 COMM instrumentation decode oracle `27→23`，保留 reads=40；同一 Effects／ValueUse／Coordinator／Model 四类定向门 Gradle exit 0，**92／0／0／0**，reads=40 实际执行通过。完整 `:engine:test` 使用 `-Pkse.externalJvmBuild=true`，Gradle exit 0、74 suites，**930／0／0／42 skipped**（888 passed；6m34s）。Android host 使用显式 JVM＋Android 固定外置开关，`:android:testDebugUnitTest` exit 0、7 suites，**34／0／0／3 skipped**（31 passed）。隔离 Java 外置三固定路径及祖先均为普通目录且无 nested symlink；内置 preflight 再核 inventory、canonical containment 与 parent/child Delete targets，project cache 未清理。`verifyIsolatedConsumers` 在三个显式外置开关下 exit 0；隔离 Java clean／compile／provider-analyzer contract／固定坐标解析通过，隔离 Android host **17／0／0／0**，target/test APK API 检查、任务依赖的 staging publication metadata 通过。SDK XML v4/tool max v3、AGP 9.1/compile SDK 37 与 JVM native-access 仍只产生既有 warning。`git diff --check` exit 0。非作者只读实施 reviewer 首轮误读 Java `|| return false` 的布尔极性后撤回意见，复核确认 ViaMove 实际要求 `ADD.Rd==task`、`MOV.Rn==ADD.Rd`，最终 **PASS／0 blocker**。本批只证明共享未移位 ADD/SUB effect、COMM/PRIO selected arithmetic public guard、对应 host/consumer 门；不声称 COMM 全指令 raw 认证、shifted immediate 支持、CRED public 全证据门、真实 Image／boot、设备、downstream production 或正式发布通过。
+
+**G13 CRED PUBLIC-07 前置关闭与 Lead 续批（2026-12-23）。** 上述共享 ADD/SUB-06 实施、完整 engine、Android host、隔离 consumer 适用门及非作者实施复核均已通过，故 CRED 隔离计划里明确的先行门现在 CLOSED；旧共享 P0/编译/定向失败历史不改写。CRED 分支 `G13-CRED-PUBLIC-07` 的候选前 exact 资格与 public usable 可见证据/物理身份 L 设计，曾因 `COORD-01` 被独立 critic 与无源码 caller 阻断，原设计直接修为共同 checked UInt64 mapping 和 imageOffset 单独物理 key 后，两方均定点复审 CLOSED/PASS；其具体逐文件范围、正反例矩阵与 Mermaid 仍在 CRED 隔离树原计划。本批 Lead 按用户既有自行批准授权，仅批准指定 `gpt-5.6-sol` medium 在该隔离树按原设计实施 `CodeMemberRelationRecipes.kt`、`CodeMemberRelationResult.java`、既有 Coordinator/Model tests、必要 TestFixtures、该树计划与 release note；正常/异常/边界全矩阵和受影响门须报真实四计数。不得改 JNI/native、公共 DTO 结构、其它 relation 或发布身份，不在本批合并 canonical；扩 production/owner/失败语义或同门两败先停批修原 L 设计/复审。CRED 旧 M **74／0／0／0** 不替代本 public 新门，真实 boot/设备、共享 recipe 集成和正式发布仍 `NOT_RUN`。
+
+**G13-UNION-01 共享 recipe 集成 L 级设计草案（2026-12-23；未审、未批准编码）。** 基线为本 canonical 的 `G13-SHARED-ADD-SUB-06` 已通过适用门的未提交工作树；十一棵 recipe 树均从旧 `9d4a777` 建立，隔离树定向 XML 不能证明组合后的源码。集成目标是在同一个 engine/Java `CodeMemberRelationResult` 上保留现有 CRED、PRIO、PID/TGID、COMM 行为，并逐项纳入 SECCOMP、PI_WAITERS、PI_BLOCKED_ON、PI_LOCK、SCHED_TASK_GROUP、REAL_CRED、NORMAL_PRIO、PI_TOP_TASK、TASKS、ATOMIC_FLAGS 与待独立门关闭的 CRED PUBLIC-07；这些是已审算法的 union，不新造公共请求、DTO、recipe DSL、另一账本或赢家选择。用户解除的测试限制继续生效，所有正常/异常/边界证据随对应 slice 一起进入。隔离树原文件和 XML 保留为来源/历史，canonical 的未提交更改不被任一树整文件替换；`gradlew.bat` 等无关差异不带入。
+
+**概念、owner 与依赖。** 入口仍是 Java 阻塞有界 query/window→**一次调用共享** Image reader、decoder 与预算账本；Coordinator 按每个 role/window **各建有界 CFG** 并在该图上执行 relation-scoped `CodeInstructionEffects`/`CodeTaskDataflow`/`CodeValueUseShadow`→Recipes 的候选前资格/终态→public Result 的独立可见证据门→immutable report。不得把 CFG 误作一次调用共享对象、缓存跨 role/window 的图或绕开同一次调用共享账本；多个 relation 即使落同窗也按原调度重扫并扣同一账本。一个事实只有一个 owner；各树若给同一 shared effect/opt-in/ValueUse 枚举加分支，应在原函数合成按 relation 显式选择，不复制求解器、共享全局 map、第二预算或全局开启专属 observation。Result 按 relation ID 加独立 validator，保留本 canonical COMM/PRIO raw ADD/SUB 门与 ViaMove 形状。**失败语义按各树已批准合同逐项保留**：具 candidate 前 exact gate 的 recipe 将已解码 selected 矛盾投关系不足；SECCOMP 的 generic LDR fake decoder raw/typed 矛盾现行仍会经 public 构造拒绝投调用级 `Failed(RESOURCE/read_failed)`，本 union 不替它引入 candidate 前 gate 或改测试 oracle，若要纠偏必须另开 SECCOMP L 失败语义设计。真实读取/decoder/native/取消/cleanup 保持调用级原终态，public 手工伪造仍抛现有 typed model exception。各 recipe 原来的完整 `MATCH/NO_MATCH/AMBIGUOUS`、前沿 `PARTIAL/INSUFFICIENT_EVIDENCE`、provisional 与物理来源判据不得在集成中被改写。跨来源同核仍由 caller 保证；本批不宣称真实 boot、设备、下游生产或发布。
+
+**逐文件合成范围与顺序。** Production 只在 `CodeInstructionEffects.kt`、`CodeTaskDataflow.kt`、`CodeValueUseShadow.kt`、`CodeMemberRelationCoordinator.kt`、`CodeMemberRelationRecipes.kt`、`CodeMemberRelationResult.java`，以及 NORMAL/PI_WAITERS 已批准的公开 Javadoc `CodeAccessObservation.java`、`CodeMemberRelationQuery.java`、`CodeSymbolBinding.java` 中定点移植各树原 relation ID、effect、opt-in、role、evaluation、validator hunk；不动 decoder/JNI/native、Gradle、公共 DTO 字段、发布身份。测试以 canonical 现有 `CodeMemberRelationCoordinatorTest.kt`、`CodeMemberRelationModelTest.java`、`CodeFixedPointTest.kt`、Effects/ValueUse tests 为底，纳入各树新增方法和既有方法的实际断言增量；PI_TOP、REAL_CRED 专属 test 文件按原树移入，不重复复制相同 `CodePrioRecipeTest`。**公开 caller 说明也是本批交付**：同步 `README.md` 的 Code relation 表和一个可照用的 Java/Android **多关系**阻塞查询示例，逐项写出 15 个 ID 所需函数角色、symbol binding/同 Image 有界窗口如何提供、候选 offset 与 `usable`/不足/歧义的含义、caller 对同核与资源关闭的责任，以及 synthetic/真实镜像证据边界；相应公共 Javadoc 只补不能从类型读出的角色和边界，不把内部算法或固定 kernel 位移写成调用协议。非作者不读 internal/隔离计划须能按 README 与 public API 构造每项请求并解释终态。建议顺序先 SECCOMP，再 PI_WAITERS/PI_BLOCKED_ON/PI_LOCK/SCHED/REAL_CRED/NORMAL/PI_TOP/TASKS，最后 ATOMIC_FLAGS 和 CRED PUBLIC-07；每次只完成一个 relation slice 的生产、测试、计划沿革和对应 README 行/定向门，下一 slice 必须以上一 slice 门通过为前提。顺序可由独立 critic 按实际依赖修订；同一 canonical/build writer 不并行，同一 gate 两败立即停该 slice 定位根因。原分支的旧 shared ADD/SUB bit23 逻辑、COMM/PRIO Result 旧门与测试不能回灌。
+
+**验证与身份。** 每 slice 记录来源树/函数范围、改动前 canonical 状态、测试新增方法清单、编译和受影响 Coordinator/Model/FixedPoint/专属类的 Gradle exit 与 XML 四计数；测试名称不重名不等于组合运行通过。union 后同一源码身份重跑 Coordinator、Model、FixedPoint、PI_TOP/REAL_CRED、Prio、Effects、ValueUse 定向门，再完整 engine、Android host、隔离 Java/Android consumer、API/source boundaries、publication metadata 与适用 native/AAR 既有门，核 `git diff --check` 并由非作者只读实施 reviewer 查 relation owner/默认行为/失败层级/资源终结。真实 Image extraction 需另行绑定 input fingerprint、library version、request revision 和完整 terminal report，设备端到端另取设备证据；正式 Maven 发布仍另批。原树 XML 不相加冒充 union 计数，已有 root `build/e5*` 证据与各树原文件不清理。计划/MASTER/release note 随 union 实测更新 Mermaid 与状态；未获独立 design-critic、无源码 caller 体验和 Lead 最终批准前，本草案不授权集成编码。
+
+**旧 unsupported 枚举测试的迁移。** canonical `unsupportedRelationsRetainPerItemReasonsAndBindingsAreRelationScoped` 当前把 SECCOMP 作为“未实现”的哨兵；SECCOMP 来源树机械换成 NORMAL_PRIO，但十五项最终都有 recipe，继续轮流换 ID 会在最后一项必坏。首个 SECCOMP slice 即将此旧方法拆成稳定的**两个已实现关系**（例如 CRED 与 PRIO）在缺角色窗口/不同 binding 下的每项诊断与 binding 隔离测试，继续用不会触发 instruction decode 的 bounded fixture 检 decoder open/close 和 `PARTIAL/不可用/空候选`；不再把任何真实 relation 假称未实现，旧 `recipe_not_implemented` 行为只留历史而不作最终生产断言。最终 slice 另以全部 `CodeMemberRelationId.entries` 逐项 `forId(id)!=null` 的穷尽测试核十五项注册，不把有 recipe 等同真实 Image 匹配。该迁移只改现有 CoordinatorTest，保留资源/失败/关系隔离合同；首次 slice 定向门和最终 union 广门均运行它。若发现无法在两个已实现关系上保留原 binding 隔离断言，先停批核实际入口，不通过换下一个未实现 ID 维持虚假绿灯。
+
+**参考项目双向调查与设计评价。** 本 union 没有新增取证算法；对原 G13 的一手参考按本次冲突重新核四个概念，具体先例见本计划 §Code 参考（原行 814、3990、6565、6674、6777）。
+
+| 概念与一手参考 | 与本 union 相同的机制 | 差异、不能照搬之处和本次检查结论 |
+|---|---|---|
+| source/坐标/物理身份：[drgn Program](https://drgn.readthedocs.io/en/latest/api_reference.html)、[Volatility 3 layers](https://volatility3.readthedocs.io/en/latest/basics.html)、[CLE loading](https://docs.angr.io/en/latest/core-concepts/loading.html) | 字节 owner、地址映射和对象解释各自分层；union 复用本库同调用 reader、role/window 图和已批准的 imageOffset 物理 key。 | 三者的 live Program、Python context、loader/rebase 不能直接替代 Android/JVM 离线 Image；跨 role 同物理站不能计成独立见证，CRED/其它 validator 的原 identity 门必须随 slice 保留。不能因两树都有相似 observation 就合并 producer 或新建全局物理 map。 |
+| effect/定义链：[angr reaching definitions](https://docs.angr.io/en/latest/api/angr.analyses.reaching_definitions.html)、[Capstone operand access](https://www.capstone-engine.org/op_access.html) | typed operand 和原字给局部 effect，CFG 上定义/使用传到 sink；union 复用现有 `CodeInstructionEffects`、TaskDataflow、ValueUseShadow，保留 relation opt-in。 | angr 的 Python IR/依赖状态不能移进本库有界请求；Capstone typed immediate 不能代替 ADD/SUB raw 位；重复 solver 或全局开启 LDAR/atomic 等 observation 会改旧 relation 和共享预算，故只在原 effect/solve 函数按 ID 合成。 |
+| 未知边/终态：[angr CFG recovery](https://docs.angr.io/en/latest/analyses/cfg.html)、[Volatility 3 requirements](https://volatility3.readthedocs.io/en/latest/volatility3.framework.interfaces.configuration.html) | 不完整路径或缺输入须显式暴露，不能用局部见证当完整成功；本库复用 graph frontier、`PARTIAL/INSUFFICIENT_EVIDENCE` 与各 recipe 已审终态。 | angr 的推测边/FakeRet、Volatility automagic 不是本库 Image 真值或 caller 授权输入；每 slice 的 unknown/join/crop 和 SECCOMP 现行失败例外按原合同保留，不能统一改成 `NO_MATCH` 或新失败分类。 |
+| 预算/资源 owner：[Capstone iterator](https://www.capstone-engine.org/iteration.html)、[drgn memory segments](https://drgn.readthedocs.io/en/stable/advanced_usage.html#custom-programs) | 解码器与有界字节读取有自己的 owner；本 union 复用一次调用的 reader/decoder/ledger 与每 role/window 图。 | 这些库不提供本项目共享 ledger 或 Java 同步终结语义；不得给每个 slice 复制预算/decoder、缓存跨角色 CFG 或先关 mapping 再停使用者。取消与 cleanup 仍由现有 Coordinator/lease 收束。 |
+
+反向检查的结论是：现有本库 effect、CFG、dataflow、ledger、immutable DTO 和 public validators 已足够合成十个新增关系与 CRED 门；新 registry/DSL、跨窗图缓存、第二 source identity 服务、Python IR/profile、额外 native 依赖都是错误 owner 或过度设计。能力缺口限于公开 caller 的十五项输入/终态说明，已纳入 README/公共 Javadoc；组合后真实 Image 支持仍要独立验收。若集成发现新算法、公共合同或失败语义需求，停止受影响 slice，补相应一手调查与 L 设计，不在 union 中暗改。作者沿真实 Java/Android 同步 caller 自检：caller 持有 prepared source 并给同 Image 有界窗口/绑定，请求返回前内部 reader、decoder、各 role/window 图和子任务按原 owner 收束；report 只保留离线不可变证据，公开调用者看关系局部 status/usable/candidate 而不从 enum 支持推定真实 kernel 通过。reader/decode/cleanup/cancel 的调用级优先级与各 recipe 已审失败分层保持，新增 README 行和多关系示例使不读 internal 的 caller 能提供输入并解释终态；本批不改下游序列化或发布身份。
+
+```mermaid
+flowchart LR
+  Q[one bounded Java query] --> C[one Coordinator reader decoder and ledger]
+  C --> G[bounded CFG per role and window]
+  G --> E[shared exact effects with relation opt-in]
+  E --> F[one task and value dataflow]
+  F --> R[per-relation candidate and terminal rules]
+  R --> P[per-relation public visible evidence guard]
+  P --> I[one immutable CodeMemberRelationReport]
+```
+
+**G13 CRED PUBLIC-07 P0 与编译期两败续批（2026-12-23）。** CRED 隔离树修前 P0 以 Model＋Coordinator 两方法 **2／0／0／0** 实际证实手工伪造 CRED usable 可构造、占位 raw/空 typed synthetic MATCH 可形成；此是缺口复现而非修复成功。指定 writer 按已批准双门编码后，同一受影响定向门第一次因新增 Kotlin 测试对 Java record 调不存在的 `copy` 编译失败，JUnit 未运行；已定点改显式构造。第二次因新增 ModelTest 两处多余右括号在 javac 阶段失败，JUnit 再未运行，按同门两败停批。Lead 只读核两处为纯语法根因，仅续批原 `gpt-5.6-sol` medium writer 删这两处多余 `)` 并重启同一定向门；production、测试语义和其它 oracle 冻结，若新失败先停定位。CRED public/集成/真实 boot/设备/发布均未由 P0 或编译结果通过。
+
+**G13 CRED PUBLIC-07 wrongRole 测试 fixture 定点续批（2026-12-23）。** 上次测试语法续批后受影响门 Gradle exit 1、Model **10／1／0／0**＋Coordinator **36／0／0／0**，合计 **46／1／0／0**。唯一失败是新增 `wrongRole` 反例在有四条同位移 observation 的合法候选里只篡改一条 commit READ，另一条合法 commit READ 仍在，故三类独立站仍成立；public 接受符合已批准 CRED 合同。Lead 只读核测试/合同后，仅续批原指定 writer 将此子例改用既有三站 `credCandidate(false)` baseline，不改变 production、四站正例或其它伪造 oracle，并重跑同一受影响门；若仍失败先停定位。此前失败史保留，CRED public 与 union/真实输入仍未通过。
+
+**G13-UNION-01 设计复审状态（2026-12-23；未批准编码）。** 原草案自检和两名非作者只读审查暴露三个实质设计阻断：`UNION-FAIL-01` 误把 SECCOMP 现行调用级 Failed 泛化为关系不足，已在原 owner 段按各 recipe 合同保留例外；`UNION-OWNER-03` 误写一调用共享 CFG，已改为共享 reader/decoder/ledger、每 role/window 各建有界 CFG；`UNION-REF-02` 的参考评价不足，已在原段补物理身份/定义链/未知边/预算 owner 四概念的一手参考双向矩阵和可复用机制/过度设计结论。原独立 design-critic 定点复审三项均 **CLOSED／阻断 0／可进入批准 gate**；无 internal 源码 caller 初审 `UNION-CALLER-01` 指出公开资料只有原五类关系，已在原设计纳入 README 十五 ID 的窗口/绑定/终态/证据语义、多关系 Java/Android 示例及最终无源码验收，原 caller 定点复审 **设计 CLOSED／新增阻断 0**。这些是设计门，不是 README/代码/测试通过；CRED PUBLIC-07 分支的新 L 实施、非作者复核和适用门尚未关闭，故 union 编码的最终 Lead 批准仍 **NOT_RUN**，不得提前移植分支或整文件覆盖 canonical。
+
+**G13 CRED PUBLIC-07 真实入口诊断测试 oracle 停点（2026-12-23）。** 原 wrongRole 三站修正后 Model＋Coordinator 定向 Gradle exit 0、**10＋36＝46／0／0／0**；后新增真实 `KernelScan` raw/typed 矛盾方法同批第一次 Gradle exit 1，Model **10／0／0／0**＋Coordinator **37／1／0／0**。外层 `PARTIAL/INSUFFICIENT_EVIDENCE/空候选/usable=false` 断言已通过，唯一失败是新测试用 `diagnostics().single()` 假定只有一个诊断，而原合同只要求**包含**具名 `cred_selected_raw_typed_mismatch`，Coordinator 还保留其它 frontier 诊断。Lead 只读核新方法第 1765 行与原 L 设计，批准原指定 writer 仅把这一断言改为在诊断列表查目标稳定码，保留外层/close 和其它 oracle，不改 production；先重跑同门并报四计数，若仍失败先停定位。CRED public/union/真实 boot 仍未关闭。
+
+**G13 CRED PUBLIC-07 真实入口反例注入根因与停批续批（2026-12-23）。** 上述同门复跑 Gradle exit 1，Model **10／0／0／0**＋Coordinator **37／1／0／0**，触发同门两败停批。第二轮唯一失败是目标 `cred_selected_raw_typed_mismatch` 不存在：新方法改 typed MRS destination 时同时破坏后续 LDR 的 task-base flow，observation 未具备候选资格，上游 required-site/frontier 先达，按已批准设计不应强行进入 selected pre-gate。Lead 只读核 `comparisonCorpus` 原字/typed 与 `runCredCorpus` raw word读取/假 decoder 接线；为真正探测“私有 typed flow 足以形成候选，但 raw 与 typed 矛盾”，仅批准原指定 `gpt-5.6-sol` medium writer 在该新测试的三次迭代中保持原 typed MRS/LDR/STLR 和完整 flow，分别把所选 PC 的 raw word 低位 Rt 编码作 `xor 1` 后交同一 `runCredCorpus`，原 `expected.word`/实际 Image 仍相等、decoder 返回原 typed，三项均须断言关系不足/空候选/不可用/具名 mismatch/close；不改 production/其它 oracle。先重跑同一受影响门，若仍失败停定位。两轮 **47／1** 历史保留，真实 boot/集成/发布仍 `NOT_RUN`。
+
+**G13 CRED PUBLIC-07 真实入口门通过、M 测试充分性待偿还（2026-12-23）。** 按上述 raw-only Rt 注入续批重跑，Model **10／0／0／0**＋Coordinator **37／0／0／0**，合计 **47／0／0／0**、Gradle exit 0；三种 MRS/LDR/STLR 矛盾均在真实 `KernelScan→Coordinator` 形成 `Completed/PARTIAL/INSUFFICIENT_EVIDENCE/空候选/不可用/含具名 mismatch`，helper 每次断言 decoder close=1。原非作者实施 reviewer 只读核 private/public 双门暂未见生产阻断，但判 public 测试充分性 **BLOCKED**：原 L 矩阵仍缺 label/confidence/verification/proof flags/scope、direction/width/offset/resource、物理 producer 冲突、UInt64 mapping/word-end 回绕及局部访存编码边界的独立反例；旧预算/LOW provisional/现有三四站正例不能替代。Lead 已在 CRED 分支原计划写 `M-TEST-01` 定点补测说明与仅既有 ModelTest/计划/release note 的续批，原 reviewer 正核可实施性；未补测复核前不称 CRED L/M CLOSED，广门/集成/真实 boot/设备/发布仍 `NOT_RUN`。
+
+**G13 CRED M-TEST-01 可达性修订与验证轴静态关闭（2026-12-23）。** 原 reviewer 对首版补测设计的通用 proof/scope 先达门、最大对齐 UInt64 word 最后字节和不可达的内部 checked-add oracle 提出阻断；Lead 已在 CRED 分支原 M 段直接修为按通用/专属门分别断言，`0xfffffffffffffffc..ffff` 为合法 word 正例、更晚 observation 映射回绕只断整体公开拒绝，不伪称触发不可达内部支路。reviewer 定点复审 **M 设计 PASS／阻断 0**。指定 writer 实施时又静态发现 `CodeRelationVerification` enum 当前只有 `CODE_INFERRED`，非该值不可在冻结公共 DTO 下构造；草稿测试含不存在的 `CALLER_ASSERTED`，尚未编译或运行，JUnit `NOT_RUN`。Lead 只读核 enum 后已在原 M 入口改为静态穷尽＋合法值正例，不扩 enum、不用 reflection/unsafe，仅续批原 writer 删除不可达子例、保留其它矩阵测试后运行新增 Model 方法门。此前 **47／0** 不覆盖本次补测，CRED/union/真实 boot 仍待门。
+
+**G13 CRED M-TEST-01 定向通过与具名断言阻断（2026-12-23）。** 原指定 writer 仅补现有 ModelTest 的三项 public 矩阵方法；新增三方法 **3／0／0／0**、Model 全类 **13／0／0／0**＋Coordinator **37／0／0／0**，合计 **50／0／0／0**，Gradle exit 0、限定 diff-check exit 0。非作者 reviewer 核等价类与现存 XML 后指出 `assertInvalidUsableCred` helper 只要求抛 `ModelConstructionException`，不能证明这些专属反例是 `INVALID_VALUE/usableCredRelationProof` 拒绝，通用 proof flags/scope 则应分别保留自身 `usableRelationProof`/`usableRelationProofScope`。Lead 只读核 helper 与调用范围，此为测试断言强度缺口，production 冻结；仅续批原 `gpt-5.6-sol` medium writer 在该 helper 断言 reason=`INVALID_VALUE`、fieldName=`usableCredRelationProof`，在四 flag 与 scope 直接断言中补 reason=`INVALID_VALUE` 并保留各自通用 field，重跑新增三方法及 Model＋Coordinator 受影响门，报四计数，再交原 reviewer。若证明某反例先被别的通用门拒绝，先停定位 fixture/合同，不为求绿放宽。广门、集成、真实 boot/设备/发布仍 `NOT_RUN`。
+
+**G13 CRED PUBLIC-07 定向 L/M 实施复核关闭、广门进行中（2026-12-23）。** 原 writer 仅增强 CRED 专属 helper 与通用 proof/scope 反例的异常 reason/field 断言，新增三方法 **3／0／0／0**、同次 Model **13／0／0／0**＋Coordinator **37／0／0／0**，合计 **50／0／0／0**、Gradle exit 0、diff-check exit 0。原非作者只读 reviewer 按 `M-TEST-01` 关闭条件定点复核 **PASS／0 blocker**，并确认 private/public 双门、合法三/四站、物理身份、共同映射/FFFC、LDR D 边界及真实 `KernelScan` 三类矛盾和 decoder close；故该隔离树 synthetic 定向 L/M 门 CLOSED。L 级完整 engine、Android host、隔离 consumer/publication metadata 广门仍由原单 build writer 运行；本树一次 `tasks --all` 枚举在未设 Android SDK 时配置期 exit 1/JUnit 未运行，只用进程级 `ANDROID_HOME` 继续，不改 repo 配置。CRED 分支尚未集成 canonical，真实 boot/设备/发布仍独立 `NOT_RUN`。
+
+**G13-UNION-01 首 slice 测试迁移设计复审（2026-12-23）。** 两名非作者只读 slice map 指出 canonical 的 Coordinator 旧测试以 SECCOMP 当“未实现 enum”，SECCOMP 分支暂换 NORMAL_PRIO，十五项最终全实现后该哨兵不再存在。Lead 已在 UNION 原设计加迁移：首个 SECCOMP slice 把旧测试改为 CRED＋PRIO 两已实现关系的缺角色/异关系 binding 隔离，最终 slice 以全部 enum 的 recipe 注册穷尽测试替代不可达 `recipe_not_implemented`；不用临时轮换 ID。原 design-critic 核现有 `diagnosticQuery`/role/binding/decoder close 路径后定点复审 **PASS／0 阻断**；`DiagnosticDecoder` 测试异常文案应从 unsupported 改为 no decode expected，此为非阻断文字同步。SECCOMP 与 PI_WAITERS 的函数级移植/测试来源清单只读完成，仍不授权 union 编码；CRED public 适用广门与最终批准待完成。
+
+**G13 CRED PUBLIC-07 分支全 engine 首门失败与测试 fixture 续批（2026-12-23）。** 原 CRED 分支定向 **50／0／0／0**、非作者 synthetic L/M 实施复核 **PASS／0** 后，完整 `:engine:test` 首轮 Gradle exit 1、XML **938／1／0／49 skipped**，唯一失败 `Aarch64DecoderContractTest.sameProjectVectorCorpusThroughFakeFactory` 期望 LDAR 实得 OTHER；其末端旧 count=32 还未执行。只读核本分支向量 corpus 已为 39 条含四 LDAR，而该分支从旧 HEAD 的 fake decoder/list/count 未同步 canonical 既有 G12b 测试闭包（canonical 同测试三处已有 LDAR 与 count=39 且完整 engine 通过）；不是 CRED 双门或产品 decoder 新缺口。Lead 已在 CRED 分支原计划记根因并按用户既有自行批准授权，仅续批原指定 writer 定点同步 `Aarch64DecoderContractTest.java` 的四个 LDAR fake case、selected list LDAR 与 count=39，不改 corpus/production/JNI/native/CRED 测试，不整文件覆盖；先测试类后完整 engine 同门，若仍失败停定位。后续 Android/consumer 暂停，原失败和 SDK 配置期未入 JUnit 沿革保留；union/真实 boot/设备/发布仍 `NOT_RUN`。
+
+**G13 CRED PUBLIC-07 分支广门与 consumer 预检遗漏停点（2026-12-23）。** 原 writer 仅同步上述旧测试三处后 Aarch64 类门 **3／0／0／0**、完整 `:engine:test` 第二轮 Gradle exit 0、XML **938／0／0／49 skipped**；Android host/AAR 门 exit 0、XML **34／0／0／3 skipped**，`assembleRelease` 与 `verifyAndroidNativeAar` 通过，分支使用默认 `android/build`、`android/.cxx`，未调用 Android clean。随后 `verifyPublicationMetadata + verifyIsolatedConsumers` 同一命令 exit 0，但 task graph 含 `cleanIsolatedJavaGradleHome`、`cleanIsolatedAndroidGradleHome` 及 child Gradle `clean`，writer 启动前**未按 AGENTS.md §7/§8**核目标及祖先/nested symlink、现存 inventory、canonical containment、raw/canonical `Delete.targetFiles`。控制台这些 clean 均 `UP-TO-DATE`，不能代替预检或证明无目标风险；故 publication metadata 可按独立任务结果记 exit 0，isolated consumer **证据资格暂停/不得记合规 PASS**。Lead 已停止相关后续动作，要求原 writer 与独立只读 audit 先调查本轮实际 task/目标/内容及是否触及 project cache/root/e5*，再按合规 preflight 决定是否定点重跑；本批不请求知情越过清理规则。代价是 consumer 门需重复一次，union 最终批准继续等待，原流程遗漏及实测不抹去。真实 boot/设备/发布仍 `NOT_RUN`。
+
+**G13 CRED consumer 五目标实际预检与 Lead 重跑批准（2026-12-23）。** 原 writer 事后只读核首轮 task graph 的三 parent/child clean 均 `UP-TO-DATE`、隔离 Android 当轮 XML **17／0／0／0**，但仍不补称启动前预检。独立非作者 audit 在确认本分支无活动 writer 后，以一次性 `/tmp` Gradle init script 仅运行 root/Java child/Android child `help` 配置内省，未执行 Delete/verify，脚本已删除；实际 `Delete.targetFiles` 各仅一项目标且 raw/canonical 相同：root `build/staging-deploy`、root 两个 `build/isolated-consumer-gradle-home/{java,android}`、两个 `samples/{java-consumer,android-consumer}/build`。五项及祖先均为本树内普通目录，无祖先/nested symlink；现存 inventory 分别是 staged Maven artifacts/checksums、Gradle caches、Java classes、Android generated/intermediates/outputs/reports/test-results，均可再生；两个 sample `.gradle` project cache 与 root `build/e5*` 不在 targets。该**当前状态**预检只授权下一次门，不追认上轮。Lead 按用户既有自行批准授权仅准原单 build writer 在确认路径状态未变、无并行 writer 后重跑 `verifyIsolatedConsumers` 并分别记录 publication metadata/Android JUnit/Java contract 与 Gradle exit；若目标漂移或任务增额外 Delete，先停批。原流程遗漏与成本保留，真实 boot/union/发布仍未通过。
+
+**G13 CRED consumer 合规重跑与 K2 收尾门（2026-12-23）。** 原单 build writer 在上述预检和确认目标未变后重跑 `verifyPublicationMetadata verifyIsolatedConsumers`，Gradle exit 0、耗时 47s；五项 scoped Delete 在本轮均实际执行，目标与只读 audit 相同且无额外 Delete，重跑后 raw/canonical 仍一致、nested symlink 0，sample project cache/root `build/e5*` 未纳入。publication metadata 单列 PASS；隔离 Java compile/provider contract/resolved artifacts PASS（无 JUnit），隔离 Android child build、debug/AndroidTest APK、API checks PASS，现存 host XML **17／0／0／0**。首轮漏检的 exit0 仍只作为无预检历史，不追认为 PASS。因 CRED public Java model 变更，Lead 继续要求本分支单 build writer 跑 `verifyK2Contract`，其中 K1 的 no-CLI/object source boundaries/jdeps、AndroidTestApis 与 AndroidTest 构建均按实际 task/结果记录；未完成前 CRED L 适用门不称全闭，canonical union/真实 boot/设备/正式发布仍 `NOT_RUN`。
+
+**G13 CRED PUBLIC-07 隔离 L 适用门及最终复核关闭（2026-12-23）。** 原 writer `verifyK2Contract` exit 0（104 tasks：48 executed／5 cache／51 up-to-date），`verifyAndroidTestApis`、`verifyApiJdeps`（仅 `java.base`）、`verifyNoCliSurface`、`verifyObjectSourceBoundaries`（169 API／70 engine）、K1/K2、AndroidTest APK 与 release assemble 通过；engine:test 使用同一分支最近完整 XML **938／0／0／49**，Android host **34／0／0／3**，合规 consumer Android **17／0／0／0**，Java contract 与 publication metadata exit 0。原非作者只读 reviewer 对最终双门源码、定向 50 项、旧 G12b test-only 三处同步、上述 XML/task 证据、consumer 首轮漏检历史与独立 preflight/重跑，以及批准范围/diff-check 逐项复核 **PASS／0 blocker**；原作者已沿真实同步 caller 的输入、报告、失败、取消、资源终结及依赖做最终自检并写回分支唯一计划。CRED 隔离分支现在冻结，其 synthetic/适用门可作为 UNION 批前置；它尚未进入 canonical，真实 boot/设备、下游生产、正式 Maven 发布仍 `NOT_RUN`。首轮 full engine **938／1／0／49** 与首轮无预检 consumer exit0 继续保留，不抹成 PASS。
+
+**G13-UNION-01 Lead 最终编码批准与首 slice（2026-12-23）。** `G13-UNION-01` 原 L 设计在 canonical 唯一计划写明单 reader/decoder/ledger、每 role/window 有界图、relation-scoped effect/dataflow/recipe/public Result owner、逐文件范围、正常异常边界及最后同源码广门；原 design-critic 的 `FAIL-01/OWNER-03/REF-02` 均已 CLOSED／阻断 0，无 internal 源码 caller 的 `CALLER-01` 设计阻断 CLOSED／新增 0，旧 unsupported 枚举测试迁移又由原 critic 定点复审 PASS／0。上述 CRED PUBLIC-07 隔离 L 门与最终 reviewer 也已关闭。Lead 按用户既有自行批准授权**批准 UNION 类别的分 slice 实施**，只由指定 `gpt-5.6-sol` medium agent 在 canonical 单一写入/构建流顺序推进；每个 slice 的 production、其直接测试、README caller 行及计划/release note 同批定点合成并先过该项定向门，下一项以前项门通过为条件；最后完整组合源码跑原设计的 engine/Android/K1/K2/isolated consumer/publication 适用广门与非作者实施/无 internal caller 验收。第一项仅批准 SECCOMP：从隔离树按函数移植 Coordinator/Recipes/Result、Coordinator/Model 新测试及 fixture、README `prctl_get_seccomp` 角色与关系局部语义；把旧“SECCOMP 未实现”测试一次性迁为 CRED＋PRIO 两已实现关系的 binding/缺角色隔离，并保留 decoder close，不能轮换成下个未实现 ID。第一项不改 Effects/TaskDataflow/ValueUse、decoder/JNI/native、公共 DTO 字段或 Gradle，不整文件覆盖；canonical 共享 ADD/SUB-06、COMM/PRIO public 门和 SECCOMP fake LDR 的现行调用级 Failed 语义必须保留。后续 slice 仍按 union 原设计次序逐项审批具体 hunk/测试；任何新增算法/owner/失败语义、范围扩大或同门两败先停批回设计根因。隔离树 XML 不能相加冒充 union 计数，真实 Image/设备/下游生产和发布另门。
+
+**G13-UNION-01 SECCOMP 首 slice 两败停批与定点续批（2026-12-23）。** 首次受影响 Model＋Coordinator 门在 `compileTestJava` 因移植区间误带来源树已有的通用 `register(...)` helper、与 canonical 同名 helper 重复而失败，JUnit `NOT_RUN`；只删除新增重复 helper 后第二轮 Gradle exit 1，现存 XML 为 Coordinator **39／3／0／0**、Model **8／0／0／0**，合计 **47／3／0／0**。三个失败共同表现为合法 SECCOMP 正向／边界从预期 `COMPLETE` 变成 `PARTIAL`，raw／typed LDR 矛盾从批准的调用级 Failed 变成 Completed。按同门两败已停批。Lead 只读对照 canonical 与来源树后确认根因：Coordinator 虽已为 SECCOMP 启用 value-use，传入 observation 的 filter 仍只接受 PRIO 的 `ENTRY_X0`，遗漏批准来源 hunk中的 SECCOMP `SP_EL0` 分支，故 SECCOMP observation 无法到达返回 token 或 public raw guard。代价是重复一次同门和保留两轮失败；按用户既有自行批准权限，仅续批同一函数内按 relation 选择 PRIO→`ENTRY_X0`、SECCOMP→`SP_EL0` 的原来源 hunk，冻结其它 production 与测试 oracle。续批后只重跑相同 Model＋Coordinator 门；若再失败先停定位，不扩大范围。
+
+**G13-UNION-01 SECCOMP 首 slice 定向门通过（2026-12-23）。** 定点补齐上述 relation-scoped observation filter 后，相同 Model＋Coordinator 命令 Gradle exit 0；现存 XML 为 Coordinator **39／0／0／0**、Model **8／0／0／0**，合计 **47／0／0／0**。正常正向、W32 displacement `0/4/0x3ffc`，覆写／错 base／双 return／裁窗／unknown CFG，raw／typed LDR 矛盾的既有调用级 `Failed(RESOURCE,code_member_relation.read_failed)`，不可表示 `1/0x4000`，public raw/role/width/direction/proof/PC 拒错及 decoder close 均在本轮同源码通过；CRED＋PRIO 缺角色/异关系 binding 隔离测试也通过且不再以任何未实现 ID 作哨兵。production 只合成 Coordinator/Recipes/Result 的 SECCOMP 函数 hunk，未改 Effects/TaskDataflow/ValueUse、decoder/JNI/native、公共 DTO shape 或 Gradle；README 明确 `seccomp` 候选是内嵌对象基址而非 mode/filter 子成员位移，0.x release note 同步。此为 synthetic 定向证据；完整 engine/Android/K1/K2/consumer/publication 仅在最终 union 广门运行，真实 boot／设备、下游 production 与正式发布仍 `NOT_RUN`。
+
+**G13-SECCOMP-PUBLIC-IMAGE-01 非作者实施阻断与停点（2026-12-23）。** 上述 **47／0／0／0** 是实测定向结果，不等于本 slice 审查通过。非作者实施 reviewer 初报 PASS，定点复核后更正为 **BLOCKED／1**：`CodeMemberRelationResult.validSeccompCandidate` 没有读取 observation 的 `imageOffset`，`CodeAccessObservation` 只核对齐，`CodeMemberRelationReport` 虽持有 `textImageOffset` 却不交叉核对；复制合法三站 MRS@64／LDR@68／RET@72、只将 Image 站点从 1068 改为 1072（`textImageOffset=1000`、sourceLength=4096）仍可构造 `MATCH/usable=true` 并装入 Report，使原字证据归属到相邻物理字。来源树 G13 SECCOMP 合同已经要求 PC／Image 身份和独立 public 门，union 设计亦要求保留物理来源，不能因来源树同样缺门而放行。当前 Coordinator 生产站点由读入记录生成，尚无真实 Image 误报证据；阻断针对公开可构造对象的证据身份。Lead 停止 SECCOMP 收尾与下一 relation slice；旧首 slice 批准不授权改变 public DTO shape。代价是修订 L 级公共 object model、增加适用测试和重跑定向／实施门，原两败及通过历史保留。
+
+**G13-SECCOMP-PUBLIC-IMAGE-01 L 级设计草案（2026-12-23；待独立审查与 Lead 批准）。** 基线：公开 `CodeMemberRelationResult` 是五组件 record，独立 `usable` 构造门只看候选；`CodeMemberRelationReport` 另持 caller 请求的 `_text` Image offset；SECCOMP 的显式有界 `prctl_get_seccomp` 窗口不要求 symbol binding。目标是让可用 SECCOMP Result 的物理站点与该请求映射自洽，并让 Report 不可拼接另一映射／来源；不验证手工 DTO 的字节确实来自 Image，也不改 recipe 语义、选 winner、失败分层、reader/decoder/ledger、其它 relation 判据或同核 caller 责任。
+
+选择：在 `CodeMemberRelationResult` 增一个 relation-local `Optional<UInt64> textImageOffsetEvidence` 组件，作为从 query 的 `textImageOffset` 单一权威投影而非第二次推导；SECCOMP `usable=true` 必须 present，其余 relation 和不可用结果保持 empty。保留旧五参数构造器，委托新主构造器且 anchor 为 empty；旧五参数可用 SECCOMP **fail closed**，其它既有五参数调用保持可用。`CodeMemberRelationCoordinator` 只将本次 query 映射传给 SECCOMP 的 `CodeMemberRelationRecipes.evaluateSeccomp`，由其放入 Result；不得从 `imageOffset − PC` 自推锚。Result 的 SECCOMP public 门对 MRS/LDR/RET 三个递增且对齐的 PC 分别做 UInt64 无回绕 `anchor + PC` 和末字节 `mappedPc + 3`，所声明的 LDR 物理起点必须等于 `access.imageOffset`，并核 access 所有已存在的 raw/typed/role/proof 条件。**不以 `ResourceOrigin.sourceLength` 核 Image 末字节界**：`EngineBridge` 构造的该字段记录输入 source 长度，压缩源长度可能小于解压后 Image，boot source 又可能大于 kernel Image；其 `CoordinateMapping` 也不是 `_text`→Image 映射。此 public 门只保证声明坐标与 query 锚的无回绕一致性，不冒称证明实际字节读取或 prepared `effectiveSize` 内的可读性；生产 Coordinator 的有界 reader 仍承担实际可读性。`CodeMemberRelationReport` 仅对 `usable` SECCOMP 复核 Result 锚与 report 的 `textImageOffset` 相等、唯一 observation 的 `resourceOrigin` 与 report `resourceOrigin` 相等，避免拼接；Result 可独立验证自身声明的映射，Report 只验证同调用一致性。违反时公开构造抛既有 `ModelConstructionException(INVALID_VALUE, usableSeccompRelationProof 或具名 report field)`；生产若意外构造失败保留当前调用级 `Failed(RESOURCE,code_member_relation.read_failed)`，不在本批改为关系不足。取消、关闭与资源顺序不变，report 仍不可变且只含标量/来源 DTO。
+
+范围仅 `CodeMemberRelationResult.java`、`CodeMemberRelationReport.java`、`CodeMemberRelationRecipes.kt`、`CodeMemberRelationCoordinator.kt`、既有 `CodeMemberRelationModelTest.java`／`CodeMemberRelationCoordinatorTest.kt`、README 公共合同、0.x release note、本计划与 Mermaid；不动 `CodeAccessObservation`／Candidate／Query 形状、symbol binding、Effects／TaskDataflow／ValueUse、JNI/native、Gradle／Maven 身份。README 须给 SECCOMP 最小 Java/Android 有界请求与结果读取示例，解释新 Optional 只来自 query 映射、与 Report 锚和 origin 一致才可用、缺锚旧五参 usable SECCOMP 构造处 typed 拒绝；同时说明 14 项旧五参路径和 `0.x` record shape/accessor/equality/reflection／caller 自有序列化变更，不要求 caller 读取 internal。新增 record 组件会改变这些表面；旧五参重载保源码/构造调用字节码入口，但 `0.x` release note 必须明确可用 SECCOMP 旧 ctor 的有意拒绝。若 isolated Java/Android caller 依赖 record 组件数量，由适用 consumer 门揭示并在本 L 批修复，不借此扩到下游架构。用现有 `symbolEvidence.TEXT_ANCHOR` 虚构 `_text` 来源会改变无需 symbol binding 的关系合同；仅 Report 验证会让独立 Result 的 `usable=true` 继续可伪造；仅以 PC/imageOffset 差值推锚是循环自证；在 Observation/Candidate 加字段影响更多公共构造点，故不选。
+
+验证矩阵：先以现有合法 Model candidate 建 P0，单改 imageOffset 1068→1072 必须由 Result 拒绝；另一伪造将 PC/imageOffset 共同平移而与提供锚不符也拒绝。合法 `anchor=1000, MRS@64/LDR@68/RET@72, imageOffset=1068` 可构造并装入同锚同 origin Report；错 Report 锚、错 Report origin、缺锚的旧五参 usable SECCOMP 均拒绝，旧五参不可用 SECCOMP 与其余既有 relation 正例保持。分别覆盖 `anchor+PC` 的 UInt64 回绕、高半区合法非回绕加法、末个四字节对齐起点 `0xfffffffffffffffc` 的末字节 `MAX`（不能以 signed overflow 误拒）、`MAX+1` 不可表示的拒绝；不写将 sourceLength 当有效 Image 大小的伪 oracle。Coordinator 正向须断言 Result anchor、Report anchor、access Image offset 三者一致，fake raw/typed LDR 调用级失败及 decoder close 保留。先重跑 Model＋Coordinator 受影响门并报 XML 四计数，再按公共 object model 的适用 engine/Android host/isolated consumer/API/K1/K2/publication 门与非作者实施复核；含 Delete 的 consumer 门须先核实际 targets、inventory、祖先/nested symlink、canonical containment。真实 boot、设备、downstream production 与正式发布仍另门。
+
+参考项目双向对照沿用 union 同组一手资料并针对本缺口重查：[Volatility 3 layers](https://volatility3.readthedocs.io/en/latest/basics.html) 区分层坐标及明确 mapping，说明裸地址不能自己证明所属层；[CLE 地址说明](https://docs.angr.io/en/latest/core-concepts/loading.html) 区分 relative/linked/rebased 坐标与 owner，支持把 query `_text` 映射作为显式锚；[drgn Program](https://drgn.readthedocs.io/en/latest/api_reference.html) 将读取与类型/符号解释绑定到 Program，提示本库 report 不得把独立手工 DTO 当实际 Image 读证。这些框架的 live memory、Python loader/profile、类型资料不能直接替代本库无 BTF 的有界 Java Image；本批复用已有 query/report/Result 与 UInt64 DTO，不引入外部依赖、第二 mapper、全局 source identity 或新 decoder。反向评价：直接复用 `symbolEvidence` 会把 caller 提供的 `textImageOffset` 错饰成额外符号见证，Report-only 又遗漏独立 Result，故 relation-local anchor 是此对象边界最小新增状态；代价是 record shape 的 0.x 不兼容，适用门必须实测。
+
+作者沿真实 Java/Android caller 自检：caller 仍同步传同 Image 的 `_text` byte offset 与有界窗口，返回 `Completed` 时逐 relation 看 `MATCH/usable`，不直接从测试 fixture 或 enum 推断设备支持；Result 携映射投影，Report 拒绝拼接，同一 reader/decoder/ledger 和关闭/取消路径不变。新增 public 组件不要求 caller 选赢家、序列化或读 internal；错误的公开手工对象在构造边界抛 typed model exception。原 UNION 首 slice 审批在此缺口上暂停；独立 design-critic 和无源码 caller 试读、Lead 批准、编码与所有产品门均 `NOT_RUN`。
+
+```mermaid
+flowchart LR
+  Q[query textImageOffset] --> C[Coordinator one mapped reader]
+  C --> R[SECCOMP recipe observation and anchor]
+  R --> V[Result checked PC to Image mapping]
+  V --> P[Report same anchor and origin]
+  P --> U[immutable usable relation]
+```
+
+**G13-SECCOMP-PUBLIC-IMAGE-01 设计复审与 Lead 编码批准（2026-12-23）。** 原 L 草案初稿把 `ResourceOrigin.sourceLength` 误当解压后 Image 上界；作者只读核 `EngineBridge` 的源范围与 Image view 分离后已在原 owner/测试段撤销该假设，public 仅核 UInt64 映射身份，真实可读仍由 producer bounded reader 核。非作者 design-critic 对修订稿的 Result 独立锚、Report 交叉门、旧五参行为、0.x 代价、失败层级、参考双向对照与正常/异常/边界矩阵定点审查：**可进入批准 gate／阻断 0**；无 internal 源码 caller 复读：**设计 CLOSED／阻断 0**，README/release note 的实际交付仍 `NOT_RUN`。Lead 按用户既有自行批准授权，批准指定 `gpt-5.6-sol` medium agent 仅在上段列明文件按此 L 设计编码并作为 canonical 唯一写入/构建流；`Optional` 自身不得为 null，UInt64 加法和末字节以 unsigned 无回绕核，`MAX+1` 用溢出输入案例而非不可构造字面量。先以 Model P0 实测错位 public Result／Report 仍可伪造，再补 Result/Report/producer 双门与完整测试矩阵；受影响定向门后，经非作者只读实施/公开 caller 文档复核再跑公共 object model 的适用广门，含 Delete 的 consumer 先做 §7/§8 预检。旧首 slice 47 项通过不追认为此缺口通过；设计审查/本批准不等于代码、真实 boot、设备或发布门。
+
+**G13-SECCOMP-PUBLIC-IMAGE-01 P0 与 Coordinator 两败停批续批（2026-12-23）。** 先只在既有 ModelTest 加公开 P0，把合法 SECCOMP observation 的 Image offset 从 1068 改为 1072 后尝试构造旧 Result＋Report；定向 Gradle exit 1，XML **1／1／0／0**，实际失败为预期 `ModelConstructionException` 但未抛出，证实旧门接受错位证据而非修复完成。按批准设计加入 Result relation-local anchor、Report anchor/origin 交叉门与 producer query 映射后，Model 全类 exit 0。Coordinator 全类首轮 **39／2／0／0**：新增非零锚 fixture 的定点 patch 误命中相邻 PRIO fixture并导致 PRIO 失败，已恢复；SECCOMP 正向也失败。恢复后第二轮 **39／1／0／0**，触发同门两败停批；唯一失败是新增身份断言把 query anchor 16 下的 LDR text PC 68 误期望为 Image 80，实际为 84，80 是 MRS PC 64 的物理位点，Result／Report anchor 与 `MATCH/usable` 断言均已通过。Lead 只读核测试和 XML 后仅续批把该新增 LDR 断言 **80→84** 并重跑同一 Coordinator 全类及 Model＋Coordinator 受影响门；production、其它测试和 README 冻结，若再失败先停定位。失败历史不改写为通过。
+
+**G13-SECCOMP-PUBLIC-IMAGE-01 定向实施结果与复核停点（2026-12-23）。** 经上述定点续批，Coordinator 全类 Gradle exit 0、XML **39／0／0／0**；随后同源码 Model＋Coordinator 联合门及补齐文档后的最终复跑均 exit 0，XML 分别为 Model **11／0／0／0**、Coordinator **39／0／0／0**，合计 **50／0／0／0**，`git diff --check` exit 0。公开矩阵覆盖 1068→1072 P0、合法 anchor 1000、PC/Image 与提供 anchor 不一致、旧五参 usable SECCOMP 缺锚拒绝、不可用 SECCOMP 旧 ctor 与五参 descriptor 保留、Optional 非 null、Report 错锚／错 origin、PC `0/4/8`、高半区非回绕、末字节到 `MAX` 合法、`MAX+1`／anchor 加 PC 回绕拒绝；sourceLength=1 的近 MAX 合法例证明未把 source 长度当 Image 上界。Coordinator 正向以 query anchor 16 核 Result anchor、Report anchor、LDR Image offset 84 与 origin 相同；既有 fake raw/typed LDR 调用级失败、PRIO/COMM/共享 ADD/SUB、decoder close 由同一 39 项门保留。README 已给公开 Java/Android 有界调用和读取示例，并解释 query 投影、Report 交叉门、旧五参兼容及 record reflection/equality/caller-owned serialization 的 0.x 代价；release note 同步。本结果只关闭受影响 synthetic 定向实施自检，不替代非作者实施／公开文档复核、完整 engine/Android/API/K1/K2/publication/consumer 广门、真实 boot、设备、下游 production 或正式发布；按批准停在 reviewer 冻结点。作者最终沿真实 Java/Android 同步 caller 自检：公开入口仍接收同一 prepared Image、caller 提供的 `_text` Image offset 与有界 `prctl_get_seccomp` window，返回仍是无额外外部副作用的终态 `ExtractionOutcome<CodeMemberRelationReport>`；可用 SECCOMP 只新增 query 映射投影并由 Result／Report 核身份，公开手工错锚在模型边界 typed 拒绝，生产读／decode 异常、取消和 cleanup 优先级未改，调用拥有的 reader／decoder／borrow 仍在返回前按原顺序终结，依赖仍由 Android facade→公共 query／DTO→engine vendor-neutral decoder 边界而不反向依赖 caller；0.x 兼容仅保留旧五参调用入口供其它十四项与不可用 SECCOMP，record 组件／accessor／整体 equality／reflection 和 caller-owned serialization 的新增 Optional、以及旧五参 usable SECCOMP 的有意拒绝均已在 README／release note 明示。
+
+**G13-SECCOMP-PUBLIC-IMAGE-01 非作者实施与公开 caller 复核关闭、广门续批（2026-12-23）。** 原发现者定点复核 Result 的非 null Optional／旧五参、三站 UInt64 无回绕及 LDR 物理坐标、Report 锚/origin、仅 SECCOMP query 投影、P0 与回绕/兼容矩阵、现存 Model **11／0／0／0**＋Coordinator **39／0／0／0** 的同源码 XML 和 diff-check，判 **PASS／阻断 0**，原 `PUBLIC-IMAGE-01` 阻断 CLOSED；不把首次 1／1 或随后 Coordinator 39／2、39／1 抹去。非作者无 internal 源码 caller 只凭 README、公开 API 与 0.x release note 试读实际 Java/Android 请求、`MATCH && usable` 消费、owner 关闭、Optional/Report 一致与 record 迁移，判**公开交付 PASS／阻断 0**。Lead 按用户既有自行批准授权，仅续批原指定单 build writer 在同一 canonical 源码上运行本 L 公共 object model 适用广门：完整 engine、Android host/native AAR、API/K1/K2、publication metadata、isolated Java/Android consumer；开始任何含 Gradle `Delete` 的 consumer task 前须只读核现存目标 inventory、全部实际 raw/canonical `Delete.targetFiles`、祖先/nested symlink 与 canonical containment，再执行，若漂移先停。按实际 Gradle exit、XML 通过/失败/错误/跳过与未到达项报告；同门两败停批。设计/实施定向通过不等于广门、真实 boot、设备、下游 production 或正式发布通过。
+
+**G13-SECCOMP-PUBLIC-IMAGE-01 适用广门通过（2026-12-23）。** canonical 单 build writer 串行运行且未调用 module/root `clean`：完整 `:engine:test` Gradle exit 0、6m54s，现存 74 个 XML 聚合 **938／0／0／42 skipped**；Android host＋native release AAR 门 exit 0，host XML **34／0／0／3 skipped**，`:android:assembleRelease` 与 `:android:verifyAndroidNativeAar` 到达通过；`verifyK2Contract` exit 0、104 tasks，K1/K2、`verifyApiJdeps`（仅 `java.base`）、no-CLI、169 API／70 engine source boundary、AndroidTest API、AndroidTest APK 与 release assemble 均到达通过。publication／consumer 执行前的一次性 `/tmp` init script 首次因错误读取 Gradle `allprojects` 属性而仅在配置期 exit 1，修为 `gradle.rootProject.allprojects` 后 root `help` 成功；两个 child `help` 首次因未传只读配置所需 `stagedRepository` 而配置期 exit 1，补与生产门相同的 staging/version 属性后成功。这些预检脚本配置失败没有执行 Delete、产品任务或 JUnit，历史保留且不冒充产品 gate 失败；脚本随后删除。实际门图的 Delete 仅为 root `build/staging-deploy`、外置 `java-consumer-gradle-home`、仓内 `build/isolated-consumer-gradle-home/android`，以及 child `clean` 的外置 `java-consumer-build` 和仓内 `samples/android-consumer/build`；五目标 raw/canonical 一致，目标祖先无 symlink、nested symlink 均 0，执行前 inventory 分别只含 staged Maven bytes、Gradle cache/home、Java classes/generated/tmp、Android generated/intermediates/outputs/reports/test-results。外置 `java-consumer-project-cache` 与两个 root `build/e5*` 不在 Delete targets。合规预检后 `verifyPublicationMetadata verifyIsolatedConsumers` exit 0、1m15s：publication metadata 单列 PASS；隔离 Java child `clean`、compile、provider contract 和 resolved artifact PASS（无 JUnit）；隔离 Android child `clean`、debug／AndroidTest APK、resolved artifact 与 sample API checks PASS，XML **17／0／0／0**。执行后五目标仍 raw/canonical 同路径、nested symlink 0，project cache 与两个 `e5*` 仍存在；本状态记录后的 `git diff --check` exit 0。真实 boot、设备、downstream production 与正式 Maven 发布仍 `NOT_RUN`，不得由 synthetic/host/consumer 广门外推。
+
+**G13-UNION-01 PI_WAITERS 次 slice 具体范围与 Lead 批准（2026-12-23）。** SECCOMP 首 slice 及其公共物理映射修订已依次通过 synthetic 定向、非作者实施/公开 caller 和完整适用广门，故按原 union L 设计进入下一 relation；PI_WAITERS 来源树 `/Users/nickji/.codex/worktrees/recipe-pi-waiters/KernelSymbolExtractor` 的 `G13-PIWAIT-COORD-02`、`G13-PIWAIT-BL-U64-03`、`PIWAIT-M-02` 已经原独立 critic／无源码 caller 与最终非作者 reviewer 定点 CLOSED／PASS，来源树 Coordinator **41／0／0／0**＋Model **12／0／0／0** 只作移植来源，不作为 canonical 结果。职责仍为同调用 reader/decoder/ledger、caller 提供同 Image `rt_mutex_dequeue_pi` 有界窗口和 `TARGET=rb_erase` 绑定、TaskDataflow 的 `ENTRY_X0→ADD X1,#D→BL` 精确私有见证、Recipes 候选前 raw/typed ADD 门与内嵌 `rb_root_cached` 基址语义、Result 独立的 `TARGET_CALL_PREFIX`／UInt64 caller/access/TARGET 映射及 BL 正负目标门。基准 `CodeTaskDataflow` 的 COMM `SP_EL0` 路径和 ViaMove/DirectAdd 仍生效；只给 PI_WAITERS 增显式默认关闭的 ENTRY_X0 模式及 `EntryDirectAdd`，并在 canonical COMM 的 sealed-chain 消费处显式排除该新变体，不能整文件替换旧树或打开全局 entry seed。现有 SECCOMP Optional 映射锚仅属 SECCOMP，PI_WAITERS 保持旧五参 empty，不改其 record 形状。
+
+只批准指定 `gpt-5.6-sol` medium 单 canonical writer 定点合成 `CodeTaskDataflow.kt`、`CodeMemberRelationCoordinator.kt`、`CodeMemberRelationRecipes.kt`、`CodeMemberRelationResult.java` 的 PI_WAITERS 函数／opt-in／validator hunk，既有 `CodeMemberRelationCoordinatorTest.kt` 六个 PI_WAITERS 方法及 helper、`CodeMemberRelationModelTest.java` 五个方法及 helper、三份已批准公共 Javadoc（`CodeAccessObservation.java`／`CodeMemberRelationQuery.java`／`CodeSymbolBinding.java`）、README 该 caller 行与 Java/Android 多关系示例的相关部分、release note、本计划/Mermaid；不改 Effects/ValueUse、decoder/JNI/native、其它 DTO shape、Gradle 或其它关系选择/失败语义。六个真实 Coordinator 方法应覆盖正向、selected ADD raw/typed、binding/typed BL、D=0/1/4095/4096、重复调用/覆写/裁窗/预算和错误 caller 窗口；五个 public Model 方法覆盖 caller/access/TARGET UInt64 映射、BL signed/unsigned 四象限、symbol/proof 伪造。移植时先查当前 canonical 方法/测试名称和 Result 新锚形状，再按函数合成，不能把来源树较旧的 ADD/SUB 或 COMM/SECCOMP 门带回；旧树 XML 不加总。每项正常/异常/边界都入本 slice 定向 Model＋Coordinator 及必要 TaskDataflow 门，记录 Gradle exit/XML 四计数和 diff-check；两败停批定位。新 public 组件或 owner/失败层级需求须先停批回 L 设计。作者沿真实同步 Java/Android caller 自检：caller 持同 Image source/window/显式 TARGET，返回前复用并关闭 decoder/reader/ledger，Result 只证明基址候选，caller 仅在 `MATCH && usable` 消费、不由源码参考推固定 offset；不同来源同核仍由 caller 保证。按用户既有自行批准授权，Lead 批准该具体 slice 实施，后续 relation 仍逐项审批；完整组合广门待 union 最终同源码运行，真实 boot、设备、下游生产和发布仍另门。
+
+**G13-UNION-01 PI_WAITERS canonical 定向实施结果与复核停点（2026-12-23）。** 指定单 writer 只按函数合成 PI_WAITERS：`CodeTaskDataflow` 新增默认关闭、仅调用点显式选择的 ENTRY_X0 target-call 模式和 `EntryDirectAdd`，COMM 的 sealed-chain 分支显式拒绝该变体；Coordinator 复用同一 reader／decoder／ledger，在返回前由原 owner 关闭；Recipe 对 selected ADD 做 raw／typed unshifted exact 门并只投影内嵌 `rb_root_cached` 基址；公开 Result 保持现有六组件 record，PI_WAITERS 仍走旧五参 empty anchor，并独立核 `TARGET_CALL_PREFIX`、caller/access/TARGET UInt64 映射与 BL 正负目标。SECCOMP Optional 锚／Recipe／value-use、COMM／PRIO 与共享 ADD/SUB 门未被来源树旧基线覆盖；Effects／ValueUse、decoder/JNI/native、其它 DTO shape 和 Gradle 未改。六个 Coordinator 方法、五个 Model 方法、三份公共 Javadoc、README Java/Android 多关系示例和 0.x release note 已同批更新。
+
+首次 canonical Model＋Coordinator 门编译成功并实际执行 **61** 项：Model **16／0／0／0**，Coordinator **45／1／0／0**；唯一失败是来源树旧测试把合法 shared ADD/SUB exact 门对 bit22 shifted ADD 的候选前结构拒绝误期望为后置 PI_WAITERS 专属码，实际为既有 `code_member_relation.incomplete`。该失败未改 production；测试 oracle 按本批准明确要求保留 canonical shared 门而定点修正。相同门第二轮 Gradle exit 0，Model **16／0／0／0**＋Coordinator **45／0／0／0**，合计 **61／0／0／0**。必要 `CodeFixedPointTest` 独立门 Gradle exit 0、XML **39／0／0／0**，覆盖默认 ENTRY_X0 opt-in、SP_EL0 路径与 fixed-point 基线；`git diff --check` exit 0。正常正向、selected ADD raw/typed、binding/typed BL、D=`0/1/4095/4096`、重复调用／覆写／裁窗／预算／错 caller 窗口，以及公开 caller/access/TARGET unsigned mapping、BL signed/unsigned 四象限和 symbol/proof 伪造均在 canonical XML 中实测。旧来源树 XML 未计入。本结果只到作者实施与定向门；现冻结等待非作者只读实施/公开 caller 复核，完整 union 广门、真实 boot、设备、下游生产和正式发布仍 `NOT_RUN`。
+
+**G13-PIWAIT-UNION-ENTRY-SITE-01 非作者实施阻断与停点（2026-12-23）。** 无 internal 源码 caller 对实际 PI_WAITERS README/Javadocs＋SECCOMP 联合请求试读 **PASS／0**；非作者只读实施 reviewer 判 **BLOCKED／1**。`CodeTaskDataflow.EntryDirectAdd` 允许 `addPc>entryPc` 且全路径支配、`CodeInstructionEffects` 已将 `BTI c` 原字 `0xd503245f` 分类为 PreserveGprs、CFG 对其给 PROVEN fallthrough；Coordinator 的 CALLER symbol evidence 表示真实 `rt_mutex_dequeue_pi` 窗口起点，Recipe 的 observation 表示选中 ADD 站点，但 `CodeMemberRelationResult.validPiWaitersCandidate` 错要求 `CALLER.textRelativePc == ADD.pc`，又错将 `taskBaseOrigin` 与 ADD.pc 相比。合法 `BTI@0x40→ADD@0x44→BL@0x48` 可经私有见证而在公开构造时抛异常，被现有 Coordinator catch 归为调用级 `Failed(RESOURCE/read_failed)`；这违反 PI_WAITERS 已批准的 `ENTRY_X0→ADD→BL` 语义与失败层级，不能以来源树也有同一缺口或旧两字正例通过放行。Lead 停止本 slice 与下一项 PI_BLOCKED_ON 编码；当前 Model **16／0／0／0**＋Coordinator **45／0／0／0** 仍是真实已测范围，FixedPoint **39／0／0／0** 仅保留此前计划记录，其 XML 已被后续 Gradle test 任务替换，不称现存可复算。旧首轮 **61／1**、后轮 **61／0** 沿革不抹去。
+
+**G13-PIWAIT-UNION-ENTRY-SITE-01 L 级设计修订草案（2026-12-23；待 critic/caller 与 Lead 批准）。** 目标是在同一有界 caller window 内允许经过已认证的保留寄存器前缀后才出现选中 ADD；不放宽 task-base 来源、producer set、ADD raw/typed、唯一 BL/TARGET、同 Image UInt64 映射、proof 或 public usable 的身份判据。CALLER symbol evidence 的权威语义始终是窗口起点 `entryPc/entryImageOffset`，不是 selected ADD 的指令站；observation 是 ADD 站点 `addPc/addImageOffset`，`taskBaseOrigin` 必须指向 `ENTRY_X0@entryPc`。私有 TaskDataflow 已按 `value.originPc==entry`、producer set `={entry,addPc}` 与 dominance 核数值来源，不为迁就 public 门把合法 ADD 限死在首字；public Result 只核可见形状：同源 CALLER 唯一、`callerPc <= addPc < callPc`（UInt64 unsigned、有界顺序，等号仅 caller/add 可同站），`taskBaseOrigin` 精确指 callerPc，CALLER 的 Image 坐标推出无回绕 mapping，再以同一 mapping 核 ADD observation 与 TARGET、BL 正负目标保持原无符号 checked 算法。public 门不假称仅凭选中 ADD/BL 两字能重放 BTI 前缀或 CFG dominance；那些仍属 producer。有入口前缀而内部没有完整证明的情况依原不足终态，不构造可用候选；若 production 的合法私有见证再次在 public 构造门拒绝，属于本批失败层级 bug，不改成吞异常或放宽调用级 Failed。
+
+范围仅 `CodeMemberRelationResult.java`、既有 `CodeMemberRelationCoordinatorTest.kt`／`CodeMemberRelationModelTest.java`、README/Javadoc 中 PI_WAITERS 起点与 selected ADD 区别、本计划/Mermaid、0.x release note；若 P0 证明 TaskDataflow/Coordinator/Recipes 还存在另一真实合同缺口，先停批回本设计定点修范围，不能直接扩大。先在真实 `KernelScan→Coordinator→Result` 入口新增最小 P0：`BTI c@0x40` 原字 `0xd503245f`、`ADD X1,X0,#1@0x44` 原字 `0x91000401`、`BL@0x48→0x80` 原字 `0x9400000e`，窗口 `[0x40,0x4c)`、同 Image TARGET 绑定与 typed 三字一致；修前须记录实测终态（预期当前调用级 Failed）和 decoder open/close **1/1**，不能凭静态推断代替。修后该正例应 `Completed/COMPLETE/MATCH/usable`、candidate D=1、CALLER PC=0x40、observation ADD PC=0x44、taskBaseOrigin=`ENTRY_X0@40`、两坐标依同一映射、owner 1/1。Model public 直接构造增有 BTI 前缀但选中链仍仅 ADD+BL 的合法正例，并对 callerPc>addPc、错误 taskBaseOrigin、caller/add/target 映射回绕或错配、BL 与 proof 篡改分别拒错；保留 ADD@entry 原正例、D/BL 边界及 SECCOMP Optional 锚。先跑该 P0，再受影响 Model＋Coordinator 与必要 FixedPoint **同一次 Gradle 调用**以同时保留三类 XML 四计数，必要时完整 engine/Android/consumer 适用门按公共模型影响面与 union 设计判定；同门两败停批。真实 boot、设备与发布另门。
+
+参考项目双向再核同组一手概念：[Arm BTI 说明](https://developer.arm.com/community/arm-community-blogs/b/tools-software-ides-blog/posts/code-reuse-attacks-the-compiler-story)把 BTI 作为合法分支落点，不能从入口字不是 ADD 推出入口 X0 已变化；本库 raw/typed BTI effect、PROVEN fallthrough 是真实生产判据，不借该文章代替解码测试。[angr reaching definitions](https://docs.angr.io/en/latest/api/angr.analyses.reaching_definitions.html)对定义站点与 use 站点分离的概念支持 entry seed、ADD 与 BL 不必同址；但其 IR 不替代本库有界 Image 和 private producer dominance。[CLE 地址说明](https://docs.angr.io/en/latest/core-concepts/loading.html)区分相对与映射坐标，支持保持 CALLER 窗口起点与 ADD 站点共用同一明确 mapping；不能用两个各自减出的映射自证。已有 TaskDataflow/Result/DTO 足够，给候选增加入口前缀指令列表、新公共 DTO 字段、第二 CFG 或全局宽松比较均是过度设计。作者沿真实 Java/Android 同步 caller 自检：caller 继续给同 Image 的窗口与 TARGET，返回前 decoder/reader/ledger 原 owner 收束；公开报告的 CALLER 是函数起点、observation 是 ADD，只有 `MATCH && usable` 可消费内嵌对象基址；typed 公共构造拒绝伪造，取消／资源失败保持调用级，未改发布身份或下游序列化 owner。本草案不授权编码，非作者 design-critic 与无源码 caller 复审、Lead 批准、P0/实现/产品门均 `NOT_RUN`。
+
+```mermaid
+flowchart LR
+  E[caller window entry X0] --> B[optional certified BTI prefix]
+  B --> A[selected ADD X1 X0 D]
+  A --> C[unique BL rb_erase]
+  E --> P[public CALLER symbol evidence]
+  A --> O[public ADD observation]
+  P --> M[one checked Image mapping]
+  O --> M
+  M --> R[usable PI_WAITERS Result]
+```
+
+**G13-PIWAIT-UNION-ENTRY-SITE-01 设计复审与 Lead 定点批准（2026-12-23）。** 非作者只读 design-critic 核生产 `EntryDirectAdd` 的 origin/producer/dominance、BTI exact effect 与 CFG PROVEN fallthrough、CALLER/ADD 分站及 Result 当前矛盾，对原 L 修订、最小三字 P0、UInt64 单一映射和参考双向对照判**可进入批准 gate／阻断 0**；无 internal 源码 caller 设计试读 **PASS／设计阻断 0**，实际 README/Javadoc 对前缀与两站的说明仍 `NOT_RUN`，须实施后复核。Lead 按用户既有自行批准授权，仅续批原指定 `gpt-5.6-sol` medium canonical writer 在上段限定的 Result、既有 Coordinator/Model tests、README/Javadoc、release note、唯一计划/Mermaid 内定点实现；先只加真实 `KernelScan` P0 并实测当前终态/decoder open-close，再改 public CALLER/ADD origin 比较与原 mapped guards，补 public 伪造反例，联合跑 Model＋Coordinator＋FixedPoint 保留同时存在的三类 XML。若 P0 证明 TaskDataflow/Coordinator/Recipes 也须改变，先停批修设计/范围；同门两败停批定位，不以替换测试 oracle 或吞构造异常求绿。原 **61／0** 和 reviewer BLOCKED 历史保留，本次批准不等于实现、真实 boot、设备、下游或发布通过。
+
+作者沿同步 Java/Android caller 复核：caller 对同一 prepared Image 提供 `_text` Image 基址、一个 `rt_mutex_dequeue_pi` 有界 text-relative 窗口、显式 caller-asserted `TARGET=rb_erase` 和非空同 Image 说明；阻塞调用只在终态 `MATCH && usable` 后读取候选，不能从源码名或 fixture 推固定 offset。库仍在同一次调用中拥有 reader／decoder／ledger 并在返回前关闭，不新增异步、重读或全局 seed；Result 只证明 X1 所指内嵌基址及证据映射，不替 caller 声明不同来源同核。
+
+```mermaid
+flowchart LR
+  Q[PI_WAITERS window plus TARGET rb_erase] --> C[Coordinator one reader decoder ledger]
+  C --> T[TaskDataflow ENTRY_X0 opt-in]
+  T --> E[EntryDirectAdd X1 witness]
+  E --> R[Recipe raw typed ADD and BL gates]
+  R --> V[Result UInt64 mapping and TARGET_CALL_PREFIX]
+  V --> U[MATCH and usable embedded rb_root_cached base]
+```
+
+**G13-PIWAIT-UNION-ENTRY-SITE-01 P0、定点修复与复核停点（2026-12-23）。** 指定 writer 先只在既有 CoordinatorTest 加真实 `KernelScan→Coordinator→Result` P0：原字／typed `BTI c@0x40`、`ADD X1,X0,#1@0x44`、`BL@0x48→0x80`，窗口 `[0x40,0x4c)`、同 Image caller-asserted `TARGET=rb_erase`。修前该单方法 Gradle exit 0，JUnit **1／0／0／0**，实际断言确认 outcome 为 `Failed(RESOURCE,code_member_relation.read_failed)`、decoder open/close **1/1**；这证明 TaskDataflow、Coordinator、Recipes 已形成合法私有见证而范围缺口只在 public Result，故未扩大 production 范围。
+
+随后仅定点修 `CodeMemberRelationResult.validPiWaitersCandidate`：CALLER evidence 继续权威表示 window entry，observation 表示 selected ADD；`taskBaseOrigin` 必须等于 `ENTRY_X0@callerPc`，公开顺序为 unsigned `callerPc <= addPc < callPc`，CALLER Image 坐标无下溢推出唯一 mapping，再以同一 checked mapping 核 ADD observation 与 TARGET。原 proof scope/sites、raw/typed ADD、BL signed delta 的 UInt64 checked add/sub、symbol source/name 和 SECCOMP Optional 门均保留。TaskDataflow／Coordinator／Recipes production、其它 relation、decoder/JNI/native、Gradle 和 DTO shape 未改。P0 修后为 `Completed/COMPLETE/MATCH/usable`、D=1、CALLER PC `0x40`、ADD observation PC/Image `0x44`、`ENTRY_X0@40`、owner open/close **1/1**。Model 同批增加合法 caller/add 分站以及 caller>add、错 origin、ADD mapping 错配；既有 target mapping/回绕、BL 四象限、proof/symbol 伪造和 ADD@entry 正例保留。
+
+按批准用**同一次** Gradle `--tests` 调用选择 Model、Coordinator、CodeFixedPoint 三类，Gradle exit 0；现存 XML 同时为 Model **17／0／0／0**、Coordinator **46／0／0／0**、FixedPoint **39／0／0／0**，合计 **102／0／0／0**，`git diff --check` exit 0。README、`CodeAccessObservation` Javadoc 和 0.x release note 已说明 CALLER entry、selected ADD 与可选 producer-certified preserve-GPR prefix 的区别；没有把 public 两字链冒充前缀/CFG 重放。作者沿真实同步 caller 自检：输入、终态、owner close 和依赖方向不变，只有合法 production Result 不再被 public constructor 误拒；公开伪造继续 typed fail closed。现冻结等待非作者实施与公开 caller 复核；最终 union 广门、真实 boot、设备、下游 production 和正式发布仍 `NOT_RUN`。
+
+```mermaid
+flowchart LR
+  E[CALLER window entry and ENTRY_X0 origin] --> P[producer certified prefix]
+  P --> A[selected ADD observation]
+  A --> B[unique bound BL target]
+  E --> M[one unsigned checked Image mapping]
+  A --> M
+  B --> M
+  M --> U[usable PI_WAITERS Result]
+```
+
+**G13-PIWAIT-UNION-ENTRY-SITE-01 非作者实施／公开 caller 定点关闭（2026-12-23）。** 原非作者实施 reviewer 对 CALLER entry／ADD 分站、`ENTRY_X0@callerPc`、unsigned 顺序与共同 checked mapping、BL/proof/raw门、真实 BTI 三字 P0 的修前/修后终态及 owner、Model 伪造矩阵、同次三类 XML 和 diff-check 复核 **CLOSED／PASS／新增阻断 0**。无 internal 源码 caller 只看实际 README/Javadocs/公开 API/release note，确认同 Image `TARGET=rb_erase`、窗口可含已认证保留寄存器前缀、CALLER/ADD 分站、公开链只含 ADD/BL 且不能重放 CFG、逐关系 `MATCH && usable` 消费，判**公开交付 PASS／阻断 0**。现存 canonical 同次 Model **17／0／0／0**＋Coordinator **46／0／0／0**＋FixedPoint **39／0／0／0**，合计 **102／0／0／0**、diff-check 0；原首 slice **61／1** 和旧 **61／0**、前缀 P0 修前 Failed 均保留为历史。PI_WAITERS canonical synthetic 定向与实施门已关闭，可进入下一 relation 的具体审批；完整 union engine/Android/consumer/publication 广门在最后同源码进行，真实 boot、设备、下游 production 与正式发布仍 `NOT_RUN`。
+
+**G13-SHARED-PUBLIC-MAP-08 共享物理坐标 L 级停点与设计草案（2026-12-23；待独立审查／批准）。** PI_BLOCKED_ON 移植前的非作者只读预检发现来源树 `validPiBlockedOnCandidate` 核了 STR raw/typed 与 `ENTRY_X2` 但完全不读取 observation `imageOffset`，来源和 canonical Report 当前也不核该 relation 的 origin／query 映射。直接移植来源 Model 正例 `STR@64, imageOffset=1064, _text Image offset=1000, D=8`，仅把物理站点改为 1068 且保留全部原字/typed/proof，仍可手工构造 `MATCH/usable`；改 observation origin 也能跨报告拼接。这不是生产真实 Image 误报证据，而是公开可见证据身份缺口，违背 union 的物理 provenance 合同。只读横查其余来源树：PI_LOCK/SCHED_TASK_GROUP/REAL_CRED/NORMAL_PRIO/TASKS/ATOMIC_FLAGS 的 relation-specific Result 门不读取 observation.imageOffset；PI_TOP_TASK 只核两站不同／同 origin；CRED PUBLIC-07 从 observation 的差值自推共同映射而不接 query 独立锚。继续逐项加入关系会重复同一公共缺口，故 Lead 暂停 PI_BLOCKED_ON 与后续 relation 编码，先设计一处共享 public 坐标门；此前 PI_WAITERS 的 **102／0** 与 SECCOMP/PI_WAITERS 定向和适用门保留，不能替代新合同测试。代价是一次公共 Result/Report 语义收紧、已有 usable 构造者迁移及一轮适用广门，不以临时只修 PI_BLOCKED_ON 绕开其它字段。
+
+**目标、owner 与最小方案。** 现 `CodeMemberRelationResult` 已有六组件 record 的 `Optional<UInt64> textImageOffsetEvidence`，但仅 SECCOMP 可 present；`CodeMemberRelationReport.textImageOffset` 由同次 query 投影。将该既有 Optional 的**语义推广为所有 `usable=true` relation 的必需 query 映射锚**，保留名称、record 组件形状和五参数构造器的二进制/源码入口；五参数构造 usable 结果一律 fail closed，非 usable（包括 provisional、AMBIGUOUS、INSUFFICIENT_EVIDENCE）继续可用且 anchor empty。Coordinator 的 query 是 `_text`→所选 Image 视图 offset 的唯一权威；Recipes 只投影该标量到每个可用 Result，不从 observation 的 `imageOffset − PC` 或 symbol evidence 的差值反推。Result 在已有 relation-specific raw/typed/lineage/proof 门之前或之后运行同一 shared visible-coordinate validator：对**每条** candidate observation 的 `textRelativePc` 和其 selected `instructionChain` 各 PC，计算 unsigned `anchor + pc` 与 `mappedPc + 3` 无回绕；observation 的 declared `imageOffset` 必须等于该 selected PC 的映射。对 candidate 的**每条** symbol evidence 也要求 `anchor + textRelativePc == imageOffset` 且无回绕；这些校验只证明公开 DTO 与请求映射自洽，不证明原字确实来自 Image 或 CFG/值链完整。Report 对**每个可用 relation**拒绝锚与 report.textImageOffset 不同、或**任一** observation.resourceOrigin 与 report.resourceOrigin 不同；同一个 query/同一个 Image 的实际读取、image effectiveSize 和 decoder close 仍由 Coordinator/reader/ledger 原 owner 承担。绝不以 `ResourceOrigin.sourceLength` 当解压后的 Image view 上界，也不强求 selected chain 是连续字或把入口前缀 PC 与 selected 站点混为一谈。各 relation 的专属门仍拥有自己的语义；COMM／PI_WAITERS 的 symbol evidence 虽可自证内部共同映射，仍须匹配 query 锚和 Report，SECCOMP 既有独立门可保留为该关系附加检查，不形成第二套 mapper。
+
+**兼容、失败与范围。** 这不新增公共字段/枚举/构造签名，但将旧五参 `usable=true` 的含义有意收紧，可能影响 0.x Java 调用者手工构造和自有序列化／反射得到的默认 empty 锚；旧五参 nonusable 行为不变，`Optional` 本身非 null。公开无锚、错映射、错来源的手工对象在 Result/Report 构造时抛 `ModelConstructionException(INVALID_VALUE, 具名 evidence 字段)`。生产对可用结果只投影同次 query 锚，已选站点由 checked window→reader/decoder→recipe 原记录来，故正常路径不应新增失败；若 P0 或回归证明某合法生产候选在新门抛异常被 Coordinator 包装为 `Failed(RESOURCE/read_failed)`，先停批定位 producer/evidence 合同，不吞异常、改写为 NO_MATCH 或放宽 public 门。范围为 `CodeMemberRelationResult.java`、`CodeMemberRelationReport.java`、`CodeMemberRelationCoordinator.kt`、`CodeMemberRelationRecipes.kt`、直接相关 `CodeMemberRelationModelTest.java`／`CodeMemberRelationCoordinatorTest.kt`／`CodePrioRecipeTest.kt` 与必要 API/Android consumer 手工构造测试、README/Javadocs、0.x release note、本计划/Mermaid；不改 public DTO shape、decoder/JNI/native、Effects/TaskDataflow/ValueUse、Gradle、Maven identity、downstream serialization owner。PI_BLOCKED_ON 的 STR/lineage 仍停在下一 slice，不混入本共享批。
+
+**验证矩阵与阶段门。** 先对当前 canonical 至少两种关系做 P0：无符号锚给 PRIO/PI_WAITERS（及 COMM 的外层 Report）构造错位或跨 query 可用结果，记录修前真实接受，不以静态推断代替；再将全部现有 production 可用路径 CRED、PRIO、PID/TGID、COMM、SECCOMP、PI_WAITERS 的 query 锚投影接上，注意 direct Recipe tests 也显式提供合法锚。Model 正向逐类核有锚、旧五参 usable 拒绝而 nonusable 保持、single/multi observation 和每条 symbol evidence 映射、Report 跨锚/跨 origin 拒绝；反例核 selected 站点 +4 错位、链 PC 或 symbol evidence 高位无回绕/正负溢出、`0/1/MAX/MAX+1` 中可表示且四字节对齐的边界，不以 signed `Math.addExact` 错拒合法高半区、不以 sourceLength 作 Image 界。Coordinator 在原真实 synthetic 多关系入口断言所有可用项锚=Report/query、所有 observation origin 一致，raw/typed、预算/取消、resource close 的旧门保持；SECCOMP 错位 P0 和 PI_WAITERS BTI 前缀/BL 四象限回归不变。受影响 Model＋Coordinator＋Prio＋FixedPoint 同次 Gradle 门保留可复算 XML 四计数，再跑完整 engine、Android host/native AAR、API/K1/K2、publication metadata 与 isolated Java/Android consumer 适用门；任何含 Delete 门先做实际 target/inventory/ancestor/nested symlink/raw/canonical 预检。非作者只读实施 reviewer 与无 internal public caller 验收。真实 boot、设备、下游 production 与正式发布仍独立 `NOT_RUN`。
+
+**参考项目双向对照与作者自检。** [drgn Program/Module](https://drgn.readthedocs.io/en/latest/api_reference.html)分开内存读取与符号解释，支持坐标必须属于所选 view，而其 live/core 读取不能替代本库 immutable Android Image；[Volatility 3 layers](https://volatility3.readthedocs.io/en/latest/basics.html)通过显式层 mapping 才能把地址归属到下层，支持 query 锚到 Image offset 的单一路径，但其层图／automagic 不适合本库单一线性 text mapping；[CLE loading](https://docs.angr.io/en/latest/core-concepts/loading.html)区分 linked/relative/rebased 地址，支持不可把 observation 自推差值当独立证明，ELF relocation/segment model 不能直接证明本库 boot kernel 原字。反向评价：仅 PI_BLOCKED_ON 特判会留下其它关系同型缺口；仅 Report 校验会保留独立 Result `usable=true` 可伪造；给每个 relation 新建 mapper/anchor 字段则重复造轮子；推广**既有** Optional 并复用一处 shared checker 是最小现成机制。作者沿真实同步 Java/Android caller 自检：caller 一次传同 Image query `_text` offset、各有界窗口与绑定，返回终态 Report 后逐 relation 仅在 `MATCH && usable` 消费，不读 internal，不由库选下游配置赢家；Result 的锚是 query 的投影、Report 核同调用来源，decoder/reader/borrow 和取消/cleanup 顺序不变。该草案尚未获非作者 design-critic、无源码 caller 复审或 Lead 编码批准，所有新增 P0/编码/门均 `NOT_RUN`。
+
+```mermaid
+flowchart LR
+  Q[one query textImageOffset] --> C[Coordinator checked Image reader]
+  C --> R[relation recipes selected evidence]
+  Q --> A[one Result anchor per usable relation]
+  R --> V[shared public PC to Image check]
+  A --> V
+  V --> S[relation specific usable guard]
+  S --> P[Report same anchor and origin]
+  P --> I[immutable terminal report]
+```
+
+**G13-SHARED-PUBLIC-MAP-08 独立复审与 Lead 编码批准（2026-12-23）。** 非作者只读 design-critic 对照本设计、当前 Result／Report、六个生产 usable 构造点、Coordinator 常规与三个特殊 evaluate 路径、direct Recipe tests，以及 AGENTS／工程分级／审查条款，结论 **PASS／阻断 0**；确认 drgn／Volatility／CLE 的显式坐标概念映射、public DTO 的证据边界和单一 owner，要求实施时特别覆盖特殊 evaluate 路径、旧五参 usable `INVALID_VALUE`、非 usable 保留，不把 sourceLength 当 Image view 上界。无 internal 源码 Java/Android caller 设计复审 **PASS／阻断 0**：当前公开同步入口、终态消费足以使用；实施验收应更新 README 既有 SECCOMP 专属说明、release note 及 Result／Report／Query Javadocs，使全部 usable、五参行为和手工 DTO 证明边界无需读 internal 即可理解。Lead 对照前述作者自检，批准指定 `gpt-5.6-sol` medium 单 writer 按本共享批先做 P0 再修改 Result／Report／生产锚投影及适用文档和测试；PI_BLOCKED_ON 等 relation 移植仍未获本批批准。编码、定向／广门和非作者实施复核尚 `NOT_RUN`；设计 PASS 不代替这些证据。
+
+**G13-SHARED-PUBLIC-MAP-08 P0、实施与定向停点（2026-12-23）。** 指定 writer 先只加两条基线 P0，直接构造 PRIO／PI_WAITERS 五参 usable 以及把 PI_WAITERS usable Result 放进不同 query anchor、不同 origin 的 Report；修前同一次 Gradle 定向 exit 0，Model XML **2／0／0／0**，实证旧 public model 接受这两类无锚与跨报告拼接，不以静态推断代替。随后把 P0 翻为拒绝合同：`CodeMemberRelationResult` 对所有 usable 要求既有 `textImageOffsetEvidence` present，以同一 UInt64 checked mapper 核每条 observation 的 selected PC／Image offset、chain 每个 PC 的四字节末端无回绕及每条 symbol evidence 的 PC／Image offset；五参 usable 以 `INVALID_VALUE` 拒绝，五参 nonusable 保留。`CodeMemberRelationReport` 对每个 usable 核相同 query anchor，并遍历所有 observation 核相同 `ResourceOrigin`；未读取 `sourceLength` 作为 prepared Image 上界。Result 的 SECCOMP、PI_WAITERS、COMM、PRIO、packed PID/TGID 等 relation-specific raw／typed／proof／lineage 门未放宽。
+
+Coordinator 普通路径、PI_WAITERS、COMM 与 packed PID/TGID 特殊路径现均把同一个 `query.textImageOffset()` 传入 Recipes；CRED、PRIO、PID/TGID、COMM、SECCOMP、PI_WAITERS 的 production usable 构造均投影该锚，nonusable 不携带锚。PI_WAITERS query target 的 mapping addition 也改为 UInt64 no-wrap 比较，不用 signed `Math.addExact` 错拒跨 Java signed 边界的合法和。README、0.x release note 与 Result／Report／Query Javadocs 已说明共享合同、五参行为与 public DTO 证明边界。Model 覆盖合法、错 selected mapping、chain overflow、symbol mapping、high-half、near-MAX、五参和 Report 全 observation origin；Coordinator／Prio／FixedPoint 保持 production、BTI 前缀、raw/typed、预算与 owner 回归。实施后的同一次命令 `./gradlew -Pkse.externalJvmBuild=true :engine:test --tests 'io.github.nickji2019.kernelsymbolextractor.api.CodeMemberRelationModelTest' --tests 'io.github.nickji2019.kernelsymbolextractor.internal.code.CodeMemberRelationCoordinatorTest' --tests 'io.github.nickji2019.kernelsymbolextractor.internal.code.CodePrioRecipeTest' --tests 'io.github.nickji2019.kernelsymbolextractor.internal.code.CodeFixedPointTest'` exit 0；XML 分别为 Model **21／0／0／0**、Coordinator **46／0／0／0**、Prio **2／0／0／0**、FixedPoint **39／0／0／0**，合计 **108／0／0／0**。定向 diff-check exit 0。现冻结等待非作者实施／公开 caller 复核；完整 engine、Android、API/K1/K2、publication／isolated consumer 广门和真实 boot／设备／下游 production／发布均仍 `NOT_RUN`，PI_BLOCKED_ON 未进入本批。
+
+```mermaid
+flowchart LR
+  Q[one query textImageOffset] --> E[all production evaluators]
+  E --> R[usable Result anchor]
+  R --> V[shared UInt64 PC to Image validator]
+  O[selected observations and chain PCs] --> V
+  S[all symbol evidence] --> V
+  V --> G[relation specific gates preserved]
+  G --> P[Report same anchor and every origin]
+```
+
+**G13-SHARED-PUBLIC-MAP-08 非作者 public caller 文档阻断与关闭尝试（2026-12-23）。** 非作者无 internal public caller 实施 reviewer 判 **BLOCKED／1**：README shared-anchor 段、Result Javadoc 与 release note 顶部说明了坐标自洽和 relation-specific 门，但没有在三个公开入口明确声明手工 DTO 即使通过 coordinate／raw／typed gates，也不能证明 encoded words 来自 Image 或 CFG／value chain 完整，可能让 caller 把 public 构造成功误当 production provenance。按原关闭条件仅更新这三处，统一说明 public gates 只验证 supplied immutable DTO，Image 读取 provenance 与 CFG／value-chain completeness 只能来自 library bounded production analysis；production、测试和其它文档未改。`git diff --check` exit 0；现回送同一 reviewer 复核，在其关闭前 public caller 实施门保持 `BLOCKED`，不改写为 PASS。
+
+**G13-SHARED-PUBLIC-MAP-08 公开 caller 文档阻断关闭与 COMM 生产阻断（2026-12-23）。** 原无 internal 源码 reviewer 对 README、Result Javadoc、release note 三处修订定点复核 **CLOSED／PASS／剩余阻断 0**，未运行产品门。非作者实施 reviewer 另判 **BLOCKED／1**：`CodeMemberRelationResult.validCommCandidate` 尚有 `access.imageOffset >= access.resourceOrigin.sourceLength` 反例门；`EngineBridge` 对压缩 boot 的 origin 保留输入 source 长度，而 `CodeImageAccess` 的 prepared effectiveSize 来自展开 Image。合法 COMM selected site 若落在有效 Image 内但超出压缩输入长度，旧专属门会误拒，Coordinator 可能把构造异常包装成 `Failed(RESOURCE/read_failed)`。原设计“绝不以 sourceLength 当 Image view 上界”和发布说明与此矛盾；当前 **108／0** 仅证明未覆盖这一情形，不能关闭。其余共享 mapper、四种生产入口和 Report 全 observation 复核未见新阻断；COMM 旧 signed BL 目标算式属于本次未改变的专属界限，现有 prepared effectiveSize 无法达到其有符号高位情形，不扩本批。
+
+**G13-SHARED-PUBLIC-MAP-08 COMM 定点设计修订草案（2026-12-23；待独立 critic 与 Lead 批准）。** 同一公共坐标合同的最小补口：先只加 direct Model P0，构造同一 `_text` query anchor=1000、COMM 所需 CALLER/TARGET 与 ADD/BL raw/typed/lineage/proof 均合法、selected ADD PC=68/Image offset=1068、`ResourceOrigin.sourceLength=1` 的对象，实测修前 `ModelConstructionException(INVALID_VALUE, usableCommRelationProof)`；同时保留错 mapping 的拒绝反例。随后**仅删除 COMM 旧 `sourceLength` 上界比较**，不改变映射差值核验、shared checked anchor、其它 COMM raw/typed/proof/symbol 门，不用 sourceLength 替换为另一个公开长度或让 Result 重新读 Image。修后合法小 sourceLength 的 `MATCH/usable` 通过，错位 Image offset 仍由 shared gate 拒绝；Coordinator 的 prepared reader 继续拥有实际有效长度和读取、Result 仍只验证 immutable DTO，失败和资源终结 owner 不变。受影响 Model＋Coordinator＋Prio＋FixedPoint 同次门及非作者实施 reviewer 复核，再按原设计进入广门；其它 relation、JNI/native、公共 DTO shape 和 PI_BLOCKED_ON 不动。参考回看仍是 Volatility layer address translation 与 CLE mapped base 的“视图坐标须显式归属”，不能把另一层（压缩 source）的长度用作 prepared Image 上界；drgn 的 memory reader 与 symbol interpretation 分工也支持将实际可读长度留在 reader。反向检查：换成 `sourceLength+` 常数仍混淆 owner，扩充 Result Image byte re-read 会造第二 reader；删除一条错误旧门而保留其余校验是最小修订。作者沿 caller→query→prepared Image reader→COMM evidence→Result→Report→终态路径自检：同次 query 锚、候选原字证据及最终 `MATCH && usable` 消费不变，压缩 sourceLength 不参与 Image 判据；无新增资源、取消或 cleanup 路径。此段尚不授权生产修改，P0、修复、门均 `NOT_RUN`。
+
+**G13-SHARED-PUBLIC-MAP-08 COMM 修订独立复审与 Lead 定点批准（2026-12-23）。** 非作者只读 design-critic 核对 `Result` 唯一 COMM sourceLength 比较、`EngineBridge` 压缩输入 `sourceLength` 与展开 `imageLength` 的分离、`CodeImageAccess` effectiveSize 和 Coordinator prepared 上界，判 **PASS／阻断 0**；仅删错误比较而把真实读取边界留给 reader，owner 和失败语义正确。批准原指定 `gpt-5.6-sol` medium 单 writer 按上段先加 direct Model P0 并实测修前误拒，再删除一处 COMM sourceLength 比较、加合法小长度正例及错 mapping 反例、跑同次四类定向门；不得扩至其它 COMM 算式、relation/JNI/native。`sourceLength=1` 是公开构造合同合成反例，只能证明旧 predicate 误拒；真实压缩 boot 端到端仍 `NOT_RUN`。原实施 reviewer 复核关闭前保持 **BLOCKED／1**，广门继续暂停；此批准不改写旧 **108／0** 的覆盖范围。
+
+**G13-SHARED-PUBLIC-MAP-08 COMM 定点实施复核关闭与广门续批（2026-12-23）。** 原 writer 在 production 修改前用 direct Model P0 实测小 `sourceLength=1`、anchor=1000、selected ADD PC=68/Image=1068 的合法 COMM 被旧门拒绝：Gradle exit 0，XML **1／0／0／0**，异常 `INVALID_VALUE/usableCommRelationProof`；这只证明 public predicate，不证明真实压缩 boot。随后仅删 COMM 中 `expectedAccessOffset >= resourceOrigin.sourceLength` 一项，保留同函数 mapping、raw/typed/lineage/proof 和共享锚。修后小长度正例可用，Image=1072 错 mapping 仍 `INVALID_VALUE/usableRelationTextImageOffsetEvidence`；同次四类 XML Model **22／0／0／0**＋Coordinator **46／0／0／0**＋Prio **2／0／0／0**＋FixedPoint **39／0／0／0**，合计 **109／0／0／0**，Gradle exit 0、diff-check 0。原非作者实施 reviewer 复核唯一旧比较已移除、共享／COMM 门未弱化、Model 正反例和同次 XML，判原 **BLOCKED／1 CLOSED／PASS／新增阻断 0**；无 internal public caller 的文档阻断也已由原 reviewer **CLOSED／PASS／剩余阻断 0**。Lead 据此仅续批原指定单 build writer 在此同一 canonical 源码上运行 G13-SHARED-PUBLIC-MAP-08 适用广门：完整 engine、Android host/native AAR、API/K1/K2、publication metadata 与 isolated Java/Android consumer。含 Gradle Delete 的 consumer 门执行前，必须只读核实际 task graph 全部 raw/canonical `Delete.targetFiles`、现存 inventory、目标与祖先/nested symlink 和 containment；未核不得执行。不得 `clean` root/module；同门连续两败即停批定位，实际 XML 四计数和未到达项分别记录。PI_BLOCKED_ON 移植、真实 boot/设备/downstream production/正式发布均未获本广门外推。
+
+**G13-SHARED-PUBLIC-MAP-08 COMM P0、定点修复与实施复核停点（2026-12-23）。** 指定 writer 先只加 direct Model P0：既有合法 direct-add COMM candidate 保持 query／Result anchor=1000、selected ADD PC=68/Image offset=1068、CALLER/TARGET、raw/typed、lineage 与 proof 不变，仅把 observation `ResourceOrigin.sourceLength` 设为 1；修前单方法命令 `./gradlew -Pkse.externalJvmBuild=true :engine:test --tests 'io.github.nickji2019.kernelsymbolextractor.api.CodeMemberRelationModelTest.p0CommRejectsValidImageCoordinatesBeyondOriginSourceLength'` exit 0，XML **1／0／0／0**，断言实际捕获 `ModelConstructionException(INVALID_VALUE, usableCommRelationProof)`。这实证旧 COMM 专属 predicate 把 source 长度误当 prepared Image 上界，不代表真实压缩 boot 或任何真实 Image extraction。
+
+随后仅从 `validCommCandidate` 删除 `expectedAccessOffset >= access.resourceOrigin.sourceLength` 比较；其 mapping 差值、unsigned addition、selected offset equality、CALLER/TARGET、raw ADD/BL、typed operands、proof sites 与共享 anchor validator 全部保留，没有新增替代长度或 Image reader。P0 翻为合法小 sourceLength 正例，并在同一测试加入 selected ADD Image offset=1072 的错 mapping，确认仍以 `INVALID_VALUE/usableRelationTextImageOffsetEvidence` 被 shared gate 拒绝。按批准同一次执行 Model＋Coordinator＋Prio＋FixedPoint，Gradle exit 0；现存 XML 为 Model **22／0／0／0**、Coordinator **46／0／0／0**、Prio **2／0／0／0**、FixedPoint **39／0／0／0**，合计 **109／0／0／0**；`git diff --check` exit 0。作者沿 caller→prepared reader→COMM evidence→Result→Report 自检：真实 effectiveSize 和读取仍由 Coordinator/reader 在构造 evidence 前拥有，Result 只核 immutable DTO，不因 sourceLength 放宽原字、typed 或 mapping；资源、取消和终态不变。现冻结等待原非作者实施 reviewer 复核，原 **BLOCKED／1** 在其关闭前保持；广门、真实 compressed boot、设备、下游 production、发布与 PI_BLOCKED_ON 均仍 `NOT_RUN`。
+
+**G13-SHARED-PUBLIC-MAP-08 适用广门通过与 Delete 预检记录（2026-12-23）。** 在原实施及公开 caller reviewer 均 CLOSED／PASS 后，指定单 build writer 于同一 canonical 源码串行运行获批广门，未调用 root/module clean。`./gradlew --no-daemon --no-problems-report -Pkse.externalJvmBuild=true :engine:test` exit 0、74 个 XML 合计 **956／0 failures／0 errors／42 skipped**；`./gradlew --no-daemon --no-problems-report -Pkse.externalJvmBuild=true -Pkse.externalAndroidBuild=true :android:testDebugUnitTest :android:assembleRelease :android:verifyAndroidNativeAar` exit 0，7 个 Android host XML 合计 **34／0／0／3**，release AAR 与 native AAR verifier 均到达；`./gradlew --no-daemon --no-problems-report -Pkse.externalJvmBuild=true -Pkse.externalAndroidBuild=true verifyK2Contract` exit 0，API jdeps、无 CLI／对象边界、K1、K2、Android release 与 AndroidTest API 路径均到达。
+
+在任何实际 Delete 前，以 init script 加 `--dry-run` 解析 root 与两个 child 的完整 task graph。root 的 raw/canonical target 仅为仓内 `build/staging-deploy`、外置 `java-consumer-gradle-home`、仓内 `build/isolated-consumer-gradle-home/android`；Java child `:clean` 仅为外置 `java-consumer-build`；Android child `:clean` 仅为仓内 `samples/android-consumer/build`。五者 raw/canonical 均等于批准固定路径，目标及全部祖先无 symlink，目标内 nested symlink 均为 0，且分别只含 staged Maven `io`、Gradle home cache/runtime 目录、Java classes/generated/tmp、Android generated/intermediates/outputs/reports/test-results/tmp；外置 `java-consumer-project-cache` 不在任何 Delete target，仓内 `build/e5-798-evidence` 与 `build/e5b-final-evidence` 也明确排除。流程沿革如实保留：writer 曾误将 Java／Android 两个 child dry-run 并发发起；两者均为只读 `--dry-run`，未执行 Delete 或产品任务，发现后恢复严格串行。Android child 首次配置因该手工命令未注入 SDK 环境 exit 1、task graph/JUnit `NOT_RUN`；仅按同门一次重试显式使用 `local.properties` 的 SDK 路径后 exit 0，并解析出上述唯一 target，未发生同门二败。
+
+完成预检后运行 `./gradlew --no-daemon --no-problems-report -Pkse.externalJvmBuild=true -Pkse.externalAndroidBuild=true -Pkse.externalIsolatedJavaConsumerBuild=true verifyPublicationMetadata verifyIsolatedConsumers`，exit 0、root **58 actionable（22 executed／36 up-to-date）**；publication metadata/staging 到达，Java child **5 actionable／5 executed**，provider analyzer contract 与 resolved artifacts 到达；Android child **71 actionable／71 executed**，debug APK、AndroidTest APK、unit test、resolved artifacts 与 root 的两项 sample API 扫描均到达，consumer XML **17／0／0／0**。门后五个固定目标 canonical identity 与 nested symlink=0 不变，project cache 和两份 `build/e5*` 证据仍存在。此结果关闭本共享映射批的适用 synthetic/build 广门；它不证明真实 compressed boot、真实 Image extraction、设备／downstream production 或正式发布，且不授权 PI_BLOCKED_ON。
+
+**G13-UNION-PI_BLOCKED_ON-02 下一 relation slice 设计入口（2026-12-23；待独立适用性复审与 Lead 批准）。** 前置共享锚批已按上述同源码 engine／Android／API/K1/K2／publication／consumer 广门关闭。三路非作者只读并行预检分别对照来源树与 canonical 的源码差异、无 internal Java/Android caller、公开 Result 伪造门；结论均为可按原 G13-UNION-01 L 设计进行函数级移植，未发现新 DTO、decoder/JNI/native、资源 owner 或失败语义需求。隔离树曾有 Coordinator **42**＋Model **8**＋FixedPoint **3**＝**53／0／0／0** 的窄测试，属于旧源码，不能与 canonical 相加。来源 `recipe-pi-blocked-on` 的整个文件不得覆盖主线已过的 SECCOMP、PI_WAITERS、COMM/PRIO 和共享锚改动。
+
+**范围、owner 与数据流。** 在现有 `CodeInstructionEffects` 仅为本关系加入 STR X1,[X2,#imm12×8] raw/typed exact 分类；`CodeTaskDataflow` 的 relation opt-in 跟踪入口 X1 waiter、未派生 X2 task 基址及覆写/调用/join；Coordinator 的同一次调用 reader/decoder/ledger、每 role 有界 CFG 仅为该 ID 启用；Recipes 增 `task_blocks_on_rt_mutex` 唯一 store、完整零/多站/不完整与歧义分类，构造可用结果时从同次 query 投影已有 `textImageOffset`；Result 增该 relation 的独立 STR、typed、proof、角色与 ENTRY_X2 可见门，再接受现有共享 query anchor／全 observation 映射与 Report origin 门。非可用结果继续无锚。公共 caller 提供同一 prepared Image 的 `_text` Image offset 和一个 `TEXT_RELATIVE` 有界 `task_blocks_on_rt_mutex` 窗口，此窄版不需 symbol binding；README 说明其 D 是 `task_struct.pi_blocked_on` 指针槽偏移、X1 waiter/X2 task 直接写入的适用形状及缺函数／内联／不同编译形状时可能不匹配。资源、取消、失败与 immutable terminal report owner 沿 UNION 原合同，无全局共享状态或新回退。
+
+**测试与复核。** 移植来源八个 Coordinator 方法及一个 Model 方法的正常/异常/边界断言，保留 X1 覆写/调用/join、派生 X2、raw/typed 矛盾、重复/非目标 store、两完整位移歧义、D=0/8/0x7ff8 有效与 1/0x8000 无效、裁窗、public 伪造和 decoder close。所有直接手工 `usable=true` 测试改用六参 `Optional.of(query anchor)`，否则旧反例可能只因缺锚通过；断言具体拒绝字段/终态。新增 direct Model 锚=1000、selected STR PC64/Image1064 正例与 Image1068 错位反例、Report 跨锚/跨 origin 反例；新增**真实生产 Coordinator 入口非零锚**正例，fixture 字节随锚落在实际 Image 位置（可用 anchor16、PC64/Image80），不能只改 query。先单关系 P0、再同一次 canonical Model＋Coordinator＋FixedPoint 和共享锚回归，记录 Gradle exit 与各 XML 四计数，非作者只读实施和无 internal public caller 复核；完整 union 广门按原 L 计划在十五关系同源码最终运行，本 slice 若公共合同或受影响范围实质扩张先停批回设计。参考项目沿用 UNION 与共享锚已登记的 drgn／Volatility／CLE 对照：选定站点与 Image view 的显式坐标归属可复用，不引入其层图／ELF relocation、第二 mapper 或读取器。作者沿真实 caller→query→bounded Image/decoder→relation-scoped dataflow→Recipe→Result→Report→关闭自检：同次 query 锚、唯一 reader/decoder/ledger、可用和不足分层、返回前资源终结均保持；手工 DTO 仍不能证明 Image 原字或完整 CFG。PI_BLOCKED_ON canonical 实现／同源码测试、真实 boot／设备／发布此刻均 `NOT_RUN`。
+
+**G13-UNION-PI_BLOCKED_ON-02 复审与 Lead 首码批准（2026-12-23）。** 无 internal 源码 Java/Android caller 预检确认现有公开 Query/阻塞 facade 足够，README 尚须补一项 role/window/适用形状说明，未提出新 API；公开门独立预检确认 source 五参 usable 与锚零 fixture 不可直接移植，需六参实际拒因和非零生产 Image mapping。非作者只读 design-critic 对本 slice 与原 UNION／SHARED-PUBLIC-MAP L 合同、来源树函数级 delta、Android rtmutex 语义、drgn／Volatility／CLE 的概念双向对照、owner/失败、正反边界矩阵复审 **PASS／阻断 0**，确认没有新 DTO/JNI/reader 或 L 级改目标。Lead 据此批准指定 `gpt-5.6-sol` medium **单 canonical writer** 仅按本 slice 五个 production 文件的函数级 hunk、受影响 Coordinator/Model/FixedPoint tests、README/必要公开 Javadoc、release note、唯一计划/Mermaid 实施并跑定向门；不要整文件覆盖、不要跑 root/module clean、不要把隔离树 53 项当合并后通过。若需新增 public shape/owner/失败语义或同门连续两败，停批回根因与设计；原共享锚适用广门仍为当前前置证据，不授权本 slice 的真实 boot／设备／发布声明。
+
+**2026-12-23 用户暂停与研究交接：等待新接口和结构化 code 规则。** 用户明确要求先停，并保存研究进展；上述 PI_BLOCKED_ON 首码批准**自本行起暂停执行**，不得把它当作新接口到来后的自动续码授权。Lead 已中断指定编码代理；只读盘点时 canonical 五个相关 production 文件、Model／Coordinator tests 中 `PI_BLOCKED_ON`／`piBlockedOn`／`pi_blocked_on` 命中 **0**，无正在运行的 Gradle wrapper，`git diff --check` exit 0；本 slice 尚未实施或运行 canonical 定向门。保留所有未提交源码、十一棵隔离工作树和既有构建证据，不执行 reset/restore/clean。当前已落地研究基线是 canonical 七项关系（CRED、PRIO、PID、TGID、COMM、SECCOMP、PI_WAITERS）与 G13-SHARED-PUBLIC-MAP-08 同源码广门：engine **956／0／0／42 skipped**、Android host **34／0／0／3 skipped**、isolated Android consumer **17／0／0／0**，K1/K2、native AAR、publication metadata、isolated Java consumer 到达；真实 boot／设备／downstream production／发布仍 `NOT_RUN`。余八项的旧工作树仅有各自合成窄门，不能从 canonical API 使用；PI_BLOCKED_ON 的来源树定向 **53／0／0／0**、三路只读移植预检、独立设计适用性 PASS 与本段上方的函数级/锚适配清单仅作为研究资料。新接口与结构化 code 规则到来后，先核对其请求/证据 DTO、rule owner、坐标/原字、失败语义和 caller 使用方式与本设计的差异，修订唯一计划并重新走受影响的 L 审查/批准，之后才决定是否复用原算法和测试；不把现有 PI_BLOCKED_ON 移植计划当成新规则的既定实现。
+
+
+<a id="caller-multisource-rules"></a>
+## CALLER-MULTISOURCE：直接调用、自动资源管理与结构化 Code 规则（直接入口与15项Image规则已集成，适用验证完成）
+
+用户最新要求改用直接调用接口、AutoCloseable 自动管理本次资源，并修订计划重新审查。本节是本批唯一活动设计：取代未实施的链式 ExtractionCall/fromBoot/query/addSource 方案，也不恢复 provider Map 或普通 caller 必填 try。保留现行高级 prepare/analyzePrepared 合同，不影响其它 Code recipe 批次。设计及双重复审完成后，用户已明确批准本设计实施，并要求随后迁移所有 KSE recipe 工作树研究；实施状态以本节末尾批准与进展记录为准。
+
+### 参考调查与双向评价
+
+- CLE loading：https://docs.angr.io/en/stable/core-concepts/loading.html 。保留格式/坐标明确的加载资源；不照搬 Python Project 或文件系统自动加载。
+- angr analyses：https://docs.angr.io/en/stable/extending-angr/analysis_writing.html 。分析方法与已加载对象分离；规则集实例级不可变，不做全局注册。
+- Volatility requirements：https://volatility3.readthedocs.io/en/stable/simple-plugin.html 。规则声明函数/符号/映射依赖，由协调器解析；不搬配置路径树或动态插件发现。
+- Clang AST Matchers：https://clang.llvm.org/docs/LibASTMatchersTutorial.html 。借鉴结构化模式，作用于已有 typed AArch64 指令/值流，不引入汇编文本正则或要求普通 caller 使用字符串 bind-id。
+- 直接调用修订参考 JDK HttpClient.send 的配置/请求/返回分离（https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html），不照搬其连接池、async 或惰性响应体。JDK AutoCloseable 与 JLS 14.20.3（https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/AutoCloseable.html ，https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3）明确自动关闭来自 try-with-resources 的作用域退出，不是实现接口就靠 GC 自动关闭。该 try 放在库的 extract 内部，公共 caller 不必写。
+- 反向评价：静态默认 extract 与只保存规则的不可变 KernelExtractor 分开配置和本次输入，删除仅为链存在的 ExtractionCall/追加状态。内部 AutoCloseable scope 拥有本次资源并在返回前关闭；不是额外公开生命周期。代价仍是硬终态→具名 unchecked exception 的显式映射；保留 prepare/analyzePrepared 供高级复用。JLS 默认“body 异常主、close 异常 suppressed”与本库既有 cleanup 优先不同，必须在内部终态适配层明确保持，而非机械套 try 即宣称相同。上述项目不新增为运行依赖，也不证明指令语义。
+
+### 普通调用形状（已实现 API）
+
+```java
+var comm = FactQuery.memberOffset("task_struct", "comm");
+var size = FactQuery.typeSize("task_struct", ProviderKind.BTF);
+
+CombinedFactReport report = KernelExtractors.extract(
+        KernelSource.androidBoot(source), comm, size);
+var candidates = report.result(comm).candidates();
+
+// 多来源只换第一个参数。
+CombinedFactReport combined = KernelExtractors.extract(
+        List.of(KernelSource.androidBoot(bootSource),
+                KernelSource.procKallsyms(kallsymsSource)),
+        comm, size);
+```
+
+公开入口签名：
+
+```java
+// KernelExtractors：默认内置规则的直接入口。
+public static CombinedFactReport extract(
+        KernelSource source, FactQuery<?>... queries);
+public static CombinedFactReport extract(
+        List<? extends KernelSource> sources, FactQuery<?>... queries);
+
+// 显式选择规则。第一重载只使用传入规则；第二重载基于给定规则集追加。
+public static KernelExtractor withCodeRules(CodeRule... rules);
+public static KernelExtractor withCodeRules(CodeRuleSet base, CodeRule... additional);
+
+// 不可变配置对象，不持有源、租约、decoder、线程池或 prepared owner。
+public final class KernelExtractor {
+    public CombinedFactReport extract(
+            KernelSource source, FactQuery<?>... queries);
+    public CombinedFactReport extract(
+            List<? extends KernelSource> sources, FactQuery<?>... queries);
+}
+
+// CodeRules.builtin() 返回不可变 CodeRuleSet；规则作者通常不必直接构造该类型。
+public static CodeRuleSet builtin();
+```
+
+- 静态 extract 默认 builtin；withCodeRules(myRule) 完整替代，withCodeRules(CodeRules.builtin(),myRule) 明确内置+自定义，withCodeRules() 为无 Code 规则。KernelExtractor 只保存规则快照、不保存输入；自身不实现 AutoCloseable，创建时无 I/O/native/scratch，使用后不需 close。相同描述重复配置幂等；不同描述即使展示标签相同也保留，不要求唯一名字/编号/摘要。
+- 静态与实例 extract 是同一内部执行路径，不维护两套解析逻辑。每次调用完整验证 Java sources/queries 后再 openRead；null、空 sources、空 queries 用既有 ModelConstructionException，零 I/O。sources/queries 在调用开始复制为本次描述；完整相等重复 query 按首次顺序去重，同事实不同 provider/verification 保留并分别 result(query)。同一个 KernelSource 对象重复出现只准备一次，独立声明不做同核推断或摘要验证。
+- 每次 extract 重新取得独立租约，不缓存上一份 prepared 数据/报告。同一个不可变 extractor 可复用；并发执行要求 caller source 满足独立稳定租约合同，配置本身无共享可变执行状态。没有 builder、fluent session、Future 或轮询。
+- 本批不新增 ExtractionCall、fromBoot 链、addSource/query/addCodeRules/codeRules 配置方法，也不增加 prepareBoot 的第二套便捷入口。现行 KernelResources.prepare / KernelAnalyzer.analyzePrepared 保留，供明确需要 caller-owned prepared resource 复用或原显式终态的调用者使用。便捷 extract 不接收 PreparedResources，避免 owner 混淆。
+
+### 按查询选择 provider，与报告身份
+
+新增 FactQuery.memberOffset(String,String,ProviderKind...)、typeSize(String,ProviderKind...)、symbol(String,AddressSpace,ProviderKind...) 等便捷工厂；未传 provider 使用 allApplicable。原有 scope/verification 工厂保留默认选择，高级构造可显式同时给 scope、verification 和选择。沿用 ARM64_DISASSEMBLY，不新增 CODE 别名。ProviderSelection 为不可变集合/ALL 描述，重复枚举及顺序归一，不提供 caller 必填 Map。
+
+与旧草案不同，本修订的 provider selection 是 FactQuery 的执行描述字段，进入 query 完整相等性，与现有 verification/scope 一致；报告 result 用相等 query 查找。内部用于观察复用的事实键仍只含事实和 scope，不把 provider selection 当作不同 Linux 事实。证据投影严格按每个查询的允许集合过滤，BTF-only 结果不能被同批 Code 证据污染；依赖 cache 含资源绑定及执行选择，不能将受限执行的覆盖冒充扩大选择已完成。AnalysisRequest 仍是查询列表，删除前版拟议的 providerSelections Map。现行 query 公开构造若新增字段，保留旧签名转发默认选择。
+
+同一事实不同选择的结果可各自存在；纯 merge 对相等 query 汇总，若要把 BTF-only/Code-only 两份报告合成一个默认查询结果，必须显式提供目标 query/request 的纯投影入口，不能隐式抹去选择。该高级显式终态入口的完整签名为 `public static ExtractionOutcome<CombinedFactReport> merge(AnalysisRequest target, List<? extends FactReport> reports)`。它不运行新分析、不读取来源，与便捷 extract 的异常入口分开。只重投影 target 允许的目标 provider 证据，保留必要辅助证据；不得把缺失路径宣称执行过。具体覆盖见下文。
+
+### 资源细分与准备职责
+
+新增 KernelSource.iomem(ArtifactSource)。KernelResource 增加 EmbeddedKallsymsTable、IomemText；BtfTable、SymbolText、ElfSymbolTable、Arm64Image、ElfCodeRegion、ElfDataRegion、FdtBlob 保留。资源是只读字节视图和格式元数据，不预展开全符号/类型/指令。内嵌 kallsyms 表保存关联区域/布局/编码/父 Image 坐标，不假定连续单切片。System.map 与文本 kallsyms 仍是 SymbolText，保留来源/地址空间；iomem 区间标签不等于 kernel load。
+
+prepare 定位与 parser 解码共用单一实现与本次调用索引；父 Image 和已发现子表不重复求解同一 occurrence，多张独立表则分别求解。source 是否同核由 caller 保证。零资源 Ready 仍把其 ResourceAttempt 投影到最终查询/source 诊断，不静默丢弃；全部 root 都无资源时仍可给出含 NO_INPUT/格式诊断的报告，不因为 empty list 单独抛异常。硬 PreparationOutcome.Rejected/Failed/Cancelled 则按整次终态处理，不降为局部 skip。
+
+### 规则便捷工厂和结构化语义
+
+普通 caller 完全不写规则。自定义规则可用：
+
+```java
+import static io.github.nickji2019.kernelsymbolextractor.api.CodePatterns.*;
+import static io.github.nickji2019.kernelsymbolextractor.api.ScalarWidth.U32;
+
+CodeRule rule = CodeRules.memberOffset("node", "length",
+        returnedLoad("node_length", argument(0), U32));
+
+var length = FactQuery.memberOffset("node", "length",
+        ProviderKind.ARM64_DISASSEMBLY);
+KernelExtractor extractor = KernelExtractors.withCodeRules(
+        CodeRules.builtin(), rule);
+var report = extractor.extract(KernelSource.androidBoot(source), length);
+```
+
+CodeRules.memberOffset(String type,String member,OffsetPattern pattern) 构造已有设计的 MemberTarget/MemberOffsetRule 描述；完整 memberPath 有 List<String> 重载。取消必填 name：MemberOffsetRule 由 target、pattern 和可选展示标签构成，描述本身随证据保存；标签不做事实键、来源身份或去重依据。BuiltinCodeRule 为已有专用 recipe 的不可变描述；内置集合由默认静态入口选择，caller 无需先创建 CodeRuleSet。CodeRules.builtin() 是高级自定义时可显式传入的集合；普通 caller 无规则配置步骤。
+
+CodePatterns.argument(int index) 返回不可变 EntryArgument；returnedLoad(String function,EntryArgument base,ScalarWidth width) 返回 OffsetPattern.ReturnedLoad；callArgumentAddress(String function,EntryArgument base,String callee,int calleeArgument) 返回 OffsetPattern.CallArgumentAddress。参数序号 0 起，目标 ABI 映射。两个模式使用 typed 指令与值流，不按汇编文本、固定寄存器或相同立即数猜测。函数名引出 Symbol/函数范围依赖。node_length getter 是虚构示例；将函数行为对应 node.length 是规则作者声明，证据明确标记 caller rule，不能用名称声称已证实 C 类型语义。
+
+- ReturnedLoad：穷举已证实函数窗口内可达正常返回；每个返回须以声明宽度直接来自入口对象基址加非负常量 byte offset 的读取。全符合且偏移相同产一个候选；全符合但偏移不同保留冲突；某返回是常量或已知不符表达式则整条规则 NO_MATCH，匹配站点只保留 attempt 证据；未知返回/控制流使规则不完整，不将局部观察升为该规则的完整候选；无正常返回不是成功。
+- CallArgumentAddress：穷举窗口内可达且确认为 callee 的调用；匹配入口对象加常量 offset 流入指定实参的站点分别产候选；已知不匹配站点记录 NO_MATCH，不否定其它匹配。不同 offset 保留冲突；未决路径/可能命中 callee 的未解间接调用使覆盖不完整，已证明候选保留但不能单凭它们满足 complete。完整扫描无匹配为 NO_CANDIDATE。
+- 未证明别名、边界、clobber、算术或调用目标留下明确未求解原因，不猜值。复杂现有 builtin 保留专用实现，不承诺这两个模式重写全部 recipe。规则不可填置信度；证据记录描述、builtin/caller、来源、符号/映射依赖、PC/raw/typed/完整性；重复物理证据不提升独立等级。
+
+### 调度、完整性与纯 merge
+
+选择是允许列表；按目标/规则能力/架构及资源类型确定路径，再检查 decoder 和依赖。无匹配规则=UNSUPPORTED，无接受的资源=NO_INPUT，这两类不降低其它已存在路径的覆盖；所有允许能力均无支持则 UNSUPPORTED，有能力但完全无输入则 NO_CANDIDATE/complete=false。规则+Image 已存在而缺 decoder 或函数/映射依赖，路径不完整，不许 supports=false 隐藏。BTF-only资源可得到完整 BTF 结果；Image+BTF+适用Code规则但缺decoder保留 BTF 候选且 complete=false。调用者可用查询的 BTF 限定排除 Code 义务。
+
+BTF 找到值不短路 Code；每条适用规则、每张独立表参与。同目标 BTF 候选不是 Code 自证的辅助依赖；Symbol 可定位 Code 函数，即使该目标仅允许 Code。冲突/缺失依赖保存其候选并阻塞相关规则，不能任选一项；无关路径继续。高级调用者的显式映射/窗口仍可走已有低层入口；自动协调器在无法证明范围时记录缺依赖，不将下一符号地址直接当可靠函数终点。
+
+FactResult / ValueCandidate / recoveredCandidates 保持统一。同值聚合证据、不同值冲突，Code 局部前沿进 attempt，不能冒充 BTF recovery DTO。usable 沿用 VALUE+complete+唯一候选满足 verification。逐查询失败不抛整次异常。对 allApplicable 结果缺后端造成不完整的行为必须公开说明。
+
+纯 merge 仅汇总所供报告中与目标 query 的事实/scope/verification/选择兼容的已执行义务，不补运行、不推断未供资源。每次 Code attempt 保留适用规则描述和终态；不同调用的相同描述保留调用上下文，不用哈希或规则编号。目标 projection 的 complete 只描述所供报告的兼容执行义务均完整；并不保证 allApplicable 在其它可用资源/规则上已穷尽。BTF完整8 + 适用Code缺后端 => 8保留且不完整；各自完整同值 => 唯一候选，异值=>冲突。一份失败义务不被另一成功重试自动消除。不同 verification 的原始观察只有能按目标策略重新核算时才可投影，不能沿用旧 policySatisfied。若任一需采用的观察无法按目标 verification 重算，整次纯 merge 返回 ExtractionOutcome.Rejected，stage=REQUEST_VALIDATION、code=request.invalid、detailCode=merge.verification_unavailable；不抛便捷入口异常，也不交付部分投影报告。空 reports 是合法纯投影输入，返回 Completed 报告，每个目标 result 为 NO_CANDIDATE、complete=false、无候选，并记录 merge.no_compatible_evidence 作为 NO_INPUT attempt 原因（不放进会把状态升级 INVALID 的 diagnostics）。目标只允许 Code 而所供报告只有 BTF 时同样返回该目标的 NO_CANDIDATE/complete=false/NO_INPUT；无兼容观察不触发 verification 重算拒绝。任意目标缺证据不妨碍其它有证据目标正常投影。这里明确排除空执行义务集合被 vacuous truth 判成完整；完全相等 query 的已有完整 NO_CANDIDATE 执行义务仍按其原覆盖保留。
+
+### extract 的 owner、异常与取消
+
+extract 不接管 source 对象的外部 owner，只拥有本次 openRead 取得的 lease 和准备/decoder/scratch。内部使用实现 AutoCloseable 的调用作用域，以 try-with-resources 包围获取和分析；每份成功获取的 PreparedResources 立即转交此作用域作为唯一 owner。它先停止/join所有使用者，再按依赖反序关闭 acquired owners；同一owner不重复注册、下层已关闭/已转移的资源不重复释放。任意第2个root失败也会释放第1个root。高级 analyzePrepared 仍只借用 caller-owned PreparedResources。
+
+AutoCloseable 关闭发生在库内 try 退出，不依赖 GC/Cleaner/finalizer，也不把 close 责任转给 KernelExtractor 或报告。内部可恢复 prepare/analyze 终态先捕获为数据，待 scope.close 完成后再映射返回或异常；因此在分析失败同时 close 失败时，可以执行既有 cleanup 优先，而不误用 JLS 默认 body 异常优先。无法作为现有合同终态恢复的 VM Error 走 finally/try 的尽力清理并保留原错误。此 scope 是实现 owner，不新增公开会话或可观察阶段状态。
+
+便捷 extract 完成所有分析并完成清理后才返回 CombinedFactReport。报告的值、候选与诊断可在 close 后读取，不含可继续读原字节的惰性 iterator/stream。报告中 ResourceOrigin 对 source 的出处引用只是证据，不因此保证已关闭资源可读。
+
+- Java 请求描述错误：extract 获取资源前用既有 ModelConstructionException，零 I/O。
+- 完成且有单项 NO_CANDIDATE/CONFLICT/UNSUPPORTED/PARTIAL/FAILED 等：正常返回报告，caller 检查 result。
+- prepare/analyze 的 Rejected 或 Failed：便捷层抛 unchecked KernelExtractionException，携带 phase(PREPARATION/ANALYSIS/CLEANUP)、terminalKind(REJECTED/FAILED)、稳定 code/detailCode、原阶段名称和可保留 cause；不靠拼接 message 判别。阶段名称只作原合同诊断，不能用字符串决定新分支。高级入口继续返回原 terminal 类型。
+- Cancelled：抛 KernelExtractionCancelledException extends java.util.concurrent.CancellationException，携带 phase 和 CancellationReason；保留线程 interrupt 标志，不新增 timer/deadline/poll。预先 interrupted 时不 open source。无报告；已启动内部任务返回/抛出前收束。
+- 清理失败不能返回成功报告。保持 cleanup 优先：最终 KernelExtractionException phase=CLEANUP；每个 owner 都尝试关闭，原分析/准备失败或取消异常及其余 cleanup 故障附为 suppressed/cause，interrupt 保留。当成功报告已形成但 cleanup 失败也不返回该报告，不新加可消费 partialReport。已由下层终态报告的 cleanup 不重复 close。致命 VM 错误不包装成普通无值，尽力 finally 清理后保留其原有传播；不可恢复错误不承诺必定生成异常 DTO。
+- 内部可以并行，但无公共线程池所有权、异步回调或活跃会话。native adapter 平台中性 SPI 保持；当前 Android-only 现实不因便捷外观自动取得 JVM parity，必须各自验收。
+
+```mermaid
+flowchart LR
+  C[Source and queries plus immutable rule configuration] --> X[Blocking extract]
+  X --> P[Internal AutoCloseable scope: acquire and prepare]
+  P --> D[Resolve dependencies]
+  D --> E[All applicable provider paths]
+  E --> R[Materialize report]
+  P --> F[Failure or cancellation]
+  D --> F
+  E --> F
+  R --> Z[Join and close all owned resources]
+  F --> Z
+  Z --> O[Return report or throw named exception]
+```
+
+### 验收、自检与状态
+
+作者沿 caller→静态/实例调用→参数快照/校验→scope获取→准备→依赖→多provider→报告→scope关闭→返回/异常自检：配置对象无活跃资源；单/多source入口共享执行；provider query过滤不变；默认与显式规则覆盖明确；多源途中失败关闭已取得资源；cleanup优先与JLS默认抑制区别明确。修改仅本活动节和MASTER索引，不回写其他批次/代码。
+
+验收：Java/Android隔离caller编译单source、多source、自定义规则示例；withCodeRules配置零I/O/native/scratch；同一extractor多次调用租约独立；static/instance同规则同结果；非法/空输入零open，query去重及不同选择过滤；默认/显式替代/内置+追加/空规则；单/多source的owner转交与恰好关闭一次，第2个root失败释放第1个；分析失败/取消/cleanup组合的主异常、suppressed及interrupt；VM Error不普通化；返回后报告可读、配置对象无需close；现行显式入口owner与terminal不变；同值/冲突、不短路、多表父子去重、零资源Ready诊断；两结构化模式及纯merge原覆盖验收继续适用。真实镜像与平台parity不由接口编译替代。
+
+最新直接接口已完成独立design-critic与public-caller复审并获用户实施批准；现已完成本节末记录的实现、统一审查及适用验证。真实镜像与平台parity的未验证边界见最终记录，不沿用其他批次结果。
+
+沿革：CM-01/02/03及链式版CHAIN-MERGE-01曾独立关闭，其覆盖/适用性/merge合同已并入正文。用户随后否定链式形状并选择直接调用，本版删除链式活动设计并重新审查；前版PASS只属历史，不代表本版PASS。
+
+**直接调用版独立复审。** design-critic 针对本版静态/实例调用、内部 AutoCloseable owner、多root失败、JLS默认抑制与cleanup优先以及原查询/merge合同重新审查，PASS／阻断0；public-caller reviewer 仅读公开设计，确认单/多source重载及规则配置可直接使用、无caller try/close、报告及异常职责明确，PASS／阻断0／重要0。两位均未编辑或运行构建，未沿用旧链式PASS；本版可进入对应实施批准步骤，尚未获得生产实施批准。文档差异检查通过；代码和测试未改。
+
+**用户实施批准与后续规则迁移。** 用户明确批准按本直接调用接口设计实施；新框架完成后，将现有 KSE 工作树中的非结构化 Code 研究逐项转换为结构化规则并加入内置集合。实施先盘点研究/实现/证据，保留工作树原始资料，不将研究假设冒充已验证规则；库当前专用规则与原始指令证据不得因换描述模型而削弱。只操作 KSE，禁止连带修改下游项目。共享 canonical checkout 单 writer，其他任务只读；不自动提交/推送。若迁移揭示超出现有两模式及专用 builtin 承载范围的实质合同变化，先修订对应设计并复审，不悄悄塞常量或降级旧解析器。当前为实施中，测试及规则迁移尚未完成。
+
+### 实施分工与工作树规则盘点
+
+用户明确指定 `/Users/nickji/Downloads/daybreak-team/daybreak-team/SKILL.md` 工作流。主协调负责接口/依赖/验收与计划；初始 GPT-6 Luna High developer 在安全停点交接，之后 db_developer 为 GPT-6.1 Sol Medium；独立 db_test 为 GPT-6.1 Sol Medium，最终 db_review 为 GPT-6.1 Sol High；db_operator 为 GPT-6 Luna High，负责只读规则清单和证据。当前工具可用模型已核对；不宣称此流程自动启用任何额外 Daybreak 权限。单处源码与构建单writer，测试另行交接写入槽，不并发构建。未经授权不安装技能到仓库、不改全局配置或提交推送。
+
+首批已编写直接静态 extract、异常适配及内部资源scope，初次 `:engine:compileJava` exit0，仅证明该时点编译（在新测试文件加入之前）。单源/多源测试已起草但未运行；provider选择、规则运行时、资源细分及空资源attempt投影尚在实施，不把facade包装当整批完成。
+
+**后续实施进展（阶段证据，不是整批验收）。** 直接调用、provider selection、规则配置及target merge定向测试曾在对应快照达到28／0／0／0；后续规则运行时修改不能沿用该计数。通用规则已接入符号依赖、decoder发现及统一候选报告，并通过编译，正在补公开调用的实际执行测试。独立审查确认target merge的Android集合API、PARTIAL保留、依赖冲突及空失败终态四项源码修复关闭；新运行时仍须修复raw/typed指令核验及控制流不完整不能被诊断截断掩盖的问题。内置专用规则接线、资源细分、八项研究迁移、最终平台和真实输入验证仍未完成。开发者独占生产及构建写入，独立测试者通过交接槽写测试，审查者只读；不将编译通过或规则描述存在当成提取能力通过。
+
+**通用规则执行定向验证。** 上述raw/typed、未截断控制流完整性和decoder清理保留VM Error三项修复后，开发者串行运行定向门exit0；主协调读取XML确认Direct16、ProviderSelection4、TargetMerge8、CodeRuleConfiguration3、DirectCodeRuleExecution7，合计38／0／0／0。实际公开调用覆盖入口arg0/arg3动态偏移、callee arg1、BTF+Code一致及冲突、常量/未知返回、raw NOP伪装MOV/RET、超过32个BL后不完整前沿、decoder致命错误叠加关闭失败。decoder为仅测试侧ServiceLoader fixture，不能据此声称Android native/JVM backend或真实镜像通过；专用builtin、资源细分与八项研究迁移仍在实施。三项修复已交独立只读复核，未以测试通过替代复核。
+
+只读盘点11个 `/Users/nickji/.codex/worktrees/recipe-*/KernelSymbolExtractor`，均有大量未提交的共享基础改动。主要研究位于各树 `engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/code/CodeMemberRelationRecipes.kt`、对应 Coordinator/Test 和计划历史；禁止整树复制覆盖canonical。canonical当前支持CRED/PID/TGID/PRIO/SECCOMP/COMM/PI_WAITERS七项；以下“测试存在”不等于已执行，更不等于真实镜像验证。
+
+| 工作树后缀 | 目标与函数 | 结构化承载与迁移关注 | 已查证状态 |
+| --- | --- | --- | --- |
+| cred | CRED；commit_creds + prepare_creds | 多函数读/写/读同偏移，物理站点独立；专用builtin | 已有canonical；工作树旧共享快照，不倒灌 |
+| seccomp | SECCOMP；prctl_get_seccomp | current-task来源、W32返回与限制；专用builtin | 已有canonical；保留最新失败/映射合同 |
+| pi-waiters | PI_WAITERS；rt_mutex_dequeue_pi | entry arg0+D→rb_erase arg1；调用绑定和同Image证据 | 已有canonical；X1为callee第二参数，不能误写arg0 |
+| real-cred | REAL_CRED；get_task_cred | ADD/LDAR/MOV/完整返回；保留专用证明与共享坐标锚 | 已集成，统一审查与适用验证完成；本批真实镜像未验证 |
+| normal-prio | NORMAL_PRIO；rt_mutex_setprio | baseline读、peer读、store token关系；专用 | 已集成，统一审查与适用验证完成 |
+| pi-blocked-on | PI_BLOCKED_ON；task_blocks_on_rt_mutex | waiter来源与entry arg2目标W64 store；专用 | 已集成，默认extract及非零锚验证完成 |
+| pi-lock | PI_LOCK；rt_mutex_adjust_prio_chain | task地址到W32 CASA原子站点；专用 | 已集成，统一审查与适用验证完成 |
+| pi-top-task | PI_TOP_TASK；rt_mutex_setprio | 同偏移读写、参数1值传播、唯一sink；专用 | 已集成，专属矩阵与默认extract验证完成 |
+| sched-task-group | SCHED_TASK_GROUP；sched_change_group | entry arg0唯一W64写及全写站点普查；专用 | 已集成，写站点普查及默认extract验证完成 |
+| tasks | TASKS；__unhash_process | D/D+8读及有序交叉写、同路径token；专用 | 已集成，旧矩阵与默认extract验证完成 |
+| atomic-flags | ATOMIC_FLAGS；copy_seccomp | 九站点原子OR/重试CFG及current/child来源；专用 | 已集成，旧矩阵与默认extract验证完成；未沿用历史BLOCKED作为通过证据 |
+
+后八项是新增研究迁移范围，实际进度以表格及检查点为准；前3项仅核对是否有缺失研究/回归，不用旧树覆盖新版。全部真实kernel/boot/device支持结论仍需对应输入实测，尚未由本次盘点证明。
+
+**SWARM实施检查点。** 共享locator准备/父子资源去重接入后的定向门40／0／0／0；CRED的STLR、PID/TGID的LDRSW/ORR与不足候选保留修复后专项11／0／0／0。新增八项中REAL_CRED已完成函数级迁移及默认extract正例：RealCred14、publicBuiltin5、canonicalCoordinator46、Prio2，主协调核对XML为67／0／0／0；含非零Image锚16。旧shifted ADD测试的深层诊断期望按canonical更早的精确值流拒绝修正，保留PARTIAL、空候选、不可用及关闭一次断言。当前1／8完成实现与定向门，独立复核中；PI_BLOCKED_ON开始实施。各检查点并非同一次最终测试，计数不累加；COMM/PI_WAITERS provider binding及最终平台/真实输入门仍未完成。
+
+**独立工作树并行修订。** 用户明确要求多个规则在不同工作树并行并允许变基。PI_BLOCKED_ON与REAL_CRED origin一致性修复后定向门76／0／0／0（Coordinator54、RealCred14、publicBuiltin6、Prio2）；目前2／8完成实现与定向门，独立复核未全部关闭。安全停点以独立index生成本地快照`99094cc7202853b961115d447f4285e3216b82b9`，canonical HEAD/index/dirty保持不变。分支`codex/kse-swarm-a-20261223T044731Z`负责NORMAL_PRIO/PI_TOP_TASK/PI_LOCK/SCHED_TASK_GROUP；`codex/kse-swarm-b-20261223T044731Z`负责TASKS/ATOMIC_FLAGS，分别位于同名`~/.codex/worktrees/kse-swarm-a-20261223T044731Z/KernelSymbolExtractor`与`kse-swarm-b-20261223T044731Z/KernelSymbolExtractor`。主开发继续canonical的COMM/PI_WAITERS与公共资源接线。三者为独立源码/构建写入流，每树仅一writer；隔离树使用各自默认build，不共用canonical外置输出。允许隔离分支本地提交和变基支持集成，不推送、不提交canonical、不覆盖旧研究树；集成采用最新canonical快照逐分支解决冲突并重测，不能用旧分支测试替代最终合并验证。
+
+**验证调度简化。** 用户指出逐项验证流程拖慢迁移；保持原验收范围与最终独立审查，改为每条规则仅运行现有针对性正反例和最小公开extract正例，每分支完成后集中一次受影响共享回归与独立审查，最终集成代码统一跑适用广门。不为测试数量增加矩阵，不在每个小slice重复全类Model/Effects/ValueUse/FixedPoint门；已批准且语义不变的迁移不重新走设计批准。仅真实合同变化或同一失败无进展触发相应根因/设计处理。当前NORMAL_PRIO在A分支commit`6738db7`通过129项对应门，TASKS在B分支commit`a468c92`通过15项定向门；与canonical两项合计4／8完成实现和分支定向测试，尚非合并后总验收。
+
+**十五项统一集成。** 用户再次明确全部完成后统一审查验证，不再安排逐分支独立审查。总范围是原有7项加新增8项，共15项；8只是迁移分母。A四项最终分支共享回归231／0／0／0，B两项238／0／0／0；这些不同检查点不累加。最新canonical快照`78f73e658e528f00b8933f5ca8f77bd9aa36fec9`上依次变基A和B，最终集成commit`9b37ec920d26e72c4d9118f249578015912a354e`，变基后公开调用14项加TASKS/ATOMIC20项共34／0／0／0。B合并期间修复新增flag造成的旧positional参数错位，未改oracle。canonical已应用两个分支相对最新快照的12文件增量并逐文件核对一致，HEAD/index保持不变；当前15项源码齐备，编译通过，进入一次最终统一审查与适用验证。独立调用覆盖核对确认默认extract覆盖14／15项，仅缺SECCOMP公开正例，正在补齐；统一审查另外核对重复物理指令经不同规则是否虚增独立证据。真实镜像/设备及发布仍未由这些synthetic门验证。
+
+### 最终实施与验证记录
+
+直接调用、内部资源关闭、逐查询provider选择、目标报告合并、两种通用结构化Code模式及15项Image专用builtin已集成。原有7项为CRED/PID/TGID/PRIO/COMM/SECCOMP/PI_WAITERS；新增8项为REAL_CRED/NORMAL_PRIO/PI_BLOCKED_ON/PI_LOCK/PI_TOP_TASK/SCHED_TASK_GROUP/TASKS/ATOMIC_FLAGS。15项均有公开默认extract正例；Java和Android隔离消费者也实际执行单源、多源、withCodeRules/CodePatterns配置及关闭断言，不只验证旧入口。
+
+统一非作者审查发现的2项P1和1项P2已复核关闭：同物理指令经不同rule包装不虚增独立证据；provider投影保留无法归属的诊断；FromProvider规则依赖进入账本闭包。验证另外修正无关factKind的Code调度、unsupported结果丢依赖、重复NO_INPUT和Kotlin默认参数的旧Java调用兼容。证据/查询纯计算owner移入api.internal，API-only依赖保持java.base，不放宽边界白名单。
+
+| 验证阶段 | 实际结果与含义 |
+| --- | --- |
+| 完整engine运行 | 1102总：1055通过、5失败、0错误、42跳过；不是一次全绿 |
+| 集中补测 | 32总：31通过、1个旧测试断言失败、0错误、0跳过；原4个SymbolProvider失败关闭 |
+| 最后压力例 | 65,537查询用例1／1通过；原完整运行剩余失败关闭，保留损坏BTF、来源、候选及资源断言 |
+| Android库host | 34总：31通过、0失败、0错误、3跳过 |
+| Android隔离消费者 | 17总：17通过、0失败、0错误、0跳过；新入口示例实际执行 |
+| Java隔离消费者 | 本地staging构件解析、编译、新入口示例与现有smoke执行通过 |
+| API/Android边界 | jdeps仅java.base；194 API/79 engine源码边界、instrumentation编译、平台API检查、native AAR检查通过 |
+| 最终聚合 | verifyK2Contract、verifyAndroidNativeAar、compileJvmLinkageTest通过；显式排除已完成engine:test，复用完整运行和补测证据，不声称另跑一次1102项全绿 |
+
+实际AAR已核ServiceLoader描述/工厂类与proguard保留规则；未因此声称混淆后真机执行通过。42项engine和3项Android host跳过均不算通过。本批未重新运行真实内核镜像/设备验证，未发布Maven制品。专用15规则目前只执行于prepared Arm64Image；ElfCodeRegion支持caller结构化模式，专用ELF绑定仍为code.builtin_binding_pending；JVM生产native decoder未新增，JVM通用模式测试使用测试专用decoder。上述边界已同步README和release notes。
+
+canonical HEAD仍为9d4a7778bff8a386428d6b369f8192d7b9c4d7b3，index及原有dirty内容保全；隔离分支本地提交仅用于用户授权的变基集成，未提交canonical或推送，旧研究工作树保留。用户误发的插件merge任务随后已撤回，本批未查找、合并或修改该插件或GhostLock。
+
+本轮原始验证证据已归档到`/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/caller-multisource-final-20261223/`：`logs/`为5份原始日志；`engine-full-1102/`为完整运行的83份XML及原binary内容；`supplemental-followup-tests/`为独立分类的最终Android host/consumer及engine最后压力例XML。共99文件，复制比对一致，无覆盖既有文件；补测不混入1102口径。证据位置不属于module clean输出。
+
+盘点纠正：初轮只查 CoordinatorTest，漏看 REAL_CRED 与 PI_TOP_TASK 的专属 CodeRealCredRecipeTest.kt / CodePiTopTaskRecipeTest.kt；独立 db_test 已确认其 KernelScan 入口正反例与边界存在，不能将“Coordinator类无方法”解释为“没有专门测试”。迁移应复用这些原始测试并在canonical重跑。ATOMIC_FLAGS已知失败涉及外层完整性门先于深层诊断，修测试oracle仍须保留不足/无候选/不可用/关闭一次等核心断言，不能弱化生产证明。

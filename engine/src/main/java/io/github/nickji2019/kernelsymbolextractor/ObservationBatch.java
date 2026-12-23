@@ -4,7 +4,11 @@ import io.github.nickji2019.kernelsymbolextractor.api.*;
 import java.util.List;
 import java.util.Set;
 
-/** Internal validated observations from one built-in provider invocation, before ledger assembly. */
+/**
+ * Internal validated observations from one built-in provider invocation, before ledger assembly.
+ *
+ * @hidden
+ */
 public final class ObservationBatch {
     private final AnalysisRequest request;
     private final ExtractorBuildIdentity producer;

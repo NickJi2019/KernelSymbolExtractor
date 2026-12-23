@@ -170,6 +170,48 @@ class CodeScanCoordinatorTest {
         }
     }
 
+    @Test fun rawDeclaredMemoryTailKeepsFileBackedLastWordAndRejectsPastActualEnd() {
+        val bytes = raw(intArrayOf(0xd5384100.toInt())).also {
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN)
+                .putLong(16, it.size.toLong() + 4)
+        }
+        val range = CodeRange(UInt64.fromBits(64), UInt64.fromBits(68))
+        val legacyRecords = mutableListOf<KernelRecord>()
+        val legacy = scan(bytes, range, legacyRecords)
+        assertInstanceOf(ExtractionOutcome.Completed::class.java, legacy)
+        assertTrue((legacy as ExtractionOutcome.Completed<CodeScanSummary>).report().rawCoverageComplete())
+        assertEquals(0xd5384100.toInt(),
+            legacyRecords.filterIsInstance<KernelRecord.CodeWord>().single().record().encodedWordLeBits())
+
+        val ready = assertInstanceOf(PreparationOutcome.Ready::class.java,
+            KernelResources.prepare(KernelSource.arm64Image(TestFixtures.source(bytes))))
+        val owner = ready.resources()
+        try {
+            val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single())
+            val preparedRecords = mutableListOf<KernelRecord>()
+            val prepared = KernelScan.scanPreparedCode(image, UInt64.fromBits(0), range,
+                KernelRecordSink(preparedRecords::add), factory())
+            assertInstanceOf(ExtractionOutcome.Completed::class.java, prepared)
+            assertTrue((prepared as ExtractionOutcome.Completed<CodeScanSummary>)
+                .report().rawCoverageComplete())
+            assertEquals(0xd5384100.toInt(), preparedRecords.filterIsInstance<KernelRecord.CodeWord>()
+                .single().record().encodedWordLeBits())
+
+            val opened = AtomicInteger()
+            val rejectingFactory = Aarch64Decoder.Factory {
+                opened.incrementAndGet()
+                error("past-actual window must reject before decoder open")
+            }
+            val pastActual = CodeRange(UInt64.fromBits(68), UInt64.fromBits(72))
+            assertInstanceOf(ExtractionOutcome.Rejected::class.java,
+                scan(bytes, pastActual, mutableListOf(), rejectingFactory))
+            assertInstanceOf(ExtractionOutcome.Rejected::class.java,
+                KernelScan.scanPreparedCode(image, UInt64.fromBits(0), pastActual,
+                    KernelRecordSink { }, rejectingFactory))
+            assertEquals(0, opened.get())
+        } finally { owner.close() }
+    }
+
     @Test fun preparedCodeCoversRawAndBootV3V4Images() {
         val imageBytes = TestFixtures.image(TestFixtures.btf()).also {
             ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(64, 0xd5384100.toInt())
@@ -395,7 +437,7 @@ class CodeScanCoordinatorTest {
         }
     }
 
-    @Test fun preparedMetadataEndianDeclaredSizeAndMappedTailUseTypedTerminals() {
+    @Test fun preparedMetadataEndianAndMappedTailUseTypedTerminals() {
         val bytes = raw(intArrayOf(0xd503201f.toInt()))
         fun makeImage(declared: Long, endian: Endianness): Pair<PreparedResources, Arm64Image> {
             val source = TestFixtures.source(bytes)
@@ -416,7 +458,6 @@ class CodeScanCoordinatorTest {
         for ((declared, endian, expected) in listOf(
             Triple(Long.MIN_VALUE, Endianness.LITTLE, SourceState.SOURCE_CORRUPT),
             Triple(32L, Endianness.LITTLE, SourceState.SOURCE_CORRUPT),
-            Triple(bytes.size.toLong() + 4, Endianness.LITTLE, SourceState.SOURCE_CORRUPT),
             Triple(0L, Endianness.BIG, SourceState.TARGET_MISMATCH))) {
             val (owner, image) = makeImage(declared, endian)
             try {
@@ -428,7 +469,7 @@ class CodeScanCoordinatorTest {
                 assertEquals(expected, records.filterIsInstance<KernelRecord.SourceEnd>().single().state())
             } finally { owner.close() }
         }
-        val (tailOwner, tailImage) = makeImage(0L, Endianness.LITTLE)
+        val (tailOwner, tailImage) = makeImage(bytes.size.toLong() + 4, Endianness.LITTLE)
         try {
             val outOfRange = KernelScan.scanPreparedCode(tailImage, UInt64.fromBits(0),
                 CodeRange(UInt64.fromBits(68), UInt64.fromBits(72)), KernelRecordSink { }, unusedFactory)

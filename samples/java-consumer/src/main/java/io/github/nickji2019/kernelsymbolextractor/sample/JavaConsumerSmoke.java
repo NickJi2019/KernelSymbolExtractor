@@ -7,6 +7,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.io.IOException;
 import java.io.ByteArrayOutputStream;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -17,13 +18,36 @@ import java.util.zip.GZIPOutputStream;
 public final class JavaConsumerSmoke {
     private JavaConsumerSmoke() {}
 
+    /** Public-model example; execution is Android-only because the decoder is platform supplied. */
+    public static CodeMemberRelationQuery commQuery(long textImageOffset, long callerStart,
+            long callerEnd, long target) {
+        return commQuery(textImageOffset, callerStart, callerEnd, "strscpy_pad", target);
+    }
+
+    public static CodeMemberRelationQuery commQuery(long textImageOffset, long callerStart,
+            long callerEnd, String targetSymbol, long target) {
+        return new CodeMemberRelationQuery(UInt64.fromBits(textImageOffset),
+                Set.of(CodeMemberRelationId.COMM), List.of(new CodeSymbolBinding(
+                CodeMemberRelationId.COMM, "TARGET", targetSymbol, UInt64.fromBits(target),
+                SymbolAddressCoordinate.TEXT_RELATIVE, SymbolSource.CALLER_ASSERTION, true)),
+                List.of(new CodeFunctionWindow(CodeMemberRelationId.COMM,
+                "bpf_get_current_comm", UInt64.fromBits(callerStart), UInt64.fromBits(callerEnd),
+                SymbolAddressCoordinate.TEXT_RELATIVE)), "same prepared Image");
+    }
+
     public static void main(String[] args) {
+        CodeMemberRelationQuery comm = commQuery(0, 64, 80, 128);
+        if (!comm.relationIds().equals(Set.of(CodeMemberRelationId.COMM))
+                || !comm.functionWindows().get(0).symbolName().equals("bpf_get_current_comm")
+                || !comm.symbolBindings().get(0).role().equals("TARGET"))
+            throw new IllegalStateException("COMM public-model example mismatch");
         if (!verifyExternalProviderAnalyzerContract())
             throw new IllegalStateException("external provider analyzer contract failed");
         DeviceTreeScanSmoke.verify();
         PhysicalLayoutSmoke.verify();
         verifyPreparedStaticDataFacade();
         verifyKernelResourcePreparation();
+        verifyMetadataAvailability();
     }
 
     public static ExtractionOutcome<ProviderFactReport> extractBtf(
@@ -186,9 +210,10 @@ public final class JavaConsumerSmoke {
 
     /** Exercises declared external facts and fail-closed rejection through the public analyzer. */
     public static boolean verifyExternalProviderAnalyzerContract() {
-        FactQuery.TypeSize declared = FactQuery.typeSize("task_struct");
+        FactQuery.TypeSize declared = FactQuery.typeSize("demo_record");
+        FactQuery.TypeSize undeclared = FactQuery.typeSize("other_record");
         AnalysisRequest positiveRequest = AnalysisRequest.of(declared);
-        KernelEvidenceProvider<String> positiveProvider = externalProvider(declared, false);
+        KernelEvidenceProvider<String> positiveProvider = externalProvider(declared, positiveRequest);
         ExtractionOutcome<CombinedFactReport> positive = KernelExtractors.analyzer().analyzePrepared(
                 positiveRequest, List.of(), List.of(new ProviderCall<>(positiveProvider, "typed")));
         if (!(positive instanceof ExtractionOutcome.Completed<CombinedFactReport> completed))
@@ -201,11 +226,29 @@ public final class JavaConsumerSmoke {
                     + ", complete=" + positiveResult.complete() + ", candidates="
                     + positiveResult.candidates().size());
 
-        FactQuery.TypeSize undeclared = FactQuery.typeSize("cred");
-        AnalysisRequest negativeRequest = AnalysisRequest.of(declared, undeclared);
-        KernelEvidenceProvider<String> negativeProvider = externalProvider(declared, true);
+        var mixed = AnalysisRequest.of(undeclared, declared);
+        var filtered = KernelExtractors.analyzer().analyzePrepared(
+                mixed, List.of(), List.of(new ProviderCall<>(positiveProvider, "typed")));
+        if (!(filtered instanceof ExtractionOutcome.Completed<CombinedFactReport> accepted)
+                || !mixed.equals(accepted.report().request())
+                || !accepted.report().result(declared).usable()
+                || !accepted.report().result(undeclared).candidates().isEmpty()
+                || accepted.report().result(undeclared).usable())
+            throw new IllegalStateException("mixed provider outcome: " + describe(filtered));
+
+        var unmatched = KernelExtractors.analyzer().analyzePrepared(
+                positiveRequest, List.of(), List.of(new ProviderCall<>(positiveProvider, "unrelated")));
+        if (!(unmatched instanceof ExtractionOutcome.Completed<CombinedFactReport> skipped)
+                || skipped.report().attempts().size() != 1
+                || skipped.report().attempts().get(0).terminal() != ProviderTerminalState.NOT_APPLICABLE
+                || !"analysis.no_matching_query".equals(skipped.report().attempts().get(0).reason().value())
+                || !skipped.report().result(declared).candidates().isEmpty())
+            throw new IllegalStateException("unmatched provider outcome: " + describe(unmatched));
+
+        // Deliberately return the caller's whole request instead of the selected subset.
+        KernelEvidenceProvider<String> negativeProvider = externalProvider(declared, mixed);
         ExtractionOutcome<CombinedFactReport> negative = KernelExtractors.analyzer().analyzePrepared(
-                negativeRequest, List.of(), List.of(new ProviderCall<>(negativeProvider, "typed")));
+                mixed, List.of(), List.of(new ProviderCall<>(negativeProvider, "typed")));
         if (!(negative instanceof ExtractionOutcome.Rejected<CombinedFactReport> rejected)
                 || rejected.stage() != RejectionStage.REQUEST_VALIDATION
                 || !"provider.report_capability_mismatch".equals(rejected.failure().detailCode().value()))
@@ -523,6 +566,124 @@ public final class JavaConsumerSmoke {
                 .putInt(p+40,link).putInt(p+44,info).putLong(p+48,align).putLong(p+56,entrySize);
     }
 
+    static void verifyMetadataAvailability() {
+        var size = FactQuery.typeSize("int");
+        var strict = FactQuery.typeSize("int", new VerificationPolicy.RequireIndependentFamilies(2));
+        var missing = FactQuery.typeSize("absent");
+        var empty = completedReport(AnalysisRequest.of(size), List.of());
+        checkNoValue(empty.result(size), false, FactAttempt.State.NO_INPUT, "analysis.no_input");
+
+        // A raw table with one 4-byte integer type and no other declarations.
+        byte[] table = ByteBuffer.allocate(45).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .putShort((short) 0xeb9f).put((byte) 1).put((byte) 0)
+                .putInt(24).putInt(0).putInt(16).putInt(16).putInt(5)
+                .putInt(1).putInt(1 << 24).putInt(4).putInt(32).put(ascii("\0int\0")).array();
+        // Direct calls own and close each source; configuration remains reusable and input-free.
+        var directCloses = new AtomicInteger();
+        var directQuery = FactQuery.typeSize("int", ProviderKind.BTF);
+        var directSource = KernelSource.rawBtf(resourceSource(table, directCloses), BtfTarget.AARCH64_LE);
+        var single = KernelExtractors.extract(directSource, directQuery);
+        var multiple = KernelExtractors.extract(List.of(directSource,
+                KernelSource.rawBtf(resourceSource(table, directCloses), BtfTarget.AARCH64_LE)), directQuery);
+        var callerRule = CodeRules.memberOffset("example", "length", CodePatterns.returnedLoad(
+                "example_length", CodePatterns.argument(0), ScalarWidth.U32));
+        var configured = KernelExtractors.withCodeRules(CodeRules.builtin(), callerRule)
+                .extract(directSource, directQuery);
+        for (var materialized : List.of(single, multiple, configured)) {
+            var directResult = materialized.result(directQuery);
+            if (!directResult.usable() || directResult.candidates().get(0).value().value().toBits() != 4)
+                throw new IllegalStateException("direct extraction example failed: " + directResult);
+        }
+        if (directCloses.get() != 4) throw new IllegalStateException("direct calls leaked a source lease");
+
+        var closes = new AtomicInteger();
+        CombinedFactReport typed;
+        try (var owner = prepareOne(KernelSource.rawBtf(resourceSource(table, closes), BtfTarget.AARCH64_LE))) {
+            typed = completedReport(AnalysisRequest.of(size, strict, missing), owner.resources());
+        } catch (IOException failure) {
+            throw new IllegalStateException("type table close failed", failure);
+        }
+        if (closes.get() != 1) throw new IllegalStateException("table source close count");
+        for (var query : List.of(size, strict)) {
+            var result = typed.result(query);
+            if (result.state() != FactState.VALUE || !result.complete() || result.usable() != (query == size)
+                    || result.candidates().size() != 1
+                    || result.candidates().get(0).value().value().toBits() != 4
+                    || result.candidates().get(0).policySatisfied() != (query == size))
+                throw new IllegalStateException("unexpected type result for " + query);
+        }
+        checkNoValue(typed.result(missing), true, FactAttempt.State.MISS, "btf.not_found");
+
+        var label = FactQuery.symbol("demo_item", AddressSpace.STATIC_VIRTUAL);
+        var independent = FactQuery.symbol("demo_item", AddressSpace.RUNTIME_VIRTUAL);
+        var imageCloses = new AtomicInteger();
+        var textCloses = new AtomicInteger();
+        var otherCloses = new AtomicInteger();
+        byte[] row = ascii("0000000000001200 D demo_item\n");
+        CombinedFactReport mixed;
+        try (var image = prepareOne(KernelSource.arm64Image(resourceSource(resourceImage(256), imageCloses)));
+             var text = prepareOne(KernelSource.systemMap(resourceSource(row, textCloses)));
+             var other = prepareOne(KernelSource.kallsymsText(resourceSource(row, otherCloses),
+                     AddressSpace.RUNTIME_VIRTUAL))) {
+            mixed = completedReport(AnalysisRequest.of(size, label, independent),
+                    List.of(image.resources().get(0), text.resources().get(0), other.resources().get(0)));
+        } catch (IOException failure) {
+            throw new IllegalStateException("mixed source close failed", failure);
+        }
+        if (imageCloses.get() != 1 || textCloses.get() != 1 || otherCloses.get() != 1)
+            throw new IllegalStateException("mixed source close count");
+        var absent = mixed.result(size);
+        checkNoValue(absent, false, FactAttempt.State.UNAVAILABLE, "btf.no_table");
+        if (!(absent.attempts().get(0) instanceof FactAttempt.FromSource attempt)
+                || attempt.source().state() != SourceState.BTF_ABSENT)
+            throw new IllegalStateException("missing table lost its source state");
+        // The Image also participates in the static query, but not in the runtime query.
+        var shared = mixed.result(label);
+        if (shared.attempts().stream().noneMatch(item -> item instanceof FactAttempt.FromSource source
+                && source.state() == FactAttempt.State.UNAVAILABLE
+                && source.source().sourceKind() == SourceKind.ARM64_IMAGE
+                && source.source().state() == SourceState.FORMAT_UNSUPPORTED
+                && source.reason().value().equals("symbol.image_size_unavailable")))
+            throw new IllegalStateException("missing Image attempt: " + shared.attempts());
+        checkTextResult(shared, SourceKind.SYSTEM_MAP, false);
+        checkTextResult(mixed.result(independent), SourceKind.KALLSYMS_TEXT, true);
+    }
+
+    private static void checkTextResult(FactResult<FactValue.AddressValue> result, SourceKind kind, boolean complete) {
+        if (result.state() != FactState.VALUE || result.complete() != complete || result.usable() != complete
+                || result.candidates().size() != 1 || !result.candidates().get(0).policySatisfied()
+                || result.candidates().get(0).value().value().toBits() != 0x1200
+                || result.candidates().get(0).evidence().get(0).source().sourceKind() != kind)
+            throw new IllegalStateException("unexpected " + kind + " result: " + result.state()
+                    + ", complete=" + result.complete() + ", attempts=" + result.attempts());
+    }
+
+    private static PreparedResources prepareOne(KernelSource source) throws IOException {
+        var outcome = KernelResources.prepare(source);
+        if (!(outcome instanceof PreparationOutcome.Ready ready))
+            throw new IllegalStateException("preparation did not complete for " + source.kind());
+        if (ready.resources().resources().size() != 1) {
+            ready.resources().close();
+            throw new IllegalStateException("expected one resource for " + source.kind());
+        }
+        return ready.resources();
+    }
+
+    private static CombinedFactReport completedReport(AnalysisRequest request, List<? extends KernelResource> inputs) {
+        var outcome = analyzePrepared(request, inputs, List.of());
+        if (!(outcome instanceof ExtractionOutcome.Completed<CombinedFactReport> done))
+            throw new IllegalStateException("metadata analysis did not complete: " + outcome);
+        return done.report();
+    }
+
+    private static void checkNoValue(FactResult<?> result, boolean complete, FactAttempt.State state, String reason) {
+        if (result.state() != FactState.NO_CANDIDATE || result.complete() != complete
+                || result.usable() || !result.candidates().isEmpty() || result.attempts().size() != 1
+                || result.attempts().get(0).state() != state
+                || !reason.equals(result.attempts().get(0).reason().value()))
+            throw new IllegalStateException("expected " + reason + ", got " + result.state() + " " + result.attempts());
+    }
+
     private static void assertDirectBtf(SourceKind kind) {
         byte[] btf = new byte[25];
         ByteBuffer header = ByteBuffer.wrap(btf).order(java.nio.ByteOrder.LITTLE_ENDIAN);
@@ -780,7 +941,7 @@ public final class JavaConsumerSmoke {
     }
 
     private static KernelEvidenceProvider<String> externalProvider(
-            FactQuery.TypeSize declared, boolean emitUndeclaredCandidate) {
+            FactQuery.TypeSize declared, AnalysisRequest returnedRequest) {
         ExtractorBuildIdentity producer = producerIdentity();
         return new KernelEvidenceProvider<>() {
             @Override public ProviderKind kind() { return ProviderKind.BTF; }
@@ -789,22 +950,16 @@ public final class JavaConsumerSmoke {
             }
             @Override public ExtractionOutcome<ProviderFactReport> extract(
                     AnalysisRequest request, String input) {
-                if (!"typed".equals(input)) return new ExtractionOutcome.Rejected<>(
-                        RejectionStage.REQUEST_VALIDATION, new ExtractionFailure(
-                                new StableCode("request.invalid"), new StableCode("request.mismatch")));
+                if (!"typed".equals(input) || !request.queries().equals(List.of(declared)))
+                    throw new AssertionError("extract received an unsupported input or query");
                 ProviderAttempt provider = new ProviderAttempt(kind(), ProviderTerminalState.COMPLETED,
                         new StableCode("external.completed"), producer, List.of());
                 SourceAttempt source = new SourceAttempt(declared.scope(), SourceKind.RAW_BTF,
                         DetectedFormat.RAW_BTF, SourceState.READY, new StableCode("external.ready"),
                         UInt64.fromBits(1), provider);
-                java.util.ArrayList<FactEntry<?>> entries = new java.util.ArrayList<>();
-                AnalysisRequest returnedRequest = emitUndeclaredCandidate
-                        ? AnalysisRequest.of(declared, FactQuery.typeSize("cred")) : request;
-                for (FactQuery<?> query : returnedRequest.queries()) {
-                    boolean emit = declared.equals(query) || emitUndeclaredCandidate;
-                    entries.add(emit ? externalCandidate(query, source)
-                            : externalUnsupported(query));
-                }
+                var entries = new ArrayList<FactEntry<?>>();
+                for (FactQuery<?> query : returnedRequest.queries())
+                    entries.add(externalCandidate(query, source));
                 ProviderFactReport report = new ProviderFactReport(returnedRequest, producer, kind(), entries,
                         List.of(source), provider);
                 return new ExtractionOutcome.Completed<>(report);

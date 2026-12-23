@@ -12,6 +12,12 @@ internal data class EmbeddedImage(val reader: BoundedReader, val size: Long,
     val declaredSize: Long, val endianness: Endianness, val format: DetectedFormat,
     val steps: List<ArtifactConversionStep>)
 
+internal data class LocatedKallsyms(val metadata: Any, val symbolCount: Long,
+    val encoding: EmbeddedKallsymsTable.Encoding, val regions: List<EvidenceLocation.ArtifactByteRange>)
+internal data class PreparedKallsymsIndex(val data: SymbolSourceData, val locations: List<LocatedKallsyms>) {
+    val located: LocatedKallsyms? get() = locations.singleOrNull()
+}
+
 /** Recovers only structurally unique kallsyms tables from a prepared ARM64 Image. */
 internal object EmbeddedKallsymsParser {
     private const val ALIGN = 8
@@ -75,11 +81,60 @@ internal object EmbeddedKallsymsParser {
         scan(image, kind, null, checkpoint, true, accept, onValidatedTextAnchor,
             selection)
 
+    fun locate(image: EmbeddedImage, kind: SourceKind, checkpoint: OperationCheckpoint): PreparedKallsymsIndex {
+        val located = ArrayList<LocatedKallsyms>()
+        val data = try { scan(image, kind, null, checkpoint, true, {}, emit = false, independentTables = true, onLocated = { candidate ->
+            located += LocatedKallsyms(candidate, candidate.names.count,
+                EmbeddedKallsymsTable.Encoding.valueOf(candidate.mode.uppercase().replace('-', '_')), candidateRegions(candidate))
+        }) } catch (problem: SymbolProblem) {
+            data(problem.state, problem.reason, image, kind)
+        }
+        return PreparedKallsymsIndex(data, located.toList())
+    }
+
+    fun walkPrepared(parent: Arm64Image, image: EmbeddedImage, kind: SourceKind,
+        checkpoint: OperationCheckpoint, accept: (SymbolEntry) -> Unit,
+        selection: SymbolSelection? = null, onValidatedTextAnchor: ((Long) -> Unit)? = null): SymbolSourceData {
+        val index = PreparedResourcesAccess.embeddedKallsymsIndex(parent) as? PreparedKallsymsIndex
+            ?: return walkTokenStreaming(image, kind, checkpoint, accept, selection, onValidatedTextAnchor)
+        return walkIndex(index, image, kind, checkpoint, accept, selection, onValidatedTextAnchor)
+    }
+
+    fun walkTable(table: EmbeddedKallsymsTable, image: EmbeddedImage, kind: SourceKind,
+        checkpoint: OperationCheckpoint, accept: (SymbolEntry) -> Unit,
+        selection: SymbolSelection? = null, onValidatedTextAnchor: ((Long) -> Unit)? = null): SymbolSourceData {
+        val located = PreparedResourcesAccess.embeddedKallsymsMetadata(table) as LocatedKallsyms
+        return emitLocated(located, image, kind, checkpoint, accept, selection, onValidatedTextAnchor)
+    }
+
+    private fun walkIndex(index: PreparedKallsymsIndex, image: EmbeddedImage, kind: SourceKind,
+        checkpoint: OperationCheckpoint, accept: (SymbolEntry) -> Unit, selection: SymbolSelection?,
+        onValidatedTextAnchor: ((Long) -> Unit)?): SymbolSourceData {
+        if (index.locations.isEmpty()) return data(index.data.state, index.data.reason, image, kind)
+        for (located in index.locations) {
+            val parsed = emitLocated(located, image, kind, checkpoint, accept, selection, onValidatedTextAnchor)
+            if (parsed.state != SourceState.READY) return parsed
+        }
+        return data(SourceState.READY, "symbol.ready", image, kind)
+    }
+
+    private fun emitLocated(located: LocatedKallsyms, image: EmbeddedImage, kind: SourceKind,
+        checkpoint: OperationCheckpoint, accept: (SymbolEntry) -> Unit, selection: SymbolSelection?,
+        onValidatedTextAnchor: ((Long) -> Unit)?): SymbolSourceData {
+        val candidate = located.metadata as Candidate
+        onValidatedTextAnchor?.invoke(candidate.textAnchor)
+        val valid = emitEntries(IndexedImageBytes(image.reader, image.size), image.size, image,
+            candidate, null, Work(checkpoint, null), accept, selection)
+        return if (valid) data(SourceState.READY, "symbol.ready", image, kind)
+            else data(SourceState.SOURCE_CORRUPT, "symbol.address_table_corrupt", image, kind)
+    }
+
     private fun scan(image: EmbeddedImage, kind: SourceKind, wanted: Set<String>?,
         checkpoint: OperationCheckpoint, streamingTokens: Boolean,
         accept: (SymbolEntry) -> Unit,
         onValidatedTextAnchor: ((Long) -> Unit)? = null,
-        selection: SymbolSelection? = null): SymbolSourceData {
+        selection: SymbolSelection? = null, emit: Boolean = true, independentTables: Boolean = false,
+        onLocated: ((Candidate) -> Unit)? = null): SymbolSourceData {
         val bytes = IndexedImageBytes(image.reader, image.size)
         val size = image.size
         val order = image.endianness
@@ -88,6 +143,7 @@ internal object EmbeddedKallsymsParser {
         var quotaExceeded = false
         var ambiguous = false
         var selected: Candidate? = null
+        val independent = ArrayList<Candidate>()
         for (token in tokenCandidates(bytes, size, order, work, streamingTokens, checkpoint)) {
             val lower = if (streamingTokens) 0L else maxOf(0L, token.start - MARKER_WINDOW)
             var markerAt = align(lower)
@@ -166,6 +222,12 @@ internal object EmbeddedKallsymsParser {
                                             image.declaredSize, order, block, token,
                                             facts, mode, work) ?: continue
                                         hadAddressLayout = true
+                                        if (independentTables) {
+                                            if (independent.any { candidateEquivalent(bytes, size, it, candidate, work) }) continue
+                                            if (independent.any { !disjointCandidates(it, candidate) }) ambiguous = true
+                                            else { independent += candidate; if (selected == null) selected = candidate }
+                                            continue
+                                        }
                                         if (selected != null) {
                                             val equivalent = if (streamingTokens)
                                                 candidateEquivalent(bytes, size, selected,
@@ -201,6 +263,9 @@ internal object EmbeddedKallsymsParser {
         if (quotaExceeded) return data(SourceState.LIMIT_EXCEEDED,
             "symbol.scan_limit", image, kind)
         if (selected != null) {
+            if (independentTables) independent.forEach { onLocated?.invoke(it) }
+            else onLocated?.invoke(selected)
+            if (!emit) return data(SourceState.READY, "symbol.ready", image, kind)
             onValidatedTextAnchor?.invoke(selected.textAnchor)
             if (!emitEntries(bytes, size, image, selected, wanted, work, accept,
                 selection))
@@ -211,6 +276,20 @@ internal object EmbeddedKallsymsParser {
             "symbol.address_table_corrupt", image, kind)
         else data(SourceState.SYMBOL_ABSENT, "symbol.no_table", image, kind)
     }
+
+    private fun candidateRegions(candidate: Candidate): List<EvidenceLocation.ArtifactByteRange> {
+        val names = candidate.names
+        fun range(start: Long, end: Long) = EvidenceLocation.ArtifactByteRange(UInt64.fromBits(start), UInt64.fromBits(end - start))
+        return listOf(range(candidate.tableAt, candidate.end), range(names.countAt, names.markerAt),
+            range(names.markers.start, names.markers.start + names.markers.count * 4),
+            range(names.tokenStart, names.tokenIndex + 512))
+    }
+
+    private fun disjointCandidates(left: Candidate, right: Candidate): Boolean =
+        candidateRegions(left).all { first -> candidateRegions(right).all { second ->
+            val firstStart = first.offset().toBits(); val secondStart = second.offset().toBits()
+            firstStart + first.length().toBits() <= secondStart || secondStart + second.length().toBits() <= firstStart
+        } }
 
     private fun data(state: SourceState, reason: String, image: EmbeddedImage,
         kind: SourceKind, entries: List<SymbolEntry> = emptyList()) = SymbolSourceData(

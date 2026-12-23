@@ -8,6 +8,7 @@ import io.github.nickji2019.kernelsymbolextractor.android.AndroidKernelExtractor
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -17,12 +18,53 @@ import java.util.zip.GZIPOutputStream;
 import org.junit.Test;
 
 public final class AndroidConsumerSmokeTest {
+    @Test public void stagedMemberAnalysisRejectsNullInputBeforeNativeWork() {
+        var outcome = AndroidKernelExtractors.analyzeCodeMemberRelations(null, null);
+        assertTrue(outcome instanceof ExtractionOutcome.Rejected<?>);
+        var rejected = (ExtractionOutcome.Rejected<?>) outcome;
+        assertEquals(RejectionStage.REQUEST_VALIDATION, rejected.stage());
+        assertEquals("code_member_relation.null", rejected.failure().detailCode().value());
+    }
+
+    private enum CapabilityGap { RELATION, BINDINGS, UNCLASSIFIED }
+
+    private static CapabilityGap classify(CodeMemberRelationResult result) {
+        if (result.usable() || result.status() != CodeRelationStatus.INSUFFICIENT_EVIDENCE)
+            return CapabilityGap.UNCLASSIFIED;
+        for (var diagnostic : result.diagnostics()) {
+            switch (diagnostic.code().value()) {
+                case "code_member_relation.recipe_not_implemented": return CapabilityGap.RELATION;
+                case "code_member_relation.symbol_binding_pending": return CapabilityGap.BINDINGS;
+            }
+        }
+        return CapabilityGap.UNCLASSIFIED;
+    }
+
+    @Test public void stagedMemberDiagnosticsClassifyByCodeEvenWithMisleadingText() {
+        String missing = "code_member_relation.recipe_not_implemented";
+        String pending = "code_member_relation.symbol_binding_pending";
+        var cases = java.util.Map.of(missing, CapabilityGap.RELATION, pending, CapabilityGap.BINDINGS,
+                "code_member_relation.incomplete", CapabilityGap.UNCLASSIFIED,
+                "example.unknown", CapabilityGap.UNCLASSIFIED);
+        cases.forEach((code, expected) -> {
+            var diagnostic = new CodeRelationDiagnostic(new StableCode(code),
+                    code.equals(missing) ? pending : missing, null, null, null);
+            var result = new CodeMemberRelationResult(CodeMemberRelationId.PID,
+                    CodeRelationStatus.INSUFFICIENT_EVIDENCE, List.of(), List.of(diagnostic), false);
+            assertEquals(code, expected, classify(result));
+        });
+    }
+
     @Test public void stagedDeviceTreeScanUsesBlockingAndroidFacade() {
         AndroidConsumerSmoke.verifyDeviceTreeScanContract();
     }
 
     @Test public void stagedResourcePreparationUsesAndroidConsumerApi() {
         AndroidConsumerSmoke.verifyKernelResourcePreparationContract();
+    }
+
+    @Test public void stagedMetadataAvailabilityDistinguishesMissingInputsAfterClose() {
+        AndroidConsumerSmoke.verifyMetadataAvailability();
     }
 
     @Test public void stagedPhysicalLayoutUsesBlockingAndroidFacade() {
@@ -78,7 +120,10 @@ public final class AndroidConsumerSmokeTest {
                 .analyzePrepared(request, List.of());
         assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
         CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
-        assertEquals(FactAttempt.State.NO_INPUT, report.result(query).attempts().get(0).state());
+        assertEquals(FactState.UNSUPPORTED, report.result(query).state());
+        assertFalse(report.result(query).usable());
+        assertEquals(FactAttempt.State.UNAVAILABLE, report.result(query).attempts().get(0).state());
+        assertEquals("code.rule_unsupported", report.result(query).attempts().get(0).reason().value());
     }
 
     @Test public void stagedSymbolScanUsesMainArtifact() throws Exception {

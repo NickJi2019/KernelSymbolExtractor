@@ -4,8 +4,9 @@
 
 | 类型 | 目的 | 位置 |
 |---|---|---|
-| README／快速开始 | 让 consumer 完成一次依赖与调用 | `README.md`、`docs/guides/` |
-| API／格式参考 | request、report、limits、版本和错误语义 | `docs/reference/`、生成 API docs |
+| README／快速开始 | 让 consumer 完成一次依赖与调用，并按任务导航 | `README.md` |
+| 操作指南 | 准备／复用资源等具体 caller 任务 | `docs/guides/` |
+| API／格式参考 | request、report、limits、版本、错误语义和现行模块边界 | `docs/reference/`、生成 API docs |
 | 解释／ADR | 为什么选择某架构或依赖 | `docs/analysis/adr/` |
 | L 级计划 | 实现前的目标、范围、门和进度 | `docs/plan/`，由 `MASTER-PLAN.md` 唯一索引 |
 | 发布说明 | 每个不可变版本的行为、兼容与已知限制 | GitHub release + repository release notes |

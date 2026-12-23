@@ -66,7 +66,7 @@ val byteChunkAllocationAgentJar = tasks.register<Jar>("byteChunkAllocationAgentJ
 }
 
 tasks.withType<Javadoc>().configureEach {
-    exclude("**/internal/bridge/**")
+    exclude("**/internal/**")
     classpath = sourceSets.main.get().compileClasspath + sourceSets.main.get().output
 }
 

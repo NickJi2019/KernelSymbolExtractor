@@ -8,7 +8,9 @@ import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /** Public blocking DeviceTree scan examples, compiled against the staged Maven artifact. */
 final class DeviceTreeScanSmoke {
@@ -71,7 +73,7 @@ final class DeviceTreeScanSmoke {
         if (!(outcome instanceof ExtractionOutcome.Failed<?> failed) ||
                 !"device_tree.overlay.target_path_missing".equals(failed.failure().detailCode().value()))
             throw new IllegalStateException("second overlay failure was not typed: " + outcome);
-        if (!events.isEmpty() || !closed.stream().sorted().toList().equals(List.of(0, 1, 2)))
+        if (!events.isEmpty() || !closed.stream().sorted().collect(Collectors.toList()).equals(List.of(0, 1, 2)))
             throw new IllegalStateException("failed composite emitted events or preparation leases were not each closed once: " + closed);
     }
 
@@ -114,7 +116,8 @@ final class DeviceTreeScanSmoke {
                 return AndroidKernelExtractors.scanDeviceTree(base, sink);
             DeviceTreeView.Overlay overlay = (DeviceTreeView.Overlay) view;
             List<FdtBlob> overlays = overlay.overlays().stream()
-                    .map(child -> select(owners.get(child.input()), child)).toList();
+                    .map(child -> select(owners.get(child.input()), child))
+                    .collect(Collectors.collectingAndThen(Collectors.toList(), Collections::unmodifiableList));
             return AndroidKernelExtractors.scanDeviceTree(base, overlays, sink);
         } finally {
             java.util.ArrayList<PreparedResources> opened = new java.util.ArrayList<>(owners.values());
@@ -150,7 +153,8 @@ final class DeviceTreeScanSmoke {
     private static void assertEvents(List<DeviceTreeRecord> events, AnalysisSummary summary,
             String expected, long sourceCount, String path, List<String> expectedNodes) {
         List<String> nodes = events.stream().filter(DeviceTreeRecord.Node.class::isInstance)
-                .map(DeviceTreeRecord.Node.class::cast).map(DeviceTreeRecord.Node::path).toList();
+                .map(DeviceTreeRecord.Node.class::cast).map(DeviceTreeRecord.Node::path)
+                .collect(Collectors.toList());
         if (!nodes.equals(expectedNodes)) throw new IllegalStateException("node order: " + nodes);
         int beginIndex = events.indexOf(property(events, path));
         if (beginIndex < 1 || !(events.get(beginIndex - 1) instanceof DeviceTreeRecord.Node))
@@ -158,7 +162,8 @@ final class DeviceTreeScanSmoke {
         List<DeviceTreeRecord.PropertyChunk> chunks = events.stream()
                 .filter(DeviceTreeRecord.PropertyChunk.class::isInstance)
                 .map(DeviceTreeRecord.PropertyChunk.class::cast)
-                .filter(chunk -> chunk.path().equals(path) && chunk.name().equals("model")).toList();
+                .filter(chunk -> chunk.path().equals(path) && chunk.name().equals("model"))
+                .collect(Collectors.toList());
         if (chunks.size() != 1 || chunks.get(0).propertyOffset().toBits() != 0 ||
                 !chunkText(chunks.get(0).bytes()).equals(expected))
             throw new IllegalStateException("property bytes/order mismatch");

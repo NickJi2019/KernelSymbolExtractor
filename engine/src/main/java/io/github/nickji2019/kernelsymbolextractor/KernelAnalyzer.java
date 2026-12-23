@@ -27,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /** Blocking coordination of caller-selected providers with one final fact projection. */
 public final class KernelAnalyzer {
@@ -85,6 +86,22 @@ public final class KernelAnalyzer {
             List<? extends KernelResource> resources, Map<Arm64Image, UInt64> textImageOffsets,
             Map<DeviceTreeChild, FdtBlob> deviceTreeBindings,
             List<? extends ProviderCall<?>> externalCalls) {
+        return analyzePrepared(request, resources, textImageOffsets, deviceTreeBindings, externalCalls, List.of());
+    }
+
+    ExtractionOutcome<CombinedFactReport> analyzePrepared(AnalysisRequest request,
+            List<? extends KernelResource> resources, Map<Arm64Image, UInt64> textImageOffsets,
+            Map<DeviceTreeChild, FdtBlob> deviceTreeBindings,
+            List<? extends ProviderCall<?>> externalCalls, List<ResourceAttempt> emptyRootAttempts) {
+        return analyzePrepared(request, resources, textImageOffsets, deviceTreeBindings, externalCalls,
+                emptyRootAttempts, CodeRules.builtin());
+    }
+
+    ExtractionOutcome<CombinedFactReport> analyzePrepared(AnalysisRequest request,
+            List<? extends KernelResource> resources, Map<Arm64Image, UInt64> textImageOffsets,
+            Map<DeviceTreeChild, FdtBlob> deviceTreeBindings,
+            List<? extends ProviderCall<?>> externalCalls, List<ResourceAttempt> emptyRootAttempts,
+            CodeRuleSet rules) {
         if (request == null || resources == null || textImageOffsets == null
                 || deviceTreeBindings == null || externalCalls == null)
             return rejected("request.invalid");
@@ -129,7 +146,8 @@ public final class KernelAnalyzer {
             return resourceFailure();
         }
         try {
-            FactDependencyGraph graph = EngineBridge.planPreparedAnalysis(request);
+            FactDependencyGraph graph = CodeRuleCoordinator.plan(EngineBridge.planPreparedAnalysis(request), rules);
+            graph.recordPreparationAttempts(emptyRootAttempts);
             AnalysisRequest planned = graph.getPlannedRequest();
             String bindingFailure = validatePreparedBindings(planned, fdtBindings);
             if (bindingFailure != null) return rejected(bindingFailure);
@@ -144,11 +162,22 @@ public final class KernelAnalyzer {
 
             ArrayList<KernelResource> eligible = new ArrayList<>();
             ArrayList<PreparedStep> steps = new ArrayList<>();
+            IdentityHashMap<KernelResource, Boolean> scheduledSymbols = new IdentityHashMap<>();
             for (KernelResource resource : selected) {
-                AnalysisRequest symbols = supportedPreparedRequest(planned, KernelExtractors.symbols(), resource);
+                List<? extends KernelResource> symbolViews = resource instanceof Arm64Image image
+                        ? PreparedResourcesAccess.embeddedKallsymsTables(image) : List.of(resource);
+                if (symbolViews.isEmpty()) symbolViews = List.of(resource);
+                for (KernelResource symbolView : symbolViews) {
+                    if (scheduledSymbols.put(symbolView, Boolean.TRUE) != null) continue;
+                    AnalysisRequest symbols = supportedPreparedRequest(planned, KernelExtractors.symbols(), symbolView);
+                    if (symbols == null) continue;
+                    if (eligible.stream().noneMatch(item -> item == symbolView)) eligible.add(symbolView);
+                    steps.add(new PreparedStep(symbolView, ProviderKind.SYMBOL, symbols));
+                }
                 AnalysisRequest btf = supportedPreparedRequest(planned, KernelExtractors.btf(), resource);
-                if (symbols != null || btf != null) eligible.add(resource);
-                if (symbols != null) steps.add(new PreparedStep(resource, ProviderKind.SYMBOL, symbols));
+                boolean code = CodeRuleCoordinator.accepts(resource) && request.queries().stream()
+                        .anyMatch(query -> rules.rules().stream().anyMatch(rule -> CodeRuleCoordinator.applies(query, rule)));
+                if ((btf != null || code) && eligible.stream().noneMatch(item -> item == resource)) eligible.add(resource);
                 if (btf != null) steps.add(new PreparedStep(resource, ProviderKind.BTF, btf));
             }
             List<FdtBlob> typedBlobs = completePreparedFdtBlobs(planned, fdtBindings);
@@ -217,6 +246,14 @@ public final class KernelAnalyzer {
                             checkpoint, compositions));
                 }
 
+                if (request.queries().stream().anyMatch(query -> query instanceof FactQuery.MemberOffset
+                        && query.providers().allows(ProviderKind.ARM64_DISASSEMBLY))) {
+                    for (ObservationBatch observation : observations) graph.record(observation);
+                    observations.clear();
+                    CombinedFactReport codeDependencies = graph.mergePlanned();
+                    observations.addAll(CodeRuleCoordinator.collect(request, rules, selected, codeDependencies, borrow));
+                }
+
                 boolean hasMappedStaticData = planned.queries().stream().anyMatch(query ->
                         query instanceof FactQuery.InitializedObject object
                                 && object.scope().equals(FactScope.kernelImage()))
@@ -242,7 +279,8 @@ public final class KernelAnalyzer {
                         List<FactQuery<?>> staticQueries = planned.queries().stream()
                                 .filter(query -> query instanceof FactQuery.InitializedObject object
                                         && object.scope().equals(FactScope.kernelImage())
-                                        && KernelExtractors.staticData().supports(query, input)).toList();
+                                        && KernelExtractors.staticData().supports(query, input))
+                                .collect(Collectors.toList());
                         if (staticQueries.isEmpty()) continue;
                         AnalysisRequest staticRequest = new AnalysisRequest(staticQueries);
                         if (Thread.currentThread().isInterrupted())
@@ -297,6 +335,8 @@ public final class KernelAnalyzer {
                     }
                 }
             }
+        } catch (CodeRuleCoordinator.CleanupFailure cleanup) {
+            return failed(FailureStage.CLEANUP, "resource.cleanup_failed");
         } catch (AnalyzerOutcomeException stopped) {
             @SuppressWarnings("unchecked")
             ExtractionOutcome<CombinedFactReport> outcome =
@@ -341,7 +381,7 @@ public final class KernelAnalyzer {
             KernelEvidenceProvider<?> provider, KernelResource resource) {
         KernelEvidenceProvider<KernelResource> typed = (KernelEvidenceProvider<KernelResource>) provider;
         List<FactQuery<?>> queries = planned.queries().stream()
-                .filter(query -> typed.supports(query, resource)).toList();
+                .filter(query -> query.providers().allows(provider.kind()) && typed.supports(query, resource)).collect(Collectors.toList());
         return queries.isEmpty() ? null : new AnalysisRequest(queries);
     }
 
@@ -349,7 +389,9 @@ public final class KernelAnalyzer {
             Map<DeviceTreeChild, FdtBlob> bindings) {
         for (FactQuery<?> query : planned.queries()) {
             DeviceTreeView view = deviceTreeViewOrNull(query);
-            if (view == null) continue;
+            if (view == null || !query.providers().allows(query instanceof FactQuery.PhysicalRegion
+                    || query instanceof FactQuery.KernelPhysicalLoad || query instanceof FactQuery.KernelPhysicalOffset
+                    ? ProviderKind.PHYSICAL_LAYOUT : ProviderKind.DEVICE_TREE)) continue;
             for (DeviceTreeChild child : selectedChildren(view)) {
                 FdtBlob blob = bindings.get(child);
                 if (blob != null && !bindingMatches(child, blob))
@@ -385,7 +427,9 @@ public final class KernelAnalyzer {
         ArrayList<FdtBlob> result = new ArrayList<>();
         for (FactQuery<?> query : planned.queries()) {
             DeviceTreeView view = deviceTreeViewOrNull(query);
-            if (view == null) continue;
+            if (view == null || !query.providers().allows(query instanceof FactQuery.PhysicalRegion
+                    || query instanceof FactQuery.KernelPhysicalLoad || query instanceof FactQuery.KernelPhysicalOffset
+                    ? ProviderKind.PHYSICAL_LAYOUT : ProviderKind.DEVICE_TREE)) continue;
             List<DeviceTreeChild> children = selectedChildren(view);
             if (children.stream().anyMatch(child -> !bindings.containsKey(child))) continue;
             for (DeviceTreeChild child : children) {
@@ -405,7 +449,9 @@ public final class KernelAnalyzer {
         ArrayList<PreparedOverlayGroup> overlays = new ArrayList<>();
         for (FactQuery<?> query : planned.queries()) {
             DeviceTreeView view = deviceTreeViewOrNull(query);
-            if (view == null) continue;
+            if (view == null || !query.providers().allows(query instanceof FactQuery.PhysicalRegion
+                    || query instanceof FactQuery.KernelPhysicalLoad || query instanceof FactQuery.KernelPhysicalOffset
+                    ? ProviderKind.PHYSICAL_LAYOUT : ProviderKind.DEVICE_TREE)) continue;
             List<DeviceTreeChild> children = selectedChildren(view);
             if (children.stream().anyMatch(child -> !bindings.containsKey(child))) continue;
             if (view instanceof DeviceTreeView.Base base) {
@@ -471,7 +517,7 @@ public final class KernelAnalyzer {
                         loadPreparedOverlayChild(child, blob, borrow, checkpoint)));
             }
             List<OverlayChildMaterial> materials = preparedMaterials.stream()
-                    .map(PreparedOverlayChild::material).toList();
+                    .map(PreparedOverlayChild::material).collect(Collectors.toList());
             PreparedOverlayChild failedMaterial = materials.stream()
                     .map(item -> preparedMaterials.stream().filter(prepared -> prepared.material == item)
                             .findFirst().orElseThrow()).filter(item -> item.material.failure() != null)
@@ -483,7 +529,7 @@ public final class KernelAnalyzer {
             if (failure == null) try {
                 OverlayComposer composer = new OverlayComposer(checkpoint);
                 composed = composer.apply(composerInput(materials.get(0)), materials.subList(1, materials.size())
-                        .stream().map(KernelAnalyzer::composerInput).toList());
+                        .stream().map(KernelAnalyzer::composerInput).collect(Collectors.toList()));
                 compositions.put(group.view, composed);
             } catch (OverlayComposer.Failure invalid) {
                 failure = invalid.getCode(); unsupported = invalid.getUnsupported();
@@ -545,6 +591,7 @@ public final class KernelAnalyzer {
         ArrayList<ObservationBatch> result = new ArrayList<>();
         ExtractorBuildIdentity producer = BuildIdentityProvider.INSTANCE.current(KernelAnalyzer.class.getClassLoader());
         for (FactQuery<?> query : planned.queries()) {
+            if (!query.providers().allows(ProviderKind.PHYSICAL_LAYOUT)) continue;
             if (!(query instanceof FactQuery.PhysicalRegion || query instanceof FactQuery.KernelPhysicalLoad
                     || query instanceof FactQuery.KernelPhysicalOffset)) continue;
             DeviceTreeView view = query instanceof FactQuery.PhysicalRegion value ? value.view()
@@ -1264,7 +1311,8 @@ public final class KernelAnalyzer {
             if (Thread.currentThread().isInterrupted())
                 return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
             ProviderCall<?> call = owned.get(index);
-            List<FactQuery<?>> supported = request.queries().stream().filter(call::supports).toList();
+            List<FactQuery<?>> supported = request.queries().stream().filter(query -> query.providers().allows(call.kind()) && call.supports(query))
+                    .collect(Collectors.toList());
             if (supported.isEmpty()) {
                 gathered.add(new AttemptResult(index, null, ProviderTerminalState.NOT_APPLICABLE,
                         new StableCode("analysis.no_matching_query"), null,
@@ -1333,7 +1381,7 @@ public final class KernelAnalyzer {
             }
         }
         List<SourceAttempt> primarySources = report.sources().stream()
-                .filter(source -> source.providerAttempt() == primary).toList();
+                .filter(source -> source.providerAttempt() == primary).collect(Collectors.toList());
         return new ProviderFactReport(request, report.producer(), report.kind(), entries,
                 primarySources, primary);
     }
@@ -1523,7 +1571,7 @@ public final class KernelAnalyzer {
 
     @SuppressWarnings("unchecked")
     private static boolean supports(KernelEvidenceProvider<?> provider, FactQuery<?> query, Object input) {
-        return ((KernelEvidenceProvider<Object>) provider).supports(query, input);
+        return query.providers().allows(provider.kind()) && ((KernelEvidenceProvider<Object>) provider).supports(query, input);
     }
 
     private static ExtractionOutcome.Rejected<CombinedFactReport> rejected(String detail) {

@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /** The immutable report produced by merge and append operations. */
 public final class CombinedFactReport implements FactReport {
@@ -67,12 +68,14 @@ public final class CombinedFactReport implements FactReport {
         List<FactAttempt> attempts = new ArrayList<>();
         LinkedHashSet<StableCode> diagnostics = new LinkedHashSet<>();
         List<FactResult<? extends FactValue>> participating = new ArrayList<>();
+        List<FactResult<? extends FactValue>> supportingInputs = new ArrayList<>();
         List<RecoveredCandidate<?>> recovered = new ArrayList<>();
         boolean complete = true;
         boolean anyApplicable = false;
         for (FactReport report : reports) {
             FactResult<?> result = report.result(castQuery(query));
-            if (!applies(result)) continue;
+            supportingInputs.add(result);
+            if (!applies(result)) { attempts.addAll(result.attempts()); continue; }
             anyApplicable = true;
             participating.add(result);
             complete &= result.complete();
@@ -84,7 +87,7 @@ public final class CombinedFactReport implements FactReport {
         }
         if (!anyApplicable) {
             complete = false;
-            attempts.add(new FactAttempt.NoInput(query, new StableCode("analysis.no_input")));
+            if (attempts.isEmpty()) attempts.add(new FactAttempt.NoInput(query, new StableCode("analysis.no_input")));
         }
         boolean hasAuthoritativeCandidate = participating.stream().flatMap(result -> result.candidates().stream())
                 .flatMap(candidate -> candidate.evidence().stream())
@@ -96,7 +99,7 @@ public final class CombinedFactReport implements FactReport {
                 for (ValueCandidate<?> candidate : result.candidates()) {
                     List<FactEvidence> authoritative = candidate.evidence().stream()
                             .filter(evidence -> evidence instanceof CandidateEvidence
-                                    && evidence.source().state() == SourceState.READY).toList();
+                                    && evidence.source().state() == SourceState.READY).collect(Collectors.toList());
                     if (!authoritative.isEmpty())
                         grouped.computeIfAbsent(candidate.value(), ignored -> new ArrayList<>())
                                 .addAll(authoritative);
@@ -116,10 +119,10 @@ public final class CombinedFactReport implements FactReport {
         for (Map.Entry<FactValue, List<FactEvidence>> entry : grouped.entrySet()) {
             List<FactEvidence> evidence = List.copyOf(entry.getValue());
             candidates.add(new ValueCandidate<>(entry.getKey(), ProviderFactReport.evidenceLevel(evidence),
-                    policySatisfied(query, evidence), evidence));
+                    ProviderFactReport.policySatisfied(query, evidence), evidence));
         }
         FactState state = finalState(participating, candidates, recovered, diagnostics);
-        List<SupportingFact<?>> supports = mergeSupports(participating);
+        List<SupportingFact<?>> supports = mergeSupports(supportingInputs);
         return new FactResult<>(state, complete && state != FactState.INVALID && state != FactState.FAILED
                 && state != FactState.PARTIAL, candidates, attempts, List.copyOf(diagnostics), supports, castRecovered(recovered));
     }
@@ -157,10 +160,13 @@ public final class CombinedFactReport implements FactReport {
     }
 
     private static boolean applies(FactResult<?> result) {
+        if (result.state() == FactState.UNSUPPORTED) return false;
         if (!result.candidates().isEmpty()) return true;
         if (result.state() != FactState.UNSUPPORTED && result.attempts().isEmpty()) return true;
         return result.attempts().stream().anyMatch(attempt -> attempt.state() != FactAttempt.State.NO_INPUT
-                && attempt.state() != FactAttempt.State.SKIPPED);
+                && attempt.state() != FactAttempt.State.SKIPPED
+                && (!(attempt instanceof FactAttempt.FromSource from)
+                    || from.source().state() != SourceState.BTF_ABSENT && from.source().state() != SourceState.SYMBOL_ABSENT));
     }
 
     private static List<SupportingFact<?>> mergeSupports(List<FactResult<? extends FactValue>> results) {
@@ -234,7 +240,7 @@ public final class CombinedFactReport implements FactReport {
         for (Map.Entry<FactValue, List<FactEvidence>> entry : grouped.entrySet()) {
             List<FactEvidence> evidence = List.copyOf(entry.getValue());
             candidates.add(new ValueCandidate<>(entry.getKey(), ProviderFactReport.evidenceLevel(evidence),
-                    policySatisfied(typedQuery, evidence), evidence));
+                    ProviderFactReport.policySatisfied(typedQuery, evidence), evidence));
         }
         FactState state = finalState(results, candidates, recovered, diagnostics);
         FactResult<FactValue> result = new FactResult<>(state,
@@ -275,26 +281,6 @@ public final class CombinedFactReport implements FactReport {
                 if (inputs.get(index) != that.inputs.get(index)) return false;
             return true;
         }
-    }
-
-    private static boolean policySatisfied(FactQuery<?> query, List<FactEvidence> evidence) {
-        if (query instanceof FactQuery.PhysicalRegion || query instanceof FactQuery.KernelPhysicalLoad
-                || query instanceof FactQuery.KernelPhysicalOffset) return !evidence.isEmpty();
-        VerificationPolicy policy;
-        if (query instanceof FactQuery.MemberOffset item) policy = item.verification();
-        else if (query instanceof FactQuery.TypeSize item) policy = item.verification();
-        else if (query instanceof FactQuery.StructLayout item) policy = item.verification();
-        else if (query instanceof FactQuery.EnumValue item) policy = item.verification();
-        else if (query instanceof FactQuery.SymbolLookup item) policy = item.verification();
-        else if (query instanceof FactQuery.SymbolNeighbor item) policy = item.verification();
-        else policy = ((FactQuery.InitializedObject) query).verification();
-        long families = evidence.stream().map(item -> item.method().family()).distinct().count();
-        if (policy instanceof VerificationPolicy.RequireIndependentFamilies required)
-            return families >= required.minimum();
-        VerificationPolicy.AllowIndependentRecipes recipes = (VerificationPolicy.AllowIndependentRecipes) policy;
-        return recipes.family() != EvidenceFamily.DERIVED
-                && evidence.stream().filter(item -> item.method().family() == recipes.family())
-                        .map(item -> item.method().recipeCode()).distinct().count() >= recipes.minimum();
     }
 
     private static boolean containsIdentity(List<ProviderAttempt> attempts, ProviderAttempt target) {

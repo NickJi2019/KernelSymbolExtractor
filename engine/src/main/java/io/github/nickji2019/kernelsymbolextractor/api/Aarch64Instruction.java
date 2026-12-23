@@ -15,7 +15,9 @@ public record Aarch64Instruction(UInt64 pc, Mnemonic mnemonic, List<Operand> ope
 
     public enum Mnemonic {
         MRS, BL, STP, SUB, ADD, CMP, ADRP, LDR, STR, STLR, MOV,
-        B, B_COND, CBZ, CBNZ, TBZ, TBNZ, BR, BLR, RET, CASA, STSET, STCLR, MOVZ, MOVN, MOVK
+        B, B_COND, CBZ, CBNZ, TBZ, TBNZ, BR, BLR, RET, CASA, STSET, STCLR, MOVZ, MOVN, MOVK,
+        PACIASP, AUTIASP, BRK, PRFM, LDXR, STXR, DMB, LDP, BICS, ORR, STLXR, LDRSW, AND, BTI,
+        LDAR
     }
     public enum Width { W32, X64 }
     public enum Role { GENERAL, STACK_POINTER, ZERO }

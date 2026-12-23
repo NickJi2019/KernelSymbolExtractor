@@ -1,5 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.input
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.elf.ElfSectionCodec
+
 import io.github.nickji2019.kernelsymbolextractor.PreparedAnalyzerTestSupport;
 
 import io.github.nickji2019.kernelsymbolextractor.api.*
@@ -967,7 +969,7 @@ internal class ElfBtfLocatorTest {
 
     @Test fun extendedSectionCountAndNameTablesCrossFormerCapsWithRawOracle() {
         val sectionCount = 65_537
-        val sectionTableEnd = 64L + sectionCount * ElfBtfLocator.SECTION_BYTES
+        val sectionTableEnd = 64L + sectionCount * ElfSectionCodec.SECTION_BYTES
         val extended = edit(elf(count = sectionCount)) {
             it.putShort(60, 0.toShort()).putLong(96, sectionCount.toLong())
         }

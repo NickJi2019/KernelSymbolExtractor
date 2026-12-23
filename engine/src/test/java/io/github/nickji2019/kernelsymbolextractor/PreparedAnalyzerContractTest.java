@@ -30,7 +30,7 @@ final class PreparedAnalyzerContractTest {
         };
     }
 
-    private static ArtifactSource countedBytes(byte[] content, AtomicInteger opens, AtomicInteger closes) {
+    static ArtifactSource countedBytes(byte[] content, AtomicInteger opens, AtomicInteger closes) {
         return () -> {
             opens.incrementAndGet();
             return new ArtifactSource.ReadLease() {
@@ -90,7 +90,7 @@ final class PreparedAnalyzerContractTest {
         return output.array();
     }
 
-    private static byte[] tinyFooBtf() {
+    static byte[] tinyFooBtf() {
         ByteBuffer types = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN);
         types.putInt(1).putInt(1 << 24).putInt(4).putInt(32);
         types.putInt(5).putInt((4 << 24) | 1).putInt(16);
@@ -123,6 +123,82 @@ final class PreparedAnalyzerContractTest {
             offset += table.length;
         }
         return image;
+    }
+
+    @Test void closedTableReportsDistinguishAMissFromAnUnrequestedQuery() throws Exception {
+        var opens = new AtomicInteger();
+        var closes = new AtomicInteger();
+        var source = KernelSource.rawBtf(countedBytes(tinyFooBtf(), opens, closes),
+                BtfTarget.AARCH64_LE);
+        for (FactReport report : reportsAfterClose(source, closes)) {
+            assertLookupBoundary(report);
+            var found = report.result(FactQuery.typeSize("int"));
+            assertTrue(found.usable());
+            assertEquals(4L, found.candidates().get(0).value().value().toBits());
+            var missing = report.result(FactQuery.typeSize("absent"));
+            assertNoCandidate(missing, true, FactAttempt.State.MISS, "btf.not_found");
+        }
+        assertEquals(1, opens.get());
+        assertEquals(1, closes.get());
+    }
+
+    @Test void closedImageReportsKeepMissingMetadataDistinctFromAnUnrequestedQuery() throws Exception {
+        var opens = new AtomicInteger();
+        var closes = new AtomicInteger();
+        var source = KernelSource.arm64Image(countedBytes(arm64ImageWithBtf(64), opens, closes));
+        for (FactReport report : reportsAfterClose(source, closes)) {
+            assertLookupBoundary(report);
+            for (String name : List.of("int", "absent")) {
+                assertNoCandidate(report.result(FactQuery.typeSize(name)), false,
+                        FactAttempt.State.UNAVAILABLE, "btf.no_table");
+            }
+        }
+        assertEquals(1, opens.get());
+        assertEquals(1, closes.get());
+    }
+
+    private static List<FactReport> reportsAfterClose(KernelSource source, AtomicInteger closes) throws Exception {
+        var request = AnalysisRequest.of(FactQuery.typeSize("int"), FactQuery.typeSize("absent"));
+        ProviderFactReport direct;
+        CombinedFactReport analyzed;
+        try (var owner = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(source)).resources()) {
+            assertEquals(1, owner.resources().size());
+            direct = completedLookup(KernelExtractors.btf().extract(request, owner.resources().get(0)));
+            analyzed = completedLookup(KernelExtractors.analyzer().analyzePrepared(request, owner.resources()));
+        }
+        assertEquals(1, closes.get());
+        var merged = completedLookup(KernelExtractors.merge(request, List.of(direct)));
+        return List.of(direct, analyzed, merged);
+    }
+
+    private static <T> T completedLookup(ExtractionOutcome<T> outcome) {
+        if (outcome instanceof ExtractionOutcome.Completed<T> done) return done.report();
+        return fail(outcomeDetail(outcome));
+    }
+
+    private static void assertLookupBoundary(FactReport report) {
+        for (var outside : List.of(
+                FactQuery.typeSize("int", new VerificationPolicy.RequireIndependentFamilies(2)),
+                FactQuery.typeSize(FactScope.kernelModule("demo"), "int"))) {
+            var failure = assertThrows(ModelConstructionException.class, () -> report.result(outside));
+            assertEquals(ModelConstructionException.Reason.INVALID_VALUE, failure.reason());
+            assertEquals("query", failure.fieldName());
+        }
+        var failure = assertThrows(ModelConstructionException.class, () -> report.result(null));
+        assertEquals(ModelConstructionException.Reason.NULL_FIELD, failure.reason());
+        assertEquals("query", failure.fieldName());
+    }
+
+    private static void assertNoCandidate(FactResult<?> result, boolean complete,
+            FactAttempt.State attempt, String reason) {
+        assertEquals(FactState.NO_CANDIDATE, result.state());
+        assertEquals(complete, result.complete());
+        assertFalse(result.usable());
+        assertTrue(result.candidates().isEmpty());
+        assertEquals(1, result.attempts().size());
+        assertEquals(attempt, result.attempts().get(0).state());
+        assertEquals(reason, result.attempts().get(0).reason().value());
     }
 
     @Test void noInputsReturnCallerQueryNoInputAndInvalidErasedItemsAreRejected() {
@@ -511,6 +587,97 @@ final class PreparedAnalyzerContractTest {
         assertEquals(readsAfterPrepare, reads.get());
     }
 
+    @Test void externalMemberAgreementKeepsBothSourcesButOnlyOneEvidenceFamily() throws Exception {
+        var member = FactQuery.memberOffset("foo", "bar", new VerificationPolicy.RequireIndependentFamilies(2));
+        var result = analyzeExternalMember(member, 32);
+        assertEquals(FactState.VALUE, result.state());
+        assertTrue(result.complete());
+        assertEquals(1, result.candidates().size());
+        var candidate = result.candidates().get(0);
+        assertEquals(UInt64.fromBits(4), candidate.value().value());
+        assertEquals(2, candidate.evidence().size());
+        assertNotSame(candidate.evidence().get(0).source(), candidate.evidence().get(1).source());
+        assertTrue(candidate.evidence().stream().allMatch(item -> item.family() == EvidenceFamily.TYPE_INFO));
+        assertFalse(candidate.policySatisfied());
+        assertFalse(result.usable());
+    }
+
+    @Test void externalMemberDisagreementPreservesBothValues() throws Exception {
+        var result = analyzeExternalMember(FactQuery.memberOffset("foo", "bar"), 64);
+        assertEquals(FactState.CONFLICT, result.state());
+        assertEquals(List.of(4L, 8L), result.candidates().stream()
+                .map(candidate -> candidate.value().value().toBits()).sorted().toList());
+        assertFalse(result.usable());
+    }
+
+    private static FactResult<FactValue.OffsetValue> analyzeExternalMember(
+            FactQuery.MemberOffset member, int externalBitOffset) throws Exception {
+        var size = FactQuery.typeSize("foo");
+        AtomicInteger extracts = new AtomicInteger();
+        KernelEvidenceProvider<BtfTable> provider = new KernelEvidenceProvider<>() {
+            @Override public ProviderKind kind() { return ProviderKind.BTF; }
+            @Override public boolean supports(FactQuery<?> query, BtfTable table) {
+                return member.equals(query);
+            }
+            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, BtfTable table) {
+                extracts.incrementAndGet();
+                assertEquals(List.of(member), request.queries());
+                return KernelExtractors.btf().extract(request, table);
+            }
+        };
+        AtomicInteger opens = new AtomicInteger();
+        AtomicInteger closes = new AtomicInteger();
+        var source = countedBytes(tinyBtf(externalBitOffset), opens, closes);
+        var local = countedBytes(tinyBtf(32), opens, closes);
+        CombinedFactReport report;
+        try (var external = assertInstanceOf(PreparationOutcome.Ready.class,
+                     KernelResources.prepare(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE))).resources();
+             var builtIn = assertInstanceOf(PreparationOutcome.Ready.class,
+                     KernelResources.prepare(KernelSource.rawBtf(local, BtfTarget.AARCH64_LE))).resources()) {
+            var table = assertInstanceOf(BtfTable.class, external.resources().get(0));
+            var outcome = KernelExtractors.analyzer().analyzePrepared(AnalysisRequest.of(size, member),
+                    builtIn.resources(), List.of(new ProviderCall<>(provider, table)));
+            assertInstanceOf(ExtractionOutcome.Completed.class, outcome, outcomeDetail(outcome));
+            report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
+            assertEquals(1, extracts.get());
+            assertEquals(2, opens.get());
+            assertEquals(0, closes.get());
+        }
+        assertEquals(2, closes.get());
+        assertEquals(2, report.sources().size());
+        assertTrue(report.result(size).usable());
+        assertEquals(1, report.result(size).candidates().get(0).evidence().size());
+        return report.result(member);
+    }
+
+    @Test void externalMemberCancellationStopsBeforeNextCallAndBuiltInRead() throws Exception {
+        var member = FactQuery.memberOffset("foo", "bar");
+        AtomicInteger extracts = new AtomicInteger();
+        KernelEvidenceProvider<String> provider = new KernelEvidenceProvider<>() {
+            @Override public ProviderKind kind() { return ProviderKind.BTF; }
+            @Override public boolean supports(FactQuery<?> query, String input) { return member.equals(query); }
+            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
+                extracts.incrementAndGet();
+                assertEquals("first", input);
+                return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
+            }
+        };
+        AtomicInteger reads = new AtomicInteger();
+        var source = bytes(tinyBtf(), reads, new ArrayList<>());
+        try (var owner = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE))).resources()) {
+            int before = reads.get();
+            var outcome = KernelExtractors.analyzer().analyzePrepared(AnalysisRequest.of(member), owner.resources(),
+                    List.of(new ProviderCall<>(provider, "first"), new ProviderCall<>(provider, "second")));
+            assertEquals(new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST), outcome);
+            assertEquals(1, extracts.get());
+            assertEquals(before, reads.get());
+            var retry = KernelExtractors.analyzer().analyzePrepared(AnalysisRequest.of(member), owner.resources());
+            assertInstanceOf(ExtractionOutcome.Completed.class, retry, outcomeDetail(retry));
+            assertTrue(((ExtractionOutcome.Completed<CombinedFactReport>) retry).report().result(member).usable());
+        }
+    }
+
     @Test void preparedBtfResourcesProduceIndependentPerSourceAttempts() throws Exception {
         ArtifactSource firstRoot = bytes(tinyBtf(), new AtomicInteger(), new ArrayList<>());
         ArtifactSource secondRoot = bytes(tinyBtf(), new AtomicInteger(), new ArrayList<>());
@@ -528,7 +695,8 @@ final class PreparedAnalyzerContractTest {
             AnalysisRequest request = AnalysisRequest.of(query);
             CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>)
                     KernelExtractors.analyzer().analyzePrepared(request, List.of(valid, unsupported))).report();
-            assertEquals(2, report.attempts().size());
+            assertUnsupportedCodeAttempt(report);
+            assertEquals(2, nonCodeAttempts(report).size());
             assertEquals(2, report.sources().size());
             assertEquals(SourceKind.RAW_BTF, report.sources().get(0).sourceKind());
             assertEquals(SourceKind.RAW_BTF, report.sources().get(1).sourceKind());
@@ -567,7 +735,8 @@ final class PreparedAnalyzerContractTest {
                         "valid source evidence survives a malformed independent source");
                 assertTrue(report.result(query).complete());
                 assertTrue(report.result(query).usable());
-                assertEquals(2, report.attempts().size());
+                assertUnsupportedCodeAttempt(report);
+            assertEquals(2, nonCodeAttempts(report).size());
                 assertEquals(2, report.sources().size());
                 assertEquals(malformedFirst ? SourceState.PARTIAL : SourceState.READY,
                         report.sources().get(0).state());
@@ -600,7 +769,8 @@ final class PreparedAnalyzerContractTest {
             assertEquals(FactState.CONFLICT, report.result(query).state());
             assertEquals(2, report.result(query).candidates().size());
             assertEquals(2, report.sources().size());
-            assertEquals(2, report.attempts().size());
+            assertUnsupportedCodeAttempt(report);
+            assertEquals(2, nonCodeAttempts(report).size());
         }
     }
 
@@ -681,9 +851,10 @@ final class PreparedAnalyzerContractTest {
                     AnalysisRequest.of(symbolQuery, btfQuery), List.of(image));
             report = ((ExtractionOutcome.Completed<CombinedFactReport>) assertInstanceOf(
                     ExtractionOutcome.Completed.class, outcome, outcomeDetail(outcome))).report();
-            assertEquals(2, report.attempts().size());
-            assertEquals(ProviderKind.SYMBOL, report.attempts().get(0).kind());
-            assertEquals(ProviderKind.BTF, report.attempts().get(1).kind());
+            assertUnsupportedCodeAttempt(report);
+            assertEquals(2, nonCodeAttempts(report).size());
+            assertEquals(ProviderKind.SYMBOL, nonCodeAttempts(report).get(0).kind());
+            assertEquals(ProviderKind.BTF, nonCodeAttempts(report).get(1).kind());
             assertFalse(report.result(btfQuery).candidates().isEmpty());
             assertSame(symbolQuery, report.request().queries().get(0));
             assertSame(btfQuery, report.request().queries().get(1));
@@ -903,4 +1074,14 @@ final class PreparedAnalyzerContractTest {
             return rejected.stage() + "/" + rejected.failure().detailCode().value();
         return outcome.toString();
     }
+    private static List<ProviderAttempt> nonCodeAttempts(FactReport report) {
+        return report.attempts().stream().filter(attempt -> attempt.kind() != ProviderKind.ARM64_DISASSEMBLY).toList();
+    }
+    private static void assertUnsupportedCodeAttempt(FactReport report) {
+        var code = report.attempts().stream().filter(attempt -> attempt.kind() == ProviderKind.ARM64_DISASSEMBLY).toList();
+        assertEquals(1, code.size());
+        assertEquals(ProviderTerminalState.NOT_APPLICABLE, code.get(0).terminal());
+        assertEquals("code.rule_unsupported", code.get(0).reason().value());
+    }
+
 }

@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /** Per-invocation fact nodes, owner edges, validated observations, and final ledger. */
 public final class FactDependencyGraph {
@@ -26,6 +27,12 @@ public final class FactDependencyGraph {
     private final LinkedHashMap<FactQuery<?>, FactResult<? extends FactValue>> completedNodes =
             new LinkedHashMap<>();
     private ExtractorBuildIdentity producer;
+    private final List<ResourceAttempt> preparationAttempts = new ArrayList<>();
+
+    /** Preparation diagnostics for roots that produced no provider-consumable views. */
+    public void recordPreparationAttempts(List<ResourceAttempt> attempts) {
+        preparationAttempts.addAll(List.copyOf(attempts));
+    }
 
     public FactDependencyGraph(AnalysisRequest callerRequest, AnalysisRequest plannedRequest,
             List<FactQuery<?>> callerQueries, List<FactQuery<?>> hiddenQueries,
@@ -94,6 +101,23 @@ public final class FactDependencyGraph {
             sources.addAll(report.sources());
         }
 
+        for (ResourceAttempt preparation : preparationAttempts) {
+            java.util.LinkedHashSet<ProviderKind> kinds = new java.util.LinkedHashSet<>();
+            for (FactQuery<?> query : callerQueries)
+                for (ProviderKind kind : query.providers().kinds())
+                    if (preparationProvider(preparation.sourceKind(), kind)) kinds.add(kind);
+            for (ProviderKind kind : kinds) {
+                ProviderAttempt skipped = new ProviderAttempt(kind, ProviderTerminalState.NOT_APPLICABLE,
+                        preparation.code(), selectedProducer, List.of());
+                attempts.add(skipped);
+                java.util.LinkedHashSet<FactScope> scopes = new java.util.LinkedHashSet<>();
+                for (FactQuery<?> query : callerQueries) if (query.providers().allows(kind)) scopes.add(query.scope());
+                for (FactScope scope : scopes) sources.add(new SourceAttempt(scope, preparation.sourceKind(),
+                        DetectedFormat.UNKNOWN, preparation.state(), preparation.code(),
+                        preparation.sourceLength(), skipped));
+            }
+        }
+
         ArrayList<FactQuery<?>> evaluationOrder = new ArrayList<>();
         for (FactQuery<?> query : plannedRequest.queries())
             if (!(query instanceof FactQuery.InitializedObject)) evaluationOrder.add(query);
@@ -118,6 +142,18 @@ public final class FactDependencyGraph {
                 projection, attempts, sources);
     }
 
+    private static boolean preparationProvider(SourceKind source, ProviderKind provider) {
+        return switch (source) {
+            case IOMEM -> provider == ProviderKind.PHYSICAL_LAYOUT;
+            case RAW_BTF, SYSFS_BTF_VMLINUX -> provider == ProviderKind.BTF;
+            case SYSTEM_MAP, KALLSYMS_TEXT, PROC_KALLSYMS -> provider == ProviderKind.SYMBOL;
+            case RAW_FDT, VENDOR_BOOT, DTBO, ELF_DEVICE_TREES -> provider == ProviderKind.DEVICE_TREE;
+            case ANDROID_BOOT, ARM64_IMAGE, ELF_VMLINUX -> provider == ProviderKind.BTF
+                    || provider == ProviderKind.SYMBOL || provider == ProviderKind.ARM64_DISASSEMBLY
+                    || provider == ProviderKind.STATIC_DATA;
+        };
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     private FactResult<? extends FactValue> mergeNode(FactQuery<?> query,
             List<FactResult<?>> inputs) {
@@ -128,8 +164,13 @@ public final class FactDependencyGraph {
         ArrayList<FactResult<?>> participating = new ArrayList<>();
         ArrayList<RecoveredCandidate<?>> recovered = new ArrayList<>();
         boolean complete = true;
+        for (ResourceAttempt preparation : preparationAttempts)
+            attempts.add(new FactAttempt.NoInput((FactQuery) query, preparation.code()));
         for (FactResult<?> input : inputs) {
-            if (!applies(input)) continue;
+            // Non-applicable coverage can still explain an attempted derivation with real facts.
+            for (SupportingFact<?> support : input.supportingFacts())
+                supports.putIfAbsent(support.query(), support);
+            if (!applies(input)) { attempts.addAll(input.attempts()); continue; }
             participating.add(input);
             complete &= input.complete();
             attempts.addAll(input.attempts());
@@ -138,12 +179,11 @@ public final class FactDependencyGraph {
             for (ValueCandidate<?> candidate : input.candidates())
                 groups.computeIfAbsent(candidate.value(), ignored -> new ArrayList<>())
                         .addAll(candidate.evidence());
-            for (SupportingFact<?> support : input.supportingFacts())
-                supports.putIfAbsent(support.query(), support);
         }
         if (participating.isEmpty()) {
             complete = false;
-            attempts.add(new FactAttempt.NoInput((FactQuery) query, new StableCode("analysis.no_input")));
+            if (attempts.isEmpty())
+                attempts.add(new FactAttempt.NoInput((FactQuery) query, new StableCode("analysis.no_input")));
         }
         boolean hasAuthoritativeCandidate = participating.stream().flatMap(result -> result.candidates().stream())
                 .flatMap(candidate -> candidate.evidence().stream())
@@ -155,7 +195,7 @@ public final class FactDependencyGraph {
                 for (ValueCandidate<?> candidate : result.candidates()) {
                     List<FactEvidence> authoritative = candidate.evidence().stream()
                             .filter(evidence -> evidence instanceof CandidateEvidence
-                                    && evidence.source().state() == SourceState.READY).toList();
+                                    && evidence.source().state() == SourceState.READY).collect(Collectors.toList());
                     if (!authoritative.isEmpty()) groups.computeIfAbsent(candidate.value(),
                             ignored -> new ArrayList<>()).addAll(authoritative);
                 }
@@ -178,7 +218,9 @@ public final class FactDependencyGraph {
             candidates.add(new ValueCandidate<>(group.getKey(), evidenceLevel(evidence),
                     candidatePolicySatisfied(query, evidence), evidence));
         }
-        FactState state = finalState(participating, candidates, recovered, diagnostics);
+        FactState state = participating.isEmpty() && !inputs.isEmpty()
+                && inputs.stream().allMatch(input -> input.state() == FactState.UNSUPPORTED)
+                ? FactState.UNSUPPORTED : finalState(participating, candidates, recovered, diagnostics);
         if (query instanceof FactQuery.InitializedObject object) {
             FactResult<?> layout = dependencyResult(object, FactKind.STRUCT_LAYOUT);
             FactResult<?> symbol = dependencyResult(object, FactKind.SYMBOL_LOOKUP);
@@ -221,10 +263,13 @@ public final class FactDependencyGraph {
     }
 
     private static boolean applies(FactResult<?> result) {
+        if (result.state() == FactState.UNSUPPORTED) return false;
         if (!result.candidates().isEmpty()) return true;
         if (result.state() != FactState.UNSUPPORTED && result.attempts().isEmpty()) return true;
         return result.attempts().stream().anyMatch(attempt -> attempt.state() != FactAttempt.State.NO_INPUT
-                && attempt.state() != FactAttempt.State.SKIPPED);
+                && attempt.state() != FactAttempt.State.SKIPPED
+                && (!(attempt instanceof FactAttempt.FromSource from)
+                    || from.source().state() != SourceState.BTF_ABSENT && from.source().state() != SourceState.SYMBOL_ABSENT));
     }
 
     private static FactState finalState(List<FactResult<?>> results,
@@ -251,29 +296,11 @@ public final class FactDependencyGraph {
     }
 
     private static VerificationLevel evidenceLevel(List<FactEvidence> evidence) {
-        LinkedHashSet<EvidenceFamily> families = new LinkedHashSet<>();
-        LinkedHashSet<EvidenceRecipe> recipes = new LinkedHashSet<>();
-        for (FactEvidence item : evidence) {
-            families.add(item.method().family());
-            recipes.add(new EvidenceRecipe(item.method().family(), item.method().recipeCode()));
-        }
-        return families.size() > 1 ? VerificationLevel.CROSS_METHOD
-                : recipes.size() > 1 ? VerificationLevel.SAME_METHOD : VerificationLevel.SINGLE_SOURCE;
+        return io.github.nickji2019.kernelsymbolextractor.api.internal.EvidenceIndependence.level(evidence);
     }
 
     private static boolean candidatePolicySatisfied(FactQuery<?> query, List<FactEvidence> evidence) {
-        if (query instanceof FactQuery.DeviceTreeNode || query instanceof FactQuery.DeviceTreeProperty
-                || query instanceof FactQuery.DeviceTreeCompatible || query instanceof FactQuery.DeviceTreeMemory
-                || query instanceof FactQuery.DeviceTreeReservedMemory
-                || query instanceof FactQuery.PhysicalRegion || query instanceof FactQuery.KernelPhysicalLoad
-                || query instanceof FactQuery.KernelPhysicalOffset) return !evidence.isEmpty();
-        VerificationPolicy policy = verification(query);
-        if (policy instanceof VerificationPolicy.RequireIndependentFamilies required)
-            return evidence.stream().map(item -> item.method().family()).distinct().count() >= required.minimum();
-        VerificationPolicy.AllowIndependentRecipes recipes = (VerificationPolicy.AllowIndependentRecipes) policy;
-        return recipes.family() != EvidenceFamily.DERIVED
-                && evidence.stream().filter(item -> item.method().family() == recipes.family())
-                        .map(item -> item.method().recipeCode()).distinct().count() >= recipes.minimum();
+        return io.github.nickji2019.kernelsymbolextractor.api.internal.EvidenceIndependence.satisfies(query, evidence);
     }
 
     private static VerificationPolicy verification(FactQuery<?> query) {
@@ -311,5 +338,4 @@ public final class FactDependencyGraph {
             java.util.Objects.requireNonNull(nodeKey);
         }
     }
-    private record EvidenceRecipe(EvidenceFamily family, StableCode recipe) {}
 }

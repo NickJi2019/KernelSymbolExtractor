@@ -6,36 +6,82 @@ import io.github.nickji2019.kernelsymbolextractor.KernelScan;
 import io.github.nickji2019.kernelsymbolextractor.android.internal.AndroidDecoderFactory;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 
-/** Android artifact entry to the shared blocking analyzer; Code capability joins here in D. */
+/**
+ * Android entry points for blocking analysis and synchronous scans.
+ * Keep the owner of each prepared resource open until the call returns.
+ * The caller remains responsible for closing those owners.
+ *
+ * <p>Scans deliver provisional records to the sink during the call. Check the
+ * terminal outcome before relying on the results. A rejected, failed or cancelled
+ * call does not supply a completed report.
+ */
 public final class AndroidKernelExtractors {
     private AndroidKernelExtractors() {}
 
+    /**
+     * Creates an analyzer for the caller's prepared resources.
+     *
+     * @return a new instance of the shared blocking analyzer
+     */
     public static KernelAnalyzer analyzer() { return KernelExtractors.analyzer(); }
 
-    /** Blocks until the selected prepared FDT, owner borrow, and record sink have terminated. */
+    /**
+     * Scans a single prepared device tree without applying overlays.
+     *
+     * @param base prepared flattened device tree selected by the caller
+     * @param sink synchronous recipient of the device-tree records
+     * @return the terminal outcome, with a summary on completion
+     */
     public static ExtractionOutcome<AnalysisSummary> scanDeviceTree(FdtBlob base, DeviceTreeRecordSink sink) {
         return KernelExtractors.scanDeviceTree(base, sink);
     }
 
-    /** Blocks while scanning the prepared base and caller-ordered overlays. */
+    /**
+     * Scans the view produced by applying the overlays to the base in list order.
+     * For a base alone, use {@link #scanDeviceTree(FdtBlob, DeviceTreeRecordSink)}.
+     *
+     * @param base prepared base device tree
+     * @param overlays nonempty list of prepared overlays in application order
+     * @param sink synchronous recipient of records for the resulting view
+     * @return the terminal outcome, with a summary on completion
+     */
     public static ExtractionOutcome<AnalysisSummary> scanDeviceTree(FdtBlob base,
             java.util.List<FdtBlob> overlays, DeviceTreeRecordSink sink) {
         return KernelExtractors.scanDeviceTree(base, overlays, sink);
     }
 
-    /** Blocks until the decoder, image lease, and record sink have all terminated. */
+    /**
+     * Scans the selected range and finishes decoder and lease cleanup before returning.
+     *
+     * @param input caller-supplied source and mapping
+     * @param range half-open range to scan
+     * @param sink synchronous recipient of scan records
+     * @return the terminal outcome, with coverage counts on completion
+     */
     public static ExtractionOutcome<CodeScanSummary> scanCode(CodeInput input,
             CodeRange range, KernelRecordSink sink) {
         return KernelScan.scanCodeInternal(input, range, sink, new AndroidDecoderFactory());
     }
 
-    /** Blocks until the decoder and prepared Image borrow have both terminated. */
+    /**
+     * Evaluates one call-argument query and releases the borrowed image before returning.
+     *
+     * @param image prepared image whose owner remains open during the call
+     * @param query caller's query for this image
+     * @return the terminal outcome, with the query report on completion
+     */
     public static ExtractionOutcome<CodeCallArgumentReport> analyzeCodeCallArgument(
             Arm64Image image, CodeCallArgumentQuery query) {
         return KernelScan.analyzeCodeCallArgumentInternal(image, query, new AndroidDecoderFactory());
     }
 
-    /** Blocks until decoder analysis and the prepared Image borrow have both terminated. */
+    /**
+     * Evaluates one relation query and releases the borrowed image before returning.
+     *
+     * @param image prepared image whose owner remains open during the call
+     * @param query caller's query for this image
+     * @return the terminal outcome, with the query report on completion
+     */
     public static ExtractionOutcome<CodeMemberRelationReport> analyzeCodeMemberRelations(
             Arm64Image image, CodeMemberRelationQuery query) {
         return KernelScan.analyzeCodeMemberRelationsInternal(image, query,

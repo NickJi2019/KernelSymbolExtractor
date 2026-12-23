@@ -27,6 +27,7 @@ internal object DirectResourceClassifier {
         require(maxLineBytes > 0)
         return try {
             when (kind) {
+                SourceKind.IOMEM -> IomemTextSyntax.classify(source, checkpoint)
                 SourceKind.RAW_BTF, SourceKind.SYSFS_BTF_VMLINUX -> classifyBtf(source,
                     target ?: throw InputFailed(StableCode("input.source_contract")), checkpoint)
                 SourceKind.SYSTEM_MAP, SourceKind.KALLSYMS_TEXT, SourceKind.PROC_KALLSYMS -> {

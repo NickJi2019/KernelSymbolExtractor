@@ -1,3 +1,6 @@
+import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.dsl.LibraryExtension
+import com.android.build.api.variant.LibraryAndroidComponentsExtension
 import groovy.json.JsonSlurper
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
@@ -11,6 +14,7 @@ import org.gradle.api.publish.maven.tasks.PublishToMavenRepository
 import org.gradle.api.tasks.Delete
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
@@ -22,6 +26,9 @@ import org.gradle.api.tasks.bundling.Jar
 import org.gradle.plugins.signing.SigningExtension
 import org.gradle.work.DisableCachingByDefault
 import org.w3c.dom.Element
+import org.xml.sax.Attributes
+import org.xml.sax.helpers.DefaultHandler
+import javax.xml.parsers.SAXParserFactory
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.file.Files
@@ -30,6 +37,7 @@ import java.nio.file.Path
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Properties
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.jar.JarEntry
@@ -909,6 +917,8 @@ abstract class VerifyObjectSourceBoundariesTask : DefaultTask() {
                 it.invariantSeparatorsPath.endsWith("/internal/code/CodeCallArgumentCoordinator.kt") ||
                 it.invariantSeparatorsPath.endsWith("/KernelExtractors.java") ||
                 it.invariantSeparatorsPath.endsWith("/KernelAnalyzer.java") ||
+                it.invariantSeparatorsPath.endsWith("/CodeRuleCoordinator.java") ||
+                it.invariantSeparatorsPath.endsWith("/internal/code/CodePatternRuntime.kt") ||
                 it.invariantSeparatorsPath.endsWith("/KernelBtfConversions.java") ||
                 it.invariantSeparatorsPath.endsWith("/KernelScan.java") ||
                 it.invariantSeparatorsPath.endsWith("/KernelResources.java") ||
@@ -951,6 +961,95 @@ abstract class VerifyObjectSourceBoundariesTask : DefaultTask() {
         logger.lifecycle(
             "Verified source boundaries across ${apiSources.size} API and ${engineSources.size} engine files.",
         )
+    }
+}
+
+@DisableCachingByDefault(because = "This checks the current debug APK and its platform calls.")
+abstract class VerifyAndroidApisTask : DefaultTask() {
+    @get:InputDirectory abstract val apkDirectory: DirectoryProperty
+    @get:InputFile abstract val dexDump: RegularFileProperty
+    @get:InputFile abstract val apiVersions: RegularFileProperty
+
+    companion object {
+        private val numberedSuffix = Regex(""" [0-9]+\z""")
+
+        fun checkEntryNames(apkName: String, entries: Sequence<ZipEntry>) {
+            // Numbered copies have distinct ZIP paths, even when both originals and copies are present.
+            val numbered = entries.filterNot { it.isDirectory }.map { it.name }.filter { path ->
+                val name = path.substringAfterLast('/')
+                numberedSuffix.containsMatchIn(name) || numberedSuffix.containsMatchIn(name.substringBeforeLast('.'))
+            }.sorted().toList()
+            check(numbered.isEmpty()) {
+                "Numbered files in $apkName:\n" + numbered.joinToString("\n")
+            }
+        }
+    }
+
+    @TaskAction
+    fun verify() {
+        val dir = apkDirectory.get().asFile
+        val metadata = JsonSlurper().parse(dir.resolve("output-metadata.json")) as Map<*, *>
+        val minApi = (metadata["minSdkVersionForDexing"] as Number).toInt()
+        val element = (metadata["elements"] as List<*>).single() as Map<*, *>
+        val apk = dir.resolve(element["outputFile"] as String)
+        check(apk.parentFile == dir && apk.extension == "apk" && apk.isFile && minApi > 0)
+        ZipFile(apk).use { checkEntryNames(apk.name, it.entries().asSequence()) }
+
+        // Only inspect platform calls made by our code, after D8 has rewritten the bytecode.
+        val calls = mutableMapOf<String, MutableSet<String>>()
+        val owner = Regex("""^\s*Class descriptor\s*:\s*'L([^;]+);'""")
+        val invoke = Regex("""\}, L((?:java|javax|android|dalvik)/[^;]+);\.([^:]+):(\([^ ]+) """)
+        var caller: String? = null
+        val process = ProcessBuilder(dexDump.get().asFile.absolutePath, "-d", apk.absolutePath)
+            .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        try {
+            process.inputStream.bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    if ("Class descriptor" in line && line.trimStart().startsWith("Class descriptor")) {
+                        caller = owner.find(line)?.groupValues?.get(1)
+                            ?.takeIf { it.startsWith("io/github/nickji2019/kernelsymbolextractor/") }
+                    } else if (caller != null && ": invoke-" in line) {
+                        val (type, method, descriptor) = invoke.find(line)?.destructured ?: continue
+                        calls.getOrPut("$type.$method$descriptor") { mutableSetOf() }.add(caller)
+                    }
+                }
+            }
+            check(process.waitFor() == 0) { "dexdump failed for ${apk.name}" }
+        } finally {
+            if (process.isAlive) process.destroyForcibly().waitFor()
+        }
+
+        // SDK entries use class defaults when a method has no explicit introduction level.
+        val since = mutableMapOf<String, String>()
+        val parser = SAXParserFactory.newInstance().apply {
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        }.newSAXParser()
+        parser.parse(apiVersions.get().asFile, object : DefaultHandler() {
+            private var type = ""
+            private var classApi = ""
+            override fun startElement(uri: String, local: String, tag: String, attrs: Attributes) {
+                when (tag) {
+                    "class" -> {
+                        type = attrs.getValue("name")
+                        classApi = attrs.getValue("since") ?: "1"
+                    }
+                    "method" -> {
+                        val key = "$type.${attrs.getValue("name")}"
+                        if (key in calls) since[key] = attrs.getValue("since") ?: classApi
+                    }
+                }
+            }
+        })
+        check(since.isNotEmpty()) { "No KSE platform calls matched SDK data for ${apk.name}" }
+        logger.lifecycle("${apk.name} minSdk=$minApi, distinct platform methods: " +
+            "${since.size} exact matches, ${calls.size - since.size} without exact SDK entries")
+        val newer = since.filterValues { it.toBigDecimal() > minApi.toBigDecimal() }
+        check(newer.isEmpty()) {
+            "Platform calls newer than API $minApi in ${apk.name}:\n" +
+                newer.toSortedMap().entries.joinToString("\n") { (method, api) ->
+                    "API $api $method from ${calls.getValue(method).sorted().joinToString()}"
+                }
+        }
     }
 }
 
@@ -1257,10 +1356,67 @@ tasks.register("verifyK1Contract") {
     )
 }
 
+val verifyApkEntryNameRules = tasks.register("verifyApkEntryNameRules") {
+    group = "verification"
+    description = "Tests the numbered-file rule on synthetic APK entries."
+    doLast {
+        val prefix = "META-INF/kernel-symbol-extractor/kernel-symbol-extractor/"
+        val clean = listOf("LICENSE", "NOTICE", "build-identity.json", "version.2.json", "file 2a.txt",
+            "folder 3/", "folder 3/child.txt", "release 2.0.json").map { prefix + it }
+        val numbered = listOf("LICENSE 3", "NOTICE 3", "build-identity 3.json").map { prefix + it } +
+            listOf("assets/part.name 12.bin", "classes.dex 10")
+        VerifyAndroidApisTask.checkEntryNames("clean.apk", clean.asSequence().map(::ZipEntry))
+        val failure = runCatching {
+            val mixed = (clean + numbered.reversed()).asSequence().map(::ZipEntry)
+            VerifyAndroidApisTask.checkEntryNames("mixed.apk", mixed)
+        }.exceptionOrNull()
+        check(failure is IllegalStateException &&
+            failure.message == "Numbered files in mixed.apk:\n" + numbered.joinToString("\n")) {
+            "Expected exactly the numbered APK paths in sorted order, got $failure"
+        }
+    }
+}
+
+tasks.withType<VerifyAndroidApisTask>().configureEach { dependsOn(verifyApkEntryNameRules) }
+
+val verifyAndroidTestApis = tasks.register<VerifyAndroidApisTask>("verifyAndroidTestApis") {
+    group = "verification"
+    description = "Checks file names and direct KSE platform calls in the debug instrumentation APK."
+}
+fun registerAndroidSampleApiCheck(taskName: String, apkPath: String) =
+    tasks.register<VerifyAndroidApisTask>(taskName) {
+        group = "verification"
+        description = "Checks file names and direct KSE platform calls in the isolated consumer APK under $apkPath."
+        dependsOn("verifyIsolatedAndroidConsumer")
+        apkDirectory.set(layout.projectDirectory.dir("samples/android-consumer/build/outputs/apk/$apkPath"))
+    }
+
+val verifyAndroidSampleApis = registerAndroidSampleApiCheck("verifyAndroidSampleApis", "debug")
+val verifyAndroidSampleTestApis = registerAndroidSampleApiCheck("verifyAndroidSampleTestApis", "androidTest/debug")
+val androidLibrary = project(":android")
+androidLibrary.pluginManager.withPlugin("com.android.library") {
+    val components = androidLibrary.extensions.getByType<LibraryAndroidComponentsExtension>()
+    val sdk = components.sdkComponents
+    components.onVariants(components.selector().withBuildType("debug")) { variant ->
+        val dsl = androidLibrary.extensions.getByType<LibraryExtension>()
+        val tool = "build-tools/${dsl.buildToolsVersion}/dexdump" +
+            if (File.separatorChar == '\\') ".exe" else ""
+        val versions = sdk.bootClasspath.map { paths ->
+            paths.single { it.asFile.name == "android.jar" }.asFile.parentFile.resolve("data/api-versions.xml")
+        }
+        tasks.withType<VerifyAndroidApisTask>().configureEach {
+            dexDump.set(sdk.sdkDirectory.map { it.file(tool) })
+            apiVersions.fileProvider(versions)
+        }
+        val output = requireNotNull(variant.androidTest).artifacts.get(SingleArtifact.APK)
+        verifyAndroidTestApis.configure { apkDirectory.set(output) }
+    }
+}
+
 tasks.register("verifyK2Contract") {
     group = "verification"
     description = "Runs the blocking Java object and Android facade contract gates."
-    dependsOn("verifyK1Contract", ":android:assembleRelease", ":android:assembleAndroidTest")
+    dependsOn("verifyK1Contract", ":android:assembleRelease", ":android:assembleAndroidTest", verifyAndroidTestApis)
 }
 
 val verifyConsumerDefinitions = tasks.register<VerifyConsumerDefinitionsTask>("verifyConsumerDefinitions") {
@@ -1347,8 +1503,8 @@ val androidSdkPath =
     } ?: providers.environmentVariable("ANDROID_HOME").orNull
 
 val verifyIsolatedAndroidConsumer = tasks.register<Exec>("verifyIsolatedAndroidConsumer") {
-    configureIsolatedConsumer("android-consumer", true, "clean", "assembleDebug", "testDebugUnitTest",
-        "verifyResolvedKseArtifacts")
+    configureIsolatedConsumer("android-consumer", true, "clean", "assembleDebug", "assembleDebugAndroidTest",
+        "testDebugUnitTest", "verifyResolvedKseArtifacts")
     mustRunAfter(verifyIsolatedJavaConsumer)
     if (androidSdkPath != null) {
         environment("ANDROID_HOME", androidSdkPath)
@@ -1359,5 +1515,6 @@ val verifyIsolatedAndroidConsumer = tasks.register<Exec>("verifyIsolatedAndroidC
 tasks.register("verifyIsolatedConsumers") {
     group = "verification"
     description = "Resolves Java API and Android consumers from a newly empty task-owned Gradle cache."
-    dependsOn(verifyIsolatedJavaConsumer, verifyIsolatedAndroidConsumer)
+    dependsOn(verifyIsolatedJavaConsumer, verifyIsolatedAndroidConsumer, verifyAndroidSampleApis,
+        verifyAndroidSampleTestApis)
 }

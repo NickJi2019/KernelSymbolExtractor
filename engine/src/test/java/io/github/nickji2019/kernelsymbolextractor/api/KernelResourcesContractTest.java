@@ -1,5 +1,11 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
+import com.sun.jdi.VirtualMachine;
+import com.sun.jdi.event.MonitorContendedEnterEvent;
+import com.sun.jdi.event.VMDisconnectEvent;
+import com.sun.jdi.request.EventRequest;
+import io.github.nickji2019.kernelsymbolextractor.ObservedJvm;
+import io.github.nickji2019.kernelsymbolextractor.PreparedCloseProbe;
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.Arm64Image;
@@ -7,6 +13,7 @@ import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.channels.FileChannel;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.io.ByteArrayOutputStream;
@@ -18,16 +25,20 @@ import io.github.nickji2019.kernelsymbolextractor.internal.session.InputFailed;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -700,7 +711,7 @@ class KernelResourcesContractTest {
     @Test void apiOnlyExposesExactLibraryCreatedSubtypesAndNoPublicOwnerFactories() {
         assertTrue(KernelResource.class.isSealed());
         assertArrayEquals(new Class<?>[] { Arm64Image.class, BtfTable.class, SymbolText.class,
-                        ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class },
+                        ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class },
                 KernelResource.class.getPermittedSubclasses());
         assertEquals(0, PreparedResources.class.getConstructors().length);
         assertEquals(0, Arm64Image.class.getConstructors().length);
@@ -965,11 +976,8 @@ class KernelResourcesContractTest {
         }
     }
 
-    @Test void realA301BootClassifiesWhenFixtureIsConfigured() throws Exception {
-        String fixture = System.getenv("KSE_TEST_BOOT_IMAGE");
-        assumeTrue(fixture != null && !fixture.isBlank());
-        Path path = Path.of(fixture);
-        ArtifactSource source = () -> {
+    private static ArtifactSource fileSource(Path path) {
+        return () -> {
             FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
             return new ArtifactSource.ReadLease() {
                 public long size() throws RuntimeException {
@@ -986,6 +994,13 @@ class KernelResourcesContractTest {
                 public void close() throws IOException { channel.close(); }
             };
         };
+    }
+
+    @Test void realA301BootClassifiesWhenFixtureIsConfigured() throws Exception {
+        String fixture = System.getenv("KSE_TEST_BOOT_IMAGE");
+        assumeTrue(fixture != null && !fixture.isBlank());
+        Path path = Path.of(fixture);
+        ArtifactSource source = fileSource(path);
         long kernelSize;
         ByteBuffer bootHeader = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN);
         try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
@@ -1016,28 +1031,33 @@ class KernelResourcesContractTest {
         try (PreparedResources prepared = ((PreparationOutcome.Ready) outcome).resources()) {
             assertEquals(1, prepared.resources().size());
             Arm64Image image = assertInstanceOf(Arm64Image.class, prepared.resources().get(0));
-            assertTrue(image.size() > 0);
-            assertArrayEquals(new byte[] { 0x41, 0x52, 0x4d, 0x64 }, bytes(image.readFully(56, 4)));
-            assertEquals(ArtifactConversionOperation.BOOT_KERNEL_SLICE,
-                    image.origin().steps().get(0).operation());
-            assertEquals(SourceKind.ANDROID_BOOT, image.origin().sourceKind());
-            assertEquals(DetectedFormat.ANDROID_BOOT, image.origin().format());
-            assertEquals(4096, image.origin().sourceOffset().toBits());
-            assertEquals(kernelSize, image.origin().sourceLength().toBits());
-            ArtifactConversionStep bootSlice = image.origin().steps().get(0);
-            assertEquals(4096, bootSlice.inputOffset().toBits());
-            assertEquals(kernelSize, bootSlice.inputLength().toBits());
-            assertEquals(payloadFormat, bootSlice.outputFormat());
-            assertEquals(kernelSize, bootSlice.outputByteCount().toBits());
-            CoordinateMapping.Exact bootMapping = assertInstanceOf(CoordinateMapping.Exact.class,
-                    image.origin().mappings().get(0));
-            assertEquals(4096, bootMapping.inputOffset().toBits());
-            assertEquals(0, bootMapping.outputOffset().toBits());
-            assertEquals(kernelSize, bootMapping.length().toBits());
-            assertEquals(1, image.origin().steps().size());
-            assertEquals(1, image.origin().mappings().size());
-            assertEquals(kernelSize, image.size());
+            assertRawBootView(image, kernelSize, payloadFormat);
         }
+    }
+
+    private static void assertRawBootView(Arm64Image image, long kernelSize, DetectedFormat payloadFormat)
+            throws IOException {
+        assertTrue(image.size() > 0);
+        assertArrayEquals(new byte[] { 0x41, 0x52, 0x4d, 0x64 }, bytes(image.readFully(56, 4)));
+        assertEquals(ArtifactConversionOperation.BOOT_KERNEL_SLICE,
+                image.origin().steps().get(0).operation());
+        assertEquals(SourceKind.ANDROID_BOOT, image.origin().sourceKind());
+        assertEquals(DetectedFormat.ANDROID_BOOT, image.origin().format());
+        assertEquals(4096, image.origin().sourceOffset().toBits());
+        assertEquals(kernelSize, image.origin().sourceLength().toBits());
+        ArtifactConversionStep bootSlice = image.origin().steps().get(0);
+        assertEquals(4096, bootSlice.inputOffset().toBits());
+        assertEquals(kernelSize, bootSlice.inputLength().toBits());
+        assertEquals(payloadFormat, bootSlice.outputFormat());
+        assertEquals(kernelSize, bootSlice.outputByteCount().toBits());
+        CoordinateMapping.Exact bootMapping = assertInstanceOf(CoordinateMapping.Exact.class,
+                image.origin().mappings().get(0));
+        assertEquals(4096, bootMapping.inputOffset().toBits());
+        assertEquals(0, bootMapping.outputOffset().toBits());
+        assertEquals(kernelSize, bootMapping.length().toBits());
+        assertEquals(1, image.origin().steps().size());
+        assertEquals(1, image.origin().mappings().size());
+        assertEquals(kernelSize, image.size());
     }
 
     @Test void realCompressedBootMatchesIndependentGzipBytesAndCoordinatesWhenConfigured() throws Exception {
@@ -1062,60 +1082,126 @@ class KernelResourcesContractTest {
         assertArrayEquals(new byte[] { 0x1f, (byte) 0x8b, 8 }, magic.array());
         ByteOracle expected = independentGzipOracle(path, kernelSize);
 
-        ArtifactSource source = () -> {
-            FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
-            return new ArtifactSource.ReadLease() {
-                public long size() {
-                    try { return channel.size(); } catch (IOException failure) { throw new RuntimeException(failure); }
-                }
-                public ByteChunk readFully(long offset, int length) throws IOException {
-                    ByteBuffer bytes = ByteBuffer.allocate(length);
-                    while (bytes.hasRemaining()) {
-                        int count = channel.read(bytes, offset + bytes.position());
-                        if (count < 1) throw new IOException("short read");
-                    }
-                    return ByteChunk.copyOf(bytes.flip().asReadOnlyBuffer());
-                }
-                public void close() throws IOException { channel.close(); }
-            };
-        };
+        ArtifactSource source = fileSource(path);
         PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
                 KernelResources.prepare(KernelSource.androidBoot(source)));
         try (PreparedResources owner = ready.resources()) {
             Arm64Image image = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
-            ResourceOrigin origin = image.origin();
-            assertEquals(DetectedFormat.ANDROID_BOOT, origin.format());
-            assertEquals(4096, origin.sourceOffset().toBits());
-            assertEquals(kernelSize, origin.sourceLength().toBits());
-            assertEquals(2, origin.steps().size());
-            assertEquals(2, origin.mappings().size());
-            ArtifactConversionStep slice = origin.steps().get(0);
-            assertEquals(ArtifactConversionOperation.BOOT_KERNEL_SLICE, slice.operation());
-            assertEquals(4096, slice.inputOffset().toBits());
-            assertEquals(kernelSize, slice.inputLength().toBits());
-            assertEquals(DetectedFormat.GZIP, slice.outputFormat());
-            assertEquals(kernelSize, slice.outputByteCount().toBits());
-            CoordinateMapping.Exact sliceMapping = assertInstanceOf(CoordinateMapping.Exact.class,
-                    origin.mappings().get(0));
-            assertEquals(4096, sliceMapping.inputOffset().toBits());
-            assertEquals(0, sliceMapping.outputOffset().toBits());
-            assertEquals(kernelSize, sliceMapping.length().toBits());
-            ArtifactConversionStep decompress = origin.steps().get(1);
-            assertEquals(ArtifactConversionOperation.GZIP_DECOMPRESS, decompress.operation());
-            assertEquals(0, decompress.inputOffset().toBits());
-            assertEquals(kernelSize, decompress.inputLength().toBits());
-            assertEquals(DetectedFormat.ARM64_IMAGE, decompress.outputFormat());
-            assertEquals(expected.size(), decompress.outputByteCount().toBits());
-            CoordinateMapping.ContainerRangeOnly decompressMapping = assertInstanceOf(
-                    CoordinateMapping.ContainerRangeOnly.class, origin.mappings().get(1));
-            assertEquals(0, decompressMapping.inputOffset().toBits());
-            assertEquals(decompress.inputLength(), decompressMapping.inputLength());
-            ByteOracle actual = resourceOracle(image);
-            assertEquals(expected.size(), actual.size());
-            assertArrayEquals(expected.sha256(), actual.sha256());
-            assertArrayEquals(expected.first64(), actual.first64());
-            assertArrayEquals(expected.last64(), actual.last64());
+            assertGzipBootView(image, kernelSize, expected);
         }
+    }
+
+    private static void assertGzipBootView(Arm64Image image, long kernelSize, ByteOracle expected)
+            throws Exception {
+        ResourceOrigin origin = image.origin();
+        assertEquals(DetectedFormat.ANDROID_BOOT, origin.format());
+        assertEquals(4096, origin.sourceOffset().toBits());
+        assertEquals(kernelSize, origin.sourceLength().toBits());
+        assertEquals(2, origin.steps().size());
+        assertEquals(2, origin.mappings().size());
+        ArtifactConversionStep slice = origin.steps().get(0);
+        assertEquals(ArtifactConversionOperation.BOOT_KERNEL_SLICE, slice.operation());
+        assertEquals(4096, slice.inputOffset().toBits());
+        assertEquals(kernelSize, slice.inputLength().toBits());
+        assertEquals(DetectedFormat.GZIP, slice.outputFormat());
+        assertEquals(kernelSize, slice.outputByteCount().toBits());
+        CoordinateMapping.Exact sliceMapping = assertInstanceOf(CoordinateMapping.Exact.class,
+                origin.mappings().get(0));
+        assertEquals(4096, sliceMapping.inputOffset().toBits());
+        assertEquals(0, sliceMapping.outputOffset().toBits());
+        assertEquals(kernelSize, sliceMapping.length().toBits());
+        ArtifactConversionStep decompress = origin.steps().get(1);
+        assertEquals(ArtifactConversionOperation.GZIP_DECOMPRESS, decompress.operation());
+        assertEquals(0, decompress.inputOffset().toBits());
+        assertEquals(kernelSize, decompress.inputLength().toBits());
+        assertEquals(DetectedFormat.ARM64_IMAGE, decompress.outputFormat());
+        assertEquals(expected.size(), decompress.outputByteCount().toBits());
+        CoordinateMapping.ContainerRangeOnly decompressMapping = assertInstanceOf(
+                CoordinateMapping.ContainerRangeOnly.class, origin.mappings().get(1));
+        assertEquals(0, decompressMapping.inputOffset().toBits());
+        assertEquals(decompress.inputLength(), decompressMapping.inputLength());
+        assertContent(expected, resourceOracle(image));
+    }
+
+    private static void assertContent(ByteOracle expected, ByteOracle actual) {
+        assertEquals(expected.size(), actual.size());
+        assertArrayEquals(expected.sha256(), actual.sha256());
+        assertArrayEquals(expected.first64(), actual.first64());
+        assertArrayEquals(expected.last64(), actual.last64());
+    }
+
+    @Test void fileBootPageAlignedRawUsesExactSlice(@TempDir Path directory) throws Exception {
+        byte[] original = variedImage(ByteChunk.MAX_BYTES + 4096);
+        assertFileBoot(directory, 3, DetectedFormat.ARM64_IMAGE, original, original);
+    }
+
+    @Test void fileBootGzipSpansMultipleInputAndOutputBlocks(@TempDir Path directory) throws Exception {
+        byte[] original = variedImage(ByteChunk.MAX_BYTES + 113);
+        byte[] compressed = gzipBytes(original);
+        assertTrue(compressed.length > ByteChunk.MAX_BYTES);
+        assertFileBoot(directory, 4, DetectedFormat.GZIP, compressed, original);
+    }
+
+    @Test void fileBootShortGzipExpandsAcrossOutputBlocks(@TempDir Path directory) throws Exception {
+        int size = ByteChunk.MAX_BYTES + 113;
+        byte[] original = image(size, size);
+        for (int i = 64; i < size; i++) original[i] = (byte) (i % 31);
+        byte[] compressed = gzipBytes(original);
+        assertTrue(compressed.length < 4096);
+        assertFileBoot(directory, 4, DetectedFormat.GZIP, compressed, original);
+    }
+
+    private static byte[] variedImage(int size) {
+        byte[] data = new byte[size];
+        new Random(20261214L).nextBytes(data);
+        System.arraycopy(image(64, size), 0, data, 0, 64);
+        return data;
+    }
+
+    private static byte[] gzipBytes(byte[] original) throws IOException {
+        var output = new ByteArrayOutputStream();
+        try (var gzip = new GZIPOutputStream(output)) { gzip.write(original); }
+        return output.toByteArray();
+    }
+
+    private static void assertFileBoot(Path directory, int version, DetectedFormat format,
+            byte[] payload, byte[] original) throws Exception {
+        int page = 4096;
+        int ramdisk = page + ((payload.length + page - 1) / page) * page;
+        var boot = ByteBuffer.allocate(ramdisk + page).order(ByteOrder.LITTLE_ENDIAN);
+        boot.put("ANDROID!".getBytes(StandardCharsets.US_ASCII));
+        boot.putInt(8, payload.length).putInt(12, 32);
+        boot.putInt(20, version == 3 ? 1580 : 1584).putInt(40, version);
+        boot.position(page).put(payload);
+        Arrays.fill(boot.array(), ramdisk, ramdisk + 32, (byte) 0x55);
+        Path path = Files.write(directory.resolve("synthetic.img"), boot.array());
+        var expected = new ByteOracle(original.length, MessageDigest.getInstance("SHA-256").digest(original),
+                Arrays.copyOf(original, 64), Arrays.copyOfRange(original, original.length - 64, original.length));
+
+        var source = fileSource(path);
+        var ready = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.androidBoot(source)));
+        Arm64Image view;
+        try (var owner = ready.resources()) {
+            assertEquals(1, owner.resources().size());
+            view = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
+            assertSame(source, view.origin().root());
+            if (format == DetectedFormat.ARM64_IMAGE) {
+                assertRawBootView(view, payload.length, format);
+                assertContent(expected, resourceOracle(view));
+            } else {
+                assertContent(expected, independentGzipOracle(path, payload.length));
+                assertGzipBootView(view, payload.length, expected);
+            }
+            int start = ByteChunk.MAX_BYTES - 17;
+            assertArrayEquals(Arrays.copyOfRange(original, start, start + 41), bytes(view.readFully(start, 41)));
+            assertArrayEquals(Arrays.copyOfRange(original, start + 7, start + 22),
+                    bytes(view.readFully(start + 7, 15)));
+            assertEquals(original[original.length - 1], bytes(view.readFully(view.size() - 1, 1))[0]);
+            assertThrows(IllegalArgumentException.class, () -> view.readFully(view.size() - 1, 2));
+            assertThrows(IllegalArgumentException.class, () -> view.readFully(0, ByteChunk.MAX_BYTES + 1));
+        }
+        assertThrows(IllegalStateException.class, () -> view.readFully(0, 1));
     }
 
     @Test void invalidReadLengthAndNullRequestDoNotOpenSource() {
@@ -1186,6 +1272,22 @@ class KernelResourcesContractTest {
         }
     }
 
+    @Test void closeProbeRejectsImmediateCompletionWithoutAnActiveBorrow() throws Exception {
+        var closes = new AtomicInteger();
+        try (var owner = PreparedResourcesAccess.create(List.of(),
+                (offset, length) -> { throw new AssertionError("unexpected read"); },
+                List.of(closes::incrementAndGet))) {
+            var probe = new PreparedCloseProbe(owner);
+            try {
+                var failure = assertThrows(AssertionError.class, probe::startAndAwaitWait);
+                assertTrue(failure.getMessage().contains("finished instead of waiting"));
+            } finally {
+                probe.awaitCompletion();
+            }
+            assertEquals(1, closes.get());
+        }
+    }
+
     @Test void closeWaitsForBorrowAndRejectsReentrantClose() throws Exception {
         byte[] image = image(128, 128);
         CountDownLatch readEntered = new CountDownLatch(1);
@@ -1211,51 +1313,124 @@ class KernelResourcesContractTest {
         ownerRef.set(owner);
         triggerReentrant.value = true;
         Arm64Image resource = (Arm64Image) owner.resources().get(0);
-        Thread reader = new Thread(() -> { try { resource.readFully(0, 1); } catch (IOException failure) { throw new AssertionError(failure); } });
+        var read = new FutureTask<>(() -> resource.readFully(0, 1));
+        Thread reader = new Thread(read);
+        var closer = new PreparedCloseProbe(owner);
         reader.start();
-        assertTrue(readEntered.await(5, TimeUnit.SECONDS));
-        assertInstanceOf(IllegalStateException.class, reentrantResult.get());
-        CountDownLatch closeCalled = new CountDownLatch(1);
-        Thread closer = new Thread(() -> {
-            closeCalled.countDown();
-            try { owner.close(); } catch (IOException failure) { throw new AssertionError(failure); }
-        });
-        closer.start();
-        assertTrue(closeCalled.await(5, TimeUnit.SECONDS));
-        boolean closeBlockedNewBorrow = false;
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (!closeBlockedNewBorrow && System.nanoTime() < deadline) {
-            try { resource.readFully(128, 1); }
-            catch (IllegalStateException closing) { closeBlockedNewBorrow = true; }
-            catch (IllegalArgumentException notClosingYet) { Thread.yield(); }
+        try {
+            assertTrue(readEntered.await(5, TimeUnit.SECONDS));
+            assertInstanceOf(IllegalStateException.class, reentrantResult.get());
+            closer.startAndAwaitWait();
+            assertFalse(closed.value);
+            assertThrows(IllegalStateException.class, () -> resource.readFully(128, 1));
+        } finally {
+            releaseRead.countDown();
+            reader.join(5000);
+            closer.awaitCompletion();
         }
-        assertTrue(closeBlockedNewBorrow, "close must publish closing before waiting for the active borrow");
-        assertFalse(closed.value);
-        assertThrows(IllegalStateException.class, () -> resource.readFully(128, 1));
-        releaseRead.countDown();
-        reader.join(5000); closer.join(5000);
-        assertFalse(reader.isAlive()); assertFalse(closer.isAlive());
+        assertFalse(reader.isAlive());
+        assertArrayEquals(new byte[] { image[0] }, bytes(read.get()));
         assertTrue(closed.value);
     }
 
+    private static final String FIRST_READER = "first-resource-reader";
+    private static final String SECOND_READER = "second-resource-reader";
+
     @Test void multipleBorrowersCompleteBeforeConcurrentCloseReturnsAndInterruptIsRestored() throws Exception {
+        ObservedJvm.run(ConcurrentReaders.class, KernelResourcesContractTest::observeReader,
+                org.junit.jupiter.api.Assertions.class, org.junit.platform.commons.JUnitException.class,
+                org.opentest4j.AssertionFailedError.class);
+    }
+
+    private static Void observeReader(VirtualMachine vm) throws Exception {
+        assertTrue(vm.canRequestMonitorEvents() && vm.canGetMonitorInfo(), "JDI monitor support required");
+        var request = vm.eventRequestManager().createMonitorContendedEnterRequest();
+        request.setSuspendPolicy(EventRequest.SUSPEND_ALL);
+        request.enable();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (true) {
+            long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            assertTrue(remaining > 0, "reader contention deadline expired");
+            var events = vm.eventQueue().remove(remaining);
+            assertNotNull(events, "missing reader contention event");
+            try {
+                for (var event : events) {
+                    if (event instanceof VMDisconnectEvent) fail("child exited before reader contention");
+                    if (!(event instanceof MonitorContendedEnterEvent entry)
+                            || !entry.thread().name().equals(SECOND_READER)
+                            || !entry.location().declaringType().name().equals(PreparedResources.class.getName())
+                            || !entry.location().method().name().equals("readResource")) continue;
+                    // readResource also enters the borrow bookkeeping monitor.
+                    var owner = entry.thread().frame(0).thisObject();
+                    var reader = owner.getValue(owner.referenceType().fieldByName("reader"));
+                    if (!entry.monitor().equals(reader)) continue;
+                    var holder = entry.monitor().owningThread();
+                    assertNotNull(holder);
+                    assertEquals(FIRST_READER, holder.name());
+                    request.disable();
+                    try (var signal = vm.process().getOutputStream()) {
+                        signal.write(1);
+                    }
+                    return null;
+                }
+            } finally {
+                events.resume();
+            }
+        }
+    }
+
+    private static final class ReadGate {
+        final CountDownLatch entered = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final AtomicInteger calls = new AtomicInteger();
+
+        void enter() throws IOException {
+            if (calls.incrementAndGet() > 1) {
+                if (release.getCount() != 0) throw new AssertionError("overlapping lease reads");
+                return;
+            }
+            entered.countDown();
+            try {
+                if (!release.await(10, TimeUnit.SECONDS)) throw new IOException("first read timed out");
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException(interrupted);
+            }
+        }
+    }
+
+    @Test void readGateRejectsOverlappingLeaseReads() throws Exception {
+        var gate = new ReadGate();
+        var first = new FutureTask<Void>(() -> { gate.enter(); return null; });
+        var thread = new Thread(first);
+        thread.start();
+        try {
+            assertTrue(gate.entered.await(5, TimeUnit.SECONDS));
+            var error = assertThrows(AssertionError.class, gate::enter);
+            assertEquals("overlapping lease reads", error.getMessage());
+        } finally {
+            gate.release.countDown();
+            thread.join(5000);
+        }
+        assertFalse(thread.isAlive());
+        first.get();
+    }
+
+    public static final class ConcurrentReaders {
+        public static void main(String[] args) throws Exception {
+            runConcurrentReaders();
+        }
+    }
+
+    private static void runConcurrentReaders() throws Exception {
         byte[] data = image(128, 128);
-        AtomicInteger holdReads = new AtomicInteger();
-        AtomicInteger blockedReadCalls = new AtomicInteger();
+        var gate = new AtomicReference<ReadGate>();
         AtomicInteger leaseCloses = new AtomicInteger();
-        AtomicReference<CountDownLatch> readEntered = new AtomicReference<>(new CountDownLatch(1));
-        AtomicReference<CountDownLatch> releaseRead = new AtomicReference<>(new CountDownLatch(1));
         ArtifactSource source = () -> new ArtifactSource.ReadLease() {
             public long size() { return data.length; }
             public ByteChunk readFully(long offset, int length) throws IOException {
-                if (holdReads.get() != 0 && blockedReadCalls.incrementAndGet() == 1) {
-                    readEntered.get().countDown();
-                    try {
-                        if (!releaseRead.get().await(5, TimeUnit.SECONDS)) throw new IOException("test timeout");
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt(); throw new IOException(interrupted);
-                    }
-                }
+                var current = gate.get();
+                if (current != null) current.enter();
                 return ByteChunk.copyOf(ByteBuffer.wrap(data, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
@@ -1264,91 +1439,158 @@ class KernelResourcesContractTest {
         PreparedResources owner = ((PreparationOutcome.Ready) KernelResources.prepare(
                 KernelSource.arm64Image(source))).resources();
         Arm64Image image = (Arm64Image) owner.resources().get(0);
-        holdReads.set(1);
-        CountDownLatch readersStarted = new CountDownLatch(2);
+        var readers = new ReadGate();
+        gate.set(readers);
         AtomicReference<Throwable> readFailure = new AtomicReference<>();
         Thread readerOne = new Thread(() -> {
-            readersStarted.countDown();
             try { assertEquals(0x41, bytes(image.readFully(56, 1))[0]); }
             catch (Throwable failure) { readFailure.compareAndSet(null, failure); }
-        });
+        }, FIRST_READER);
         Thread readerTwo = new Thread(() -> {
-            readersStarted.countDown();
             try { assertEquals(0x52, bytes(image.readFully(57, 1))[0]); }
             catch (Throwable failure) { readFailure.compareAndSet(null, failure); }
-        });
+        }, SECOND_READER);
         readerOne.start();
-        assertTrue(readEntered.get().await(5, TimeUnit.SECONDS));
-        readerTwo.start();
-        assertTrue(readersStarted.await(5, TimeUnit.SECONDS));
-        awaitThreadState(readerTwo, Thread.State.BLOCKED);
-        assertEquals(1, blockedReadCalls.get(), "second borrow must wait before entering the untrusted lease");
-        releaseRead.get().countDown();
-        readerOne.join(5000); readerTwo.join(5000);
+        try {
+            assertTrue(readers.entered.await(5, TimeUnit.SECONDS));
+            readerTwo.start();
+            assertEquals(1, System.in.read(), "parent must confirm reader monitor contention");
+            assertEquals(1, readers.calls.get(), "second borrow must wait before entering the untrusted lease");
+        } finally {
+            readers.release.countDown();
+            readerOne.join(5000);
+            readerTwo.join(5000);
+        }
         assertFalse(readerOne.isAlive()); assertFalse(readerTwo.isAlive());
         assertNull(readFailure.get());
-        assertEquals(2, blockedReadCalls.get());
+        assertEquals(2, readers.calls.get());
 
-        holdReads.set(1);
-        readEntered.set(new CountDownLatch(1));
-        releaseRead.set(new CountDownLatch(1));
-        blockedReadCalls.set(0);
+        var closing = new ReadGate();
+        gate.set(closing);
         Thread activeReader = new Thread(() -> {
             try { image.readFully(56, 1); }
             catch (Throwable failure) { readFailure.compareAndSet(null, failure); }
         });
+        var closerOne = new PreparedCloseProbe(owner);
+        var closerTwo = new PreparedCloseProbe(owner);
         activeReader.start();
-        assertTrue(readEntered.get().await(5, TimeUnit.SECONDS));
-        AtomicReference<Throwable> closeFailure = new AtomicReference<>();
-        AtomicInteger firstCloseInterruptRestored = new AtomicInteger();
-        CountDownLatch firstCloseStarted = new CountDownLatch(1);
-        Thread closerOne = new Thread(() -> {
-            firstCloseStarted.countDown();
-            try { owner.close(); } catch (Throwable failure) { closeFailure.compareAndSet(null, failure); }
-            if (Thread.currentThread().isInterrupted()) firstCloseInterruptRestored.set(1);
-        });
-        closerOne.start();
-        assertTrue(firstCloseStarted.await(5, TimeUnit.SECONDS));
-        long closingDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        boolean closingPublished = false;
-        while (!closingPublished && System.nanoTime() < closingDeadline) {
-            try { image.readFully(128, 1); }
-            catch (IllegalStateException expected) { closingPublished = true; }
-            catch (IllegalArgumentException open) { Thread.yield(); }
+        try {
+            assertTrue(closing.entered.await(5, TimeUnit.SECONDS));
+            closerOne.startAndAwaitWait();
+            assertThrows(IllegalStateException.class, () -> image.readFully(128, 1));
+            closerTwo.startAndAwaitWait();
+            closerOne.interrupt();
+            assertEquals(0, leaseCloses.get());
+        } finally {
+            closing.release.countDown();
+            activeReader.join(5000);
+            try { closerOne.awaitCompletion(); }
+            finally { closerTwo.awaitCompletion(); }
         }
-        assertTrue(closingPublished);
-        CountDownLatch secondCloseStarted = new CountDownLatch(1);
-        Thread closerTwo = new Thread(() -> {
-            secondCloseStarted.countDown();
-            try { owner.close(); } catch (Throwable failure) { closeFailure.compareAndSet(null, failure); }
-        });
-        closerTwo.start();
-        assertTrue(secondCloseStarted.await(5, TimeUnit.SECONDS));
-        awaitWaiting(closerOne);
-        closerOne.interrupt();
-        awaitWaiting(closerOne);
-        assertTrue(closerOne.isAlive());
-        assertTrue(closerTwo.isAlive());
-        assertEquals(0, leaseCloses.get());
-        releaseRead.get().countDown();
-        activeReader.join(5000); closerOne.join(5000); closerTwo.join(5000);
-        assertFalse(activeReader.isAlive()); assertFalse(closerOne.isAlive()); assertFalse(closerTwo.isAlive());
-        assertNull(closeFailure.get());
+        assertFalse(activeReader.isAlive());
+        assertNull(readFailure.get());
         assertEquals(1, leaseCloses.get());
-        assertEquals(1, firstCloseInterruptRestored.get());
-        assertEquals(1, blockedReadCalls.get());
+        assertTrue(closerOne.interruptedOnExit());
+        assertEquals(1, closing.calls.get());
     }
 
-    private static void awaitWaiting(Thread thread) {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (thread.getState() != Thread.State.WAITING && System.nanoTime() < deadline) Thread.yield();
-        assertEquals(Thread.State.WAITING, thread.getState());
+    @Test void interruptingOneReadPreservesAnotherBorrowAndAllowsRetry() throws Exception {
+        byte[] data = image(128, 128);
+        var pauseNextRead = new AtomicBoolean();
+        var entered = new CountDownLatch(1);
+        var unblock = new CountDownLatch(1);
+        var closes = new AtomicInteger();
+        ArtifactSource source = () -> new ArtifactSource.ReadLease() {
+            public long size() { return data.length; }
+            public ByteChunk readFully(long offset, int length) throws IOException {
+                if (pauseNextRead.compareAndSet(true, false)) {
+                    entered.countDown();
+                    try {
+                        if (!unblock.await(10, TimeUnit.SECONDS)) throw new AssertionError("read timed out");
+                    } catch (InterruptedException stopped) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException(stopped);
+                    }
+                }
+                return ByteChunk.copyOf(ByteBuffer.wrap(data, Math.toIntExact(offset), length).asReadOnlyBuffer());
+            }
+            public void close() { closes.incrementAndGet(); }
+        };
+        var ready = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.arm64Image(source)));
+        try (var owner = ready.resources();
+             var survivor = PreparedResourcesAccess.borrow(owner.resources())) {
+            var view = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
+            var read = new FutureTask<>(() -> {
+                IOException error = assertThrows(IOException.class, () -> view.readFully(56, 1));
+                assertEquals("resource.read_failed", error.getMessage());
+                return Thread.currentThread().isInterrupted();
+            });
+            pauseNextRead.set(true);
+            Thread reader = new Thread(read);
+            reader.start();
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                reader.interrupt();
+                assertTrue(read.get(5, TimeUnit.SECONDS), "interrupted reader lost its flag");
+            } finally {
+                unblock.countDown();
+                reader.join(5000);
+            }
+            assertFalse(reader.isAlive());
+            assertFalse(Thread.currentThread().isInterrupted());
+            assertEquals(0, closes.get());
+            assertArrayEquals(new byte[] { data[56] }, bytes(survivor.readFully(view, 56, 1)));
+            assertArrayEquals(new byte[] { data[57] }, bytes(view.readFully(57, 1)));
+        }
+        assertEquals(1, closes.get());
     }
 
-    private static void awaitThreadState(Thread thread, Thread.State expected) {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (thread.getState() != expected && System.nanoTime() < deadline) Thread.yield();
-        assertEquals(expected, thread.getState());
+    @Test void concurrentCloseSharesFailureAndPreservesSecondCallersInterrupt() throws Exception {
+        var entered = new CountDownLatch(1);
+        var finish = new CountDownLatch(1);
+        var closes = new AtomicInteger();
+        IOException error = new IOException("lease release failed");
+        byte[] data = image(128, 128);
+        ArtifactSource source = () -> new ArtifactSource.ReadLease() {
+            public long size() { return data.length; }
+            public ByteChunk readFully(long offset, int length) {
+                return ByteChunk.copyOf(ByteBuffer.wrap(data, Math.toIntExact(offset), length).asReadOnlyBuffer());
+            }
+            public void close() throws IOException {
+                closes.incrementAndGet();
+                entered.countDown();
+                try {
+                    if (!finish.await(10, TimeUnit.SECONDS)) throw new AssertionError("release timed out");
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(stopped);
+                }
+                throw error;
+            }
+        };
+        var owner = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.arm64Image(source))).resources();
+        var view = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
+        var first = new FutureTask<>(() -> assertThrows(IOException.class, owner::close));
+        var second = new PreparedCloseProbe(owner, true);
+        Thread closer = new Thread(first);
+        closer.start();
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertThrows(IllegalStateException.class, () -> view.readFully(0, 1));
+            assertThrows(IllegalStateException.class, () -> PreparedResourcesAccess.borrow(owner.resources()));
+            second.startAndAwaitWait();
+        } finally {
+            finish.countDown();
+            closer.join(5000);
+        }
+        assertSame(error, assertThrows(IOException.class, second::awaitCompletion));
+        assertTrue(second.interruptedOnExit());
+        assertFalse(closer.isAlive());
+        assertSame(error, first.get());
+        assertSame(error, assertThrows(IOException.class, owner::close));
+        assertEquals(1, closes.get());
     }
 
     @Test void closeAttemptsEveryReleaseAndRepeatsTheRecordedFailure() {

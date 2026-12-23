@@ -1,6 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.PreparedCloseProbe;
 import io.github.nickji2019.kernelsymbolextractor.KernelScan;
 import io.github.nickji2019.kernelsymbolextractor.KernelAnalyzer;
 import static org.junit.jupiter.api.Assertions.*;
@@ -17,8 +18,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 final class ApiSurfaceTest {
@@ -70,6 +69,7 @@ final class ApiSurfaceTest {
                 SourceReport.class, CodeMemberRelationQuery.class, CodeSymbolBinding.class,
                 CodeFunctionWindow.class, CodeMemberRelationReport.class, CodeMemberRelationResult.class,
                 CodeMemberRelationCandidate.class, CodeNumericProof.class, CodeAccessObservation.class,
+                CodeRelationSymbolEvidence.class,
                 CodeRelationDiagnostic.class, CodeCallArgumentQuery.class, CodeCallSymbolBinding.class,
                 CodeCallFunctionWindow.class, CodeCallArgumentCandidate.class, CodeCallArgumentSite.class,
                 CodeCallArgumentReport.class, CodeCallArgumentDiagnostic.class)) {
@@ -93,7 +93,8 @@ final class ApiSurfaceTest {
         for (Class<?> type : List.of(CodeMemberRelationQuery.class, CodeSymbolBinding.class,
                 CodeFunctionWindow.class, CodeMemberRelationReport.class,
                 CodeMemberRelationResult.class, CodeMemberRelationCandidate.class,
-                CodeNumericProof.class, CodeAccessObservation.class, CodeRelationDiagnostic.class)) {
+                CodeNumericProof.class, CodeAccessObservation.class, CodeRelationSymbolEvidence.class,
+                CodeRelationDiagnostic.class)) {
             assertTrue(type.isRecord(), type.getName());
             for (var method : type.getDeclaredMethods()) {
                 String returnType = method.getReturnType().getName();
@@ -113,7 +114,7 @@ final class ApiSurfaceTest {
 
     @Test void elfViewsAreClosedResourcesAndDoNotExposeCompanionBuilders() {
         assertArrayEquals(new Class<?>[] { Arm64Image.class, BtfTable.class, SymbolText.class,
-                ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class },
+                ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class },
                 KernelResource.class.getPermittedSubclasses());
         for (Class<?> type : List.of(ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class)) {
             assertTrue(Modifier.isFinal(type.getModifiers()));
@@ -287,33 +288,18 @@ final class ApiSurfaceTest {
         byte[] data = new byte[16];
         AtomicInteger firstReads = new AtomicInteger();
         AtomicInteger secondReads = new AtomicInteger();
-        AtomicReference<PreparedResources> laterOwner = new AtomicReference<>();
-        AtomicReference<Throwable> closeFailure = new AtomicReference<>();
-        AtomicReference<Thread> closeThread = new AtomicReference<>();
-        PreparedOwner first = preparedImage(data, firstReads, () -> {
-            Thread closer = new Thread(() -> {
-                try { laterOwner.get().close(); }
-                catch (Throwable failure) { closeFailure.set(failure); }
-            }, "composite-owner-close-probe");
-            closeThread.set(closer);
-            closer.start();
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
-            while (closeThread.get().getState() != Thread.State.WAITING &&
-                    closeThread.get().getState() != Thread.State.TERMINATED &&
-                    System.nanoTime() < deadline) Thread.yield();
-            assertEquals(Thread.State.WAITING, closeThread.get().getState(),
-                    "every distinct owner must be admitted before the first source read");
-        });
         PreparedOwner second = preparedImage(data, secondReads);
-        laterOwner.set(second.owner());
+        var closer = new PreparedCloseProbe(second.owner());
+        PreparedOwner first = preparedImage(data, firstReads, closer::startAndAwaitWait);
         try (PreparedResources firstOwner = first.owner(); PreparedResources secondOwner = second.owner()) {
             BtfTable split = BtfTable.compose(BtfTarget.AARCH64_LE, Endianness.LITTLE, 2,
                     List.of(new BtfTable.Fragment(first.image(), 0, 0, 1),
                             new BtfTable.Fragment(second.image(), 0, 1, 1)));
-            assertEquals(2, split.readFully(0, 2).size());
-            closeThread.get().join(1000);
-            assertFalse(closeThread.get().isAlive());
-            assertNull(closeFailure.get());
+            try {
+                assertEquals(2, split.readFully(0, 2).size());
+            } finally {
+                closer.awaitCompletion();
+            }
             assertEquals(1, firstReads.get());
             assertEquals(1, secondReads.get());
         }
@@ -424,7 +410,9 @@ final class ApiSurfaceTest {
         assertArrayEquals(new String[] { "MRS", "BL", "STP", "SUB", "ADD", "CMP", "ADRP",
                         "LDR", "STR", "STLR", "MOV", "B", "B_COND", "CBZ", "CBNZ",
                         "TBZ", "TBNZ", "BR", "BLR", "RET", "CASA", "STSET", "STCLR",
-                        "MOVZ", "MOVN", "MOVK" },
+                        "MOVZ", "MOVN", "MOVK", "PACIASP", "AUTIASP", "BRK", "PRFM",
+                        "LDXR", "STXR", "DMB", "LDP", "BICS", "ORR", "STLXR", "LDRSW", "AND",
+                        "BTI", "LDAR" },
                 java.util.Arrays.stream(Aarch64Instruction.Mnemonic.values())
                         .map(Enum::name).toArray(String[]::new));
     }

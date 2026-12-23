@@ -10,6 +10,7 @@ public sealed interface FactQuery<T extends FactValue> permits FactQuery.MemberO
         FactQuery.DeviceTreeReservedMemory, FactQuery.PhysicalRegion,
         FactQuery.KernelPhysicalLoad, FactQuery.KernelPhysicalOffset {
     FactScope scope();
+    ProviderSelection providers();
     Class<T> valueClass();
     default FactKind factKind() {
         if (this instanceof MemberOffset) return FactKind.MEMBER_OFFSET;
@@ -133,11 +134,35 @@ public sealed interface FactQuery<T extends FactValue> permits FactQuery.MemberO
         return new KernelPhysicalOffset(FactScope.kernelImage(), view);
     }
 
+    static MemberOffset memberOffset(String typeName, String memberName, ProviderKind... providers) {
+        return new MemberOffset(FactScope.kernelImage(), typeName, List.of(memberName), defaults(), ProviderSelection.of(providers));
+    }
+    static TypeSize typeSize(String typeName, ProviderKind... providers) {
+        return new TypeSize(FactScope.kernelImage(), typeName, defaults(), ProviderSelection.of(providers));
+    }
+    static StructLayout structLayout(String typeName, ProviderKind... providers) {
+        return new StructLayout(FactScope.kernelImage(), typeName, defaults(), ProviderSelection.of(providers));
+    }
+    static EnumValue enumValue(String typeName, String memberName, ProviderKind... providers) {
+        return new EnumValue(FactScope.kernelImage(), typeName, memberName, defaults(), ProviderSelection.of(providers));
+    }
+    static SymbolLookup symbol(String symbolName, AddressSpace addressSpace, ProviderKind... providers) {
+        return new SymbolLookup(FactScope.kernelImage(), symbolName, addressSpace, java.util.Optional.empty(), SymbolFilter.any(), defaults(), ProviderSelection.of(providers));
+    }
+    static InitializedObject initializedObject(String symbolName, String typeName, ProviderKind... providers) {
+        return new InitializedObject(FactScope.kernelImage(), symbolName, typeName, defaults(), ProviderSelection.of(providers));
+    }
+
     private static VerificationPolicy defaults() { return new VerificationPolicy.RequireIndependentFamilies(1); }
 
     record MemberOffset(FactScope scope, String typeName, List<String> memberPath,
-            VerificationPolicy verification) implements FactQuery<FactValue.OffsetValue> {
-        public MemberOffset {
+            VerificationPolicy verification, ProviderSelection providers)
+            implements FactQuery<FactValue.OffsetValue> {
+        public MemberOffset(FactScope scope, String typeName, List<String> memberPath,
+            VerificationPolicy verification) {
+            this(scope, typeName, memberPath, verification, ProviderSelection.allApplicable());
+        }
+        public MemberOffset { ModelSupport.require(providers, "providers");
             ModelSupport.require(scope, "scope"); ModelSupport.requireString(typeName, "typeName");
             memberPath = ModelSupport.copyList(memberPath, "memberPath");
             if (memberPath.isEmpty()) throw new ModelConstructionException(
@@ -148,27 +173,40 @@ public sealed interface FactQuery<T extends FactValue> permits FactQuery.MemberO
         @Override public Class<FactValue.OffsetValue> valueClass() { return FactValue.OffsetValue.class; }
     }
 
-    record TypeSize(FactScope scope, String typeName, VerificationPolicy verification)
+    record TypeSize(FactScope scope, String typeName, VerificationPolicy verification, ProviderSelection providers)
             implements FactQuery<FactValue.OffsetValue> {
-        public TypeSize { ModelSupport.require(scope, "scope"); ModelSupport.requireString(typeName, "typeName"); ModelSupport.require(verification, "verification"); }
+        public TypeSize(FactScope scope, String typeName, VerificationPolicy verification) {
+            this(scope, typeName, verification, ProviderSelection.allApplicable());
+        }
+        public TypeSize { ModelSupport.require(providers, "providers"); ModelSupport.require(scope, "scope"); ModelSupport.requireString(typeName, "typeName"); ModelSupport.require(verification, "verification"); }
         @Override public Class<FactValue.OffsetValue> valueClass() { return FactValue.OffsetValue.class; }
     }
 
-    record StructLayout(FactScope scope, String typeName, VerificationPolicy verification)
+    record StructLayout(FactScope scope, String typeName, VerificationPolicy verification, ProviderSelection providers)
             implements FactQuery<FactValue.StructLayoutValue> {
-        public StructLayout { ModelSupport.require(scope, "scope"); ModelSupport.requireString(typeName, "typeName"); ModelSupport.require(verification, "verification"); }
+        public StructLayout(FactScope scope, String typeName, VerificationPolicy verification) {
+            this(scope, typeName, verification, ProviderSelection.allApplicable());
+        }
+        public StructLayout { ModelSupport.require(providers, "providers"); ModelSupport.require(scope, "scope"); ModelSupport.requireString(typeName, "typeName"); ModelSupport.require(verification, "verification"); }
         @Override public Class<FactValue.StructLayoutValue> valueClass() { return FactValue.StructLayoutValue.class; }
     }
 
-    record EnumValue(FactScope scope, String typeName, String memberName, VerificationPolicy verification)
+    record EnumValue(FactScope scope, String typeName, String memberName, VerificationPolicy verification, ProviderSelection providers)
             implements FactQuery<FactValue.SignedValue> {
-        public EnumValue { ModelSupport.require(scope, "scope"); ModelSupport.requireString(typeName, "typeName"); ModelSupport.requireString(memberName, "memberName"); ModelSupport.require(verification, "verification"); }
+        public EnumValue(FactScope scope, String typeName, String memberName, VerificationPolicy verification) {
+            this(scope, typeName, memberName, verification, ProviderSelection.allApplicable());
+        }
+        public EnumValue { ModelSupport.require(providers, "providers"); ModelSupport.require(scope, "scope"); ModelSupport.requireString(typeName, "typeName"); ModelSupport.requireString(memberName, "memberName"); ModelSupport.require(verification, "verification"); }
         @Override public Class<FactValue.SignedValue> valueClass() { return FactValue.SignedValue.class; }
     }
 
     record SymbolLookup(FactScope scope, String symbolName, AddressSpace addressSpace,
-            java.util.Optional<String> sectionName, SymbolFilter filter, VerificationPolicy verification)
+            java.util.Optional<String> sectionName, SymbolFilter filter, VerificationPolicy verification, ProviderSelection providers)
             implements FactQuery<FactValue.AddressValue> {
+        public SymbolLookup(FactScope scope, String symbolName, AddressSpace addressSpace,
+            java.util.Optional<String> sectionName, SymbolFilter filter, VerificationPolicy verification) {
+            this(scope, symbolName, addressSpace, sectionName, filter, verification, ProviderSelection.allApplicable());
+        }
         public SymbolLookup(FactScope scope, String symbolName, AddressSpace addressSpace,
                 SymbolFilter filter, VerificationPolicy verification) {
             this(scope, symbolName, addressSpace, java.util.Optional.empty(), filter, verification);
@@ -177,7 +215,7 @@ public sealed interface FactQuery<T extends FactValue> permits FactQuery.MemberO
                 VerificationPolicy verification) {
             this(scope, symbolName, addressSpace, java.util.Optional.empty(), SymbolFilter.any(), verification);
         }
-        public SymbolLookup {
+        public SymbolLookup { ModelSupport.require(providers, "providers");
             ModelSupport.require(scope, "scope"); ModelSupport.requireSymbolText(symbolName, "symbolName");
             ModelSupport.require(addressSpace, "addressSpace"); ModelSupport.require(sectionName, "sectionName");
             sectionName.ifPresent(value -> ModelSupport.requireSymbolText(value, "sectionName"));
@@ -191,21 +229,33 @@ public sealed interface FactQuery<T extends FactValue> permits FactQuery.MemberO
     }
 
     record SymbolNeighbor(FactScope scope, UInt64 target, AddressSpace addressSpace,
-            SymbolNeighborDirection direction, SymbolFilter filter, VerificationPolicy verification)
+            SymbolNeighborDirection direction, SymbolFilter filter, VerificationPolicy verification, ProviderSelection providers)
             implements FactQuery<FactValue.SymbolNeighborValue> {
-        public SymbolNeighbor { ModelSupport.require(scope, "scope"); ModelSupport.require(target, "target"); ModelSupport.require(addressSpace, "addressSpace"); ModelSupport.require(direction, "direction"); ModelSupport.require(filter, "filter"); ModelSupport.require(verification, "verification"); if (scope instanceof FactScope.KernelModule && addressSpace == AddressSpace.SECTION_RELATIVE) throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "addressSpace"); }
+        public SymbolNeighbor(FactScope scope, UInt64 target, AddressSpace addressSpace,
+            SymbolNeighborDirection direction, SymbolFilter filter, VerificationPolicy verification) {
+            this(scope, target, addressSpace, direction, filter, verification, ProviderSelection.allApplicable());
+        }
+        public SymbolNeighbor { ModelSupport.require(providers, "providers"); ModelSupport.require(scope, "scope"); ModelSupport.require(target, "target"); ModelSupport.require(addressSpace, "addressSpace"); ModelSupport.require(direction, "direction"); ModelSupport.require(filter, "filter"); ModelSupport.require(verification, "verification"); if (scope instanceof FactScope.KernelModule && addressSpace == AddressSpace.SECTION_RELATIVE) throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "addressSpace"); }
         @Override public Class<FactValue.SymbolNeighborValue> valueClass() { return FactValue.SymbolNeighborValue.class; }
     }
 
     record InitializedObject(FactScope scope, String symbolName, String typeName,
-            VerificationPolicy verification) implements FactQuery<FactValue.InitializedObjectValue> {
-        public InitializedObject { ModelSupport.require(scope, "scope"); ModelSupport.requireString(symbolName, "symbolName"); ModelSupport.requireString(typeName, "typeName"); ModelSupport.require(verification, "verification"); }
+            VerificationPolicy verification, ProviderSelection providers)
+            implements FactQuery<FactValue.InitializedObjectValue> {
+        public InitializedObject(FactScope scope, String symbolName, String typeName,
+            VerificationPolicy verification) {
+            this(scope, symbolName, typeName, verification, ProviderSelection.allApplicable());
+        }
+        public InitializedObject { ModelSupport.require(providers, "providers"); ModelSupport.require(scope, "scope"); ModelSupport.requireString(symbolName, "symbolName"); ModelSupport.requireString(typeName, "typeName"); ModelSupport.require(verification, "verification"); }
         @Override public Class<FactValue.InitializedObjectValue> valueClass() { return FactValue.InitializedObjectValue.class; }
     }
 
-    record DeviceTreeNode(FactScope scope, DeviceTreeView view, String path)
+    record DeviceTreeNode(FactScope scope, DeviceTreeView view, String path, ProviderSelection providers)
             implements FactQuery<FactValue.DeviceTreeNodeValue> {
-        public DeviceTreeNode {
+        public DeviceTreeNode(FactScope scope, DeviceTreeView view, String path) {
+            this(scope, view, path, ProviderSelection.allApplicable());
+        }
+        public DeviceTreeNode { ModelSupport.require(providers, "providers");
             ModelSupport.require(scope, "scope"); ModelSupport.require(view, "view");
             path = requireDeviceTreePath(path, "path");
         }
@@ -214,9 +264,12 @@ public sealed interface FactQuery<T extends FactValue> permits FactQuery.MemberO
         }
     }
 
-    record DeviceTreeProperty(FactScope scope, DeviceTreeView view, String path, String propertyName)
+    record DeviceTreeProperty(FactScope scope, DeviceTreeView view, String path, String propertyName, ProviderSelection providers)
             implements FactQuery<FactValue.DeviceTreePropertyValue> {
-        public DeviceTreeProperty {
+        public DeviceTreeProperty(FactScope scope, DeviceTreeView view, String path, String propertyName) {
+            this(scope, view, path, propertyName, ProviderSelection.allApplicable());
+        }
+        public DeviceTreeProperty { ModelSupport.require(providers, "providers");
             ModelSupport.require(scope, "scope"); ModelSupport.require(view, "view");
             path = requireDeviceTreePath(path, "path");
             propertyName = requireDeviceTreeName(propertyName, "propertyName");
@@ -226,9 +279,12 @@ public sealed interface FactQuery<T extends FactValue> permits FactQuery.MemberO
         }
     }
 
-    record DeviceTreeCompatible(FactScope scope, DeviceTreeView view, String path)
+    record DeviceTreeCompatible(FactScope scope, DeviceTreeView view, String path, ProviderSelection providers)
             implements FactQuery<FactValue.DeviceTreeCompatibleValue> {
-        public DeviceTreeCompatible {
+        public DeviceTreeCompatible(FactScope scope, DeviceTreeView view, String path) {
+            this(scope, view, path, ProviderSelection.allApplicable());
+        }
+        public DeviceTreeCompatible { ModelSupport.require(providers, "providers");
             ModelSupport.require(scope, "scope"); ModelSupport.require(view, "view");
             path = requireDeviceTreePath(path, "path");
         }
@@ -237,25 +293,34 @@ public sealed interface FactQuery<T extends FactValue> permits FactQuery.MemberO
         }
     }
 
-    record DeviceTreeMemory(FactScope scope, DeviceTreeView view)
+    record DeviceTreeMemory(FactScope scope, DeviceTreeView view, ProviderSelection providers)
             implements FactQuery<FactValue.DeviceTreeMemoryValue> {
-        public DeviceTreeMemory { ModelSupport.require(scope, "scope"); ModelSupport.require(view, "view"); }
+        public DeviceTreeMemory(FactScope scope, DeviceTreeView view) {
+            this(scope, view, ProviderSelection.allApplicable());
+        }
+        public DeviceTreeMemory { ModelSupport.require(providers, "providers"); ModelSupport.require(scope, "scope"); ModelSupport.require(view, "view"); }
         @Override public Class<FactValue.DeviceTreeMemoryValue> valueClass() {
             return FactValue.DeviceTreeMemoryValue.class;
         }
     }
 
-    record DeviceTreeReservedMemory(FactScope scope, DeviceTreeView view)
+    record DeviceTreeReservedMemory(FactScope scope, DeviceTreeView view, ProviderSelection providers)
             implements FactQuery<FactValue.DeviceTreeReservedMemoryValue> {
-        public DeviceTreeReservedMemory { ModelSupport.require(scope, "scope"); ModelSupport.require(view, "view"); }
+        public DeviceTreeReservedMemory(FactScope scope, DeviceTreeView view) {
+            this(scope, view, ProviderSelection.allApplicable());
+        }
+        public DeviceTreeReservedMemory { ModelSupport.require(providers, "providers"); ModelSupport.require(scope, "scope"); ModelSupport.require(view, "view"); }
         @Override public Class<FactValue.DeviceTreeReservedMemoryValue> valueClass() {
             return FactValue.DeviceTreeReservedMemoryValue.class;
         }
     }
 
-    record PhysicalRegion(FactScope scope, DeviceTreeView view, String label)
+    record PhysicalRegion(FactScope scope, DeviceTreeView view, String label, ProviderSelection providers)
             implements FactQuery<FactValue.PhysicalRegionValue> {
-        public PhysicalRegion {
+        public PhysicalRegion(FactScope scope, DeviceTreeView view, String label) {
+            this(scope, view, label, ProviderSelection.allApplicable());
+        }
+        public PhysicalRegion { ModelSupport.require(providers, "providers");
             requireKernelImageScope(scope);
             ModelSupport.require(view, "view");
             label = requirePhysicalLabel(label, "label");
@@ -265,9 +330,12 @@ public sealed interface FactQuery<T extends FactValue> permits FactQuery.MemberO
         }
     }
 
-    record KernelPhysicalLoad(FactScope scope, DeviceTreeView view)
+    record KernelPhysicalLoad(FactScope scope, DeviceTreeView view, ProviderSelection providers)
             implements FactQuery<FactValue.PhysicalAddressValue> {
-        public KernelPhysicalLoad {
+        public KernelPhysicalLoad(FactScope scope, DeviceTreeView view) {
+            this(scope, view, ProviderSelection.allApplicable());
+        }
+        public KernelPhysicalLoad { ModelSupport.require(providers, "providers");
             requireKernelImageScope(scope);
             ModelSupport.require(view, "view");
         }
@@ -276,9 +344,12 @@ public sealed interface FactQuery<T extends FactValue> permits FactQuery.MemberO
         }
     }
 
-    record KernelPhysicalOffset(FactScope scope, DeviceTreeView view)
+    record KernelPhysicalOffset(FactScope scope, DeviceTreeView view, ProviderSelection providers)
             implements FactQuery<FactValue.PhysicalAddressValue> {
-        public KernelPhysicalOffset {
+        public KernelPhysicalOffset(FactScope scope, DeviceTreeView view) {
+            this(scope, view, ProviderSelection.allApplicable());
+        }
+        public KernelPhysicalOffset { ModelSupport.require(providers, "providers");
             requireKernelImageScope(scope);
             ModelSupport.require(view, "view");
         }

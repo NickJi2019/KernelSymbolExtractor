@@ -43,7 +43,7 @@ final class KernelResourcesFdtTest {
         assertEquals(1, counts.closes.get());
         assertThrows(IllegalStateException.class, () -> view.readFully(0, 1));
         assertArrayEquals(new Class<?>[] { Arm64Image.class, BtfTable.class, SymbolText.class,
-                ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class },
+                ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class },
                 KernelResource.class.getPermittedSubclasses());
         assertEquals(0, FdtBlob.class.getConstructors().length);
     }

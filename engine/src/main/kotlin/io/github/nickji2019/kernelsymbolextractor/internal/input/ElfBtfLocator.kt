@@ -1,5 +1,12 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.input
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.elf.ElfSectionCodec.SECTION_BYTES
+import io.github.nickji2019.kernelsymbolextractor.internal.input.elf.ElfSectionCodec.Section
+import io.github.nickji2019.kernelsymbolextractor.internal.input.elf.ElfSectionCodec.section
+import io.github.nickji2019.kernelsymbolextractor.internal.input.elf.ElfSectionCodec.unsignedByte
+import io.github.nickji2019.kernelsymbolextractor.internal.input.elf.ElfSectionCodec.unsignedShort
+import io.github.nickji2019.kernelsymbolextractor.internal.input.elf.ElfSectionCodec.unsignedInt
+import io.github.nickji2019.kernelsymbolextractor.internal.input.elf.ElfSectionCodec.inside
 import io.github.nickji2019.kernelsymbolextractor.api.BtfData
 import io.github.nickji2019.kernelsymbolextractor.api.BtfTarget
 import io.github.nickji2019.kernelsymbolextractor.api.ByteChunk
@@ -12,7 +19,6 @@ import java.nio.ByteOrder
 
 /** Locates one ordinary BTF section; BTF contents remain owned by ArtifactResolver. */
 internal object ElfBtfLocator {
-    internal const val SECTION_BYTES = 64
     private const val SHN_LORESERVE = 0xff00
     private const val SHN_XINDEX = 0xffff
     private const val PN_XNUM = 0xffff
@@ -204,19 +210,6 @@ internal object ElfBtfLocator {
         return Result.Ready(btf.offset, btf.size, endianness)
     }
 
-    internal data class Section(val name: Long, val type: Long, val flags: Long,
-        val address: Long, val offset: Long, val size: Long, val link: Long,
-        val info: Long, val alignment: Long, val entrySize: Long)
-
-    internal fun section(table: ByteBuffer, index: Int, order: ByteOrder): Section {
-        val offset = index * SECTION_BYTES
-        val view = table.duplicate().order(order)
-        return Section(unsignedInt(view, offset), unsignedInt(view, offset + 4),
-            view.getLong(offset + 8), view.getLong(offset + 16), view.getLong(offset + 24),
-            view.getLong(offset + 32), unsignedInt(view, offset + 40),
-            unsignedInt(view, offset + 44), view.getLong(offset + 48), view.getLong(offset + 56))
-    }
-
     internal fun readBytes(source: SourceReader, offset: Long, length: Int,
         checkpoint: OperationCheckpoint): ByteArray {
         val result = ByteArray(length)
@@ -235,10 +228,5 @@ internal object ElfBtfLocator {
             names[start + 1] == 'B'.code.toByte() && names[start + 2] == 'T'.code.toByte() &&
             names[start + 3] == 'F'.code.toByte() && names[start + 4].toInt() == 0
 
-    internal fun unsignedByte(buffer: ByteBuffer, index: Int): Int = buffer.get(index).toInt() and 0xff
-    internal fun unsignedShort(buffer: ByteBuffer, index: Int): Int = buffer.getShort(index).toInt() and 0xffff
-    internal fun unsignedInt(buffer: ByteBuffer, index: Int): Long = buffer.getInt(index).toLong() and 0xffff_ffffL
 
-    internal fun inside(offset: Long, length: Long, total: Long): Boolean =
-        offset >= 0 && length >= 0 && offset <= total && length <= total - offset
 }

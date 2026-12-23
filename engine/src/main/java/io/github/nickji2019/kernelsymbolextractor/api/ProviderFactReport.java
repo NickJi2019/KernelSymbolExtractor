@@ -211,42 +211,13 @@ public final class ProviderFactReport implements FactReport {
     }
 
     static VerificationLevel evidenceLevel(List<FactEvidence> evidence) {
-        Set<EvidenceFamily> families = new LinkedHashSet<>();
-        Set<EvidenceRecipe> recipes = new LinkedHashSet<>();
-        for (FactEvidence item : evidence) {
-            EvidenceFamily family = item.method().family();
-            families.add(family);
-            recipes.add(new EvidenceRecipe(family, item.method().recipeCode()));
-        }
-        return families.size() > 1 ? VerificationLevel.CROSS_METHOD
-                : recipes.size() > 1 ? VerificationLevel.SAME_METHOD : VerificationLevel.SINGLE_SOURCE;
+        return io.github.nickji2019.kernelsymbolextractor.api.internal.EvidenceIndependence.level(evidence);
     }
 
-    private static boolean policySatisfied(FactQuery<?> query, List<FactEvidence> evidence) {
-        if (query instanceof FactQuery.DeviceTreeNode || query instanceof FactQuery.DeviceTreeProperty
-                || query instanceof FactQuery.DeviceTreeCompatible || query instanceof FactQuery.DeviceTreeMemory
-                || query instanceof FactQuery.DeviceTreeReservedMemory
-                || query instanceof FactQuery.PhysicalRegion || query instanceof FactQuery.KernelPhysicalLoad
-                || query instanceof FactQuery.KernelPhysicalOffset) return !evidence.isEmpty();
-        VerificationPolicy policy;
-        if (query instanceof FactQuery.MemberOffset value) policy = value.verification();
-        else if (query instanceof FactQuery.TypeSize value) policy = value.verification();
-        else if (query instanceof FactQuery.StructLayout value) policy = value.verification();
-        else if (query instanceof FactQuery.EnumValue value) policy = value.verification();
-        else if (query instanceof FactQuery.SymbolLookup value) policy = value.verification();
-        else if (query instanceof FactQuery.SymbolNeighbor value) policy = value.verification();
-        else policy = ((FactQuery.InitializedObject) query).verification();
-        if (policy instanceof VerificationPolicy.RequireIndependentFamilies required)
-            return evidence.stream().map(item -> item.method().family())
-                    .distinct().count() >= required.minimum();
-        VerificationPolicy.AllowIndependentRecipes recipes = (VerificationPolicy.AllowIndependentRecipes) policy;
-        return recipes.family() != EvidenceFamily.DERIVED
-                && evidence.stream().filter(item -> item.method().family() == recipes.family())
-                        .map(item -> item.method().recipeCode()).distinct().count() >= recipes.minimum();
+    static boolean policySatisfied(FactQuery<?> query, List<FactEvidence> evidence) {
+        return io.github.nickji2019.kernelsymbolextractor.api.internal.EvidenceIndependence.satisfies(query, evidence);
     }
 
-    private record EvidenceRecipe(EvidenceFamily family,
-            io.github.nickji2019.kernelsymbolextractor.api.id.StableCode recipeCode) {}
 
     @Override public AnalysisRequest request() { return request; }
     @Override public ExtractorBuildIdentity producer() { return producer; }

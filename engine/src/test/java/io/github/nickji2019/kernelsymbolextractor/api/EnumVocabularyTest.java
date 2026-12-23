@@ -13,7 +13,7 @@ final class EnumVocabularyTest {
         assertNames(SourceTreeState.values(), "CLEAN", "DIRTY", "UNKNOWN");
         assertNames(Endianness.values(), "LITTLE", "BIG");
         assertNames(SourceKind.values(), "RAW_BTF", "SYSFS_BTF_VMLINUX", "ANDROID_BOOT", "ARM64_IMAGE", "ELF_VMLINUX",
-                "SYSTEM_MAP", "KALLSYMS_TEXT", "PROC_KALLSYMS", "RAW_FDT", "VENDOR_BOOT", "DTBO", "ELF_DEVICE_TREES");
+                "SYSTEM_MAP", "KALLSYMS_TEXT", "PROC_KALLSYMS", "RAW_FDT", "VENDOR_BOOT", "DTBO", "ELF_DEVICE_TREES", "IOMEM");
         assertNames(BtfTarget.values(), "AARCH64_LE", "AARCH64_BE");
         assertNames(SourceState.values(), "READY", "BTF_ABSENT", "FORMAT_UNSUPPORTED",
                 "SOURCE_CORRUPT", "BTF_CORRUPT", "BTF_AMBIGUOUS", "TARGET_MISMATCH",
@@ -24,7 +24,7 @@ final class EnumVocabularyTest {
                 "ELF_PT_LOAD_FDT_SLICE", "ELF_SECTION_SLICE");
         assertNames(DetectedFormat.values(), "UNKNOWN", "ANDROID_BOOT", "ARM64_IMAGE", "RAW_BTF", "ELF",
                 "GZIP", "LZ4_LEGACY", "SYMBOL_TEXT", "FDT", "VENDOR_BOOT", "DTBO",
-                "ELF_SYMBOL_TABLE", "ELF_CODE_REGION", "ELF_DATA_REGION");
+                "ELF_SYMBOL_TABLE", "ELF_CODE_REGION", "ELF_DATA_REGION", "IOMEM_TEXT");
         assertNames(EvidenceFamily.values(), "TYPE_INFO", "SYMBOL_TABLE", "CODE_ANALYSIS", "RUNTIME_OBSERVATION", "IMAGE_METADATA", "IMAGE_DATA", "DERIVED");
         assertNames(ProviderTerminalState.values(), "NOT_APPLICABLE", "COMPLETED", "FAILED");
         assertNames(VerificationLevel.values(), "SINGLE_SOURCE", "SAME_METHOD", "CROSS_METHOD");

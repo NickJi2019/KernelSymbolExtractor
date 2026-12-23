@@ -9,11 +9,17 @@ import java.nio.ByteBuffer;
  * must provide stable, exact chunks in increasing positional order. The
  * callback never receives the destination buffer; a failed callback does not
  * produce a partial {@link BtfData}.</p>
+ *
+ * @hidden
  */
 public final class BtfDataFillBridge {
     private BtfDataFillBridge() {}
 
-    /** Supplies one exact, read-only chunk from the requested table range. */
+    /**
+     * Supplies one exact, read-only chunk from the requested table range.
+     *
+     * @hidden
+     */
     @FunctionalInterface
     public interface ChunkReader {
         ByteChunk readFully(long offset, int length);

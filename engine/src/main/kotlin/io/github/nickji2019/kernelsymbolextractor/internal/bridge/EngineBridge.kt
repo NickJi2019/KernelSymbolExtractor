@@ -5,6 +5,9 @@ import io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits
 import io.github.nickji2019.kernelsymbolextractor.internal.session.ExtractionCoordinator
 import io.github.nickji2019.kernelsymbolextractor.internal.symbol.SymbolExtractionCoordinator
 import io.github.nickji2019.kernelsymbolextractor.internal.symbol.SymbolScanCoordinator
+import io.github.nickji2019.kernelsymbolextractor.internal.symbol.EmbeddedImage
+import io.github.nickji2019.kernelsymbolextractor.internal.symbol.SymbolAllocationFailure
+import io.github.nickji2019.kernelsymbolextractor.internal.symbol.EmbeddedKallsymsParser
 import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeScanCoordinator
 import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeMemberRelationCoordinator
 import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeCallArgumentCoordinator
@@ -60,7 +63,7 @@ object EngineBridge {
             if (source.kind() !in setOf(SourceKind.ANDROID_BOOT, SourceKind.ARM64_IMAGE,
                     SourceKind.RAW_BTF, SourceKind.SYSFS_BTF_VMLINUX, SourceKind.ELF_VMLINUX, SourceKind.SYSTEM_MAP,
                     SourceKind.KALLSYMS_TEXT, SourceKind.PROC_KALLSYMS, SourceKind.RAW_FDT,
-                    SourceKind.VENDOR_BOOT, SourceKind.DTBO, SourceKind.ELF_DEVICE_TREES))
+                    SourceKind.VENDOR_BOOT, SourceKind.DTBO, SourceKind.ELF_DEVICE_TREES, SourceKind.IOMEM))
                 return PreparationOutcome.Rejected(RejectionStage.REQUEST_VALIDATION,
                     ExtractionFailure(StableCode("request.invalid"), StableCode("request.invalid")))
             lease = try { source.source().openRead() } catch (_: IOException) {
@@ -134,9 +137,10 @@ object EngineBridge {
                         UInt64.fromBits(item.offset), UInt64.fromBits(item.length), item.child)
                 }
                 directFaults.beforeImmutableListConstruction()
+                val leaseOwner = lease!!
                 val prepared = PreparedResourcesAccess.create(attempts, root.size,
                     BiFunction<Long, Int, ByteChunk> { at, count -> preparedRead { root.readPreparedResource(at, count) } },
-                    listOf(AutoCloseable { lease.close() }))
+                    listOf(AutoCloseable { leaseOwner.close() }))
                 val btfTarget = if (classified.endianness == Endianness.LITTLE)
                     BtfTarget.AARCH64_LE else BtfTarget.AARCH64_BE
                 for (view in classified.resources) {
@@ -195,7 +199,7 @@ object EngineBridge {
                 }
             }
             if (source.kind() in setOf(SourceKind.RAW_BTF, SourceKind.SYSFS_BTF_VMLINUX,
-                    SourceKind.SYSTEM_MAP, SourceKind.KALLSYMS_TEXT, SourceKind.PROC_KALLSYMS)) {
+                    SourceKind.SYSTEM_MAP, SourceKind.KALLSYMS_TEXT, SourceKind.PROC_KALLSYMS, SourceKind.IOMEM)) {
                 val directOutcome = try {
                     val classified = DirectResourceClassifier.classify(root, source.kind(),
                         source.btfTarget().orElse(null), source.addressSpace().orElse(null), checkpoint,
@@ -206,11 +210,12 @@ object EngineBridge {
                     val attempt = ResourceAttempt(source.source(), source.kind(), classified.state,
                         StableCode(classified.code), UInt64.fromBits(0), UInt64.fromBits(attemptSize), null)
                     directFaults.beforeImmutableListConstruction()
+                    val leaseOwner = lease!!
                     val prepared = PreparedResourcesAccess.create(listOf(attempt), root.size,
                         BiFunction<Long, Int, ByteChunk> { offset, count ->
                             preparedRead { root.readPreparedResource(offset, count) }
                         },
-                        listOf(AutoCloseable { lease.close() }))
+                        listOf(AutoCloseable { leaseOwner.close() }))
                     if (classified.state == SourceState.READY && viewSize != null) {
                         directFaults.beforeResourceConstruction()
                         val origin = ResourceOrigin(source.source(), source.kind(), classified.format,
@@ -218,6 +223,7 @@ object EngineBridge {
                                 CoordinateMapping.Exact(UInt64.fromBits(0), UInt64.fromBits(0),
                                     UInt64.fromBits(viewSize))))
                         when (source.kind()) {
+                            SourceKind.IOMEM -> PreparedResourcesAccess.addIomemText(prepared, origin, viewSize)
                             SourceKind.RAW_BTF, SourceKind.SYSFS_BTF_VMLINUX ->
                                 PreparedResourcesAccess.addBtfTable(prepared, origin, viewSize,
                                     source.btfTarget().orElseThrow(), classified.endianness!!, 0)
@@ -379,14 +385,45 @@ object EngineBridge {
                     UInt64.fromBits(length), steps, mappings)
                 val attempt = ResourceAttempt(source.source(), source.kind(), attemptState,
                     StableCode(attemptCode), UInt64.fromBits(offset), UInt64.fromBits(length), null)
+                val leaseOwner = lease!!
+                val scratchOwner = scratch
                 val releases = ArrayList<AutoCloseable>()
-                releases += AutoCloseable { lease!!.close() }
-                if (scratch != null) releases += AutoCloseable { scratch!!.close() }
+                releases += AutoCloseable { leaseOwner.close() }
+                if (scratchOwner != null) releases += AutoCloseable { scratchOwner.close() }
                 val prepared = PreparedResourcesAccess.create(listOf(attempt), totalSize,
                     { at, count -> preparedRead { imageReader(at, count) } }, releases)
-                PreparedResourcesAccess.addArm64Image(prepared, origin, imageLength, imageSize,
-                    endian ?: throw IllegalStateException("Image byte order missing"), imageOffset)
-                return PreparationOutcome.Ready(prepared)
+                lease = null; scratch = null
+                try {
+                    val image = PreparedResourcesAccess.addArm64Image(prepared, origin, imageLength, imageSize,
+                        endian ?: throw IllegalStateException("Image byte order missing"), imageOffset)
+                    PreparedResourcesAccess.borrow(listOf(image)).use { borrow ->
+                        val reader = SourceReader.fromPrepared(borrow, image, checkpoint)
+                        val embedded = EmbeddedImage(reader, image.size(), image.declaredImageSize().toBits(),
+                            image.endianness(), origin.format(), origin.steps())
+                        val index = try { EmbeddedKallsymsParser.locate(embedded, origin.sourceKind(), checkpoint) }
+                            catch (_: SymbolAllocationFailure) { throw InputFailed(StableCode("resource.allocation_failed")) }
+                        PreparedResourcesAccess.setEmbeddedKallsymsIndex(image, index)
+                        index.locations.forEach { located ->
+                            PreparedResourcesAccess.addEmbeddedKallsymsTable(prepared, image,
+                                located.symbolCount, located.encoding, located.regions, located)
+                        }
+                    }
+                    return PreparationOutcome.Ready(prepared)
+                } catch (failure: Throwable) {
+                    try { prepared.close() } catch (cleanup: Throwable) {
+                        if (failure is VirtualMachineError) {
+                            if (failure !== cleanup) failure.addSuppressed(cleanup)
+                        } else if (cleanup is VirtualMachineError) {
+                            if (cleanup !== failure) cleanup.addSuppressed(failure)
+                            throw cleanup
+                        } else {
+                            val stopped = InputCleanupFailed(cleanup)
+                            stopped.addSuppressed(failure)
+                            throw stopped
+                        }
+                    }
+                    throw failure
+                }
             }
             val attempt = ResourceAttempt(source.source(), source.kind(), attemptState, StableCode(attemptCode),
                 UInt64.fromBits(offset), UInt64.fromBits(length), null)
@@ -415,6 +452,10 @@ object EngineBridge {
                 if (sourceContract) FailureStage.COORDINATION else FailureStage.RESOURCE))
         } catch (_: IOException) {
             return finishInterruptedOr(lease, scratch, failed("resource.read_failed", FailureStage.RESOURCE))
+        } catch (fatal: VirtualMachineError) {
+            try { scratch?.close() } catch (cleanup: Throwable) { if (cleanup !== fatal) fatal.addSuppressed(cleanup) }
+            try { lease?.close() } catch (cleanup: Throwable) { if (cleanup !== fatal) fatal.addSuppressed(cleanup) }
+            throw fatal
         } catch (_: Throwable) {
             return finishInterruptedOr(lease, scratch, failed("input.source_contract", FailureStage.COORDINATION))
         }
@@ -465,8 +506,16 @@ object EngineBridge {
     private fun finishPreparationFailure(lease: ArtifactSource.ReadLease?, scratch: ScratchImage?,
             original: PreparationOutcome): PreparationOutcome {
         var cleanup: Throwable? = null
-        try { scratch?.close() } catch (error: Throwable) { cleanup = error }
-        try { lease?.close() } catch (error: Throwable) { if (cleanup == null) cleanup = error else cleanup.addSuppressed(error) }
+        var fatal: VirtualMachineError? = null
+        fun record(error: Throwable) {
+            if (error is VirtualMachineError) {
+                if (fatal == null) fatal = error else if (fatal !== error) fatal!!.addSuppressed(error)
+            } else if (cleanup == null) cleanup = error
+            else if (cleanup !== error) cleanup!!.addSuppressed(error)
+        }
+        try { scratch?.close() } catch (error: Throwable) { record(error) }
+        try { lease?.close() } catch (error: Throwable) { record(error) }
+        fatal?.let { error -> cleanup?.let(error::addSuppressed); throw error }
         if (cleanup != null) return failed("resource.cleanup_failed", FailureStage.CLEANUP)
         return original
     }
@@ -673,6 +722,19 @@ object EngineBridge {
         CodeScanCoordinator.scanPrepared(image, textImageOffset, range, factory, sink, borrow)
 
     @JvmStatic
+    fun discoverCodeFunctionBounds(resource: KernelResource, borrow: PreparedResourcesAccess.CallBorrow,
+        startPc: Long, startByte: Long, endPc: Long, decoder: Aarch64Decoder): CodeFunctionBounds =
+        io.github.nickji2019.kernelsymbolextractor.internal.code.CodePatternRuntime.discoverBounds(
+            resource, borrow, startPc, startByte, endPc, decoder)
+
+    @JvmStatic
+    fun evaluateCodePattern(resource: KernelResource, borrow: PreparedResourcesAccess.CallBorrow,
+        startPc: Long, startByte: Long, endPc: Long, pattern: OffsetPattern,
+        calleePc: Long?, decoder: Aarch64Decoder): CodePatternEvaluation =
+        io.github.nickji2019.kernelsymbolextractor.internal.code.CodePatternRuntime.evaluate(
+            resource, borrow, startPc, startByte, endPc, pattern, calleePc, decoder)
+
+    @JvmStatic
     fun analyzeCodeMemberRelations(image: Arm64Image, query: CodeMemberRelationQuery,
         factory: Aarch64Decoder.Factory, borrow: PreparedResourcesAccess.CallBorrow):
         ExtractionOutcome<CodeMemberRelationReport> =
@@ -689,36 +751,47 @@ object EngineBridge {
             when (val opened = factory.open()) {
                 is Aarch64Decoder.OpenResult.Failed -> CodeMemberDecoder.OpenResult.Failed(
                     CodeMemberDecoder.Failure.valueOf(opened.failure().name))
-                is Aarch64Decoder.OpenResult.Ready -> {
-                    val decoder = opened.decoder()
-                    CodeMemberDecoder.OpenResult.Ready(object : CodeMemberDecoder {
-                        override fun decodeOne(encodedWordLe: Int, pcBits: Long,
-                            imageOffsetBits: Long): CodeMemberDecoder.Step = when (
-                            val step = decoder.decodeOne(encodedWordLe, pcBits)) {
-                            is Aarch64Decoder.Step.Undecoded -> CodeMemberDecoder.Step.Undecoded
-                            is Aarch64Decoder.Step.Failed -> CodeMemberDecoder.Step.Failed(
-                                CodeMemberDecoder.Failure.valueOf(step.failure().name))
-                            is Aarch64Decoder.Step.Decoded -> try {
-                                when (val decoded = CodeDecoderProjection.project(encodedWordLe, pcBits,
-                                    imageOffsetBits, step).decode()) {
-                                    is CodeWordRecord.Decode.Recognized -> CodeMemberDecoder.Step.Decoded(
-                                        decoded.instruction())
-                                    is CodeWordRecord.Decode.Other -> CodeMemberDecoder.Step.Other
-                                    is CodeWordRecord.Decode.Undecoded -> CodeMemberDecoder.Step.Undecoded
-                                }
-                            } catch (_: IllegalArgumentException) {
-                                CodeMemberDecoder.Step.Failed(CodeMemberDecoder.Failure.DECODE_FAILED)
-                            }
-                        }
+                is Aarch64Decoder.OpenResult.Ready -> handoffCodeMemberDecoder(opened.decoder())
+            }
+        }
 
-                        override fun close(): CodeMemberDecoder.CloseResult = when (val closed =
-                            decoder.close()) {
-                            is Aarch64Decoder.CloseResult.Closed -> CodeMemberDecoder.CloseResult.Closed
-                            is Aarch64Decoder.CloseResult.Failed -> CodeMemberDecoder.CloseResult.Failed(
-                                CodeMemberDecoder.Failure.valueOf(closed.failure().name))
-                        }
-                    })
+    internal fun handoffCodeMemberDecoder(decoder: Aarch64Decoder,
+        wrap: (Aarch64Decoder) -> CodeMemberDecoder = ::codeMemberDecoderAdapter):
+        CodeMemberDecoder.OpenResult = try {
+        CodeMemberDecoder.OpenResult.Ready(wrap(decoder))
+    } catch (_: RuntimeException) {
+        failedCodeMemberHandoff(decoder)
+    } catch (_: OutOfMemoryError) {
+        failedCodeMemberHandoff(decoder)
+    }
+
+    private fun failedCodeMemberHandoff(decoder: Aarch64Decoder): CodeMemberDecoder.OpenResult {
+        val closed = try { decoder.close() }
+        catch (_: RuntimeException) { null }
+        catch (_: OutOfMemoryError) { null }
+        return CodeMemberDecoder.OpenResult.HandoffFailed(
+            closed !is Aarch64Decoder.CloseResult.Closed)
+    }
+
+    private fun codeMemberDecoderAdapter(decoder: Aarch64Decoder): CodeMemberDecoder =
+        object : CodeMemberDecoder {
+            override fun decodeOne(encodedWordLe: Int, pcBits: Long,
+                imageOffsetBits: Long): CodeMemberDecoder.Step {
+                val step = decoder.decodeOne(encodedWordLe, pcBits)
+                if (step is Aarch64Decoder.Step.Failed) return CodeMemberDecoder.Step.Failed(
+                    CodeMemberDecoder.Failure.valueOf(step.failure().name))
+                return try {
+                    CodeMemberDecoder.Step.Record(CodeDecoderProjection.project(encodedWordLe,
+                        pcBits, imageOffsetBits, step))
+                } catch (_: IllegalArgumentException) {
+                    CodeMemberDecoder.Step.Failed(CodeMemberDecoder.Failure.DECODE_FAILED)
                 }
+            }
+
+            override fun close(): CodeMemberDecoder.CloseResult = when (val closed = decoder.close()) {
+                is Aarch64Decoder.CloseResult.Closed -> CodeMemberDecoder.CloseResult.Closed
+                is Aarch64Decoder.CloseResult.Failed -> CodeMemberDecoder.CloseResult.Failed(
+                    CodeMemberDecoder.Failure.valueOf(closed.failure().name))
             }
         }
 }

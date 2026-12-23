@@ -33,6 +33,7 @@ final class PhysicalLayoutSmoke {
         PreparationOutcome preparation = KernelResources.prepare(KernelSource.elfWithDeviceTrees(elfSource));
         if (!(preparation instanceof PreparationOutcome.Ready ready))
             throw new IllegalStateException("prepared ELF DeviceTree did not complete: " + preparation);
+        FactReport report;
         try (PreparedResources prepared = ready.resources()) {
             FdtBlob blob = prepared.resources().stream().map(FdtBlob.class::cast).findFirst().orElseThrow();
             ExtractionOutcome<CombinedFactReport> outcome = KernelExtractors.analyzer().analyzePrepared(
@@ -41,7 +42,7 @@ final class PhysicalLayoutSmoke {
             if (!(outcome instanceof ExtractionOutcome.Completed<CombinedFactReport> completed))
                 throw new IllegalStateException("blocking prepared PhysicalLayout analysis did not complete: " + outcome);
 
-            FactReport report = completed.report();
+            report = completed.report();
             FactResult<FactValue.PhysicalRegionValue> result = report.result(region);
             if (result.state() != FactState.VALUE || !result.complete() || result.candidates().size() != 1)
                 throw new IllegalStateException("Kernel region result: " + result.state());
@@ -91,6 +92,21 @@ final class PhysicalLayoutSmoke {
         } catch (IOException failure) {
             throw new IllegalStateException("could not close prepared PhysicalLayout fixture", failure);
         }
+
+        var merged = CombinedFactReport.merge(report.request(), report.producer(), List.of(report));
+        var original = report.result(region).supportingFacts().get(0);
+        var result = merged.result(region);
+        if (!result.usable() || result.supportingFacts().size() != 1)
+            throw new IllegalStateException("region or its supporting fact was lost after close");
+        var support = result.supportingFacts().get(0);
+        var candidate = support.result().candidates().get(0);
+        if (!support.query().equals(original.query())
+                || candidate.evidence().get(0).source() != original.result().candidates().get(0).evidence().get(0).source()
+                || !(candidate.value() instanceof FactValue.DeviceTreePropertyValue property)
+                || !java.util.Arrays.equals(payload, property.bytes()))
+            throw new IllegalStateException("merge changed the payload or its source after close");
+        assertNoCandidate(merged.result(load));
+        assertNoCandidate(merged.result(offset));
     }
 
     private static void assertNoCandidate(FactResult<?> result) {

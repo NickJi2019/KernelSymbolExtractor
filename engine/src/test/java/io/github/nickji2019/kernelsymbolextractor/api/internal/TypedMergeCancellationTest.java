@@ -40,7 +40,8 @@ final class TypedMergeCancellationTest {
             assertInstanceOf(ExtractionOutcome.Rejected.class, KernelExtractors.merge(null, List.of()));
             assertInstanceOf(ExtractionOutcome.Rejected.class,
                     KernelExtractors.merge(null, List.of(fixture.report())));
-            assertInstanceOf(ExtractionOutcome.Rejected.class,
+            // Empty supplied evidence is now a valid target projection, hence cancellation applies.
+            assertInstanceOf(ExtractionOutcome.Cancelled.class,
                     KernelExtractors.merge(fixture.request(), List.of()));
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {

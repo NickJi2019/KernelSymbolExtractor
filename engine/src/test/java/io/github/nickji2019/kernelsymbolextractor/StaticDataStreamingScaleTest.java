@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.nickji2019.kernelsymbolextractor.api.*;
@@ -206,8 +207,13 @@ final class StaticDataStreamingScaleTest {
             assertEquals(FactState.VALUE, report.result(first).state());
             assertEquals(FactState.NO_CANDIDATE, report.result(second).state());
             assertEquals(1, report.result(second).attempts().size());
-            assertEquals("static.dependency_layout_no_candidate",
+            assertEquals("static.dependency_layout_value",
                     report.result(second).attempts().get(0).reason().value());
+            var strictLayout = report.result(second).supportingFacts().stream()
+                    .filter(fact -> fact.query() instanceof FactQuery.StructLayout).findFirst().orElseThrow().result();
+            assertEquals(FactState.VALUE, strictLayout.state());
+            assertEquals(1, strictLayout.candidates().size());
+            assertFalse(strictLayout.usable());
             assertEquals(2, report.result(second).supportingFacts().size());
             assertEquals(1, report.result(first).candidates().size());
 
@@ -232,8 +238,9 @@ final class StaticDataStreamingScaleTest {
                     assertEquals(2, result.supportingFacts().size());
                     assertEquals(FactAttempt.State.FAILED, result.attempts().get(0).state());
                 }
-                assertEquals(FactState.NO_CANDIDATE, failedReport.result(second).supportingFacts().get(0)
-                        .result().state());
+                var failedStrictLayout = failedReport.result(second).supportingFacts().get(0).result();
+                assertEquals(FactState.VALUE, failedStrictLayout.state());
+                assertFalse(failedStrictLayout.usable());
             }
 
         }
@@ -403,32 +410,19 @@ final class StaticDataStreamingScaleTest {
             try { result.set(KernelExtractors.extractStaticData(request, image, dependencies, UInt64.fromBits(0))); }
             catch (Throwable failure) { threadFailure.set(failure); }
         }, "prepared-static-data-call");
-        CountDownLatch closeStarted = new CountDownLatch(1);
-        CountDownLatch closeCompleted = new CountDownLatch(1);
-        Thread closer = new Thread(() -> {
-            closeStarted.countDown();
-            try { owner.close(); }
-            catch (Throwable failure) { threadFailure.compareAndSet(null, failure); }
-            finally { closeCompleted.countDown(); }
-        }, "prepared-static-data-close");
+        var closer = new PreparedCloseProbe(owner);
         extraction.start();
-        assertTrue(readEntered.await(5, TimeUnit.SECONDS), "prepared decode must enter the borrowed Image read");
-        closer.start();
-        assertTrue(closeStarted.await(5, TimeUnit.SECONDS));
-        boolean rejectedNewBorrow = false;
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (!rejectedNewBorrow && System.nanoTime() < deadline) {
-            try { PreparedResourcesAccess.borrow(List.of(image)).close(); }
-            catch (IllegalStateException closing) { rejectedNewBorrow = true; }
-            if (!rejectedNewBorrow) Thread.yield();
+        try {
+            assertTrue(readEntered.await(5, TimeUnit.SECONDS), "prepared decode must enter the borrowed Image read");
+            closer.startAndAwaitWait();
+            assertThrows(IllegalStateException.class,
+                    () -> PreparedResourcesAccess.borrow(List.of(image)).close());
+        } finally {
+            releaseRead.countDown();
+            extraction.join(5000);
+            closer.awaitCompletion();
         }
-        assertTrue(rejectedNewBorrow, "closing owner must reject new calls while the existing borrow drains");
-        assertFalse(closeCompleted.await(50, TimeUnit.MILLISECONDS), "close must wait for the active StaticData call");
-        releaseRead.countDown();
-        extraction.join(5000);
-        closer.join(5000);
         assertFalse(extraction.isAlive());
-        assertFalse(closer.isAlive());
         if (threadFailure.get() != null) throw new AssertionError("prepared call/close failed", threadFailure.get());
         assertInstanceOf(ExtractionOutcome.Completed.class, result.get(), () -> outcomeText(result.get()));
         FactQuery.InitializedObject object = (FactQuery.InitializedObject) request.queries().get(2);

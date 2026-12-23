@@ -8,7 +8,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.IdentityHashMap;
 
-/** Single owner for the root lease and preparation scratch; resources are borrowed views. */
+/**
+ * Single owner for a prepared root lease, derived resources, and preparation scratch.
+ * Resources returned by {@link #resources()} are borrowed views: keep this owner open while they
+ * are read or used by a blocking analysis. Closing waits for admitted reads and analysis borrows,
+ * then releases owned resources in reverse acquisition order.
+ */
 public final class PreparedResources implements AutoCloseable {
     @FunctionalInterface interface Reader { ByteChunk read(long offset, int length) throws IOException; }
     @FunctionalInterface interface Releaser { void close() throws IOException; }
@@ -24,6 +29,7 @@ public final class PreparedResources implements AutoCloseable {
     private Thread closingThread;
     private int active;
     private IOException closeFailure;
+    private Error closeFatal;
 
     PreparedResources(List<ResourceAttempt> attempts, Reader reader, List<Releaser> releases,
             long rootSourceSize) {
@@ -57,6 +63,17 @@ public final class PreparedResources implements AutoCloseable {
         SymbolText resource = new SymbolText(this, origin, size, addressSpace, sourceOffset);
         addResource(resource);
         return resource;
+    }
+    EmbeddedKallsymsTable addEmbeddedKallsymsTable(Arm64Image image, long count,
+            EmbeddedKallsymsTable.Encoding encoding, List<EvidenceLocation.ArtifactByteRange> regions,
+            Object metadata) {
+        if (image.owner() != this) throw new IllegalArgumentException("foreign parent Image");
+        EmbeddedKallsymsTable table = new EmbeddedKallsymsTable(image, count, encoding, regions, metadata);
+        addResource(table); return table;
+    }
+    IomemText addIomemText(ResourceOrigin origin, long size) {
+        validateResourceRange(size, 0);
+        IomemText resource = new IomemText(this, origin, size); addResource(resource); return resource;
     }
     FdtBlob addFdtBlob(ResourceOrigin origin, long size, long sourceOffset,
             Integer childIndex, FdtBlob.DtboEntry entry) {
@@ -104,7 +121,15 @@ public final class PreparedResources implements AutoCloseable {
         if (size < 0 || sourceOffset < 0 || (size > 0 && sourceOffset > Long.MAX_VALUE - size))
             throw new IllegalArgumentException("size/sourceOffset");
     }
+    /**
+     * Returns an immutable snapshot of the resource views prepared from this root.
+     * The views remain owned by this object and are not detached copies.
+     *
+     * @return resource views in preparation order
+     */
     public List<KernelResource> resources() { synchronized (lock) { return List.copyOf(resources); } }
+
+    /** @return immutable preparation attempts for this root */
     public List<ResourceAttempt> attempts() { return attempts; }
     long rootSourceSize() { return rootSourceSize; }
 
@@ -199,16 +224,25 @@ public final class PreparedResources implements AutoCloseable {
             Thread.currentThread().interrupt();
         return new IOException(code, fault.getCause());
     }
+    /**
+     * Closes the prepared root lease after active borrowers have returned.
+     * Calls from a thread currently borrowing this owner are rejected to avoid self-deadlock.
+     * Repeated calls are safe and repeat any recorded cleanup failure.
+     *
+     * @throws IOException if one or more owned resources fail to close
+     * @throws IllegalStateException if called by an active borrower or reentrant close
+     */
     @Override public void close() throws IOException {
         boolean interrupted = false;
         synchronized (lock) {
             if (borrowers.containsKey(Thread.currentThread())) throw new IllegalStateException("close from active resource borrow");
-            if (closed) { if (closeFailure != null) throw closeFailure; return; }
+            if (closed) { if (closeFatal != null) throw closeFatal; if (closeFailure != null) throw closeFailure; return; }
             if (closing) {
                 if (closingThread == Thread.currentThread())
                     throw new IllegalStateException("reentrant owner close");
                 while (!closed) try { lock.wait(); } catch (InterruptedException ignored) { interrupted = true; }
                 if (interrupted) Thread.currentThread().interrupt();
+                if (closeFatal != null) throw closeFatal;
                 if (closeFailure != null) throw closeFailure;
                 return;
             }
@@ -217,14 +251,17 @@ public final class PreparedResources implements AutoCloseable {
             while (active != 0) try { lock.wait(); } catch (InterruptedException ignored) { interrupted = true; }
         }
         IOException failure = null;
+        Error fatal = null;
         for (int i = releases.size() - 1; i >= 0; i--) try { releases.get(i).close(); }
         catch (IOException error) { if (failure == null) failure = error; else failure.addSuppressed(error); }
-        catch (Throwable error) {
+        catch (Error error) { if (fatal == null) fatal = error; else if (fatal != error) fatal.addSuppressed(error); }
+        catch (Exception error) {
             IOException wrapped = new IOException("resource.cleanup_failed", error);
             if (failure == null) failure = wrapped; else failure.addSuppressed(wrapped);
         }
-        synchronized (lock) { closeFailure = failure; closed = true; closingThread = null; lock.notifyAll(); }
+        synchronized (lock) { closeFailure = failure; closeFatal = fatal; closed = true; closingThread = null; lock.notifyAll(); }
         if (interrupted) Thread.currentThread().interrupt();
+        if (fatal != null) { if (failure != null) fatal.addSuppressed(failure); throw fatal; }
         if (failure != null) throw failure;
     }
 }

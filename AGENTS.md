@@ -14,7 +14,7 @@
 
 - 只读取当前任务需要的文件与条款，证据足够即停止探索。
 - S/M/L 分级、批次、设计产物和验证要求以 `docs/development/engineering-standards.md` 为准。
-- 公共API／Java object model、Maven坐标／发布、caller-owned serialization边界、JNI/native边界和跨repository集成均为L级：先更新唯一计划，完成作者自检与独立design-critic，取得用户明确批准后才能实现。普通构建系统改动为S级；涉及artifact identity、Maven发布或JNI/native边界的部分仍按对应L级处理。
+- 公共API／Java object model、Maven坐标／发布、caller-owned serialization边界、JNI/native边界和跨repository集成均为L级：先更新唯一计划，完成作者自检与独立design-critic审查不完备项，取得非作者agent按调用，试图阅读源码以理解作用的体验，审查不存在过度设计并批准后才能实现。普通构建系统改动为S级；涉及artifact identity、Maven发布或JNI/native边界的部分仍按对应L级处理。
 - 一批只做一类事；上批适用门通过后再进入下一批。同一 gate 连续失败两次即停批并回到根因定位。
 - 收到纠正时立即停止受影响实现和委派，更新直接执行入口；不得保留旧入口继续生效，也不得把 `NOT_RUN` 改写成 `PASS`。
 

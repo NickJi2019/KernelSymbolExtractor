@@ -3,7 +3,20 @@ package io.github.nickji2019.kernelsymbolextractor.api;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import java.util.List;
 
-/** One input source in the original order of its provider call. */
+/**
+ * One source's terminal preparation/provider observations, in the order recorded by the provider
+ * call. Conversion steps describe how the selected input view was derived; damage observations
+ * retain localized input damage without implying that all other bytes were unusable.
+ *
+ * @param sourceKind selected source route
+ * @param detectedFormat detected source format, or {@link DetectedFormat#UNKNOWN} if unavailable
+ * @param state terminal source state
+ * @param sourceByteCount byte count when the source size is known, otherwise {@code null}
+ * @param reasonCode stable reason code for this source state
+ * @param conversionSteps conversions applied while deriving this view
+ * @param observations provider observations associated with this source
+ * @param damageObservations localized damage observations retained for this source
+ */
 public record SourceReport(SourceKind sourceKind, DetectedFormat detectedFormat,
         SourceState state, UInt64 sourceByteCount,
         StableCode reasonCode, List<ArtifactConversionStep> conversionSteps,

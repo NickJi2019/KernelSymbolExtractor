@@ -10,6 +10,7 @@ public final class Arm64Image implements KernelResource {
     private final UInt64 declaredImageSize;
     private final Endianness endianness;
     private final long sourceOffset;
+    private Object embeddedKallsymsIndex;
 
     Arm64Image(PreparedResources owner, ResourceOrigin origin, long size,
             UInt64 declaredImageSize, Endianness endianness, long sourceOffset) {
@@ -26,6 +27,11 @@ public final class Arm64Image implements KernelResource {
     public Endianness endianness() { return endianness; }
     public ByteChunk readFully(long offset, int length) throws IOException {
         return owner.readResource(sourceOffset, size, offset, length);
+    }
+    synchronized Object embeddedKallsymsIndex() { return embeddedKallsymsIndex; }
+    synchronized void embeddedKallsymsIndex(Object index) {
+        if (embeddedKallsymsIndex != null) throw new IllegalStateException("embedded index already set");
+        embeddedKallsymsIndex = ModelSupport.require(index, "index");
     }
     PreparedResources owner() { return owner; }
     long sourceOffset() { return sourceOffset; }

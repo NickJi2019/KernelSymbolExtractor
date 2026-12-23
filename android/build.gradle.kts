@@ -68,6 +68,7 @@ android {
 
     defaultConfig {
         minSdk = 31
+        consumerProguardFiles("consumer-rules.pro")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add("arm64-v8a") }
         externalNativeBuild {
@@ -144,6 +145,7 @@ tasks.register<VerifyAndroidNativeAarTask>("verifyAndroidNativeAar") {
 }
 
 val androidJavadoc = tasks.register<Javadoc>("androidJavadoc") {
+    exclude("**/internal/**")
     setSource(android.sourceSets.getByName("main").java.srcDirs)
     classpath = configurations.getByName("releaseCompileClasspath")
     destinationDir = layout.buildDirectory.dir("docs/android-javadoc").get().asFile
@@ -156,9 +158,24 @@ val androidJavadocJar = tasks.register<Jar>("androidJavadocJar") {
     from(androidJavadoc.map { it.destinationDir })
 }
 
+// Compile against Java 17 like :engine. Android stubs would select different ByteBuffer returns.
+val compileJvmLinkageTest = tasks.register<JavaCompile>("compileJvmLinkageTest") {
+    source("src/jvmLinkageTest/java")
+    classpath = files()
+    options.release.set(17)
+    destinationDirectory.set(layout.buildDirectory.dir("jvmLinkageTest/classes"))
+}
+
+val jvmLinkageTestJar = tasks.register<Jar>("jvmLinkageTestJar") {
+    from(compileJvmLinkageTest.flatMap { it.destinationDirectory })
+    destinationDirectory.set(layout.buildDirectory.dir("jvmLinkageTest"))
+    archiveFileName.set("jvm-linkage-test.jar")
+}
+
 dependencies {
     api(project(":engine"))
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation(files(jvmLinkageTestJar.flatMap { it.archiveFile }))
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
@@ -174,6 +191,11 @@ tasks.configureEach {
 }
 
 afterEvaluate {
+    tasks.named<Javadoc>("androidJavadoc") {
+        val releaseClasses = tasks.named<JavaCompile>("compileReleaseJavaWithJavac")
+        dependsOn(releaseClasses)
+        classpath += files(releaseClasses.flatMap { it.destinationDirectory })
+    }
     publishing {
         publications {
             create<MavenPublication>("release") {

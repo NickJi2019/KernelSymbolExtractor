@@ -373,7 +373,7 @@ internal class SymbolProviderTest {
             val prepared = assertInstanceOf(PreparationOutcome.Ready::class.java,
                 KernelResources.prepare(KernelSource.androidBoot(fileSource(boot))))
             prepared.resources().use { owner ->
-                val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single())
+                val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single { it is Arm64Image })
                 val extraction = KernelExtractors.symbols().extract(
                     request(*expectedNames.toTypedArray()), image)
                 val completed = assertInstanceOf(ExtractionOutcome.Completed::class.java,
@@ -521,7 +521,7 @@ internal class SymbolProviderTest {
                 KernelResources.prepare(KernelSource.androidBoot(
                     duplicateFirstSequenceEntry(boot, fixture.sequenceOffset))))
             damagedPrepared.resources().use { owner ->
-                val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single())
+                val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single { it is Arm64Image })
                 val damagedExtraction = KernelExtractors.symbols().extract(negativeRequest, image)
                 val damagedReport = assertInstanceOf(ExtractionOutcome.Completed::class.java,
                     damagedExtraction).report() as ProviderFactReport
@@ -861,7 +861,7 @@ internal class SymbolProviderTest {
             KernelResources.prepare(KernelSource.arm64Image(
                 TestFixtures.source(image, opens, closes))))
         prepared.resources().use { owner ->
-            val resource = assertInstanceOf(Arm64Image::class.java, owner.resources().single())
+            val resource = assertInstanceOf(Arm64Image::class.java, owner.resources().single { it is Arm64Image })
             val outcome = KernelExtractors.scanSymbols(resource,
                 SymbolSelection.ExactName("_text", SymbolFilter.any())) {
                 throw IllegalStateException("sequence sink fault")
@@ -1653,7 +1653,7 @@ internal class SymbolProviderTest {
             TestFixtures.source(embedded(newLayout = true, mode = "absolute"))))
         val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, prepared)
         ready.resources().use { owner ->
-            val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single())
+            val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single { it is Arm64Image })
             val borrow = PreparedResourcesAccess.borrow(listOf(image))
             val outcome = try {
                 SymbolScanCoordinator.scanPrepared(image,
@@ -3826,7 +3826,7 @@ internal class SymbolProviderTest {
         val preparation = KernelResources.prepare(KernelSource.androidBoot(fileSource(path)))
         val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, preparation)
         ready.resources().use { owner ->
-            val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single())
+            val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single { it is Arm64Image })
             val directRequest = request("init_task", "init_cred", space = AddressSpace.TEXT_RELATIVE)
             val extracted = KernelExtractors.symbols().extract(directRequest, image)
             assertInstanceOf(ExtractionOutcome.Completed::class.java, extracted)
@@ -4030,7 +4030,7 @@ internal class SymbolProviderTest {
             val ready = assertInstanceOf(PreparationOutcome.Ready::class.java,
                 KernelResources.prepare(KernelSource.arm64Image(fileSource(Path.of(path)))))
             ready.resources().use { owner ->
-                val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single())
+                val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single { it is Arm64Image })
                 val events = ArrayList<KernelRecord>()
                 val outcome = KernelExtractors.scanSymbols(image,
                     SymbolSelection.ExactName("init_cred", SymbolFilter.any())) { events += it }
@@ -4754,7 +4754,7 @@ internal class SymbolProviderTest {
             val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, prepared,
                 "declaredSize=${declaredSize.toULong()}")
             ready.resources().use { owner ->
-                val resource = assertInstanceOf(Arm64Image::class.java, owner.resources().single())
+                val resource = assertInstanceOf(Arm64Image::class.java, owner.resources().single { it is Arm64Image })
                 val extracted = KernelExtractors.symbols().extract(request, resource)
                 assertInstanceOf(ExtractionOutcome.Completed::class.java, extracted)
                 val direct = (extracted as ExtractionOutcome.Completed<ProviderFactReport>).report()

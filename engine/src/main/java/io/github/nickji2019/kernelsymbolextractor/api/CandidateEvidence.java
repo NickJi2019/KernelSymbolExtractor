@@ -4,10 +4,19 @@ import java.util.List;
 
 /** One observation with direct references to its source and supporting observations. */
 public record CandidateEvidence(FactKind factKind, EvidenceMethod method, SourceAttempt source,
-        EvidenceLocation location, List<SupportObservation> supports) implements FactEvidence {
+        EvidenceLocation location, List<SupportObservation> supports,
+        java.util.Optional<CodeRuleObservation> codeRule) implements FactEvidence {
+    public CandidateEvidence(FactKind factKind, EvidenceMethod method, SourceAttempt source,
+            EvidenceLocation location, List<SupportObservation> supports) {
+        this(factKind, method, source, location, supports, java.util.Optional.empty());
+    }
     public CandidateEvidence {
         ModelSupport.require(factKind, "factKind");
         ModelSupport.require(method, "method");
+        ModelSupport.require(codeRule, "codeRule");
+        if (codeRule.isPresent() && (method.providerKind() != ProviderKind.ARM64_DISASSEMBLY
+                || codeRule.get().terminal() != CodeRuleObservation.Terminal.MATCH))
+            throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "codeRule");
         ModelSupport.require(source, "source");
         ModelSupport.require(location, "location");
         supports = ModelSupport.copyList(supports, "supports");

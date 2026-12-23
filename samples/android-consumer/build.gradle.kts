@@ -16,6 +16,7 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     compileOptions {
@@ -27,6 +28,7 @@ android {
 dependencies {
     implementation("io.github.nickji2019:kernel-symbol-extractor-android:$kseVersion")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }
 
 tasks.register("verifyResolvedKseArtifacts") {

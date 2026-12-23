@@ -86,12 +86,23 @@ final class CapstoneAarch64Decoder implements Aarch64Decoder {
     static Step decodeWire(long[] wire, int encodedWordLe, long pcBits) {
         if (wire == null || wire.length != 83) return new Step.Failed(Failure.DECODE_FAILED);
         if (wire[0] == 1) return new Step.Undecoded();
-        if (wire[0] != 0 || wire[1] < 0 || wire[1] > 26 || wire[2] < 0 || wire[2] > 8)
+        if (wire[0] != 0 || wire[1] < 0 || wire[1] > 41 || wire[2] < 0 || wire[2] > 8)
             return new Step.Failed(Failure.DECODE_FAILED);
         try {
+            long rawBits = Integer.toUnsignedLong(encodedWordLe);
+            if ((rawBits & 0xfc00_0000L) == 0x9400_0000L && wire[1] != 2)
+                return new Step.Failed(Failure.DECODE_FAILED);
+            if (rawBits == 0xd503245fL && wire[1] != 40)
+                return new Step.Failed(Failure.DECODE_FAILED);
+            long ldarClass = rawBits & 0xffff_fc00L;
+            if ((ldarClass == 0x88df_fc00L || ldarClass == 0xc8df_fc00L) && wire[1] != 41)
+                return new Step.Failed(Failure.DECODE_FAILED);
             Mnemonic mnemonic = mnemonic((int) wire[1]);
-            if (!validShape(mnemonic, wire, (int) wire[2]) ||
-                    wire[1] >= 24 && !validMoveWide(wire, encodedWordLe, (int) wire[1]))
+            if (mnemonic == Mnemonic.BL && !validBlDetail(wire, encodedWordLe, pcBits) ||
+                    !validShape(mnemonic, wire, (int) wire[2]) ||
+                    (wire[1] >= 24 && wire[1] <= 26 &&
+                            !validMoveWide(wire, encodedWordLe, (int) wire[1])) ||
+                    (wire[1] >= 27 && !validG1(wire, encodedWordLe, (int) wire[1])))
                 return new Step.Failed(Failure.DECODE_FAILED);
             List<Operand> operands = new ArrayList<>((int) wire[2]);
             for (int index = 0; index < wire[2]; index++)
@@ -102,6 +113,12 @@ final class CapstoneAarch64Decoder implements Aarch64Decoder {
         } catch (RuntimeException | LinkageError | OutOfMemoryError failure) {
             return new Step.Failed(Failure.DECODE_FAILED);
         }
+    }
+
+    private static boolean validBlDetail(long[] wire, int word, long pc) {
+        long bits = Integer.toUnsignedLong(word);
+        return (bits & 0xfc00_0000L) == 0x9400_0000L && wire[2] == 1 && wire[3] == 3 &&
+                wire[4] == target(word, pc, Mnemonic.BL) && allZero(wire, 5, wire.length);
     }
 
     private static boolean validMoveWide(long[] wire, int word, int wireId) {
@@ -124,6 +141,144 @@ final class CapstoneAarch64Decoder implements Aarch64Decoder {
                 wire[second + 9] == 0;
     }
 
+    private static boolean validG1(long[] wire, int word, int wireId) {
+        long bits = Integer.toUnsignedLong(word);
+        return switch (wireId) {
+            case 27 -> bits == 0xd503233fL && wire[2] == 0 && allZero(wire, 3, wire.length);
+            case 28 -> bits == 0xd50323bfL && wire[2] == 0 && allZero(wire, 3, wire.length);
+            case 29 -> (bits & 0xffe0001fL) == 0xd4200000L && wire[2] == 1 &&
+                    immediate(wire, 3, (bits >>> 5) & 0xffffL) && allZero(wire, 13, wire.length);
+            case 30 -> (bits & 0xffc00000L) == 0xf9800000L && wire[2] == 2 &&
+                    immediate(wire, 3, bits & 31L) && memory(wire, 13,
+                            xBase((int) ((bits >>> 5) & 31L)), -1,
+                            ((bits >>> 10) & 0xfffL) * 8L, 0, false) &&
+                    allZero(wire, 23, wire.length);
+            case 31 -> validLdxr(wire, bits);
+            case 32 -> validStxr(wire, bits);
+            case 33 -> (bits & 0xfffff0ffL) == 0xd50330bfL && wire[2] == 1 &&
+                    immediate(wire, 3, (bits >>> 8) & 15L) && allZero(wire, 13, wire.length);
+            case 34 -> validLdp(wire, bits);
+            case 35 -> logicalShifted(wire, bits, 0xea200000L, true);
+            case 36 -> logicalShifted(wire, bits, 0x2a000000L, false);
+            case 37 -> (bits & 0xffe0fc00L) == 0xc800fc00L && wire[2] == 3 &&
+                    register(wire, 3, wValue((int) ((bits >>> 16) & 31L))) &&
+                    register(wire, 13, xValue((int) (bits & 31L))) &&
+                    memory(wire, 23, xBase((int) ((bits >>> 5) & 31L)), -1,
+                            0, 0, false) && allZero(wire, 33, wire.length);
+            case 38 -> (bits & 0xffc00000L) == 0xb9800000L && wire[2] == 2 &&
+                    register(wire, 3, xValue((int) (bits & 31L))) &&
+                    memory(wire, 13, xBase((int) ((bits >>> 5) & 31L)), -1,
+                            ((bits >>> 10) & 0xfffL) * 4L, 0, false) &&
+                    allZero(wire, 23, wire.length);
+            case 39 -> (bits & 0xfffffc00L) == 0x92407c00L &&
+                    (bits & 31L) != 31L && ((bits >>> 5) & 31L) != 31L && wire[2] == 3 &&
+                    register(wire, 3, xValue((int) (bits & 31L))) &&
+                    register(wire, 13, xValue((int) ((bits >>> 5) & 31L))) &&
+                    immediate(wire, 23, 0xffff_ffffL) && allZero(wire, 33, wire.length);
+            case 40 -> bits == 0xd503245fL && wire[2] == 0 && allZero(wire, 3, wire.length);
+            case 41 -> validLdar(wire, bits);
+            default -> false;
+        };
+    }
+
+    private static boolean validLdar(long[] wire, long bits) {
+        long instructionClass = bits & 0xffff_fc00L;
+        boolean w32 = instructionClass == 0x88df_fc00L;
+        if (!w32 && instructionClass != 0xc8df_fc00L) return false;
+        int destination = (int) (bits & 31L);
+        return wire[2] == 2 && register(wire, 3,
+                w32 ? wValue(destination) : xValue(destination)) &&
+                memory(wire, 13, xBase((int) ((bits >>> 5) & 31L)), -1,
+                        0, 0, false) && allZero(wire, 23, wire.length);
+    }
+
+    private static boolean validLdxr(long[] wire, long bits) {
+        long instructionClass = bits & 0xfffffc00L;
+        boolean w32 = instructionClass == 0x885f7c00L;
+        if (!w32 && instructionClass != 0xc85f7c00L) return false;
+        int destination = (int) (bits & 31L);
+        return wire[2] == 2 && register(wire, 3,
+                w32 ? wValue(destination) : xValue(destination)) &&
+                memory(wire, 13, xBase((int) ((bits >>> 5) & 31L)), -1,
+                        0, 0, false) && allZero(wire, 23, wire.length);
+    }
+
+    private static boolean validStxr(long[] wire, long bits) {
+        long instructionClass = bits & 0xffe0fc00L;
+        boolean w32 = instructionClass == 0x88007c00L;
+        if (!w32 && instructionClass != 0xc8007c00L) return false;
+        int value = (int) (bits & 31L);
+        return wire[2] == 3 &&
+                register(wire, 3, wValue((int) ((bits >>> 16) & 31L))) &&
+                register(wire, 13, w32 ? wValue(value) : xValue(value)) &&
+                memory(wire, 23, xBase((int) ((bits >>> 5) & 31L)), -1,
+                        0, 0, false) && allZero(wire, 33, wire.length);
+    }
+
+    private static boolean logicalShifted(long[] wire, long bits, long expectedClass,
+            boolean x64) {
+        boolean shiftedXOrr = !x64 && (bits & 0xffe0fc00L) == 0xaa008000L;
+        if ((bits & 0xffe0fc00L) != (shiftedXOrr ? 0xaa008000L : expectedClass) ||
+                wire[2] != 3) return false;
+        int destination = (int) (bits & 31L);
+        int left = (int) ((bits >>> 5) & 31L);
+        int right = (int) ((bits >>> 16) & 31L);
+        if (!x64 && left == 31) return false;
+        boolean useXRegisters = x64 || shiftedXOrr;
+        return register(wire, 3, useXRegisters ? xValue(destination) : wValue(destination)) &&
+                register(wire, 13, useXRegisters ? xValue(left) : wValue(left)) &&
+                (shiftedXOrr ? shiftedRegister(wire, 23, xValue(right), 1, 32) :
+                        register(wire, 23, useXRegisters ? xValue(right) : wValue(right))) &&
+                allZero(wire, 33, wire.length);
+    }
+
+    private static boolean validLdp(long[] wire, long bits) {
+        boolean offset = (bits & 0xffc00000L) == 0xa9400000L;
+        boolean postIndex = (bits & 0xffc00000L) == 0xa8c00000L;
+        if ((!offset && !postIndex) || wire[2] != 3) return false;
+        long imm7 = (bits >>> 15) & 0x7fL;
+        if ((imm7 & 0x40L) != 0) imm7 -= 0x80L;
+        return register(wire, 3, xValue((int) (bits & 31L))) &&
+                register(wire, 13, xValue((int) ((bits >>> 10) & 31L))) &&
+                memory(wire, 23, xBase((int) ((bits >>> 5) & 31L)), -1,
+                        imm7 * 8L, postIndex ? 2 : 0, postIndex) &&
+                allZero(wire, 33, wire.length);
+    }
+
+    private static boolean register(long[] wire, int start, long encoded) {
+        return wire[start] == 1 && wire[start + 1] == encoded &&
+                allZero(wire, start + 2, start + 10);
+    }
+
+    private static boolean shiftedRegister(long[] wire, int start, long encoded, int shift,
+            int amount) {
+        return wire[start] == 1 && wire[start + 1] == encoded &&
+                wire[start + 2] == shift && wire[start + 3] == amount &&
+                allZero(wire, start + 4, start + 10);
+    }
+
+    private static boolean immediate(long[] wire, int start, long value) {
+        return wire[start] == 2 && wire[start + 1] == value &&
+                allZero(wire, start + 2, start + 10);
+    }
+
+    private static boolean memory(long[] wire, int start, long base, long index,
+            long displacement, int addressing, boolean writeback) {
+        return wire[start] == 4 && wire[start + 1] == base && wire[start + 2] == index &&
+                wire[start + 3] == displacement && wire[start + 4] == addressing &&
+                wire[start + 5] == (writeback ? 1 : 0) &&
+                allZero(wire, start + 6, start + 10);
+    }
+
+    private static boolean allZero(long[] wire, int start, int end) {
+        for (int index = start; index < end; index++) if (wire[index] != 0) return false;
+        return true;
+    }
+
+    private static long xValue(int number) { return number | 32L | (number == 31 ? 128L : 0L); }
+    private static long wValue(int number) { return number | (number == 31 ? 128L : 0L); }
+    private static long xBase(int number) { return number | 32L | (number == 31 ? 64L : 0L); }
+
     private static boolean validShape(Mnemonic mnemonic, long[] wire, int count) {
         if (mnemonic == Mnemonic.MOVZ || mnemonic == Mnemonic.MOVN || mnemonic == Mnemonic.MOVK)
             return count == 2 && wire[3] == 1 && wire[13] == 6;
@@ -134,6 +289,17 @@ final class CapstoneAarch64Decoder implements Aarch64Decoder {
             case BR, BLR, RET -> new int[]{1};
             case CASA -> new int[]{1, 1, 4};
             case STSET, STCLR -> new int[]{1, 4};
+            case PACIASP, AUTIASP, BTI -> new int[]{};
+            case BRK, DMB -> new int[]{2};
+            case PRFM -> new int[]{2, 4};
+            case LDXR -> new int[]{1, 4};
+            case STXR -> new int[]{1, 1, 4};
+            case LDP -> new int[]{1, 1, 4};
+            case BICS, ORR -> new int[]{1, 1, 1};
+            case STLXR -> new int[]{1, 1, 4};
+            case LDRSW -> new int[]{1, 4};
+            case AND -> new int[]{1, 1, 2};
+            case LDAR -> new int[]{1, 4};
             default -> null;
         };
         if (expected == null) return true;
@@ -254,6 +420,21 @@ final class CapstoneAarch64Decoder implements Aarch64Decoder {
             case 24 -> Mnemonic.MOVZ;
             case 25 -> Mnemonic.MOVN;
             case 26 -> Mnemonic.MOVK;
+            case 27 -> Mnemonic.PACIASP;
+            case 28 -> Mnemonic.AUTIASP;
+            case 29 -> Mnemonic.BRK;
+            case 30 -> Mnemonic.PRFM;
+            case 31 -> Mnemonic.LDXR;
+            case 32 -> Mnemonic.STXR;
+            case 33 -> Mnemonic.DMB;
+            case 34 -> Mnemonic.LDP;
+            case 35 -> Mnemonic.BICS;
+            case 36 -> Mnemonic.ORR;
+            case 37 -> Mnemonic.STLXR;
+            case 38 -> Mnemonic.LDRSW;
+            case 39 -> Mnemonic.AND;
+            case 40 -> Mnemonic.BTI;
+            case 41 -> Mnemonic.LDAR;
             default -> throw new IllegalArgumentException("mnemonic");
         };
     }

@@ -3,7 +3,19 @@ package io.github.nickji2019.kernelsymbolextractor.api;
 import java.util.List;
 import java.util.Optional;
 
-/** A bounded supporting observation nested under the candidate it supports. */
+/**
+ * An observation nested in a candidate's evidence. Follow {@link #supports()}
+ * to inspect the observations behind this one. A result can also expose
+ * separate query results through {@link FactResult#supportingFacts()}.
+ *
+ * @param query the query addressed by this observation
+ * @param value the observed value
+ * @param method the evidence method used for the observation
+ * @param location where the evidence was observed
+ * @param source the source attempt, when explicitly recorded
+ * @param supports observations supporting this one
+ * @param dependencyLink the associated query and candidate, when recorded
+ */
 public record SupportObservation(FactQuery<?> query, FactValue value, EvidenceMethod method,
         EvidenceLocation location, Optional<SourceAttempt> source, List<SupportObservation> supports,
         Optional<DependencyLink> dependencyLink) {
@@ -44,6 +56,7 @@ public record SupportObservation(FactQuery<?> query, FactValue value, EvidenceMe
             throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "dependencyLink");
     }
 
+    /** @return the family of this observation's evidence method */
     public EvidenceFamily family() { return method.family(); }
 
     @Override public boolean equals(Object other) { return SupportStructure.equals(this, other); }

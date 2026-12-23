@@ -33,6 +33,7 @@ final class PhysicalLayoutSmoke {
         PreparationOutcome preparation = KernelResources.prepare(KernelSource.elfWithDeviceTrees(elfSource));
         if (!(preparation instanceof PreparationOutcome.Ready ready))
             throw new IllegalStateException("prepared ELF DeviceTree did not complete: " + preparation);
+        FactReport report;
         try (PreparedResources prepared = ready.resources()) {
             FdtBlob blob = prepared.resources().stream().map(FdtBlob.class::cast).findFirst().orElseThrow();
             ExtractionOutcome<CombinedFactReport> outcome = AndroidKernelExtractors.analyzer().analyzePrepared(
@@ -41,7 +42,7 @@ final class PhysicalLayoutSmoke {
             if (!(outcome instanceof ExtractionOutcome.Completed<CombinedFactReport> completed))
                 throw new IllegalStateException("blocking prepared PhysicalLayout analysis did not complete: " + outcome);
 
-            FactReport report = completed.report();
+            report = completed.report();
             FactResult<FactValue.PhysicalRegionValue> result = report.result(region);
             if (result.state() != FactState.VALUE || !result.complete() || result.candidates().size() != 1)
                 throw new IllegalStateException("Kernel region result: " + result.state());
@@ -91,6 +92,21 @@ final class PhysicalLayoutSmoke {
         } catch (IOException failure) {
             throw new IllegalStateException("could not close prepared PhysicalLayout fixture", failure);
         }
+
+        var merged = CombinedFactReport.merge(report.request(), report.producer(), List.of(report));
+        var original = report.result(region).supportingFacts().get(0);
+        var result = merged.result(region);
+        if (!result.usable() || result.supportingFacts().size() != 1)
+            throw new IllegalStateException("region or its supporting fact was lost after close");
+        var support = result.supportingFacts().get(0);
+        var candidate = support.result().candidates().get(0);
+        if (!support.query().equals(original.query())
+                || candidate.evidence().get(0).source() != original.result().candidates().get(0).evidence().get(0).source()
+                || !(candidate.value() instanceof FactValue.DeviceTreePropertyValue property)
+                || !java.util.Arrays.equals(payload, property.bytes()))
+            throw new IllegalStateException("merge changed the payload or its source after close");
+        assertNoCandidate(merged.result(load));
+        assertNoCandidate(merged.result(offset));
     }
 
     private static void assertNoCandidate(FactResult<?> result) {
@@ -120,7 +136,8 @@ final class PhysicalLayoutSmoke {
         beginNode(structure, "uefi");
         beginNode(structure, "uefiplat");
         word(structure, 3); word(structure, payload.length); word(structure, 0);
-        structure.writeBytes(payload); align(structure);
+        structure.write(payload, 0, payload.length);
+        align(structure);
         word(structure, 2); word(structure, 2); word(structure, 2); word(structure, 2); word(structure, 9);
         byte[] strings = "payload\0".getBytes(StandardCharsets.US_ASCII);
         int structureOffset = 56;
@@ -134,13 +151,15 @@ final class PhysicalLayoutSmoke {
 
     private static void beginNode(ByteArrayOutputStream structure, String name) {
         word(structure, 1);
-        structure.writeBytes((name + "\0").getBytes(StandardCharsets.US_ASCII));
+        byte[] bytes = (name + "\0").getBytes(StandardCharsets.US_ASCII);
+        structure.write(bytes, 0, bytes.length);
         align(structure);
     }
 
     private static void align(ByteArrayOutputStream out) { while ((out.size() & 3) != 0) out.write(0); }
     private static void word(ByteArrayOutputStream out, int value) {
-        out.writeBytes(ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(value).array());
+        byte[] bytes = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(value).array();
+        out.write(bytes, 0, bytes.length);
     }
 
     private static ArtifactSource source(byte[] bytes) {

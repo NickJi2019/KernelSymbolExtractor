@@ -4,7 +4,17 @@ import java.util.List;
 import java.util.Collection;
 import java.util.ArrayList;
 
-/** One distinct typed value and all evidence that produced it. */
+/**
+ * One distinct value and the evidence for it. A candidate can satisfy the
+ * query's policy while another candidate conflicts with it. Check the enclosing
+ * {@link FactResult#usable()} before consuming a value.
+ *
+ * @param <T> the value type declared by the query
+ * @param value the value shared by the observations in this candidate
+ * @param evidenceLevel classification of the evidence by method family and recipe
+ * @param policySatisfied whether this candidate's evidence meets the query's requirements
+ * @param evidence nonempty list of observations supporting the value
+ */
 public record ValueCandidate<T extends FactValue>(T value, VerificationLevel evidenceLevel,
         boolean policySatisfied, List<FactEvidence> evidence) {
     public ValueCandidate(T value, VerificationLevel evidenceLevel, boolean policySatisfied,

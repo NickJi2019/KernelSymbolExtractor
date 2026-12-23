@@ -15,7 +15,10 @@ import java.util.List;
 public final class KernelScan {
     private KernelScan() {}
 
-    /** Same-version bridge for explicitly selected BTF container scans. */
+    /**
+     * Same-version bridge for explicitly selected BTF container scans.
+     * @hidden
+     */
     @InternalEngineApi
     public static ExtractionOutcome<AnalysisSummary> scanBtfSourceInternal(
             AnalysisRequest request, ArtifactSource source, SourceKind kind,
@@ -154,7 +157,10 @@ public final class KernelScan {
         return result;
     }
 
-    /** Direct Code scan over one admitted prepared ARM64 Image resource. */
+    /**
+     * Direct Code scan over one admitted prepared ARM64 Image resource.
+     * @hidden
+     */
     @InternalEngineApi
     public static ExtractionOutcome<CodeScanSummary> scanPreparedCode(Arm64Image image,
             UInt64 textImageOffset, CodeRange range, KernelRecordSink sink,
@@ -219,7 +225,10 @@ public final class KernelScan {
         return result;
     }
 
-    /** Same-version Android bridge for one caller-bounded call-argument analysis. */
+    /**
+     * Same-version Android bridge for one caller-bounded call-argument analysis.
+     * @hidden
+     */
     @InternalEngineApi
     public static ExtractionOutcome<CodeCallArgumentReport> analyzeCodeCallArgumentInternal(
             Arm64Image image, CodeCallArgumentQuery query, Aarch64Decoder.Factory factory) {
@@ -256,7 +265,10 @@ public final class KernelScan {
         return result;
     }
 
-    /** Same-version Android bridge for one bounded relation analysis over a prepared Image. */
+    /**
+     * Same-version Android bridge for one bounded relation analysis over a prepared Image.
+     * @hidden
+     */
     @InternalEngineApi
     public static ExtractionOutcome<CodeMemberRelationReport> analyzeCodeMemberRelationsInternal(
             Arm64Image image, CodeMemberRelationQuery query, Aarch64Decoder.Factory factory) {
@@ -298,7 +310,10 @@ public final class KernelScan {
         return result;
     }
 
-    /** Same-version Android bridge; the public consumer entry is AndroidKernelExtractors.scanCode. */
+    /**
+     * Same-version Android bridge; the public consumer entry is AndroidKernelExtractors.scanCode.
+     * @hidden
+     */
     @InternalEngineApi
     public static ExtractionOutcome<CodeScanSummary> scanCodeInternal(CodeInput input,
             CodeRange range, KernelRecordSink sink, Aarch64Decoder.Factory factory) {
@@ -375,7 +390,7 @@ public final class KernelScan {
             Runnable beforeBorrow, PreparedSymbolScanForTest testScan) {
         if (selection == null || sink == null) return rejected("request.invalid");
         if (resource == null || !(resource instanceof SymbolText || resource instanceof ElfSymbolTable
-                        || resource instanceof Arm64Image)) return rejected("symbol.input_invalid");
+                        || resource instanceof Arm64Image || resource instanceof EmbeddedKallsymsTable)) return rejected("symbol.input_invalid");
         if (Thread.currentThread().isInterrupted())
             return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
         RecordProtocolSink checked;

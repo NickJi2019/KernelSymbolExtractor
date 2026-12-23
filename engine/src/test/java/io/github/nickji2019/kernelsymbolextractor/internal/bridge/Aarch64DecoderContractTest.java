@@ -35,7 +35,7 @@ final class Aarch64DecoderContractTest {
             }
             count++;
         }
-        assertEquals(22, count);
+        assertEquals(39, count);
         assertInstanceOf(Aarch64Decoder.CloseResult.Closed.class, decoder.close());
         assertInstanceOf(Aarch64Decoder.CloseResult.Closed.class, decoder.close());
         assertEquals(Aarch64Decoder.Failure.CLOSED,
@@ -69,7 +69,13 @@ final class Aarch64DecoderContractTest {
                 Aarch64Decoder.Mnemonic.TBNZ, Aarch64Decoder.Mnemonic.BR,
                 Aarch64Decoder.Mnemonic.BLR, Aarch64Decoder.Mnemonic.RET,
                 Aarch64Decoder.Mnemonic.CASA, Aarch64Decoder.Mnemonic.STSET,
-                Aarch64Decoder.Mnemonic.STCLR)) {
+                Aarch64Decoder.Mnemonic.STCLR, Aarch64Decoder.Mnemonic.PACIASP,
+                Aarch64Decoder.Mnemonic.AUTIASP, Aarch64Decoder.Mnemonic.BRK,
+                Aarch64Decoder.Mnemonic.PRFM, Aarch64Decoder.Mnemonic.LDXR,
+                Aarch64Decoder.Mnemonic.STXR, Aarch64Decoder.Mnemonic.DMB,
+                Aarch64Decoder.Mnemonic.LDP, Aarch64Decoder.Mnemonic.BICS,
+                Aarch64Decoder.Mnemonic.ORR, Aarch64Decoder.Mnemonic.STLXR,
+                Aarch64Decoder.Mnemonic.AND, Aarch64Decoder.Mnemonic.LDAR)) {
             CodeWordRecord.Decode.Recognized hit = assertInstanceOf(
                     CodeWordRecord.Decode.Recognized.class, CodeDecoderProjection.project(
                             0, 0x1000, 0, new Aarch64Decoder.Step.Decoded(
@@ -105,6 +111,19 @@ final class Aarch64DecoderContractTest {
                 case 0xf9000420, 0xf81f8c20 -> Mnemonic.STR;
                 case 0xc89ffc20 -> Mnemonic.STLR;
                 case 0xaa0103e0, 0x2a1f03e0 -> Mnemonic.MOV;
+                case 0xd503233f -> Mnemonic.PACIASP;
+                case 0xd50323bf -> Mnemonic.AUTIASP;
+                case 0xd43fffe0 -> Mnemonic.BRK;
+                case 0xf9800800 -> Mnemonic.PRFM;
+                case 0xc85f7c20 -> Mnemonic.LDXR;
+                case 0xc8027c83 -> Mnemonic.STXR;
+                case 0xd5033bbf -> Mnemonic.DMB;
+                case 0xa9400440, 0xa8c10440 -> Mnemonic.LDP;
+                case 0xea29011f -> Mnemonic.BICS;
+                case 0x2a080128 -> Mnemonic.ORR;
+                case 0xc80afe68 -> Mnemonic.STLXR;
+                case 0x92407c22 -> Mnemonic.AND;
+                case 0xc8dffd53, 0x88dfffe3, 0xc8dffc3f, 0x88dfffff -> Mnemonic.LDAR;
                 default -> Mnemonic.OTHER;
             };
             return new Step.Decoded(new Instruction(pc, mnemonic, List.of()));

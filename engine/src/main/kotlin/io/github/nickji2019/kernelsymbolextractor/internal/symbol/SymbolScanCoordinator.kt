@@ -29,7 +29,7 @@ internal object SymbolScanCoordinator {
                     ExtractionFailure(StableCode("request.invalid"), StableCode("symbol.input_invalid")))
             }
             is ElfSymbolTable -> SymbolInput.Vmlinux(root)
-            is Arm64Image -> when (resource.origin().sourceKind()) {
+            is Arm64Image, is EmbeddedKallsymsTable -> when (resource.origin().sourceKind()) {
                 SourceKind.ANDROID_BOOT -> SymbolInput.AndroidBoot(root)
                 SourceKind.ARM64_IMAGE -> SymbolInput.Arm64Image(root)
                 else -> return ExtractionOutcome.Rejected(RejectionStage.REQUEST_VALIDATION,
@@ -158,24 +158,25 @@ internal object SymbolScanCoordinator {
                                         visitor(rootElfEntry(entry, direct))
                                     }
                             }
-                            is Arm64Image -> {
-                                if (direct.declaredImageSize()?.toBits() == 0L) {
+                            is Arm64Image, is EmbeddedKallsymsTable -> {
+                                val parent = direct as? Arm64Image ?: (direct as EmbeddedKallsymsTable).image()
+                                if (parent.declaredImageSize()?.toBits() == 0L) {
                                     SymbolSourceData(SourceState.FORMAT_UNSUPPORTED,
                                         "symbol.image_size_unavailable", origin.format(), knownSize,
                                         kind, space, steps = origin.steps())
                                 } else {
-                                    val image = EmbeddedImage(source, direct.size(),
-                                        direct.declaredImageSize()?.toBits() ?: direct.size(),
-                                        direct.endianness(), origin.format(), origin.steps())
-                                    if (selection is SymbolSelection.Neighbor &&
-                                        selection.space() == AddressSpace.TEXT_RELATIVE)
-                                        EmbeddedKallsymsParser.walkTokenStreaming(image, kind, checkpoint,
-                                            ::accept, selection,
-                                            onValidatedTextAnchor = { anchor -> textAnchor = anchor })
-                                    else walkWithAnchor { visitor ->
-                                        EmbeddedKallsymsParser.walkTokenStreaming(image, kind,
-                                            checkpoint, visitor, selection)
-                                    }
+                                    val image = EmbeddedImage(source, parent.size(),
+                                        parent.declaredImageSize()?.toBits() ?: parent.size(),
+                                        parent.endianness(), origin.format(), origin.steps())
+                                    fun walkLocated(visitor: (SymbolEntry) -> Unit,
+                                        anchor: ((Long) -> Unit)? = null): SymbolSourceData =
+                                        if (direct is EmbeddedKallsymsTable) EmbeddedKallsymsParser.walkTable(direct,
+                                            image, kind, checkpoint, visitor, selection, anchor)
+                                        else EmbeddedKallsymsParser.walkPrepared(parent,
+                                            image, kind, checkpoint, visitor, selection, anchor)
+                                    if (selection is SymbolSelection.Neighbor && selection.space() == AddressSpace.TEXT_RELATIVE)
+                                        walkLocated(::accept) { anchor -> textAnchor = anchor }
+                                    else walkWithAnchor { visitor -> walkLocated(visitor) }
                                 }
                             }
                             else -> return SymbolSourceData(SourceState.FORMAT_UNSUPPORTED,

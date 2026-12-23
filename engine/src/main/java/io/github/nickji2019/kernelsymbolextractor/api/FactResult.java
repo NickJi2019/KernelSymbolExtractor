@@ -3,7 +3,30 @@ package io.github.nickji2019.kernelsymbolextractor.api;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import java.util.List;
 
-/** Typed candidate result for one requested kernel fact. */
+/**
+ * The result for one query. Use {@link #usable()} to decide whether to take
+ * the sole candidate's value. The state, completeness and evidence answer
+ * different questions.
+ *
+ * <p>A {@link FactState#VALUE} result has one candidate. It can still be
+ * incomplete or have insufficient evidence for the requested policy. Conversely,
+ * a complete search can end with no candidate or with conflicting values.
+ * A conflict in a supporting fact can also leave a result in conflict even
+ * when it has fewer than two candidates of its own.
+ *
+ * <p>For {@link FactState#PARTIAL}, the ordinary candidate list is empty.
+ * Inspect {@link #recoveredCandidates()} for observations retained from
+ * damaged input and {@link #diagnostics()} for details.
+ *
+ * @param <T> the value type declared by the query
+ * @param state the query's outcome after accounting for supporting facts
+ * @param complete whether coverage is complete for this query and its supporting facts
+ * @param candidates distinct values and their evidence, with no preference implied by order
+ * @param attempts query-specific records of provider, source or missing-input outcomes
+ * @param diagnostics distinct diagnostic codes, including those from supporting facts
+ * @param supportingFacts results used to derive or explain this result
+ * @param recoveredCandidates observations retained with their recovery and damage information
+ */
 public record FactResult<T extends FactValue>(FactState state, boolean complete,
         List<ValueCandidate<T>> candidates, List<FactAttempt> attempts,
         List<StableCode> diagnostics, List<SupportingFact<?>> supportingFacts,
@@ -60,6 +83,13 @@ public record FactResult<T extends FactValue>(FactState state, boolean complete,
             throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "result");
     }
 
+    /**
+     * Tests whether this result supplies a value under the query's verification policy.
+     * A recovered observation alone cannot satisfy this check.
+     *
+     * @return true only for a complete {@link FactState#VALUE} result whose sole
+     *         candidate satisfies the policy
+     */
     public boolean usable() {
         return state == FactState.VALUE && complete && !candidates.isEmpty() && candidates.get(0).policySatisfied();
     }

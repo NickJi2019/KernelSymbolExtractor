@@ -10,6 +10,21 @@ import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.android.AndroidKernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.Aarch64Decoder;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.CodeDecoderProjection;
+import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeControlFlow;
+import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeFixedBudgetLedger;
+import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeFixedControlFlowGraph;
+import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeFixedDataflowResult;
+import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeFixedEdge;
+import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeFixedEdgeKind;
+import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeFixedNode;
+import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeFixedObservation;
+import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeFixedTraceResult;
+import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeFixedTraceSnapshot;
+import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeFixedTraceValue;
+import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeInstructionEffect;
+import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeInstructionEffects;
+import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeTaskDataflow;
+import io.github.nickji2019.kernelsymbolextractor.internal.code.MemoryDirection;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -31,14 +46,18 @@ import java.security.MessageDigest;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import kotlin.Unit;
 
 @RunWith(AndroidJUnit4.class)
 public final class CapstoneAndroidLoadTest {
@@ -49,6 +68,197 @@ public final class CapstoneAndroidLoadTest {
             "9448f9d78460a07a2be3abb71786c75178c2c78a7fb394e3beb8d91fe26a1713";
     private static final String MONDRIAN_KALLSYMS_SHA256 =
             "624aba99c83eb111577220ec7d99bfda075385d8de38764da95b576294c9adf2";
+    private static final String R2_G4_IMAGE_SHA256 =
+            "ab8c4114a9f2dddf811ca3fb0b56ff006ef212bdf2dfed1b1559699f5406bce9";
+    private static final long R2_G4_COMMIT_START = 0xe2444L;
+    private static final long R2_G4_COMMIT_END = 0xe274cL;
+    private static final long R2_G4_PREPARE_START = 0xe1e9cL;
+    private static final long R2_G4_PREPARE_END = 0xe2198L;
+
+    /** Real-image census: expected profile values are deliberately absent from this test. */
+    @Test public void sonyDirectBuiltinAndMetadataCensus() throws Exception {
+        android.os.Bundle args = InstrumentationRegistry.getArguments();
+        String runId = requireArgument(args, "kseRunId");
+        String fixtureSha = requireArgument(args, "fixtureSha256");
+        assertEquals(SONY_BOOT_SHA256, fixtureSha);
+        org.json.JSONObject output = new org.json.JSONObject()
+                .put("request_revision", "sony-direct-all15-v1").put("run_id", runId)
+                .put("fixture_sha256", fixtureSha).put("encoded_words_policy", "REDACTED")
+                .put("library_artifact_sha256", requireArgument(args, "kseLibraryArtifactSha256"))
+                .put("instrumentation_apk_sha256", requireArgument(args, "kseInstrumentationApkSha256"))
+                .put("android_api", android.os.Build.VERSION.SDK_INT)
+                .put("abi", new org.json.JSONArray(java.util.Arrays.asList(android.os.Build.SUPPORTED_ABIS)))
+                .put("profile_used_as_input", false);
+        File boot = null;
+        File reportFile = new File(InstrumentationRegistry.getInstrumentation().getContext().getCacheDir(),
+                "sony-direct-" + runId + ".json");
+        try {
+            java.util.ArrayList<Aarch64Decoder.Factory> factories = new java.util.ArrayList<>();
+            for (Aarch64Decoder.Factory factory : java.util.ServiceLoader.load(Aarch64Decoder.Factory.class,
+                    KernelExtractors.class.getClassLoader())) factories.add(factory);
+            assertEquals("real installed decoder factory count", 1, factories.size());
+            output.put("native_factory", factories.get(0).getClass().getName());
+            Aarch64Decoder.OpenResult opened = factories.get(0).open();
+            assertTrue("packaged native decoder unavailable: " + opened, opened instanceof Aarch64Decoder.OpenResult.Ready);
+            assertTrue(((Aarch64Decoder.OpenResult.Ready) opened).decoder().close() instanceof Aarch64Decoder.CloseResult.Closed);
+            output.put("native_open_close", "SUCCESS");
+            boot = copyStagedFixture(InstrumentationRegistry.getInstrumentation(),
+                    requireArgument(args, "kseFixturePath"), runId);
+            assertEquals("staged boot hash", fixtureSha, sha256(boot));
+            output.put("fixture_byte_count", boot.length());
+            java.util.LinkedHashSet<FactQuery<?>> queries = new java.util.LinkedHashSet<>();
+            java.util.TreeSet<String> names = new java.util.TreeSet<>(List.of("_text", "init_task", "init_cred",
+                    "empty_zero_page", "root_task_group", "selinux_blob_sizes", "security_hook_heads",
+                    "nfulnl_logger", "sysctl_bootid", "selinux_state", "loggers"));
+            for (CodeRule rule : CodeRules.builtin().rules()) {
+                BuiltinCodeRule builtin = (BuiltinCodeRule) rule;
+                String member = builtin.target().memberPath().get(0);
+                queries.add(FactQuery.memberOffset("task_struct", member));
+                queries.add(FactQuery.memberOffset("task_struct", member, ProviderKind.BTF));
+                for (CodeFunctionRequirement function : builtin.functions()) names.addAll(function.symbolNames());
+            }
+            for (String name : names) queries.add(FactQuery.symbol(name, AddressSpace.TEXT_RELATIVE, ProviderKind.SYMBOL));
+            queries.add(FactQuery.symbol("_text", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL));
+            for (String type : List.of("task_struct", "cred", "mm_struct")) queries.add(FactQuery.typeSize(type, ProviderKind.BTF));
+            for (String member : List.of("usage", "cap_inheritable", "cap_permitted", "cap_effective", "cap_bset",
+                    "cap_ambient", "user", "user_ns", "group_info")) queries.add(FactQuery.memberOffset("cred", member, ProviderKind.BTF));
+            AtomicInteger opens = new AtomicInteger(), closes = new AtomicInteger();
+            ArtifactSource delegate = fileSource(boot);
+            ArtifactSource counted = () -> {
+                ArtifactSource.ReadLease lease = delegate.openRead();
+                opens.incrementAndGet();
+                return new ArtifactSource.ReadLease() {
+                    public long size() { return lease.size(); }
+                    public ByteChunk readFully(long offset, int length) throws IOException { return lease.readFully(offset, length); }
+                    public void close() throws IOException { try { lease.close(); } finally { closes.incrementAndGet(); } }
+                };
+            };
+            long started = android.os.SystemClock.elapsedRealtime();
+            CombinedFactReport report = KernelExtractors.extract(KernelSource.androidBoot(counted), queries.toArray(new FactQuery<?>[0]));
+            output.put("elapsed_ms", android.os.SystemClock.elapsedRealtime() - started)
+                    .put("terminal", "COMPLETED").put("producer", report.producer().toString())
+                    .put("source_opens", opens.get()).put("source_closes", closes.get());
+            org.json.JSONArray facts = new org.json.JSONArray();
+            for (FactQuery<?> query : report.request().queries()) {
+                FactResult<?> result = report.result(query);
+                facts.put(new org.json.JSONObject().put("query", directQueryJson(query)).put("result", directResultJson(result)));
+                if (query instanceof FactQuery.MemberOffset member && member.typeName().equals("task_struct")
+                        && member.providers().equals(ProviderSelection.allApplicable()))
+                    System.out.println("KSE_SONY_DIRECT_MEMBER member=" + member.memberPath().get(0)
+                            + " state=" + result.state() + " complete=" + result.complete()
+                            + " usable=" + result.usable() + " candidates=" + result.candidates().size());
+            }
+            output.put("facts", facts);
+            org.json.JSONArray providers = new org.json.JSONArray();
+            for (ProviderAttempt attempt : report.attempts()) providers.put(directProviderJson(attempt));
+            output.put("provider_attempts", providers);
+            org.json.JSONArray sources = new org.json.JSONArray();
+            for (SourceAttempt source : report.sources()) sources.put(directSourceJson(source));
+            output.put("sources", sources);
+            assertEquals("one direct call source acquisition", 1, opens.get());
+            assertEquals("direct call closed its lease", opens.get(), closes.get());
+        } catch (Exception | Error failure) {
+            output.put("terminal", "THREW").put("exception_class", failure.getClass().getName())
+                    .put("exception_message", String.valueOf(failure.getMessage()));
+            if (failure instanceof KernelExtractionException extraction) output.put("exception_phase", extraction.phase())
+                    .put("exception_code", extraction.code()).put("exception_detail", extraction.detailCode());
+            throw failure;
+        } finally {
+            try (FileOutputStream file = new FileOutputStream(reportFile)) {
+                file.write(output.toString(2).getBytes(StandardCharsets.UTF_8));
+            }
+            System.out.println("KSE_SONY_DIRECT_REPORT file=" + reportFile.getName() + " terminal=" + output.optString("terminal"));
+            if (boot != null) assertTrue("private input cleanup", boot.delete());
+        }
+    }
+    private static org.json.JSONObject directQueryJson(FactQuery<?> query) throws Exception {
+        org.json.JSONObject value = new org.json.JSONObject().put("fact_kind", query.factKind())
+                .put("scope", query.scope().toString()).put("providers", query.providers().toString());
+        if (query instanceof FactQuery.MemberOffset member) value.put("type", member.typeName()).put("member", String.join(".", member.memberPath()));
+        else if (query instanceof FactQuery.TypeSize size) value.put("type", size.typeName());
+        else if (query instanceof FactQuery.SymbolLookup symbol) value.put("symbol", symbol.symbolName()).put("address_space", symbol.addressSpace());
+        return value;
+    }
+    private static org.json.JSONObject directProviderJson(ProviderAttempt attempt) throws Exception {
+        return new org.json.JSONObject().put("kind", attempt.kind()).put("terminal", attempt.terminal()).put("reason", attempt.reason().value());
+    }
+    private static org.json.JSONObject directSourceJson(SourceAttempt source) throws Exception {
+        return new org.json.JSONObject().put("kind", source.sourceKind()).put("format", source.detectedFormat())
+                .put("state", source.state()).put("reason", source.reason().value()).put("provider", directProviderJson(source.providerAttempt()));
+    }
+    private static org.json.JSONObject directResultJson(FactResult<?> result) throws Exception {
+        org.json.JSONObject value = new org.json.JSONObject().put("state", result.state()).put("complete", result.complete()).put("usable", result.usable());
+        org.json.JSONArray candidates = new org.json.JSONArray();
+        for (ValueCandidate<?> candidate : result.candidates()) {
+            FactValue fact = candidate.value();
+            org.json.JSONObject item = new org.json.JSONObject().put("evidence_level", candidate.evidenceLevel()).put("policy_satisfied", candidate.policySatisfied());
+            UInt64 number = fact instanceof FactValue.OffsetValue offset ? offset.value() : ((FactValue.AddressValue) fact).value();
+            item.put("unsigned_value", number.toString()).put("hex_value", "0x" + Long.toUnsignedString(number.toBits(), 16));
+            org.json.JSONArray evidence = new org.json.JSONArray();
+            for (FactEvidence observation : candidate.evidence()) {
+                org.json.JSONObject record = new org.json.JSONObject().put("provider", observation.providerKind())
+                        .put("family", observation.family()).put("recipe", observation.method().recipeCode().value()).put("source", directSourceJson(observation.source()));
+                if (observation instanceof CandidateEvidence from && from.codeRule().isPresent()) record.put("code_rule", directRuleJson(from.codeRule().get()));
+                evidence.put(record);
+            }
+            candidates.put(item.put("evidence", evidence));
+        }
+        value.put("candidates", candidates);
+        org.json.JSONArray attempts = new org.json.JSONArray();
+        for (FactAttempt attempt : result.attempts()) {
+            org.json.JSONObject item = new org.json.JSONObject().put("state", attempt.state()).put("reason", attempt.reason().value());
+            if (attempt instanceof FactAttempt.FromSource from) {
+                item.put("source", directSourceJson(from.source()));
+                if (from.codeRule().isPresent()) item.put("code_rule", directRuleJson(from.codeRule().get()));
+            } else if (attempt instanceof FactAttempt.FromProvider from) {
+                item.put("provider", directProviderJson(from.provider()));
+                if (from.codeRule().isPresent()) item.put("code_rule", directRuleJson(from.codeRule().get()));
+            }
+            attempts.put(item);
+        }
+        value.put("attempts", attempts);
+        org.json.JSONArray diagnostics = new org.json.JSONArray();
+        for (var diagnostic : result.diagnostics()) diagnostics.put(diagnostic.value());
+        value.put("diagnostics", diagnostics);
+        org.json.JSONArray supporting = new org.json.JSONArray();
+        for (SupportingFact<?> support : result.supportingFacts()) supporting.put(new org.json.JSONObject()
+                .put("query", directQueryJson(support.query())).put("result", directResultJson(support.result())));
+        value.put("supporting_facts", supporting);
+        org.json.JSONArray recovered = new org.json.JSONArray();
+        for (RecoveredCandidate<?> candidate : result.recoveredCandidates()) recovered.put(new org.json.JSONObject()
+                .put("value", candidate.value().toString()).put("source", directSourceJson(candidate.evidence().source()))
+                .put("damage", candidate.damage().toString()));
+        return value.put("recovered_candidates", recovered);
+    }
+    private static org.json.JSONObject directRuleJson(CodeRuleObservation rule) throws Exception {
+        org.json.JSONObject value = new org.json.JSONObject().put("rule", rule.rule().toString())
+                .put("terminal", rule.terminal()).put("complete", rule.complete()).put("instruction_count", rule.instructions().size());
+        org.json.JSONArray sites = new org.json.JSONArray();
+        for (CodeWordRecord instruction : rule.instructions()) sites.put(new org.json.JSONObject()
+                .put("pc", "0x" + Long.toUnsignedString(instruction.textRelativePc().toBits(), 16))
+                .put("image_offset", "0x" + Long.toUnsignedString(instruction.imageOffset().toBits(), 16)));
+        value.put("sites", sites);
+        org.json.JSONArray dependencies = new org.json.JSONArray();
+        for (SupportingFact<?> dependency : rule.dependencies()) dependencies.put(new org.json.JSONObject()
+                .put("query", directQueryJson(dependency.query())).put("result", directResultJson(dependency.result())));
+        value.put("dependencies", dependencies);
+        if (rule.builtinProof().isPresent()) {
+            CodeMemberRelationResult proof = rule.builtinProof().get();
+            org.json.JSONObject builtin = new org.json.JSONObject().put("id", proof.id()).put("status", proof.status()).put("usable", proof.usable());
+            org.json.JSONArray diagnostics = new org.json.JSONArray();
+            for (CodeRelationDiagnostic diagnostic : proof.diagnostics()) diagnostics.put(new org.json.JSONObject()
+                    .put("code", diagnostic.code().value()).put("message", diagnostic.message())
+                    .put("pc", diagnostic.textRelativePc() == null ? org.json.JSONObject.NULL : diagnostic.textRelativePc().toString())
+                    .put("encoded_word", diagnostic.encodedWordLe() == null ? org.json.JSONObject.NULL : "REDACTED"));
+            org.json.JSONArray candidates = new org.json.JSONArray();
+            for (CodeMemberRelationCandidate candidate : proof.candidates()) candidates.put(new org.json.JSONObject()
+                    .put("member", candidate.memberLabel()).put("unsigned_offset", candidate.byteOffset().toString())
+                    .put("confidence", candidate.semanticConfidence()).put("verification", candidate.verification())
+                    .put("numeric_proof", candidate.numericProof().toString()).put("observation_count", candidate.observations().size()));
+            value.put("builtin_proof", builtin.put("diagnostics", diagnostics).put("candidates", candidates));
+        }
+        return value;
+    }
 
     @Test public void sonyBootExtractsCredWithPackagedCapstone() throws Exception {
         android.os.Bundle arguments = InstrumentationRegistry.getArguments();
@@ -119,6 +329,468 @@ public final class CapstoneAndroidLoadTest {
         } finally {
             if (boot != null) assertTrue("private staged fixture was not removed", boot.delete());
         }
+    }
+
+    @Test public void optInR2G4ClassifiesFixedImageMemberObservationLayers() throws Exception {
+        android.os.Bundle arguments = InstrumentationRegistry.getArguments();
+        String runId = arguments.getString("kseRunId");
+        String fixturePath = arguments.getString("kseFixturePath");
+        String fixtureSha = arguments.getString("fixtureSha256");
+        org.junit.Assume.assumeTrue("R2-G4 opt-in input missing; diagnostic NOT_RUN",
+                runId != null && !runId.isBlank() && fixturePath != null && !fixturePath.isBlank() &&
+                        fixtureSha != null && !fixtureSha.isBlank());
+        assertTrue("fixture must be staged under its run id",
+                fixturePath.startsWith("/data/local/tmp/kse-code-cred-" + runId + "/"));
+        assertEquals(R2_G4_IMAGE_SHA256, fixtureSha);
+        String aarSha = requireArgument(arguments, "kseLibraryArtifactSha256");
+        String apkSha = requireArgument(arguments, "kseInstrumentationApkSha256");
+        assertTrue("R2-G4 AAR identity must be a lowercase SHA-256",
+                aarSha.matches("[0-9a-f]{64}"));
+        assertTrue("R2-G4 instrumentation APK identity must be a lowercase SHA-256",
+                apkSha.matches("[0-9a-f]{64}"));
+
+        File imageFile = null;
+        try {
+            imageFile = copyStagedFixture(InstrumentationRegistry.getInstrumentation(),
+                    fixturePath, runId);
+            assertEquals("device Image hash differs from the fixed source",
+                    fixtureSha, sha256(imageFile));
+            ArtifactSource source = fileSource(imageFile);
+            Map<Long, CodeWordRecord> commitRecords = scanFixedR2G4Window(source,
+                    "commit_creds", R2_G4_COMMIT_START, R2_G4_COMMIT_END);
+            Map<Long, CodeWordRecord> prepareRecords = scanFixedR2G4Window(source,
+                    "prepare_creds", R2_G4_PREPARE_START, R2_G4_PREPARE_END);
+
+            CodeFixedBudgetLedger ledger = new CodeFixedBudgetLedger();
+            ReplayWindow commit = replayFixedR2G4Window("commit_creds", R2_G4_COMMIT_START,
+                    R2_G4_COMMIT_END, commitRecords, ledger);
+            ReplayWindow prepare = replayFixedR2G4Window("prepare_creds", R2_G4_PREPARE_START,
+                    R2_G4_PREPARE_END, prepareRecords, ledger);
+            printR2G4ReplaySummary(commit);
+            printR2G4ReplaySummary(prepare);
+            printR2G5bSlice(commit, 0x14L, List.of(0x168L, 0x170L));
+            printR2G5bSlice(prepare, 0x2cL, List.of(0x168L, 0x174L));
+
+            List<TargetSite> targets = List.of(
+                    new TargetSite("commit_creds", 0x14L),
+                    new TargetSite("commit_creds", 0x18L),
+                    new TargetSite("commit_creds", 0x1cL),
+                    new TargetSite("commit_creds", 0x20L),
+                    new TargetSite("commit_creds", 0x164L),
+                    new TargetSite("commit_creds", 0x168L),
+                    new TargetSite("commit_creds", 0x16cL),
+                    new TargetSite("commit_creds", 0x170L),
+                    new TargetSite("prepare_creds", 0x2cL),
+                    new TargetSite("prepare_creds", 0x30L),
+                    new TargetSite("prepare_creds", 0x40L),
+                    new TargetSite("prepare_creds", 0x4cL),
+                    new TargetSite("prepare_creds", 0x168L),
+                    new TargetSite("prepare_creds", 0x174L));
+            for (TargetSite target : targets) {
+                ReplayWindow replay = target.role().equals("commit_creds") ? commit : prepare;
+                long pc = Math.addExact(replay.startPc(), target.relativePc());
+                CodeWordRecord scanned = replay.records().get(pc);
+                assertTrue("fixed target was absent from the complete public scan", scanned != null);
+                String scanClass = scanClass(scanned);
+                boolean cfgNode = replay.graph().getNodes().containsKey(pc);
+                CodeInstructionEffect effect = CodeInstructionEffects.INSTANCE.effect(scanned, false);
+                String effectClass = effectClass(effect, scanned);
+                List<CodeFixedObservation> observations = replay.flow().getObservations().stream()
+                        .filter(observation -> observation.getNode().getRecord()
+                                .textRelativePc().toBits() == pc)
+                        .collect(Collectors.toList());
+                List<Long> displacements = observations.stream()
+                        .map(CodeFixedObservation::getDisplacement).sorted()
+                        .collect(Collectors.toList());
+                CodeFixedTraceSnapshot snapshot = replay.trace().getSnapshots().stream()
+                        .filter(value -> value.getPc() == pc).findFirst().orElseThrow();
+                System.out.println("KSE_R2_G4_TARGET role=" + target.role() +
+                        " relative_pc=0x" + hex(target.relativePc()) +
+                        " scan=" + scanClass + " cfg_node=" + cfgNode +
+                        " effect=" + effectClass +
+                        " cfg_in_edges=" + fixedIncomingEdges(replay, pc) +
+                        " trace_status=" + snapshot.getStatus().name().toLowerCase(java.util.Locale.ROOT) +
+                        " trace_in=" + formatTrace(replay, snapshot.getIncoming()) +
+                        " trace_out=" + formatTrace(replay, snapshot.getOutgoing()) +
+                        " stable_observation=" + (observations.isEmpty() ? "not_formed" : "formed") +
+                        " observation_count=" + observations.size() +
+                        " displacements=" + displacements);
+            }
+
+            List<CodeFixedObservation> commitLoads = observations(commit,
+                    Aarch64Instruction.Mnemonic.LDR, MemoryDirection.READ);
+            List<CodeFixedObservation> commitStores = observations(commit,
+                    Aarch64Instruction.Mnemonic.STLR, MemoryDirection.WRITE);
+            List<CodeFixedObservation> prepareLoads = observations(prepare,
+                    Aarch64Instruction.Mnemonic.LDR, MemoryDirection.READ);
+            Set<Long> commitLoadOffsets = displacementSet(commitLoads);
+            Set<Long> commitStoreOffsets = displacementSet(commitStores);
+            Set<Long> prepareLoadOffsets = displacementSet(prepareLoads);
+            Set<Long> intersection = new TreeSet<>(Long::compareUnsigned);
+            intersection.addAll(commitLoadOffsets);
+            intersection.retainAll(commitStoreOffsets);
+            intersection.retainAll(prepareLoadOffsets);
+            System.out.println("KSE_R2_G4_ROLES commit_load_count=" + commitLoads.size() +
+                    " commit_load_displacements=" + commitLoadOffsets +
+                    " commit_stlr_count=" + commitStores.size() +
+                    " commit_stlr_displacements=" + commitStoreOffsets +
+                    " prepare_load_count=" + prepareLoads.size() +
+                    " prepare_load_displacements=" + prepareLoadOffsets +
+                    " common_displacements=" + intersection +
+                    " ledger_nodes=" + ledger.getNodes() +
+                    " ledger_edges=" + ledger.getEdges() +
+                    " ledger_state_changes=" + ledger.getStateChanges() +
+                    " ledger_observations=" + ledger.getObservations());
+
+            PreparationOutcome preparation = KernelResources.prepare(KernelSource.arm64Image(source));
+            assertTrue("R2-G4 facade preparation did not return Ready",
+                    preparation instanceof PreparationOutcome.Ready);
+            try (PreparedResources owner = ((PreparationOutcome.Ready) preparation).resources()) {
+                Arm64Image image = (Arm64Image) owner.resources().stream()
+                        .filter(Arm64Image.class::isInstance).findFirst().orElseThrow();
+                CodeMemberRelationQuery query = new CodeMemberRelationQuery(UInt64.fromBits(0),
+                        Set.of(CodeMemberRelationId.CRED), List.of(), List.of(
+                        new CodeFunctionWindow(CodeMemberRelationId.CRED, "prepare_creds",
+                                UInt64.fromBits(R2_G4_PREPARE_START),
+                                UInt64.fromBits(R2_G4_PREPARE_END),
+                                SymbolAddressCoordinate.TEXT_RELATIVE),
+                        new CodeFunctionWindow(CodeMemberRelationId.CRED, "commit_creds",
+                                UInt64.fromBits(R2_G4_COMMIT_START),
+                                UInt64.fromBits(R2_G4_COMMIT_END),
+                                SymbolAddressCoordinate.TEXT_RELATIVE)), null);
+                ExtractionOutcome<CodeMemberRelationReport> outcome =
+                        AndroidKernelExtractors.analyzeCodeMemberRelations(image, query);
+                assertTrue("R2-G4 public facade did not return Completed",
+                        outcome instanceof ExtractionOutcome.Completed<?>);
+                CodeMemberRelationReport report =
+                        ((ExtractionOutcome.Completed<CodeMemberRelationReport>) outcome).report();
+                CodeMemberRelationResult relation = report.relations().get(0);
+                System.out.println("KSE_R2_G4_FACADE replay_is_production_ledger=false" +
+                        " terminal=" + report.terminal() + " status=" + relation.status() +
+                        " usable=" + relation.usable() +
+                        " candidates=" + relation.candidates().size() +
+                        " diagnostic_count=" + relation.diagnostics().size() +
+                        " candidate_offsets=" + relation.candidates().stream()
+                                .map(candidate -> candidate.byteOffset().toBits())
+                                .collect(Collectors.toList()) +
+                        " artifact_aar_sha256=" + aarSha +
+                        " instrumentation_apk_sha256=" + apkSha +
+                        " input_sha256=" + fixtureSha);
+            }
+        } finally {
+            if (imageFile != null)
+                assertTrue("private R2-G4 Image copy was not removed", imageFile.delete());
+        }
+    }
+
+    private record TargetSite(String role, long relativePc) {}
+    private record FixedPredecessor(long from, CodeFixedEdgeKind kind) {}
+    private record ReplayWindow(String role, long startPc, long endPc,
+            Map<Long, CodeWordRecord> records, CodeFixedControlFlowGraph graph,
+            CodeFixedDataflowResult flow, CodeFixedTraceResult trace) {}
+
+    private static Map<Long, CodeWordRecord> scanFixedR2G4Window(ArtifactSource source,
+            String role, long start, long end) {
+        LinkedHashMap<Long, CodeWordRecord> records = new LinkedHashMap<>();
+        ExtractionOutcome<CodeScanSummary> outcome = AndroidKernelExtractors.scanCode(
+                new CodeInput.Arm64Image(source, UInt64.fromBits(0)),
+                new CodeRange(UInt64.fromBits(start), UInt64.fromBits(end)), record -> {
+                    if (record instanceof KernelRecord.CodeWord word) {
+                        long pc = word.record().textRelativePc().toBits();
+                        assertTrue(role + " public scan delivered a duplicate PC",
+                                records.put(pc, word.record()) == null);
+                    }
+                });
+        assertTrue(role + " public scan did not complete",
+                outcome instanceof ExtractionOutcome.Completed<?>);
+        CodeScanSummary summary =
+                ((ExtractionOutcome.Completed<CodeScanSummary>) outcome).report();
+        assertTrue(role + " public scan raw coverage was incomplete", summary.rawCoverageComplete());
+        long expectedWords = (end - start) / 4L;
+        assertEquals(role + " emitted word count", expectedWords, summary.emittedWords());
+        assertEquals(role + " collected word count", expectedWords, records.size());
+        for (long pc = start; Long.compareUnsigned(pc, end) < 0; pc = Math.addExact(pc, 4L)) {
+            CodeWordRecord word = records.get(pc);
+            assertTrue(role + " public scan PC map is incomplete", word != null);
+            assertEquals(role + " public scan Image offset map", pc,
+                    word.imageOffset().toBits());
+        }
+        return java.util.Collections.unmodifiableMap(new LinkedHashMap<>(records));
+    }
+
+    private static ReplayWindow replayFixedR2G4Window(String role, long start, long end,
+            Map<Long, CodeWordRecord> records, CodeFixedBudgetLedger ledger) {
+        CodeFixedControlFlowGraph graph = CodeControlFlow.INSTANCE.buildFixedPoint(
+                start, end, start, ledger, () -> Unit.INSTANCE, (pc, imageOffset) -> {
+                    CodeWordRecord record = records.get(pc);
+                    assertTrue(role + " replay requested a PC absent from the public scan", record != null);
+                    assertEquals(role + " replay coordinate differs from public scan",
+                            imageOffset.longValue(), record.imageOffset().toBits());
+                    return record;
+                });
+        CodeFixedTraceResult trace = CodeTaskDataflow.INSTANCE.analyzeFixedPointWithTrace(
+                graph, start, ledger, () -> Unit.INSTANCE, fixedWatch(role, start, end));
+        return new ReplayWindow(role, start, end, records, graph, trace.getDataflow(), trace);
+    }
+
+    private static Map<Long, Set<Integer>> fixedWatch(String role, long start, long end) {
+        long[] relativePcs = role.equals("commit_creds")
+                ? new long[] { 0x14L, 0x18L, 0x1cL, 0x20L, 0x164L, 0x168L, 0x16cL, 0x170L }
+                : new long[] { 0x2cL, 0x30L, 0x40L, 0x4cL, 0x168L, 0x174L };
+        Set<Integer> registers = role.equals("commit_creds") ? Set.of(20, 8) : Set.of(22);
+        LinkedHashMap<Long, Set<Integer>> watch = new LinkedHashMap<>();
+        for (long relativePc : relativePcs) {
+            long pc = Math.addExact(start, relativePc);
+            assertTrue(role + " watch PC precedes its known half-open window",
+                    Long.compareUnsigned(pc, start) >= 0);
+            assertTrue(role + " watch PC exceeds its known half-open window",
+                    Long.compareUnsigned(pc, end) < 0);
+            watch.put(pc, registers);
+        }
+        return java.util.Collections.unmodifiableMap(watch);
+    }
+
+    private static List<String> fixedIncomingEdges(ReplayWindow replay, long targetPc) {
+        List<String> edges = new ArrayList<>();
+        replay.graph().getNodes().forEach((from, node) -> node.getSuccessors().stream()
+                .filter(edge -> edge.getTo() == targetPc)
+                .forEach(edge -> edges.add("0x" + hex(from - replay.startPc()) + ":" +
+                        edge.getKind().name().toLowerCase(java.util.Locale.ROOT))));
+        edges.sort(String::compareTo);
+        return List.copyOf(edges);
+    }
+
+    private static void printR2G5bSlice(ReplayWindow replay, long mrsRelativePc,
+            List<Long> targetRelativePcs) {
+        Map<Long, CodeFixedNode> nodes = replay.graph().getNodes();
+        long entryPc = replay.startPc();
+        long mrsPc = checkedWindowPc(replay, mrsRelativePc, "MRS");
+        CodeFixedNode mrsNode = nodes.get(mrsPc);
+        assertTrue(replay.role() + " task-base MRS is absent from the current CFG", mrsNode != null);
+        assertEquals(replay.role() + " task-base source mnemonic changed",
+                Aarch64Instruction.Mnemonic.MRS, recognizedMnemonic(mrsNode.getRecord()));
+
+        Set<Long> targets = new HashSet<>();
+        for (long relativePc : targetRelativePcs) {
+            long targetPc = checkedWindowPc(replay, relativePc, "late target");
+            assertTrue(replay.role() + " late target is absent from the current CFG",
+                    nodes.containsKey(targetPc));
+            targets.add(targetPc);
+        }
+        assertEquals(replay.role() + " late target list contains duplicate PCs",
+                targetRelativePcs.size(), targets.size());
+
+        Map<Long, List<FixedPredecessor>> predecessors = new HashMap<>();
+        int graphExternalEdges = 0;
+        for (Map.Entry<Long, CodeFixedNode> entry : nodes.entrySet()) {
+            for (CodeFixedEdge edge : entry.getValue().getSuccessors()) {
+                if (!nodes.containsKey(edge.getTo())) graphExternalEdges++;
+                predecessors.computeIfAbsent(edge.getTo(), ignored -> new ArrayList<>())
+                        .add(new FixedPredecessor(entry.getKey(), edge.getKind()));
+            }
+        }
+
+        Set<Long> targetSlice = reverseReachable(targets, predecessors, nodes.keySet());
+        Set<Long> mrsReachable = forwardReachable(Set.of(mrsPc), nodes, Set.of());
+        Set<Long> mrsReachableSlice = new HashSet<>(targetSlice);
+        mrsReachableSlice.retainAll(mrsReachable);
+        boolean bypassMrs = reachesAnyTarget(entryPc, targets, nodes, Set.of(mrsPc));
+
+        int unknownEffects = 0;
+        int otherDecodes = 0;
+        int undecodedDecodes = 0;
+        int uniqueLines = 0;
+        int sliceExternalEdges = 0;
+        List<Long> orderedSlice = new ArrayList<>(targetSlice);
+        orderedSlice.sort(Long::compareUnsigned);
+        for (long pc : orderedSlice) {
+            CodeFixedNode node = nodes.get(pc);
+            CodeWordRecord record = node.getRecord();
+            CodeInstructionEffect effect = CodeInstructionEffects.INSTANCE.effect(record, false);
+            boolean unknown = effect instanceof CodeInstructionEffect.Unknown;
+            boolean other = record.decode() instanceof CodeWordRecord.Decode.Other;
+            boolean undecoded = record.decode() instanceof CodeWordRecord.Decode.Undecoded;
+            if (unknown) unknownEffects++;
+            if (other) otherDecodes++;
+            if (undecoded) undecodedDecodes++;
+            for (CodeFixedEdge edge : node.getSuccessors())
+                if (!nodes.containsKey(edge.getTo())) sliceExternalEdges++;
+            if (!unknown && !other && !undecoded) continue;
+
+            TreeSet<String> towardTargetKinds = new TreeSet<>();
+            for (CodeFixedEdge edge : node.getSuccessors()) {
+                if (targetSlice.contains(edge.getTo()))
+                    towardTargetKinds.add(lower(edge.getKind().name()));
+            }
+            TreeSet<String> incomingKinds = new TreeSet<>();
+            for (FixedPredecessor predecessor :
+                    predecessors.getOrDefault(pc, java.util.Collections.emptyList()))
+                incomingKinds.add(lower(predecessor.kind().name()));
+            String decodeClass = scanClass(record);
+            String mnemonic = recognizedMnemonic(record) == null ? "none" :
+                    lower(recognizedMnemonic(record).name());
+            String effectReason = effect instanceof CodeInstructionEffect.Unknown value
+                    ? lower(value.getReason().name()) : "none";
+            System.out.println("KSE_R2_G5B_NODE role=" + replay.role() +
+                    " relative_pc=0x" + hex(pc - replay.startPc()) +
+                    " decode=" + decodeClass +
+                    " mnemonic=" + mnemonic +
+                    " effect_reason=" + effectReason +
+                    " mrs_reachable=" + mrsReachable.contains(pc) +
+                    " toward_target_edge_kinds=" + towardTargetKinds +
+                    " incoming_edge_kinds=" + incomingKinds +
+                    " successor_outside_graph=" + node.getSuccessors().stream()
+                            .anyMatch(edge -> !nodes.containsKey(edge.getTo())));
+            uniqueLines++;
+        }
+
+        assertTrue(replay.role() + " target slice exceeds the current graph node bound",
+                targetSlice.size() <= nodes.size());
+        assertTrue(replay.role() + " unique G5b output exceeds the current graph node bound",
+                uniqueLines <= nodes.size());
+        assertEquals(replay.role() + " unique G5b output does not match its attribute union",
+                targetSlice.stream().filter(pc -> {
+                    CodeWordRecord record = nodes.get(pc).getRecord();
+                    return CodeInstructionEffects.INSTANCE.effect(record, false)
+                            instanceof CodeInstructionEffect.Unknown ||
+                            record.decode() instanceof CodeWordRecord.Decode.Other ||
+                            record.decode() instanceof CodeWordRecord.Decode.Undecoded;
+                }).count(), uniqueLines);
+        System.out.println("KSE_R2_G5B_SUMMARY role=" + replay.role() +
+                " cfg_nodes=" + nodes.size() +
+                " target_count=" + targets.size() +
+                " target_slice_nodes=" + targetSlice.size() +
+                " mrs_forward_nodes=" + mrsReachable.size() +
+                " mrs_reachable_slice_nodes=" + mrsReachableSlice.size() +
+                " unknown_effect_count=" + unknownEffects +
+                " other_count=" + otherDecodes +
+                " undecoded_count=" + undecodedDecodes +
+                " unique_line_count=" + uniqueLines +
+                " bypass_mrs=" + bypassMrs +
+                " bypass_scope=current_cfg" +
+                " graph_complete=" + replay.graph().getComplete() +
+                " graph_frontier_count=" + replay.graph().getFrontiers().size() +
+                " graph_external_edge_count=" + graphExternalEdges +
+                " slice_external_edge_count=" + sliceExternalEdges +
+                " graph_outside_paths_not_excluded=" +
+                        (!replay.graph().getComplete() || graphExternalEdges != 0));
+    }
+
+    private static long checkedWindowPc(ReplayWindow replay, long relativePc, String description) {
+        long pc = Math.addExact(replay.startPc(), relativePc);
+        assertTrue(replay.role() + " " + description + " precedes its half-open window",
+                Long.compareUnsigned(pc, replay.startPc()) >= 0);
+        assertTrue(replay.role() + " " + description + " exceeds its half-open window",
+                Long.compareUnsigned(pc, replay.endPc()) < 0);
+        return pc;
+    }
+
+    private static Set<Long> reverseReachable(Set<Long> starts,
+            Map<Long, List<FixedPredecessor>> predecessors, Set<Long> graphNodes) {
+        Set<Long> reached = new HashSet<>();
+        ArrayDeque<Long> pending = new ArrayDeque<>(starts);
+        while (!pending.isEmpty()) {
+            long pc = pending.removeFirst();
+            if (!graphNodes.contains(pc) || !reached.add(pc)) continue;
+            for (FixedPredecessor predecessor :
+                    predecessors.getOrDefault(pc, java.util.Collections.emptyList()))
+                pending.addLast(predecessor.from());
+        }
+        return reached;
+    }
+
+    private static Set<Long> forwardReachable(Set<Long> starts, Map<Long, CodeFixedNode> nodes,
+            Set<Long> excluded) {
+        Set<Long> reached = new HashSet<>();
+        ArrayDeque<Long> pending = new ArrayDeque<>(starts);
+        while (!pending.isEmpty()) {
+            long pc = pending.removeFirst();
+            if (excluded.contains(pc) || !reached.add(pc)) continue;
+            CodeFixedNode node = nodes.get(pc);
+            if (node == null) continue;
+            for (CodeFixedEdge edge : node.getSuccessors())
+                if (nodes.containsKey(edge.getTo())) pending.addLast(edge.getTo());
+        }
+        return reached;
+    }
+
+    private static boolean reachesAnyTarget(long entryPc, Set<Long> targets,
+            Map<Long, CodeFixedNode> nodes, Set<Long> excluded) {
+        Set<Long> reached = forwardReachable(Set.of(entryPc), nodes, excluded);
+        return targets.stream().anyMatch(reached::contains);
+    }
+
+    private static Aarch64Instruction.Mnemonic recognizedMnemonic(CodeWordRecord record) {
+        return record.decode() instanceof CodeWordRecord.Decode.Recognized recognized
+                ? recognized.instruction().mnemonic() : null;
+    }
+
+    private static String lower(String value) {
+        return value.toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static String formatTrace(ReplayWindow replay, Map<Integer, CodeFixedTraceValue> values) {
+        return values.entrySet().stream().sorted(Map.Entry.comparingByKey()).map(entry -> {
+            CodeFixedTraceValue value = entry.getValue();
+            String state;
+            if (value instanceof CodeFixedTraceValue.TaskRelative task) {
+                state = "task_relative(origin_relative=0x" +
+                        hex(task.getOriginPc() - replay.startPc()) +
+                        ",displacement=" + task.getDisplacement() + ")";
+            } else {
+                CodeFixedTraceValue.Unknown unknown = (CodeFixedTraceValue.Unknown) value;
+                state = "unknown(" + unknown.getReasons().stream().map(reason -> reason.name()
+                        .toLowerCase(java.util.Locale.ROOT)).sorted()
+                        .collect(Collectors.joining("+")) + ")";
+            }
+            return "x" + entry.getKey() + "=" + state;
+        }).collect(Collectors.joining(",", "[", "]"));
+    }
+
+    private static String scanClass(CodeWordRecord record) {
+        if (record.decode() instanceof CodeWordRecord.Decode.Recognized) return "typed";
+        if (record.decode() instanceof CodeWordRecord.Decode.Other) return "other";
+        return "undecoded";
+    }
+
+    private static String effectClass(CodeInstructionEffect effect, CodeWordRecord record) {
+        if (effect instanceof CodeInstructionEffect.BaseMemoryAccess access) {
+            Aarch64Instruction.Mnemonic mnemonic =
+                    ((CodeWordRecord.Decode.Recognized) record.decode()).instruction().mnemonic();
+            return "base_memory_" + mnemonic.name().toLowerCase(java.util.Locale.ROOT) +
+                    "_width_" + access.getWidthBytes() + "_displacement_" + access.getDisplacement();
+        }
+        if (effect instanceof CodeInstructionEffect.Unknown unknown)
+            return "unknown_" + unknown.getReason().name().toLowerCase(java.util.Locale.ROOT);
+        return effect.getClass().getSimpleName();
+    }
+
+    private static void printR2G4ReplaySummary(ReplayWindow replay) {
+        assertTrue(replay.role() + " internal frontier exceeded its bounded delivery",
+                replay.flow().getFrontiers().size() <= 32);
+        System.out.println("KSE_R2_G4_REPLAY role=" + replay.role() +
+                " graph_complete=" + replay.graph().getComplete() +
+                " flow_complete=" + replay.flow().getComplete() +
+                " cfg_nodes=" + replay.graph().getNodes().size() +
+                " stable_observations=" + replay.flow().getObservations().size() +
+                " frontier_count=" + replay.flow().getFrontiers().size() +
+                " frontier_truncation_risk=" + (replay.flow().getFrontiers().size() == 32));
+    }
+
+    private static List<CodeFixedObservation> observations(ReplayWindow replay,
+            Aarch64Instruction.Mnemonic mnemonic, MemoryDirection direction) {
+        return replay.flow().getObservations().stream().filter(observation -> {
+            CodeWordRecord record = observation.getNode().getRecord();
+            return observation.getWidthBytes() == 8 && observation.getDirection() == direction &&
+                    record.decode() instanceof CodeWordRecord.Decode.Recognized recognized &&
+                    recognized.instruction().mnemonic() == mnemonic;
+        }).collect(Collectors.toList());
+    }
+
+    private static Set<Long> displacementSet(List<CodeFixedObservation> observations) {
+        TreeSet<Long> values = new TreeSet<>(Long::compareUnsigned);
+        observations.forEach(observation -> values.add(observation.getDisplacement()));
+        return values;
     }
 
     @Test public void sonySameImageDiagnosticCensusOnDevice() throws Exception {
@@ -475,7 +1147,7 @@ public final class CapstoneAndroidLoadTest {
                             " branches=" + branches + " conditional_branches=" + conditionalBranches +
                             " indirect_control=" + indirectControl + " returns=" + returns +
                             " bounded_frontier_pc_samples=" + pcSamples.stream()
-                                    .map(pc -> "0x" + hex(pc)).toList();
+                                    .map(pc -> "0x" + hex(pc)).collect(Collectors.toList());
                     assertEquals("decoder failures in bounded interval", 0L, failed);
                     System.out.println(identityLine);
                     System.out.println(symbolsLine);
@@ -951,13 +1623,13 @@ public final class CapstoneAndroidLoadTest {
                 outcome instanceof ExtractionOutcome.Completed<?>);
         List<KernelRecord.SourceBegin> begins = records.stream()
                 .filter(KernelRecord.SourceBegin.class::isInstance)
-                .map(KernelRecord.SourceBegin.class::cast).toList();
+                .map(KernelRecord.SourceBegin.class::cast).collect(Collectors.toList());
         List<KernelRecord.SourceEnd> ends = records.stream()
                 .filter(KernelRecord.SourceEnd.class::isInstance)
-                .map(KernelRecord.SourceEnd.class::cast).toList();
+                .map(KernelRecord.SourceEnd.class::cast).collect(Collectors.toList());
         List<KernelRecord.ProviderEnd> providers = records.stream()
                 .filter(KernelRecord.ProviderEnd.class::isInstance)
-                .map(KernelRecord.ProviderEnd.class::cast).toList();
+                .map(KernelRecord.ProviderEnd.class::cast).collect(Collectors.toList());
         assertEquals(1, begins.size());
         assertEquals(1, ends.size());
         assertEquals(1, providers.size());
@@ -967,7 +1639,7 @@ public final class CapstoneAndroidLoadTest {
         assertEquals(providers.get(0).providerOrdinal(), begins.get(0).source().providerOrdinal());
         List<KernelRecord.SymbolMatch> matches = records.stream()
                 .filter(KernelRecord.SymbolMatch.class::isInstance)
-                .map(KernelRecord.SymbolMatch.class::cast).toList();
+                .map(KernelRecord.SymbolMatch.class::cast).collect(Collectors.toList());
         assertTrue("symbol selection returned no records", !matches.isEmpty());
         for (KernelRecord.SymbolMatch match : matches)
             assertEquals(ends.get(0).source(), match.source());
@@ -1089,18 +1761,6 @@ public final class CapstoneAndroidLoadTest {
                 continue;
             }
             if (projected.decode() instanceof CodeWordRecord.Decode.Other) {
-                KnownEdgeResolution paciasp = resolvePaciaspFallthrough(word, projected.decode(), pc, end);
-                if (paciasp != null) {
-                    if (paciasp.disposition() == KnownEdgeDisposition.OUT_OF_WINDOW) {
-                        outOfWindowFallthrough++;
-                        addFrontier(frontierSamples, paciasp.targetPc());
-                    } else {
-                        edgeMarkers.put(pc, paciasp.label());
-                        edges.put(pc, List.of(paciasp.targetPc()));
-                        pending.addLast(paciasp.targetPc());
-                    }
-                    continue;
-                }
                 otherFrontier++;
                 if (isBrkEncoding(word)) brk++;
                 addPcSample(frontierSamples, pc);
@@ -1109,6 +1769,18 @@ public final class CapstoneAndroidLoadTest {
             Aarch64Instruction instruction =
                     ((CodeWordRecord.Decode.Recognized) projected.decode()).instruction();
             Aarch64Instruction.Mnemonic mnemonic = instruction.mnemonic();
+            KnownEdgeResolution paciasp = resolvePaciaspFallthrough(word, projected.decode(), pc, end);
+            if (paciasp != null) {
+                if (paciasp.disposition() == KnownEdgeDisposition.OUT_OF_WINDOW) {
+                    outOfWindowFallthrough++;
+                    addFrontier(frontierSamples, paciasp.targetPc());
+                } else {
+                    edgeMarkers.put(pc, paciasp.label());
+                    edges.put(pc, List.of(paciasp.targetPc()));
+                    pending.addLast(paciasp.targetPc());
+                }
+                continue;
+            }
             if (mnemonic == Aarch64Instruction.Mnemonic.RET) {
                 returns++;
                 edges.put(pc, List.of());
@@ -1158,7 +1830,8 @@ public final class CapstoneAndroidLoadTest {
     private static KnownEdgeResolution resolvePaciaspFallthrough(int word,
             CodeWordRecord.Decode decode, long pc, long end) {
         // The edge is syntactic only; PACIASP's X30 effect remains unknown to this walker.
-        if (word != PACIASP_WORD || !(decode instanceof CodeWordRecord.Decode.Other)) return null;
+        if (word != PACIASP_WORD || !(decode instanceof CodeWordRecord.Decode.Recognized recognized) ||
+                recognized.instruction().mnemonic() != Aarch64Instruction.Mnemonic.PACIASP) return null;
         long targetPc = Math.addExact(pc, 4L);
         if (Long.compareUnsigned(targetPc, end) >= 0) {
             return new KnownEdgeResolution(VERIFIED_PACIASP_FALLTHROUGH, targetPc,
@@ -1171,8 +1844,10 @@ public final class CapstoneAndroidLoadTest {
     private static void assertPaciaspKnownEdgeCases(CapstoneAarch64Decoder decoder) {
         long pc = 0x1000L;
         CodeWordRecord.Decode paciasp = projectedDecode(decoder, PACIASP_WORD, pc);
-        assertTrue("PACIASP case decoder projection changed", paciasp instanceof CodeWordRecord.Decode.Other);
-        assertEquals("PACIASP case linear class changed", "other", classification(paciasp));
+        assertEquals("PACIASP case decoder projection changed", Aarch64Instruction.Mnemonic.PACIASP,
+                assertInstanceOf(CodeWordRecord.Decode.Recognized.class, paciasp)
+                        .instruction().mnemonic());
+        assertEquals("PACIASP case linear class changed", "typed", classification(paciasp));
         KnownEdgeResolution exact = resolvePaciaspFallthrough(PACIASP_WORD, paciasp, pc, pc + 8L);
         assertTrue("PACIASP case did not produce a checked fallthrough", exact != null);
         assertEquals("PACIASP case edge label changed", VERIFIED_PACIASP_FALLTHROUGH, exact.label());
@@ -1373,7 +2048,7 @@ public final class CapstoneAndroidLoadTest {
                     if (count != 0) output.write(buffer, 0, count);
                 }
             }
-            return output.toString(StandardCharsets.UTF_8).trim();
+            return new String(output.toByteArray(), StandardCharsets.UTF_8).trim();
         } finally {
             if (pipe.getFileDescriptor().valid()) pipe.close();
         }
@@ -1384,7 +2059,7 @@ public final class CapstoneAndroidLoadTest {
     private static String safeDiagnosticSummary(List<CodeRelationDiagnostic> diagnostics) {
         List<String> samples = diagnostics.stream().limit(8).map(diagnostic ->
                 diagnostic.code().value() + "@" + (diagnostic.textRelativePc() == null ? "none" :
-                        "0x" + hex(diagnostic.textRelativePc().toBits()))).toList();
+                        "0x" + hex(diagnostic.textRelativePc().toBits()))).collect(Collectors.toList());
         return "count=" + diagnostics.size() + " bounded_code_pc_samples=" + samples;
     }
 
@@ -1451,6 +2126,7 @@ public final class CapstoneAndroidLoadTest {
                 String[] fields = line.split("\t", -1);
                 int word = (int) Long.parseUnsignedLong(fields[0], 16);
                 long pc = Long.parseUnsignedLong(fields[1], 16);
+                String expectedOperands = fields.length == 3 ? "" : fields[3];
                 Aarch64Decoder.Step step = decoder.decodeOne(word, pc);
                 CodeWordRecord projected = CodeDecoderProjection.project(word, pc, pc, step);
                 assertEquals(word, projected.encodedWordLeBits());
@@ -1469,15 +2145,16 @@ public final class CapstoneAndroidLoadTest {
                     assertEquals(pc, instruction.pcBits());
                     assertEquals(4, instruction.byteLength());
                     assertEquals("word=" + fields[0], fields[2], instruction.mnemonic().name());
-                    assertEquals("word=" + fields[0], fields[3], render(instruction.operands()));
+                    assertEquals("word=" + fields[0], expectedOperands, render(instruction.operands()));
                     Aarch64Instruction publicInstruction = ((CodeWordRecord.Decode.Recognized)
                             projected.decode()).instruction();
                     assertEquals(fields[2], publicInstruction.mnemonic().name());
-                    assertEquals("word=" + fields[0], fields[3], renderPublic(publicInstruction.operands()));
+                    assertEquals("word=" + fields[0], expectedOperands,
+                            renderPublic(publicInstruction.operands()));
                 }
                 count++;
             }
-            assertEquals(22, count);
+            assertEquals(39, count);
         } finally {
             assertInstanceOf(Aarch64Decoder.CloseResult.Closed.class, decoder.close());
         }
@@ -1487,8 +2164,108 @@ public final class CapstoneAndroidLoadTest {
                         decoder.decodeOne(0xd503201f, 0x1000)).failure());
     }
 
-    @Test public void targetedControlFlowAndAtomicInstructionsKeepTypedNativeOperands() {
+    @Test public void mondrianBtiCWordKeepsNativeAndPublicScanParity() {
+        final int btiCWord = 0xd503245f;
+        Aarch64Decoder decoder = assertInstanceOf(Aarch64Decoder.OpenResult.Ready.class,
+                CapstoneAarch64Decoder.open()).decoder();
+        boolean nativeBti;
+        boolean decoderClosed;
+        try {
+            Aarch64Decoder.Instruction nativeInstruction = assertInstanceOf(
+                    Aarch64Decoder.Step.Decoded.class,
+                    decoder.decodeOne(btiCWord, 0)).instruction();
+            nativeBti = nativeInstruction.mnemonic() == Aarch64Decoder.Mnemonic.BTI &&
+                    nativeInstruction.operands().isEmpty();
+            CodeWordRecord projected = CodeDecoderProjection.project(btiCWord, 0, 64,
+                    new Aarch64Decoder.Step.Decoded(nativeInstruction));
+            Aarch64Instruction publicInstruction = assertInstanceOf(
+                    CodeWordRecord.Decode.Recognized.class, projected.decode()).instruction();
+            assertEquals(Aarch64Instruction.Mnemonic.BTI, publicInstruction.mnemonic());
+            assertTrue(publicInstruction.operands().isEmpty());
+            assertEquals(CodeInstructionEffect.PreserveGprs.INSTANCE,
+                    CodeInstructionEffects.INSTANCE.effect(projected, false));
+        } finally {
+            decoderClosed = decoder.close() instanceof Aarch64Decoder.CloseResult.Closed;
+        }
+
+        byte[] image = new byte[68];
+        ByteBuffer header = ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN);
+        header.putLong(16, 68L);
+        image[56] = 'A';
+        image[57] = 'R';
+        image[58] = 'M';
+        image[59] = 'd';
+        header.putInt(64, btiCWord);
+        AtomicInteger opens = new AtomicInteger();
+        AtomicInteger closes = new AtomicInteger();
+        ArtifactSource source = () -> {
+            opens.incrementAndGet();
+            return new ArtifactSource.ReadLease() {
+                private boolean closed;
+                @Override public long size() { return image.length; }
+                @Override public ByteChunk readFully(long offset, int length) throws IOException {
+                    if (closed) throw new IOException("closed");
+                    if (offset < 0 || length < 0 || offset > image.length - length)
+                        throw new IOException("bounds");
+                    return ByteChunk.copyOf(ByteBuffer.wrap(image, Math.toIntExact(offset), length)
+                            .slice().asReadOnlyBuffer());
+                }
+                @Override public void close() {
+                    if (!closed) {
+                        closed = true;
+                        closes.incrementAndGet();
+                    }
+                }
+            };
+        };
+        ArrayList<KernelRecord.CodeWord> words = new ArrayList<>();
+        ExtractionOutcome<CodeScanSummary> outcome = AndroidKernelExtractors.scanCode(
+                new CodeInput.Arm64Image(source, UInt64.fromBits(64)),
+                new CodeRange(UInt64.fromBits(0), UInt64.fromBits(4)), record -> {
+                    if (record instanceof KernelRecord.CodeWord word) words.add(word);
+                });
+        CodeScanSummary summary = assertInstanceOf(ExtractionOutcome.Completed.class,
+                outcome).report() instanceof CodeScanSummary value ? value : null;
+        KernelRecord.CodeWord only = words.size() == 1 ? words.get(0) : null;
+        Aarch64Instruction scanned = only != null &&
+                only.record().decode() instanceof CodeWordRecord.Decode.Recognized recognized
+                ? recognized.instruction() : null;
+        boolean publicBti = scanned != null &&
+                scanned.mnemonic() == Aarch64Instruction.Mnemonic.BTI &&
+                scanned.operands().isEmpty();
+        android.util.Log.i("KSE_R2_G10B", "KSE_R2_G10B revision=R2-G10b" +
+                " native_bti=" + nativeBti + " public_bti=" + publicBti +
+                " emitted=" + summary.emittedWords() +
+                " recognized=" + summary.recognizedWords() +
+                " other=" + summary.otherWords() +
+                " undecoded=" + summary.undecodedWords() +
+                " raw_coverage_complete=" + summary.rawCoverageComplete() +
+                " lease_opens=" + opens.get() + " lease_closes=" + closes.get() +
+                " decoder_closed=" + decoderClosed);
+        assertTrue(nativeBti);
+        assertTrue(decoderClosed);
+        assertEquals(Aarch64Decoder.Failure.CLOSED,
+                assertInstanceOf(Aarch64Decoder.Step.Failed.class,
+                        decoder.decodeOne(btiCWord, 0)).failure());
+        assertEquals(1, summary.emittedWords());
+        assertEquals(1, summary.recognizedWords());
+        assertEquals(0, summary.otherWords());
+        assertEquals(0, summary.undecodedWords());
+        assertTrue(summary.rawCoverageComplete());
+        assertEquals(1, words.size());
+        assertTrue(publicBti);
+        assertEquals(0, only.record().textRelativePc().toBits());
+        assertEquals(64, only.record().imageOffset().toBits());
+        assertEquals(btiCWord, only.record().encodedWordLeBits());
+        assertEquals(Aarch64Instruction.Mnemonic.BTI, scanned.mnemonic());
+        assertTrue(scanned.operands().isEmpty());
+        assertEquals(1, opens.get());
+        assertEquals(1, closes.get());
+    }
+
+    @Test public void targetedControlFlowAtomicAndMoveWideInstructionsKeepTypedNativeOperands() {
         int[][] vectors = {
+                {0x94000002, 2}, // BL +8
                 {0x14000002, 12}, // B +8
                 {0x54000040, 13}, // B.cond +8
                 {0xb4000040, 14}, // CBZ X0, +8
@@ -1503,7 +2280,31 @@ public final class CapstoneAndroidLoadTest {
                 {0xf829111f, 23}, // STCLR
                 {0xd2824681, 24}, // MOVZ X1, #0x1234
                 {0x12800000, 25}, // MOVN W0, #0
+                {0x129fffe4, 25}, // MOVN W4, #0xffff
+                {0x92a24681, 25}, // MOVN X1, #0x1234, LSL #16
                 {0xf2f579a1, 26}, // MOVK X1, #0xabcd, LSL #48
+                {0xaa0103e0, 11}, // MOV X0, X1
+                {0xd503233f, 27}, // PACIASP
+                {0xd50323bf, 28}, // AUTIASP
+                {0xd43fffe0, 29}, // BRK #0xffff
+                {0xf9800800, 30}, // PRFM PLDL1KEEP, [X0, #16]
+                {0xc85f7c20, 31}, // LDXR X0, [X1]
+                {0xc8027c83, 32}, // STXR W2, X3, [X4]
+                {0x885f7d09, 31}, // LDXR W9, [X8]
+                {0x880a7d09, 32}, // STXR W10, W9, [X8]
+                {0xd5033bbf, 33}, // DMB ISH
+                {0xa9400440, 34}, // LDP X0, X1, [X2]
+                {0xa8c10440, 34}, // LDP X0, X1, [X2], #16
+                {0xea29011f, 35}, // BICS XZR, X8, X9
+                {0x2a080128, 36}, // ORR W8, W9, W8
+                {0xaa098100, 36}, // ORR X0, X8, X9, LSL #32
+                {0xc80afe68, 37}, // STLXR W10, X8, [X19]
+                {0xb9861908, 38}, // LDRSW X8, [X8, #1560]
+                {0x92407c22, 39}, // AND X2, X1, #0xffffffff
+                {0xc8dffd53, 41}, // LDAR X19, [X10]
+                {0x88dfffe3, 41}, // LDAR W3, [SP]
+                {0xc8dffc3f, 41}, // LDAR XZR, [X1]
+                {0x88dfffff, 41}, // LDAR WZR, [SP]
         };
         Aarch64Decoder decoder = assertInstanceOf(Aarch64Decoder.OpenResult.Ready.class,
                 CapstoneAarch64Decoder.open()).decoder();
@@ -1523,17 +2324,46 @@ public final class CapstoneAndroidLoadTest {
                 Aarch64Instruction publicInstruction = assertInstanceOf(
                         CodeWordRecord.Decode.Recognized.class, projected.decode()).instruction();
                 assertEquals(decoded.mnemonic().name(), publicInstruction.mnemonic().name());
-                assertNewMnemonicOperands(wireId, publicInstruction.operands());
+                assertNewMnemonicOperands(word, wireId, publicInstruction.operands());
             }
+            assertInstanceOf(Aarch64Decoder.Step.Undecoded.class,
+                    decoder.decodeOne(0x52c00001, 0x1000));
+            assertInstanceOf(Aarch64Decoder.Step.Undecoded.class,
+                    decoder.decodeOne(0x12c00001, 0x1000));
+            for (int rejected : new int[]{0xd503237f, 0xd8000000, 0xf8a16800,
+                    0x085f7d09, 0x485f7d09, 0x885ffd09, 0x080a7d09, 0x480a7d09,
+                    0x08dffc20, 0x48dffc20, 0x885ffc20,
+                    0x8a29011f, 0xea09011f, 0x32000128, 0xaa097d00, 0xaa0983e0, 0xaa098500,
+                    0x880afe68,
+                    0x29400440, 0xad400440, 0xa9c10440, 0xb8808d08,
+                    0x12407c22, 0x92403c22, 0x8a010042}) {
+                Aarch64Decoder.Step step = decoder.decodeOne(rejected, 0x1000);
+                Aarch64Decoder.Instruction instruction = assertInstanceOf(
+                        Aarch64Decoder.Step.Decoded.class, step).instruction();
+                assertEquals("word=0x" + Integer.toHexString(rejected),
+                        Aarch64Decoder.Mnemonic.OTHER, instruction.mnemonic());
+                assertTrue(CodeDecoderProjection.project(rejected, 0x1000, 0x1000, step).decode()
+                        instanceof CodeWordRecord.Decode.Other);
+            }
+            Aarch64Decoder.Instruction movAlias = assertInstanceOf(
+                    Aarch64Decoder.Step.Decoded.class,
+                    decoder.decodeOne(0x2a0803e8, 0x1000)).instruction();
+            assertEquals(Aarch64Decoder.Mnemonic.MOV, movAlias.mnemonic());
+            Aarch64Decoder.Instruction negativeCall = assertInstanceOf(
+                    Aarch64Decoder.Step.Decoded.class,
+                    decoder.decodeOne(0x97ffffff, 0x1000)).instruction();
+            assertEquals(Aarch64Decoder.Mnemonic.BL, negativeCall.mnemonic());
+            assertEquals(0x0ffcL, assertInstanceOf(Aarch64Decoder.PcTarget.class,
+                    negativeCall.operands().get(0)).addressBits());
         } finally {
             assertInstanceOf(Aarch64Decoder.CloseResult.Closed.class, decoder.close());
         }
     }
 
-    private static void assertNewMnemonicOperands(int wireId,
+    private static void assertNewMnemonicOperands(int word, int wireId,
             List<Aarch64Instruction.Operand> operands) {
         switch (wireId) {
-            case 12, 13 -> {
+            case 2, 12, 13 -> {
                 assertEquals(1, operands.size());
                 assertPc(operands.get(0));
             }
@@ -1583,15 +2413,148 @@ public final class CapstoneAndroidLoadTest {
             }
             case 25 -> {
                 assertEquals(2, operands.size());
-                assertRegister(operands.get(0), 0, Aarch64Instruction.Width.W32,
-                        Aarch64Instruction.Role.GENERAL);
-                assertEquals(new Aarch64Instruction.MoveWideImmediate(0, 0), operands.get(1));
+                if (word == 0x12800000) {
+                    assertRegister(operands.get(0), 0, Aarch64Instruction.Width.W32,
+                            Aarch64Instruction.Role.GENERAL);
+                    assertEquals(new Aarch64Instruction.MoveWideImmediate(0, 0), operands.get(1));
+                } else if (word == 0x129fffe4) {
+                    assertRegister(operands.get(0), 4, Aarch64Instruction.Width.W32,
+                            Aarch64Instruction.Role.GENERAL);
+                    assertEquals(new Aarch64Instruction.MoveWideImmediate(0xffff, 0), operands.get(1));
+                } else if (word == 0x92a24681) {
+                    assertRegister(operands.get(0), 1, Aarch64Instruction.Width.X64,
+                            Aarch64Instruction.Role.GENERAL);
+                    assertEquals(new Aarch64Instruction.MoveWideImmediate(0x1234, 16), operands.get(1));
+                } else throw new AssertionError("unexpected MOVN vector 0x" +
+                        Integer.toHexString(word));
             }
             case 26 -> {
                 assertEquals(2, operands.size());
                 assertRegister(operands.get(0), 1, Aarch64Instruction.Width.X64,
                         Aarch64Instruction.Role.GENERAL);
                 assertEquals(new Aarch64Instruction.MoveWideImmediate(0xabcd, 48), operands.get(1));
+            }
+            case 27, 28 -> assertTrue(operands.isEmpty());
+            case 29 -> {
+                assertEquals(1, operands.size());
+                assertEquals(0xffff, assertInstanceOf(Aarch64Instruction.Immediate.class,
+                        operands.get(0)).value());
+            }
+            case 30 -> {
+                assertEquals(2, operands.size());
+                assertEquals(0, assertInstanceOf(Aarch64Instruction.Immediate.class,
+                        operands.get(0)).value());
+                assertMemory(operands.get(1), 0, Aarch64Instruction.Role.GENERAL,
+                        16, Aarch64Instruction.Addressing.OFFSET, false);
+            }
+            case 31 -> {
+                assertEquals(2, operands.size());
+                boolean w32 = word == 0x885f7d09;
+                assertRegister(operands.get(0), w32 ? 9 : 0,
+                        w32 ? Aarch64Instruction.Width.W32 : Aarch64Instruction.Width.X64,
+                        Aarch64Instruction.Role.GENERAL);
+                assertMemory(operands.get(1), w32 ? 8 : 1, Aarch64Instruction.Role.GENERAL,
+                        0, Aarch64Instruction.Addressing.OFFSET, false);
+            }
+            case 32 -> {
+                assertEquals(3, operands.size());
+                boolean w32 = word == 0x880a7d09;
+                assertRegister(operands.get(0), w32 ? 10 : 2, Aarch64Instruction.Width.W32,
+                        Aarch64Instruction.Role.GENERAL);
+                assertRegister(operands.get(1), w32 ? 9 : 3,
+                        w32 ? Aarch64Instruction.Width.W32 : Aarch64Instruction.Width.X64,
+                        Aarch64Instruction.Role.GENERAL);
+                assertMemory(operands.get(2), w32 ? 8 : 4, Aarch64Instruction.Role.GENERAL,
+                        0, Aarch64Instruction.Addressing.OFFSET, false);
+            }
+            case 33 -> {
+                assertEquals(1, operands.size());
+                assertEquals(11, assertInstanceOf(Aarch64Instruction.Immediate.class,
+                        operands.get(0)).value());
+            }
+            case 34 -> {
+                assertEquals(3, operands.size());
+                assertRegister(operands.get(0), 0, Aarch64Instruction.Width.X64,
+                        Aarch64Instruction.Role.GENERAL);
+                assertRegister(operands.get(1), 1, Aarch64Instruction.Width.X64,
+                        Aarch64Instruction.Role.GENERAL);
+                boolean postIndex = word == 0xa8c10440;
+                assertMemory(operands.get(2), 2, Aarch64Instruction.Role.GENERAL,
+                        postIndex ? 16 : 0, postIndex ? Aarch64Instruction.Addressing.POST_INDEX
+                                : Aarch64Instruction.Addressing.OFFSET, postIndex);
+            }
+            case 35 -> {
+                assertEquals(3, operands.size());
+                assertRegister(operands.get(0), 31, Aarch64Instruction.Width.X64,
+                        Aarch64Instruction.Role.ZERO);
+                assertRegister(operands.get(1), 8, Aarch64Instruction.Width.X64,
+                        Aarch64Instruction.Role.GENERAL);
+                assertRegister(operands.get(2), 9, Aarch64Instruction.Width.X64,
+                        Aarch64Instruction.Role.GENERAL);
+            }
+            case 36 -> {
+                assertEquals(3, operands.size());
+                boolean shiftedX = word == 0xaa098100;
+                assertRegister(operands.get(0), shiftedX ? 0 : 8,
+                        shiftedX ? Aarch64Instruction.Width.X64 : Aarch64Instruction.Width.W32,
+                        Aarch64Instruction.Role.GENERAL);
+                assertRegister(operands.get(1), shiftedX ? 8 : 9,
+                        shiftedX ? Aarch64Instruction.Width.X64 : Aarch64Instruction.Width.W32,
+                        Aarch64Instruction.Role.GENERAL);
+                Aarch64Instruction.Register right = assertInstanceOf(
+                        Aarch64Instruction.Register.class, operands.get(2));
+                assertRegister(right, shiftedX ? 9 : 8,
+                        shiftedX ? Aarch64Instruction.Width.X64 : Aarch64Instruction.Width.W32,
+                        Aarch64Instruction.Role.GENERAL);
+                assertEquals(shiftedX ? Aarch64Instruction.ShiftKind.LSL :
+                        Aarch64Instruction.ShiftKind.NONE, right.shift().kind());
+                assertEquals(shiftedX ? 32 : 0, right.shift().amount());
+            }
+            case 37 -> {
+                assertEquals(3, operands.size());
+                assertRegister(operands.get(0), 10, Aarch64Instruction.Width.W32,
+                        Aarch64Instruction.Role.GENERAL);
+                assertRegister(operands.get(1), 8, Aarch64Instruction.Width.X64,
+                        Aarch64Instruction.Role.GENERAL);
+                assertMemory(operands.get(2), 19, Aarch64Instruction.Role.GENERAL,
+                        0, Aarch64Instruction.Addressing.OFFSET, false);
+            }
+            case 38 -> {
+                assertEquals(2, operands.size());
+                assertRegister(operands.get(0), 8, Aarch64Instruction.Width.X64,
+                        Aarch64Instruction.Role.GENERAL);
+                assertMemory(operands.get(1), 8, Aarch64Instruction.Role.GENERAL,
+                        1560, Aarch64Instruction.Addressing.OFFSET, false);
+            }
+            case 39 -> {
+                assertEquals(3, operands.size());
+                assertRegister(operands.get(0), 2, Aarch64Instruction.Width.X64,
+                        Aarch64Instruction.Role.GENERAL);
+                assertRegister(operands.get(1), 1, Aarch64Instruction.Width.X64,
+                        Aarch64Instruction.Role.GENERAL);
+                assertEquals(0xffff_ffffL, assertInstanceOf(Aarch64Instruction.Immediate.class,
+                        operands.get(2)).value());
+            }
+            case 41 -> {
+                assertEquals(2, operands.size());
+                boolean w32 = (Integer.toUnsignedLong(word) & 0xffff_fc00L) == 0x88df_fc00L;
+                int destination = word & 31;
+                int base = (word >>> 5) & 31;
+                assertRegister(operands.get(0), destination,
+                        w32 ? Aarch64Instruction.Width.W32 : Aarch64Instruction.Width.X64,
+                        destination == 31 ? Aarch64Instruction.Role.ZERO :
+                                Aarch64Instruction.Role.GENERAL);
+                assertMemory(operands.get(1), base,
+                        base == 31 ? Aarch64Instruction.Role.STACK_POINTER :
+                                Aarch64Instruction.Role.GENERAL,
+                        0, Aarch64Instruction.Addressing.OFFSET, false);
+            }
+            case 11 -> {
+                assertEquals(2, operands.size());
+                assertRegister(operands.get(0), 0, Aarch64Instruction.Width.X64,
+                        Aarch64Instruction.Role.GENERAL);
+                assertRegister(operands.get(1), 1, Aarch64Instruction.Width.X64,
+                        Aarch64Instruction.Role.GENERAL);
             }
             default -> throw new AssertionError("unexpected decoder vector " + wireId);
         }
@@ -1619,6 +2582,17 @@ public final class CapstoneAndroidLoadTest {
         assertEquals(0, memory.displacement());
         assertEquals(Aarch64Instruction.Addressing.OFFSET, memory.addressing());
         assertEquals(false, memory.writeback());
+    }
+
+    private static void assertMemory(Aarch64Instruction.Operand operand, int baseNumber,
+            Aarch64Instruction.Role baseRole, long displacement,
+            Aarch64Instruction.Addressing addressing, boolean writeback) {
+        Aarch64Instruction.Memory memory = assertInstanceOf(Aarch64Instruction.Memory.class, operand);
+        assertRegister(memory.base(), baseNumber, Aarch64Instruction.Width.X64, baseRole);
+        assertTrue(memory.index().isEmpty());
+        assertEquals(displacement, memory.displacement());
+        assertEquals(addressing, memory.addressing());
+        assertEquals(writeback, memory.writeback());
     }
 
     private static int wireId(Aarch64Decoder.Mnemonic mnemonic) {
@@ -1649,6 +2623,21 @@ public final class CapstoneAndroidLoadTest {
             case MOVZ -> 24;
             case MOVN -> 25;
             case MOVK -> 26;
+            case PACIASP -> 27;
+            case AUTIASP -> 28;
+            case BRK -> 29;
+            case PRFM -> 30;
+            case LDXR -> 31;
+            case STXR -> 32;
+            case DMB -> 33;
+            case LDP -> 34;
+            case BICS -> 35;
+            case ORR -> 36;
+            case STLXR -> 37;
+            case LDRSW -> 38;
+            case AND -> 39;
+            case BTI -> 40;
+            case LDAR -> 41;
             case OTHER -> 0;
         };
     }

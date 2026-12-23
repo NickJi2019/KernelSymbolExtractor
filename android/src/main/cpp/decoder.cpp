@@ -40,6 +40,21 @@ int mnemonic(unsigned int id, arm64_cc condition) {
         case ARM64_INS_MOVZ: return 24;
         case ARM64_INS_MOVN: return 25;
         case ARM64_INS_MOVK: return 26;
+        case ARM64_INS_PACIASP: return 27;
+        case ARM64_INS_AUTIASP: return 28;
+        case ARM64_INS_BRK: return 29;
+        case ARM64_INS_PRFM: return 30;
+        case ARM64_INS_LDXR: return 31;
+        case ARM64_INS_STXR: return 32;
+        case ARM64_INS_DMB: return 33;
+        case ARM64_INS_LDP: return 34;
+        case ARM64_INS_BICS: return 35;
+        case ARM64_INS_ORR: return 36;
+        case ARM64_INS_STLXR: return 37;
+        case ARM64_INS_LDRSW: return 38;
+        case ARM64_INS_AND: return 39;
+        case ARM64_INS_BTI: return 40;
+        case ARM64_INS_LDAR: return 41;
         default: return 0;
     }
 }
@@ -171,6 +186,38 @@ Java_io_github_nickji2019_kernelsymbolextractor_android_internal_CapstoneAarch64
         const cs_arm64& detail = state->instruction->detail->arm64;
         int mapped = mnemonic(state->instruction->id, detail.cc);
         const uint32_t bits = static_cast<uint32_t>(word);
+        const bool g8a_orr_raw = (bits & 0xffe0fc00U) == 0xaa008000U &&
+                ((bits >> 5) & 31U) != 31U;
+        const bool g8a_ldrsw_raw = (bits & 0xffc00000U) == 0xb9800000U;
+        const bool g9a_and_raw = (bits & 0xfffffc00U) == 0x92407c00U &&
+                (bits & 31U) != 31U && ((bits >> 5) & 31U) != 31U;
+        const bool g9a_bl_raw = (bits & 0xfc000000U) == 0x94000000U;
+        const uint32_t g12b_ldar_class = bits & 0xfffffc00U;
+        const bool g12b_ldar_raw = g12b_ldar_class == 0x88dffc00U ||
+                g12b_ldar_class == 0xc8dffc00U;
+        if ((g8a_orr_raw && mapped != 36) || (g8a_ldrsw_raw && mapped != 38) ||
+                (g9a_and_raw && mapped != 39) || (g9a_bl_raw && mapped != 2) ||
+                (g12b_ldar_raw && mapped != 41)) {
+            wire[0] = 2;
+            mapped = 0;
+        }
+        if (mapped == 2) {
+            const bool raw_bl = (bits & 0xfc000000U) == 0x94000000U;
+            int64_t immediate = bits & 0x03ffffffU;
+            if ((immediate & 0x02000000) != 0) immediate -= 0x04000000;
+            const int64_t offset = immediate * 4;
+            const uint64_t base = static_cast<uint64_t>(pc);
+            const bool overflow = offset >= 0
+                    ? base > UINT64_MAX - static_cast<uint64_t>(offset)
+                    : base < static_cast<uint64_t>(-offset);
+            const bool detail_target = detail.op_count == 1 &&
+                    detail.operands[0].type == ARM64_OP_IMM;
+            if (!raw_bl || !detail_target || (!overflow &&
+                    static_cast<uint64_t>(detail.operands[0].imm) != base + offset)) {
+                wire[0] = 2;
+                mapped = 0;
+            }
+        }
         const bool move_wide_family = (bits & 0x1f800000U) == 0x12800000U;
         uint32_t move_imm16 = 0;
         uint32_t move_shift = 0;
@@ -185,7 +232,7 @@ Java_io_github_nickji2019_kernelsymbolextractor_android_internal_CapstoneAarch64
                     ? reg(detail.operands[0].reg) : -1;
             const unsigned int id = state->instruction->id;
             const bool id_matches = (expected == 24 && (id == ARM64_INS_MOVZ || id == ARM64_INS_MOV)) ||
-                    (expected == 25 && id == ARM64_INS_MOVN) ||
+                    (expected == 25 && (id == ARM64_INS_MOVN || id == ARM64_INS_MOV)) ||
                     (expected == 26 && id == ARM64_INS_MOVK);
             if (expected == 0 || (sf == 0U && hw >= 2U) || detail.op_count != 2 ||
                     detail.operands[1].type != ARM64_OP_IMM || decoded_reg != encoded_reg || !id_matches) {
@@ -208,6 +255,272 @@ Java_io_github_nickji2019_kernelsymbolextractor_android_internal_CapstoneAarch64
                 wire[14] = static_cast<jlong>(move_imm16);
                 wire[15] = static_cast<jlong>(move_shift);
                 count = 2;
+            } else if (mapped >= 27 && mapped <= 41) {
+                const auto encoded_x_value = [](uint32_t number) {
+                    return static_cast<jlong>(number | 32U | (number == 31U ? 128U : 0U));
+                };
+                const auto encoded_w_value = [](uint32_t number) {
+                    return static_cast<jlong>(number | (number == 31U ? 128U : 0U));
+                };
+                const auto encoded_x_base = [](uint32_t number) {
+                    return static_cast<jlong>(number | 32U | (number == 31U ? 64U : 0U));
+                };
+                const auto exact_reg = [&](int index, jlong expected) {
+                    return index < detail.op_count && detail.operands[index].type == ARM64_OP_REG &&
+                            reg(detail.operands[index].reg) == expected &&
+                            detail.operands[index].shift.type == ARM64_SFT_INVALID &&
+                            detail.operands[index].shift.value == 0 &&
+                            detail.operands[index].ext == ARM64_EXT_INVALID;
+                };
+                const auto exact_mem = [&](int index, jlong base, int64_t displacement) {
+                    return index < detail.op_count && detail.operands[index].type == ARM64_OP_MEM &&
+                            reg(detail.operands[index].mem.base) == base &&
+                            detail.operands[index].mem.index == ARM64_REG_INVALID &&
+                            detail.operands[index].mem.disp == displacement &&
+                            detail.operands[index].shift.type == ARM64_SFT_INVALID &&
+                            detail.operands[index].shift.value == 0 &&
+                            detail.operands[index].ext == ARM64_EXT_INVALID;
+                };
+                const auto exact_reg_access = [&](int index, jlong expected, uint8_t access) {
+                    return exact_reg(index, expected) && detail.operands[index].access == access;
+                };
+                const auto exact_shifted_reg_access = [&](int index, jlong expected,
+                                                          arm64_shifter shifter,
+                                                          unsigned int amount, uint8_t access) {
+                    return index < detail.op_count && detail.operands[index].type == ARM64_OP_REG &&
+                            reg(detail.operands[index].reg) == expected &&
+                            detail.operands[index].shift.type == shifter &&
+                            detail.operands[index].shift.value == amount &&
+                            detail.operands[index].ext == ARM64_EXT_INVALID &&
+                            detail.operands[index].access == access;
+                };
+                const auto exact_mem_access = [&](int index, jlong base, int64_t displacement,
+                                                  uint8_t access) {
+                    return exact_mem(index, base, displacement) &&
+                            detail.operands[index].access == access;
+                };
+                const auto put_reg = [&](int index, jlong encoded) {
+                    jlong* field = &wire[3 + index * 10];
+                    field[0] = 1;
+                    field[1] = encoded;
+                };
+                const auto put_shifted_reg = [&](int index, jlong encoded, int shifter,
+                                                 unsigned int amount) {
+                    jlong* field = &wire[3 + index * 10];
+                    field[0] = 1;
+                    field[1] = encoded;
+                    field[2] = shifter;
+                    field[3] = amount;
+                };
+                const auto put_immediate = [&](int index, jlong value) {
+                    jlong* field = &wire[3 + index * 10];
+                    field[0] = 2;
+                    field[1] = value;
+                };
+                const auto put_memory = [&](int index, jlong base, int64_t displacement,
+                                            int addressing, bool writeback) {
+                    jlong* field = &wire[3 + index * 10];
+                    field[0] = 4;
+                    field[1] = base;
+                    field[2] = -1;
+                    field[3] = displacement;
+                    field[4] = addressing;
+                    field[5] = writeback ? 1 : 0;
+                };
+                bool exact = false;
+                if (mapped == 27 || mapped == 28) {
+                    exact = bits == (mapped == 27 ? 0xd503233fU : 0xd50323bfU) &&
+                            detail.op_count == 0;
+                } else if (mapped == 40) {
+                    exact = bits == 0xd503245fU && detail.op_count == 0;
+                } else if (mapped == 29) {
+                    const uint32_t immediate = (bits >> 5) & 0xffffU;
+                    exact = (bits & 0xffe0001fU) == 0xd4200000U && detail.op_count == 1 &&
+                            detail.operands[0].type == ARM64_OP_IMM &&
+                            detail.operands[0].imm == immediate;
+                    if (exact) { put_immediate(0, immediate); count = 1; }
+                } else if (mapped == 30) {
+                    const uint32_t prfop = bits & 31U;
+                    const uint32_t base = (bits >> 5) & 31U;
+                    const int64_t displacement = static_cast<int64_t>((bits >> 10) & 0xfffU) * 8;
+                    exact = (bits & 0xffc00000U) == 0xf9800000U && detail.op_count == 1 &&
+                            !detail.writeback && !detail.post_index &&
+                            exact_mem(0, encoded_x_base(base), displacement);
+                    if (exact) {
+                        put_immediate(0, prfop);
+                        put_memory(1, encoded_x_base(base), displacement, 0, false);
+                        count = 2;
+                    }
+                } else if (mapped == 31) {
+                    const uint32_t destination = bits & 31U;
+                    const uint32_t base = (bits >> 5) & 31U;
+                    const uint32_t instruction_class = bits & 0xfffffc00U;
+                    const bool w_form = instruction_class == 0x885f7c00U;
+                    exact = (w_form || instruction_class == 0xc85f7c00U) && detail.op_count == 2 &&
+                            !detail.writeback && !detail.post_index &&
+                            exact_reg_access(0, w_form ? encoded_w_value(destination) :
+                                             encoded_x_value(destination), CS_AC_WRITE) &&
+                            exact_mem_access(1, encoded_x_base(base), 0, CS_AC_READ);
+                    if (exact) {
+                        put_reg(0, w_form ? encoded_w_value(destination) :
+                                encoded_x_value(destination));
+                        put_memory(1, encoded_x_base(base), 0, 0, false);
+                        count = 2;
+                    }
+                } else if (mapped == 32) {
+                    const uint32_t status = (bits >> 16) & 31U;
+                    const uint32_t value = bits & 31U;
+                    const uint32_t base = (bits >> 5) & 31U;
+                    const uint32_t instruction_class = bits & 0xffe0fc00U;
+                    const bool w_form = instruction_class == 0x88007c00U;
+                    exact = (w_form || instruction_class == 0xc8007c00U) && detail.op_count == 3 &&
+                            !detail.writeback && !detail.post_index &&
+                            exact_reg_access(0, encoded_w_value(status), CS_AC_WRITE) &&
+                            exact_reg_access(1, w_form ? encoded_w_value(value) :
+                                             encoded_x_value(value), CS_AC_READ) &&
+                            exact_mem_access(2, encoded_x_base(base), 0, CS_AC_READ);
+                    if (exact) {
+                        put_reg(0, encoded_w_value(status));
+                        put_reg(1, w_form ? encoded_w_value(value) : encoded_x_value(value));
+                        put_memory(2, encoded_x_base(base), 0, 0, false);
+                        count = 3;
+                    }
+                } else if (mapped == 33) {
+                    const uint32_t option = (bits >> 8) & 15U;
+                    exact = (bits & 0xfffff0ffU) == 0xd50330bfU && detail.op_count == 1 &&
+                            detail.operands[0].type == ARM64_OP_BARRIER &&
+                            static_cast<uint32_t>(detail.operands[0].barrier) == option;
+                    if (exact) { put_immediate(0, option); count = 1; }
+                } else if (mapped == 34) {
+                    const bool offset = (bits & 0xffc00000U) == 0xa9400000U;
+                    const bool post_index = (bits & 0xffc00000U) == 0xa8c00000U;
+                    const uint32_t first = bits & 31U;
+                    const uint32_t base = (bits >> 5) & 31U;
+                    const uint32_t second = (bits >> 10) & 31U;
+                    int64_t imm7 = (bits >> 15) & 0x7fU;
+                    if ((imm7 & 0x40) != 0) imm7 -= 0x80;
+                    const int64_t displacement = imm7 * 8;
+                    const bool common = (offset || post_index) &&
+                            exact_reg(0, encoded_x_value(first)) &&
+                            exact_reg(1, encoded_x_value(second));
+                    if (offset) {
+                        exact = common && detail.op_count == 3 && !detail.writeback &&
+                                !detail.post_index && exact_mem(2, encoded_x_base(base), displacement);
+                    } else if (post_index) {
+                        exact = common && detail.op_count == 4 && detail.writeback &&
+                                detail.post_index && exact_mem(2, encoded_x_base(base), 0) &&
+                                detail.operands[3].type == ARM64_OP_IMM &&
+                                detail.operands[3].imm == displacement;
+                    }
+                    if (exact) {
+                        put_reg(0, encoded_x_value(first));
+                        put_reg(1, encoded_x_value(second));
+                        put_memory(2, encoded_x_base(base), displacement,
+                                post_index ? 2 : 0, post_index);
+                        count = 3;
+                    }
+                } else if (mapped == 35 || mapped == 36) {
+                    const uint32_t destination = bits & 31U;
+                    const uint32_t left = (bits >> 5) & 31U;
+                    const uint32_t right = (bits >> 16) & 31U;
+                    const bool bics = mapped == 35;
+                    const bool shifted_x_orr = mapped == 36 &&
+                            (bits & 0xffe0fc00U) == 0xaa008000U;
+                    const uint32_t expected_class = bics ? 0xea200000U :
+                            shifted_x_orr ? 0xaa008000U : 0x2a000000U;
+                    const auto encoded_value = [&](uint32_t number) {
+                        return bics || shifted_x_orr ? encoded_x_value(number) :
+                                encoded_w_value(number);
+                    };
+                    exact = (bits & 0xffe0fc00U) == expected_class &&
+                            (!bics ? left != 31U : true) && detail.op_count == 3 &&
+                            !detail.writeback && !detail.post_index &&
+                            exact_reg_access(0, encoded_value(destination), CS_AC_WRITE) &&
+                            exact_reg_access(1, encoded_value(left), CS_AC_READ) &&
+                            (shifted_x_orr ? exact_shifted_reg_access(2,
+                                    encoded_value(right), ARM64_SFT_LSL, 32, CS_AC_READ) :
+                                    exact_reg_access(2, encoded_value(right), CS_AC_READ));
+                    if (exact) {
+                        put_reg(0, encoded_value(destination));
+                        put_reg(1, encoded_value(left));
+                        if (shifted_x_orr) {
+                            put_shifted_reg(2, encoded_value(right), 1, 32);
+                        } else {
+                            put_reg(2, encoded_value(right));
+                        }
+                        count = 3;
+                    }
+                } else if (mapped == 37) {
+                    const uint32_t status = (bits >> 16) & 31U;
+                    const uint32_t value = bits & 31U;
+                    const uint32_t base = (bits >> 5) & 31U;
+                    exact = (bits & 0xffe0fc00U) == 0xc800fc00U && detail.op_count == 3 &&
+                            !detail.writeback && !detail.post_index &&
+                            exact_reg_access(0, encoded_w_value(status), CS_AC_WRITE) &&
+                            exact_reg_access(1, encoded_x_value(value), CS_AC_READ) &&
+                            exact_mem_access(2, encoded_x_base(base), 0, CS_AC_READ);
+                    if (exact) {
+                        put_reg(0, encoded_w_value(status));
+                        put_reg(1, encoded_x_value(value));
+                        put_memory(2, encoded_x_base(base), 0, 0, false);
+                        count = 3;
+                    }
+                } else if (mapped == 38) {
+                    const uint32_t destination = bits & 31U;
+                    const uint32_t base = (bits >> 5) & 31U;
+                    const int64_t displacement =
+                            static_cast<int64_t>((bits >> 10) & 0xfffU) * 4;
+                    exact = (bits & 0xffc00000U) == 0xb9800000U && detail.op_count == 2 &&
+                            !detail.writeback && !detail.post_index &&
+                            exact_reg_access(0, encoded_x_value(destination), CS_AC_WRITE) &&
+                            exact_mem_access(1, encoded_x_base(base), displacement, CS_AC_READ);
+                    if (exact) {
+                        put_reg(0, encoded_x_value(destination));
+                        put_memory(1, encoded_x_base(base), displacement, 0, false);
+                        count = 2;
+                    }
+                } else if (mapped == 41) {
+                    const uint32_t destination = bits & 31U;
+                    const uint32_t base = (bits >> 5) & 31U;
+                    const uint32_t instruction_class = bits & 0xfffffc00U;
+                    const bool w_form = instruction_class == 0x88dffc00U;
+                    exact = (w_form || instruction_class == 0xc8dffc00U) &&
+                            detail.op_count == 2 && !detail.writeback && !detail.post_index &&
+                            exact_reg_access(0, w_form ? encoded_w_value(destination) :
+                                    encoded_x_value(destination), CS_AC_WRITE) &&
+                            exact_mem_access(1, encoded_x_base(base), 0, CS_AC_READ);
+                    if (exact) {
+                        put_reg(0, w_form ? encoded_w_value(destination) :
+                                encoded_x_value(destination));
+                        put_memory(1, encoded_x_base(base), 0, 0, false);
+                        count = 2;
+                    }
+                } else {
+                    const uint32_t destination = bits & 31U;
+                    const uint32_t source = (bits >> 5) & 31U;
+                    const bool supported_raw = (bits & 0xfffffc00U) == 0x92407c00U &&
+                            destination != 31U && source != 31U;
+                    exact = supported_raw && detail.op_count == 3 &&
+                            !detail.writeback && !detail.post_index &&
+                            exact_reg_access(0, encoded_x_value(destination), CS_AC_WRITE) &&
+                            exact_reg_access(1, encoded_x_value(source), CS_AC_READ) &&
+                            detail.operands[2].type == ARM64_OP_IMM &&
+                            static_cast<uint64_t>(detail.operands[2].imm) == 0xffffffffULL;
+                    if (exact) {
+                        put_reg(0, encoded_x_value(destination));
+                        put_reg(1, encoded_x_value(source));
+                        put_immediate(2, 0xffffffffULL);
+                        count = 3;
+                    }
+                }
+                if (!exact) {
+                    if ((mapped == 36 && g8a_orr_raw) || (mapped == 38 && g8a_ldrsw_raw) ||
+                            (mapped == 39 && g9a_and_raw) || mapped == 41)
+                        wire[0] = 2;
+                    mapped = 0;
+                    wire[1] = 0;
+                    count = 0;
+                }
             } else {
             for (int i = 0; i < detail.op_count; ++i) {
                 const cs_arm64_op& op = detail.operands[i];

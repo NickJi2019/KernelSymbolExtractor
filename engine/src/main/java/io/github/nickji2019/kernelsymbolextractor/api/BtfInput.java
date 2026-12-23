@@ -2,9 +2,13 @@ package io.github.nickji2019.kernelsymbolextractor.api;
 
 import java.util.List;
 
-/** Caller-selected BTF input for one blocking provider call. */
+/**
+ * Describes the inputs used by the earlier BTF provider API.
+ * The current built-in provider accepts a prepared {@link BtfTable} or
+ * {@link Arm64Image}. Neither variant of this interface is a {@link KernelResource}.
+ */
 public sealed interface BtfInput permits BtfInput.Raw, BtfInput.Materials {
-    /** A standalone BTF table. The provider owns one read lease for the call. */
+    /** Describes a standalone BTF source and its target. */
     record Raw(ArtifactSource source, BtfTarget target) implements BtfInput {
         public Raw {
             ModelSupport.require(source, "source");
@@ -12,7 +16,7 @@ public sealed interface BtfInput permits BtfInput.Raw, BtfInput.Materials {
         }
     }
 
-    /** BTF materials prepared by explicit source conversion. */
+    /** Holds the materials returned by explicit BTF conversions. */
     record Materials(List<BtfMaterial> values) implements BtfInput {
         public Materials {
             values = ModelSupport.copyList(values, "values");

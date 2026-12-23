@@ -76,7 +76,11 @@ public final class AndroidKernelExtractorsTest {
         FactResult<FactValue.OffsetValue> result = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome)
                 .report().result(query);
         assertEquals(FactState.NO_CANDIDATE, result.state());
-        assertEquals(FactAttempt.State.NO_INPUT, result.attempts().get(0).state());
+        assertEquals(FactAttempt.State.SKIPPED, result.attempts().get(0).state());
+        var ruleAttempt = (FactAttempt.FromProvider) result.attempts().get(0);
+        assertEquals("code.no_input", ruleAttempt.reason().value());
+        assertEquals(io.github.nickji2019.kernelsymbolextractor.api.CodeRuleObservation.Terminal.NO_INPUT,
+                ruleAttempt.codeRule().orElseThrow().terminal());
         assertFalse(result.usable());
     }
 

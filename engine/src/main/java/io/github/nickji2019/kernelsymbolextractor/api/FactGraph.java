@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /** Identity-preserving closure of every object reference reachable from fact results. */
 final class FactGraph {
@@ -83,12 +84,16 @@ final class FactGraph {
             if (item instanceof FactResult<?> result) {
                 if (!visitedResults.add(result)) continue;
                 for (FactAttempt attempt : result.attempts()) {
-                    if (attempt instanceof FactAttempt.FromProvider fromProvider)
+                    if (attempt instanceof FactAttempt.FromProvider fromProvider) {
                         add(fromProvider.provider(), attempts, knownAttempts);
-                    else if (attempt instanceof FactAttempt.FromSource fromSource) {
+                        fromProvider.codeRule().ifPresent(rule -> rule.dependencies().forEach(
+                                dependency -> work.push(dependency.result())));
+                    } else if (attempt instanceof FactAttempt.FromSource fromSource) {
                         addSource(fromSource.source(), attempts, sources, knownAttempts, knownSources);
                         fromSource.viewProvenance().ifPresent(path -> addView(path, attempts, sources,
                                 knownAttempts, knownSources, visitedViews));
+                        fromSource.codeRule().ifPresent(rule -> rule.dependencies().forEach(
+                                dependency -> work.push(dependency.result())));
                     }
                 }
                 for (ValueCandidate<?> candidate : result.candidates()) work.push(candidate);
@@ -105,6 +110,9 @@ final class FactGraph {
                     addSource(evidence.source(), attempts, sources, knownAttempts, knownSources);
                     work.push(evidence.location());
                     for (SupportObservation support : evidence.supports()) work.push(support);
+                    if (evidence instanceof CandidateEvidence ordinary)
+                        ordinary.codeRule().ifPresent(rule -> rule.dependencies().forEach(
+                                dependency -> work.push(dependency.result())));
                 }
             } else if (item instanceof SupportObservation observation) {
                 if (!visitedObservations.add(observation)) continue;
@@ -221,7 +229,7 @@ final class FactGraph {
         if (source.sourceByteCount() == null) return false;
         UInt64 rootSize = source.sourceByteCount();
         for (DamageRange range : java.util.stream.Stream.concat(damage.checkedRanges().stream(),
-                damage.unknownRanges().stream()).toList()) {
+                damage.unknownRanges().stream()).collect(Collectors.toList())) {
             if (range.sourceLocation() instanceof EvidenceLocation.ArtifactByteRange location) {
                 if (!sameRange(range.logicalRange(), location)
                         || !rangeWithin(location, rootSize)) return false;

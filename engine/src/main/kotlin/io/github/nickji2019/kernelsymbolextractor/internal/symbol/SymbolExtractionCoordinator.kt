@@ -19,7 +19,7 @@ internal object SymbolExtractionCoordinator {
     fun extractPrepared(request: ExtractionRequestSet?, resource: KernelResource,
         admittedBorrow: PreparedResourcesAccess.CallBorrow? = null): ExtractionOutcome<ProviderReport> {
         if (request == null || resource !is SymbolText && resource !is ElfSymbolTable &&
-            resource !is Arm64Image) return rejected("symbol.input_invalid")
+            resource !is Arm64Image && resource !is EmbeddedKallsymsTable) return rejected("symbol.input_invalid")
         val checkpoint = OperationCheckpoint()
         try { checkpoint.check() } catch (stopped: OperationStop) {
             return ExtractionOutcome.Cancelled(stopped.reason)
@@ -44,7 +44,7 @@ internal object SymbolExtractionCoordinator {
                     else -> return rejected("symbol.input_invalid")
                 }
                 is ElfSymbolTable -> SymbolInput.Vmlinux(origin.root())
-                is Arm64Image -> when (origin.sourceKind()) {
+                is Arm64Image, is EmbeddedKallsymsTable -> when (origin.sourceKind()) {
                     SourceKind.ANDROID_BOOT -> SymbolInput.AndroidBoot(origin.root())
                     SourceKind.ARM64_IMAGE -> SymbolInput.Arm64Image(origin.root())
                     else -> return rejected("symbol.input_invalid")
@@ -52,7 +52,8 @@ internal object SymbolExtractionCoordinator {
                 else -> return rejected("symbol.input_invalid")
             }
             val rootSize = borrow.rootSourceSize(resource)
-            val view = (resource as? Arm64Image)?.let {
+            val preparedImage = resource as? Arm64Image ?: (resource as? EmbeddedKallsymsTable)?.image()
+            val view = preparedImage?.let {
                 val declaredImageSize = it.declaredImageSize()?.toBits() ?: it.size()
                 val imageSizeUnavailable = it.declaredImageSize()?.toBits() == 0L
                 MaterialView(reader, origin.sourceKind(), origin.format(), rootSize, origin.steps(),
@@ -64,7 +65,8 @@ internal object SymbolExtractionCoordinator {
                 io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits.btf,
                 checkpoint, preparedElfTable = resource as? ElfSymbolTable,
                 preparedBorrow = borrow, reportedSourceSize = rootSize,
-                preparedFormat = origin.format(), preparedSteps = origin.steps())
+                preparedFormat = origin.format(), preparedSteps = origin.steps(),
+                preparedImage = preparedImage, preparedEmbeddedTable = resource as? EmbeddedKallsymsTable)
         } catch (_: OutOfMemoryError) {
             if (Thread.currentThread().isInterrupted) return ExtractionOutcome.Cancelled(CancellationReason.CALLER_REQUEST)
             return ExtractionOutcome.Failed(FailureStage.RESOURCE,
@@ -223,6 +225,8 @@ internal object SymbolExtractionCoordinator {
         reportedSourceSize: Long? = null,
         preparedFormat: DetectedFormat? = null,
         preparedSteps: List<ArtifactConversionStep>? = null,
+        preparedImage: Arm64Image? = null,
+        preparedEmbeddedTable: EmbeddedKallsymsTable? = null,
     ): ExtractionOutcome<ProviderReport> {
         if (request == null || input == null) return rejected("object.null")
         val checkpoint = operationCheckpoint
@@ -262,9 +266,15 @@ internal object SymbolExtractionCoordinator {
                         view.declaredImageSize ?: imageReader.size,
                         view.endianness ?: Endianness.LITTLE, view.rootFormat, view.steps)
                     val collector = SymbolQueryCollector(probes.map { it.probe }, space, null)
-                    EmbeddedKallsymsParser.walkTokenStreaming(image, kind, checkpoint,
-                        collector::accept, onValidatedTextAnchor = collector::setTextAnchor)
-                        .copy(sourceSize = view.sourceSize, entries = collector.entries())
+                    val parsed = when {
+                        preparedEmbeddedTable != null -> EmbeddedKallsymsParser.walkTable(preparedEmbeddedTable,
+                            image, kind, checkpoint, collector::accept, onValidatedTextAnchor = collector::setTextAnchor)
+                        preparedImage != null -> EmbeddedKallsymsParser.walkPrepared(preparedImage,
+                            image, kind, checkpoint, collector::accept, onValidatedTextAnchor = collector::setTextAnchor)
+                        else -> EmbeddedKallsymsParser.walkTokenStreaming(image, kind, checkpoint,
+                            collector::accept, onValidatedTextAnchor = collector::setTextAnchor)
+                    }
+                    parsed.copy(sourceSize = view.sourceSize, entries = collector.entries())
                 } catch (problem: SymbolProblem) {
                     SymbolSourceData(problem.state, problem.reason, detected, knownSize,
                         kind, space, steps = steps)
