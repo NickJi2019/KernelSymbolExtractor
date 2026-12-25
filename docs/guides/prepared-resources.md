@@ -158,7 +158,7 @@ selection and preparation now happen before the scan call.
 
 ## Prepare ELF section views
 
-An ELF vmlinux preparation returns the validated BTF, symbol table, code, and
+An ELF vmlinux preparation returns the validated BTF, symbol table, and
 data section views under the same owner:
 
 ```java
@@ -228,6 +228,3 @@ var outcome = KernelExtractors.analyzer().analyzePrepared(
 For named firmware regions and independent physical-address queries, see the
 [PhysicalLayout reference](../reference/physical-layout.md). It defines the
 query contract and provides the complete ELF child-selection example.
-
-See the [Code analysis reference](../reference/code-analysis.md) for bounded
-Android decoder and member-relation operations.
