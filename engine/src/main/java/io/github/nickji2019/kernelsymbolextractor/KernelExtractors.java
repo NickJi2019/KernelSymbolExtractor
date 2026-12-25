@@ -1,15 +1,99 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import io.github.nickji2019.kernelsymbolextractor.api.internal.AnalysisRequestAdapter;
-import io.github.nickji2019.kernelsymbolextractor.api.internal.PreparedStaticDataReportValidator;
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
+import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionFailure;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
+import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
+import io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionCancelledException;
+import io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionException;
+import io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionPhase;
+import io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionTerminalKind;
+import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
+import io.github.nickji2019.kernelsymbolextractor.api.RejectionStage;
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRule;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleSet;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRules;
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordSink;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.DamageObservation;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.DamageRange;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceMethod;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ExtractionDiagnostic;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEntry;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEvidence;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactKind;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactScope;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderAttempt;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderProbeCatalog;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.RecoveredCandidate;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.RecoveryEvidence;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.RecoveryStatus;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.SourceAttempt;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportObservation;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportingFact;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ValueCandidate;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ViewProvenance;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ViewTerminal;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.AnalysisRequestAdapter;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.EvidenceIndependence;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.PreparedStaticDataReportValidator;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderObservation;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.SourceReport;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelEvidenceProvider;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelStreamingProvider;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderCall;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionOperation;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionStep;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTable;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.CoordinateMapping;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfSymbolTable;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.EmbeddedKallsymsTable;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResourcesAccess;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceAttempt;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceOrigin;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.StaticDataInput;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SymbolText;
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
+import io.github.nickji2019.kernelsymbolextractor.internal.reconcile.*;
+import io.github.nickji2019.kernelsymbolextractor.internal.session.*;
 import io.github.nickji2019.kernelsymbolextractor.internal.session.ExtractionResourceScope;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.stream.Collectors;
+import static io.github.nickji2019.kernelsymbolextractor.internal.reconcile.FactTargetProjection.checkMergeInterrupted;
 
 /**
  * Blocking JVM extraction, synchronous scan, and report-combination entry points.
@@ -776,10 +860,7 @@ public final class KernelExtractors {
         }
     }
 
-    static void checkMergeInterrupted() {
-        if (Thread.currentThread().isInterrupted())
-            throw new java.util.concurrent.CancellationException("typed report merge cancelled");
-    }
+
 
     private static boolean supports(ProviderKind kind, FactQuery<?> query) {
         if (query == null || !query.providers().allows(kind)) return false;

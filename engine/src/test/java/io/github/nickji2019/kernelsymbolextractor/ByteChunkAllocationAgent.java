@@ -10,7 +10,7 @@ import java.security.ProtectionDomain;
 /** Test-JVM-only allocation fault at ByteChunk.copyOf's ByteBuffer.allocate call. */
 public final class ByteChunkAllocationAgent {
     private static final String TARGET =
-            "io/github/nickji2019/kernelsymbolextractor/api/ByteChunk";
+            "io/github/nickji2019/kernelsymbolextractor/api/resource/ByteChunk";
     private static final String ORIGINAL_OWNER = "java/nio/ByteBuffer";
     private static final String REPLACEMENT_OWNER =
             "io/github/nickji2019/kernelsymbolextractor/ByteChunkAllocationAgent";
@@ -121,7 +121,7 @@ public final class ByteChunkAllocationAgent {
             int methodNameIndex = unsignedShort(input, cursor + 2);
             int methodDescriptorIndex = unsignedShort(input, cursor + 4);
             boolean copyOf = "copyOf".equals(utf8[methodNameIndex])
-                    && "(Ljava/nio/ByteBuffer;)Lio/github/nickji2019/kernelsymbolextractor/api/ByteChunk;"
+                    && "(Ljava/nio/ByteBuffer;)Lio/github/nickji2019/kernelsymbolextractor/api/resource/ByteChunk;"
                             .equals(utf8[methodDescriptorIndex]);
             int attributeCount = unsignedShort(input, cursor + 6);
             cursor += 8;

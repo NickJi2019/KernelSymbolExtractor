@@ -1,5 +1,6 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import java.util.Objects;
 
 /**

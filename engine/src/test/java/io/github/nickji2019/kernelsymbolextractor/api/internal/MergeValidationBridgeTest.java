@@ -1,12 +1,22 @@
 package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
-import static org.junit.jupiter.api.Assertions.*;
-
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.DistributionKind;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
+import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
+import io.github.nickji2019.kernelsymbolextractor.api.SourceTreeState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValueType;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ExtractionRequestSet;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.FactRequirement;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
 
 final class MergeValidationBridgeTest {
     private static final ExtractorBuildIdentity PRODUCER = new ExtractorBuildIdentity(

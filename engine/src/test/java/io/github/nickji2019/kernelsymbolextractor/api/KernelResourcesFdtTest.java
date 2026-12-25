@@ -1,8 +1,27 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
-import static org.junit.jupiter.api.Assertions.*;
-
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionOperation;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTable;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.CoordinateMapping;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfCodeRegion;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfDataRegion;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfSymbolTable;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.EmbeddedKallsymsTable;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.IomemText;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceAttempt;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SymbolText;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -11,12 +30,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
-import java.util.HexFormat;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
 
 final class KernelResourcesFdtTest {
     private static final int FDT_MAGIC = 0xd00dfeed;

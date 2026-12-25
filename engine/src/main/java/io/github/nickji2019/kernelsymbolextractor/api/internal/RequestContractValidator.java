@@ -1,7 +1,13 @@
 package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CheckedExpression;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValueType;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ExtractionRequestSet;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.FactRequirement;
 import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.HashMap;

@@ -1,11 +1,10 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import java.io.File;
 import java.util.List;
 import java.util.zip.ZipFile;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class MainArtifactSourceArchiveTest {
     @Test
@@ -14,7 +13,7 @@ final class MainArtifactSourceArchiveTest {
         try (ZipFile zip = new ZipFile(archive)) {
             List<String> entries = zip.stream().map(entry -> entry.getName()).toList();
 
-            assertExactlyOnce(entries, "io/github/nickji2019/kernelsymbolextractor/api/AnalysisRequest.java");
+            assertExactlyOnce(entries, "io/github/nickji2019/kernelsymbolextractor/api/fact/AnalysisRequest.java");
             assertExactlyOnce(entries, "io/github/nickji2019/kernelsymbolextractor/internal/identity/BuildIdentityProvider.kt");
             assertExactlyOnce(entries, "io/github/nickji2019/kernelsymbolextractor/KernelExtractors.java");
         }
@@ -26,7 +25,7 @@ final class MainArtifactSourceArchiveTest {
         try (ZipFile zip = new ZipFile(archive)) {
             List<String> entries = zip.stream().map(entry -> entry.getName()).toList();
 
-            assertExactlyOnce(entries, "io/github/nickji2019/kernelsymbolextractor/api/AnalysisRequest.html");
+            assertExactlyOnce(entries, "io/github/nickji2019/kernelsymbolextractor/api/fact/AnalysisRequest.html");
             assertExactlyOnce(entries, "io/github/nickji2019/kernelsymbolextractor/KernelExtractors.html");
         }
     }

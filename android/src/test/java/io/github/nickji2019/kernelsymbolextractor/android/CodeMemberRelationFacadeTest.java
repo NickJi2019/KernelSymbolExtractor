@@ -1,14 +1,13 @@
 package io.github.nickji2019.kernelsymbolextractor.android;
 
-import static org.junit.Assert.assertArrayEquals;
-import static org.junit.Assert.assertEquals;
-
-import io.github.nickji2019.kernelsymbolextractor.api.Arm64Image;
-import io.github.nickji2019.kernelsymbolextractor.api.CodeMemberRelationQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.CodeMemberRelationReport;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationReport;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
 import java.lang.reflect.ParameterizedType;
 import org.junit.Test;
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
 
 public final class CodeMemberRelationFacadeTest {
     @Test public void exposesOnlyTheAndroidDecoderBackedPreparedImageEntry() throws Exception {

@@ -299,6 +299,30 @@ abstract class GenerateBuildIdentityTask : DefaultTask() {
     }
 }
 
+@DisableCachingByDefault(because = "This verifies the single pinned Capstone input for both platform wrappers.")
+abstract class VerifySharedCapstoneProvenanceTask : DefaultTask() {
+    @get:InputFile abstract val archive: RegularFileProperty
+    @get:InputFile abstract val license: RegularFileProperty
+    @get:InputFile abstract val lock: RegularFileProperty
+
+    @TaskAction
+    fun verify() {
+        val pinned = Properties().apply { lock.get().asFile.inputStream().use { load(it) } }
+        check(pinned.getProperty("tag") == "5.0.9" &&
+            pinned.getProperty("peeledCommit") == "022575848782a4801fd150fdbc927effcbca0864") {
+            "Capstone provenance lock does not identify the approved source"
+        }
+        fun digest(file: File): String = MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        check(digest(archive.get().asFile) == pinned.getProperty("archiveSha256")) {
+            "Capstone source archive differs from locked 5.0.9 tag archive"
+        }
+        check(digest(license.get().asFile) == pinned.getProperty("licenseSha256")) {
+            "Capstone LICENSE.TXT differs from vendored source"
+        }
+    }
+}
+
 @DisableCachingByDefault(because = "This verifies detached signatures against the local OpenPGP keyring.")
 abstract class VerifyGpgSignaturesTask : DefaultTask() {
     @get:Internal
@@ -388,7 +412,7 @@ abstract class VerifyNoCliSurfaceTask : DefaultTask() {
         expectedModules.forEach { module ->
             check(settings.contains("\":$module\"")) { "settings.gradle.kts does not include :$module" }
         }
-        listOf("library", "capstone-android", "capstone-jvm", "cli", "jvm").forEach { obsolete ->
+        listOf("library", "capstone-android", "capstone-jvm", "cli").forEach { obsolete ->
             check(!File(repository, obsolete).exists()) { "Obsolete module directory remains: $obsolete" }
             check(!settings.contains("\":$obsolete\"")) { "Obsolete module remains in settings: :$obsolete" }
         }
@@ -499,11 +523,13 @@ abstract class VerifyPublicationMetadataTask : DefaultTask() {
         val expectedDependencies = linkedMapOf(
             "kernel-symbol-extractor" to emptyMap(),
             "kernel-symbol-extractor-android" to mapOf("kernel-symbol-extractor" to version),
+            "kernel-symbol-extractor-jvm" to mapOf("kernel-symbol-extractor" to version),
         )
         val primaryExtensions =
             mapOf(
                 "kernel-symbol-extractor" to "jar",
                 "kernel-symbol-extractor-android" to "aar",
+                "kernel-symbol-extractor-jvm" to "jar",
             )
         val conflictCopy = Regex("(?:^|/)[^/]+ (?:[2-9]|[1-9][0-9]+)(?:\\.[^/]*)?$")
         check(listOf("Name 2.class", "Name 10.class", "NOTICE 11").all(conflictCopy::containsMatchIn)) {
@@ -592,9 +618,24 @@ abstract class VerifyPublicationMetadataTask : DefaultTask() {
             val javadoc = payloadsByExtension.getValue("javadoc.jar")
             val pom = payloadsByExtension.getValue("pom")
             val moduleMetadata = payloadsByExtension.getValue("module")
+            if (artifactId == "kernel-symbol-extractor-jvm") {
+                val sourceEntries = archiveEntryNames(sources).toSet()
+                val expectedSourceEntries = setOf(
+                    "decoder-shared/src/main/cpp/CMakeLists.txt",
+                    "decoder-shared/src/main/cpp/decoder.cpp",
+                    "decoder-shared/src/main/cpp/vendor/capstone-5.0.9.tar.gz",
+                    "decoder-shared/src/main/cpp/vendor/capstone-5.0.9.properties",
+                    "decoder-shared/src/main/resources/third-party/capstone/LICENSE.TXT",
+                    "decoder-shared/src/main/resources/third-party/capstone/NOTICE",
+                )
+                check(sourceEntries.containsAll(expectedSourceEntries)) {
+                    "$artifactId sources are missing shared decoder or Capstone provenance/legal entries: " +
+                        (expectedSourceEntries - sourceEntries)
+                }
+            }
             if (artifactId == "kernel-symbol-extractor") {
                 val internalBridgeDoc =
-                    "io/github/nickji2019/kernelsymbolextractor/api/PreparedResourcesAccess.html"
+                    "io/github/nickji2019/kernelsymbolextractor/api/resource/PreparedResourcesAccess.html"
                 check(internalBridgeDoc !in archiveEntryNames(javadoc)) {
                     "$artifactId Javadoc artifact exposes internal bridge documentation: $internalBridgeDoc"
                 }
@@ -703,6 +744,18 @@ abstract class VerifyPublicationMetadataTask : DefaultTask() {
             check(archiveEntry(primary, "META-INF/kernel-symbol-extractor/$artifactId/NOTICE") != null) {
                 "$artifactId primary artifact has no NOTICE"
             }
+            if (artifactId == "kernel-symbol-extractor-jvm") {
+                check(archiveEntry(primary, "META-INF/native/macos-aarch64/libkernel_symbol_extractor_decoder.dylib") != null) {
+                    "JVM artifact has no macOS arm64 decoder resource"
+                }
+                check(archiveEntry(primary, "third-party/capstone/LICENSE.TXT") != null &&
+                    archiveEntry(primary, "third-party/capstone/NOTICE") != null) {
+                    "JVM artifact is missing Capstone license or notice"
+                }
+                check(archiveEntry(primary, "META-INF/services/io.github.nickji2019.kernelsymbolextractor.internal.bridge.Aarch64Decoder\$Factory") != null) {
+                    "JVM artifact has no decoder factory service provider"
+                }
+            }
             identities[artifactId] = identity
         }
 
@@ -742,7 +795,7 @@ abstract class VerifyConsumerDefinitionsTask : DefaultTask() {
         val repository = repositoryDirectory.get().asFile
         val expectedCoordinates =
             mapOf(
-                "java-consumer" to "kernel-symbol-extractor",
+                "java-consumer" to "kernel-symbol-extractor-jvm",
                 "android-consumer" to "kernel-symbol-extractor-android",
             )
         val sampleNames = File(repository, "samples").listFiles().orEmpty()
@@ -798,7 +851,7 @@ abstract class VerifyObjectSourceBoundariesTask : DefaultTask() {
                 "Parcelable|Serializable|byte\\s*\\[\\]|ByteArray|kotlin\\.|android\\.|com\\.sun\\.jna|capstone)",
             RegexOption.IGNORE_CASE,
         )
-        val approvedPath = "engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/FactValue.java"
+        val approvedPath = "engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/fact/FactValue.java"
         if (sourcePath != approvedPath) return pattern.containsMatchIn(contents)
 
         val blockRegex = Regex("(?s)    final class DeviceTreePropertyValue implements FactValue \\{.*?\\n    \\}")
@@ -835,8 +888,17 @@ abstract class VerifyObjectSourceBoundariesTask : DefaultTask() {
         check(androidSources.map { it.name } == listOf(
             "AndroidBtfConversions.java", "AndroidBtfProvider.java",
             "AndroidKernelExtractors.java", "AndroidStaticDataProvider.java", "AndroidSymbolProvider.java",
-            "AndroidDecoderFactory.java", "CapstoneAarch64Decoder.java")) {
+            "AndroidDecoderFactory.java", "AndroidNativeLoader.java")) {
             "Android production sources must match the approved provider surface."
+        }
+        val sharedDecoderRoot = File(repository, "decoder-shared/src/main/java")
+        check(productionSources(sharedDecoderRoot).map { it.name } == listOf("CapstoneAarch64Decoder.java")) {
+            "Shared decoder production Java must contain only CapstoneAarch64Decoder.java."
+        }
+        val jvmRoot = File(repository, "jvm/src/main/java")
+        check(productionSources(jvmRoot).map { it.name }.sorted() ==
+            listOf("JvmDecoderFactory.java", "JvmNativeLoader.java")) {
+            "JVM production Java must match the approved factory and loader."
         }
         listOf("commonMain", "commonTest", "androidMain", "jvmMain", "nativeMain").forEach { sourceSet ->
             check(repository.walkTopDown().none { it.isDirectory && it.name == sourceSet }) {
@@ -868,7 +930,7 @@ abstract class VerifyObjectSourceBoundariesTask : DefaultTask() {
             }
         """.trimIndent()
         check(hasForbiddenApiPersistenceType(
-            "$apiRootPath/FactValue.java", mutatedFactValue,
+            "$apiRootPath/fact/FactValue.java", mutatedFactValue,
         )) { "API boundary guard failed to reject a forbidden type inside the approved raw-byte value." }
         apiSources.forEach { source ->
             val sourcePath = source.relativeTo(repository).invariantSeparatorsPath
@@ -909,16 +971,17 @@ abstract class VerifyObjectSourceBoundariesTask : DefaultTask() {
         }
         val bridgeReference = "io.github.nickji2019.kernelsymbolextractor.internal.bridge"
         val unapprovedBridgeUsers = (apiSources.filterNot {
-            it.invariantSeparatorsPath.endsWith("/api/PreparedResourcesAccess.java") ||
+            it.invariantSeparatorsPath.endsWith("/api/resource/PreparedResourcesAccess.java") ||
                 it.invariantSeparatorsPath.endsWith("/api/internal/PreparedStaticDataReportValidator.java")
         } + engineSources.filterNot {
             it.invariantSeparatorsPath.contains("/internal/bridge/") ||
-                it.invariantSeparatorsPath.endsWith("/internal/code/CodeScanCoordinator.kt") ||
-                it.invariantSeparatorsPath.endsWith("/internal/code/CodeCallArgumentCoordinator.kt") ||
+                it.invariantSeparatorsPath.endsWith("/internal/provider/code/CodeScanCoordinator.kt") ||
+                it.invariantSeparatorsPath.endsWith("/internal/provider/code/CodeCallArgumentCoordinator.kt") ||
                 it.invariantSeparatorsPath.endsWith("/KernelExtractors.java") ||
                 it.invariantSeparatorsPath.endsWith("/KernelAnalyzer.java") ||
-                it.invariantSeparatorsPath.endsWith("/CodeRuleCoordinator.java") ||
-                it.invariantSeparatorsPath.endsWith("/internal/code/CodePatternRuntime.kt") ||
+                it.invariantSeparatorsPath.endsWith("/internal/provider/code/CodeRuleCoordinator.java") ||
+                it.invariantSeparatorsPath.endsWith("/internal/provider/devicetree/PreparedDeviceTreeProvider.java") ||
+                it.invariantSeparatorsPath.endsWith("/internal/provider/code/CodePatternRuntime.kt") ||
                 it.invariantSeparatorsPath.endsWith("/KernelBtfConversions.java") ||
                 it.invariantSeparatorsPath.endsWith("/KernelScan.java") ||
                 it.invariantSeparatorsPath.endsWith("/KernelResources.java") ||
@@ -954,7 +1017,7 @@ abstract class VerifyObjectSourceBoundariesTask : DefaultTask() {
             check(repository.walkTopDown().none { file ->
                 file.isFile && file.extension == extension &&
                     file.invariantSeparatorsPath.contains("/src/main/") &&
-                    file.relativeTo(repository).invariantSeparatorsPath != "android/src/main/cpp/decoder.cpp"
+                    file.relativeTo(repository).invariantSeparatorsPath != "decoder-shared/src/main/cpp/decoder.cpp"
             }) { "Native production source is outside the approved Android JNI adapter." }
         }
 
@@ -1143,6 +1206,7 @@ val releaseModuleArtifacts =
     linkedMapOf(
         "engine" to "kernel-symbol-extractor",
         "android" to "kernel-symbol-extractor-android",
+        "jvm" to "kernel-symbol-extractor-jvm",
     )
 val releaseArtifacts = releaseModuleArtifacts.values.toList()
 
@@ -1167,6 +1231,17 @@ val repositoryBuildDirectory = layout.projectDirectory.dir("build")
 val stagingRepository = repositoryBuildDirectory.dir("staging-deploy")
 val generatedBuildIdentity = layout.buildDirectory.dir("generated/build-identity")
 val generatedLegalResources = layout.buildDirectory.dir("generated/legal-resources")
+val sharedCapstoneArchive = layout.projectDirectory.file("decoder-shared/src/main/cpp/vendor/capstone-5.0.9.tar.gz")
+val sharedCapstoneLicense = layout.projectDirectory.file("decoder-shared/src/main/resources/third-party/capstone/LICENSE.TXT")
+val sharedCapstoneLock = layout.projectDirectory.file("decoder-shared/src/main/cpp/vendor/capstone-5.0.9.properties")
+
+val verifySharedCapstoneProvenance = tasks.register<VerifySharedCapstoneProvenanceTask>("verifySharedCapstoneProvenance") {
+    group = "verification"
+    description = "Verifies the one Capstone archive, source pin, and license used by Android and JVM."
+    archive.set(sharedCapstoneArchive)
+    license.set(sharedCapstoneLicense)
+    lock.set(sharedCapstoneLock)
+}
 
 val prepareStagingRepository = tasks.register<Delete>("prepareStagingRepository") {
     delete(stagingRepository)
@@ -1217,6 +1292,7 @@ subprojects {
                     when (publication.artifactId) {
                         "kernel-symbol-extractor" -> "Kernel Symbol Extractor"
                         "kernel-symbol-extractor-android" -> "Kernel Symbol Extractor Android"
+                        "kernel-symbol-extractor-jvm" -> "Kernel Symbol Extractor JVM"
                         else -> "Kernel Symbol Extractor ${project.name}"
                     }
                 })
@@ -1494,7 +1570,7 @@ fun Exec.configureIsolatedConsumer(sample: String, android: Boolean, vararg requ
 
 val verifyIsolatedJavaConsumer = tasks.register<Exec>("verifyIsolatedJavaConsumer") {
     configureIsolatedConsumer("java-consumer", false, "clean", "verifyExternalProviderAnalyzerContract",
-        "verifyResolvedKseArtifacts")
+        "verifyJvmDecoderProvider", "verifyResolvedKseArtifacts")
 }
 
 val androidSdkPath =

@@ -4,7 +4,19 @@ import io.github.nickji2019.kernelsymbolextractor.KernelAnalyzer;
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.KernelScan;
 import io.github.nickji2019.kernelsymbolextractor.android.internal.AndroidDecoderFactory;
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentReport;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeInput;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationReport;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRange;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeScanSummary;
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordSink;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
 
 /**
  * Android entry points for blocking analysis and synchronous scans.

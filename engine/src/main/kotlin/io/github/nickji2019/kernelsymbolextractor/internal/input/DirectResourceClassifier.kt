@@ -1,11 +1,16 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.input
 
-import io.github.nickji2019.kernelsymbolextractor.api.*
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
+import io.github.nickji2019.kernelsymbolextractor.api.Endianness
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget
+import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState
+import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.SymbolTextRecordSyntax
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.InputFailed
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
-import io.github.nickji2019.kernelsymbolextractor.internal.symbol.SymbolTextRecordSyntax
 import java.nio.ByteOrder
 
 internal data class DirectResourceClassification(

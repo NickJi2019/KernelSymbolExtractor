@@ -1,10 +1,9 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import io.github.nickji2019.kernelsymbolextractor.api.PreparedResources;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
 import java.io.IOException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-
 import static org.junit.jupiter.api.Assertions.*;
 
 /** White-box synchronization for tests which hold a read, borrow or release open. */

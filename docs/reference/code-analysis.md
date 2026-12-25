@@ -46,7 +46,7 @@ existing conservative may-return frontier.
 
 For `AndroidKernelExtractors.analyzeCodeMemberRelations`, check each result's
 `status()` and `usable()` before inspecting diagnostics. The
-[CodeRelationDiagnostic contract](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/CodeRelationDiagnostic.java)
+[CodeRelationDiagnostic contract](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeRelationDiagnostic.java)
 defines the stable codes for unsupported relations, unsupported bindings and
 incomplete observations. Use `code().value()` for classification. Treat an
 unrecognized code as an unspecified reason for the reported status.

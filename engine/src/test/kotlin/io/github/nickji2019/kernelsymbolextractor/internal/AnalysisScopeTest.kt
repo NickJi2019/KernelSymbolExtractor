@@ -1,6 +1,14 @@
 package io.github.nickji2019.kernelsymbolextractor.internal
 
-import io.github.nickji2019.kernelsymbolextractor.api.*
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactScope
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput
 import io.github.nickji2019.kernelsymbolextractor.internal.session.QueryPlanner
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test

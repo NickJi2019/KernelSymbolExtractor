@@ -1,6 +1,22 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceFamily;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceMethod;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactKind;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactScope;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportObservation;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.SourceReport;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolFilter;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;

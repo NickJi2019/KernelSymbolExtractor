@@ -1,6 +1,13 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
 
 /** Explicit, blocking BTF material preparation for pure JVM callers. */

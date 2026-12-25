@@ -1,5 +1,52 @@
 # Unreleased 0.x API changes
 
+### Public API responsibility packages
+
+The main artifact now groups types by caller task: `api.resource` holds artifact
+sources, bounded reads, preparation and owned views; `api.fact` holds typed
+queries, values, reports and evidence; `api.code` holds instruction, rule and
+proof contracts. Detached capability types live in `api.btf`, `api.symbol` and
+`api.devicetree`; provider SPI/streaming and existing probe contracts live in
+`api.provider` and `api.probe`. Shared numeric types, generic outcomes, exceptions
+and producer identity remain in `api`; `api.id.StableCode` is unchanged.
+
+This is an incompatible 0.x migration: 165 former root-level type files have new
+packages, including 160 JVM-public types and hidden construction seams. Nested
+binary class names and facade parameter/return descriptors change as well.
+Existing callers must update imports and recompile; `api.*` does not import its
+subpackages. Caller-owned reflection or persisted class names need corresponding
+migration. There is no duplicate compatibility model or serialization adapter.
+The class and nested-type shapes, validation behavior, blocking entry points and
+resource ownership semantics are retained. Sealed families remain complete.
+
+The source/package organization remains inside the same engine artifact; this
+batch does not add a separate API artifact or change the engine Maven coordinate.
+The separately approved JVM adapter is provided by the same-version
+`kernel-symbol-extractor-jvm` artifact, with macOS arm64 native support.
+No existing release version is overwritten; the next release must identify this
+break explicitly. See the [package map](../reference/module-boundaries.md) and
+[updated caller imports](../../README.md#direct-extraction).
+
+### JVM decoder wrapper and shared native source
+
+`io.github.nickji2019:kernel-symbol-extractor-jvm` adds a same-version
+dependency on the main artifact and supplies the native decoder on macOS arm64.
+The Android artifact continues to supply arm64-v8a. Engine-only installations
+have no native decoder; unsupported JVM OS/architecture combinations return the
+existing typed native-unavailable result. Select the appropriate wrapper for
+the runtime; installing both factories is reported as an ambiguous backend.
+
+The wrappers compile one non-published `decoder-shared` Java/JNI/C++ source
+owner with the same pinned Capstone source and legal notices. Each owns its
+platform loading and service registration. The JVM loader extracts one fixed
+classpath dylib into a process-private temporary file and loads it lazily; there
+is no download or persistent native cache. Native handle/thread/close behavior
+remains in the shared implementation.
+
+The isolated Java consumer exercises a public Code query through
+`KernelExtractors.withCodeRules(...).extract(...)`; current execution evidence
+and platform limits are recorded in the project plan below the approved design.
+
 ### Direct extraction, provider selections, and structured Code rules
 
 `KernelExtractors.extract(KernelSource, FactQuery<?>...)` and its source-list
@@ -36,9 +83,9 @@ argument addresses, plus finite builtin proof/function requirements. The report
 retains caller/builtin provenance, dependencies, raw and typed sites, mapping
 interpretation, and specialized proof results. Missing decoder/dependencies are
 visible incomplete paths and do not suppress other provider candidates. The
-engine artifact does not yet bundle a JVM native backend. Android discovers its
-same-version arm64 adapter lazily through service metadata; configuration itself
-does not load native code.
+engine artifact itself has no bundled native decoder. The JVM and Android
+wrappers discover their same-version adapters lazily through service metadata;
+configuration itself does not load native code.
 
 `SymbolSource.PROVIDER_EVIDENCE` distinguishes resolved SYMBOL facts from explicit
 caller assertions and same-Image embedded lookup. `CodeSymbolBinding` and
@@ -412,10 +459,12 @@ three-site proof. Repeated role references alone no longer produce a usable
 
 ### Publication and analysis changes
 
-The planned first release uses two artifacts at the same version.
+The planned release uses three artifacts at the same version.
 `io.github.nickji2019:kernel-symbol-extractor` contains the Java API and JVM
 engine, and `io.github.nickji2019:kernel-symbol-extractor-android` contains
-the Android facade and depends on the main artifact. The former separate API
+the Android facade and depends on the main artifact. The new
+`io.github.nickji2019:kernel-symbol-extractor-jvm` contains the macOS arm64
+decoder provider and depends on the main artifact. The former separate API
 and engine coordinates are not published. This topology change is local
 staging work and does not indicate a Maven Central release.
 

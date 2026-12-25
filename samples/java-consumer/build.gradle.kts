@@ -136,7 +136,7 @@ if (externalIsolatedJavaConsumerBuild) {
 val kseVersion = providers.gradleProperty("kseVersion").get()
 
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor:$kseVersion")
+    implementation("io.github.nickji2019:kernel-symbol-extractor-jvm:$kseVersion")
 }
 
 java {
@@ -157,7 +157,10 @@ tasks.register("verifyResolvedKseArtifacts") {
                 .mapNotNull { it.id as? ModuleComponentIdentifier }
                 .filter { it.group == "io.github.nickji2019" }
                 .associate { it.module to it.version }
-        val expected = mapOf("kernel-symbol-extractor" to kseVersion)
+        val expected = mapOf(
+            "kernel-symbol-extractor" to kseVersion,
+            "kernel-symbol-extractor-jvm" to kseVersion,
+        )
         check(actual == expected) { "Resolved KSE artifacts are $actual, expected $expected" }
     }
 }
@@ -177,4 +180,13 @@ tasks.register<JavaExec>("verifyExternalProviderAnalyzerContract") {
     dependsOn(tasks.named("classes"))
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("io.github.nickji2019.kernelsymbolextractor.sample.JavaConsumerSmoke")
+}
+
+
+tasks.register<JavaExec>("verifyJvmDecoderProvider") {
+    group = "verification"
+    description = "Loads and exercises the published JVM native decoder through its service provider."
+    dependsOn(tasks.named("classes"))
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("io.github.nickji2019.kernelsymbolextractor.sample.JvmDecoderSmoke")
 }

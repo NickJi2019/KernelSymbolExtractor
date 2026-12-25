@@ -1,17 +1,5 @@
 package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
-import static org.junit.jupiter.api.Assertions.*;
-
-import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
-import io.github.nickji2019.kernelsymbolextractor.api.EngineFactReportFixtures;
-import io.github.nickji2019.kernelsymbolextractor.api.*;
-import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Collectors;
 import com.sun.jdi.Bootstrap;
 import com.sun.jdi.VirtualMachine;
 import com.sun.jdi.connect.Connector;
@@ -24,7 +12,34 @@ import com.sun.jdi.event.VMDeathEvent;
 import com.sun.jdi.event.VMDisconnectEvent;
 import com.sun.jdi.request.ClassPrepareRequest;
 import com.sun.jdi.request.MethodEntryRequest;
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason;
+import io.github.nickji2019.kernelsymbolextractor.api.DistributionKind;
+import io.github.nickji2019.kernelsymbolextractor.api.EngineFactReportFixtures;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
+import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
+import io.github.nickji2019.kernelsymbolextractor.api.SourceTreeState;
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
 
 final class TypedMergeCancellationTest {
     private static final ExtractorBuildIdentity PRODUCER = new ExtractorBuildIdentity(
@@ -109,7 +124,7 @@ final class TypedMergeCancellationTest {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         try {
             ClassPrepareRequest prepare = vm.eventRequestManager().createClassPrepareRequest();
-            prepare.addClassFilter("io.github.nickji2019.kernelsymbolextractor.KernelExtractors");
+            prepare.addClassFilter("io.github.nickji2019.kernelsymbolextractor.internal.reconcile.FactTargetProjection");
             prepare.setSuspendPolicy(ClassPrepareRequest.SUSPEND_ALL);
             prepare.enable();
             vm.resume();
@@ -204,7 +219,7 @@ final class TypedMergeCancellationTest {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         try {
             ClassPrepareRequest prepare = vm.eventRequestManager().createClassPrepareRequest();
-            prepare.addClassFilter("io.github.nickji2019.kernelsymbolextractor.api.CombinedFactReport");
+            prepare.addClassFilter("io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport");
             prepare.setSuspendPolicy(ClassPrepareRequest.SUSPEND_ALL);
             prepare.enable();
             vm.resume();

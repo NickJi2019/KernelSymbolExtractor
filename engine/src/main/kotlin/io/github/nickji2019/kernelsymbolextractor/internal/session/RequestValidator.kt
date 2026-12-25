@@ -1,10 +1,15 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.session
 
-import io.github.nickji2019.kernelsymbolextractor.api.*
-import io.github.nickji2019.kernelsymbolextractor.api.internal.RequestContractValidator
-import io.github.nickji2019.kernelsymbolextractor.api.internal.MergeValidationBridge
-import io.github.nickji2019.kernelsymbolextractor.internal.ExtractionLimits
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CheckedExpression
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderProbeCatalog
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
+import io.github.nickji2019.kernelsymbolextractor.api.internal.MergeValidationBridge
+import io.github.nickji2019.kernelsymbolextractor.api.internal.RequestContractValidator
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ExtractionRequestSet
+import io.github.nickji2019.kernelsymbolextractor.api.probe.FactRequirement
+import io.github.nickji2019.kernelsymbolextractor.internal.ExtractionLimits
 import java.util.Collections
 import java.util.IdentityHashMap
 

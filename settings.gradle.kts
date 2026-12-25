@@ -19,4 +19,5 @@ rootProject.name = "KernelSymbolExtractor"
 include(
     ":engine",
     ":android",
+    ":jvm",
 )

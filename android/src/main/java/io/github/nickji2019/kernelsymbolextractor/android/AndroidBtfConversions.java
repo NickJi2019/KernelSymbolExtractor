@@ -1,14 +1,14 @@
 package io.github.nickji2019.kernelsymbolextractor.android;
 
-import io.github.nickji2019.kernelsymbolextractor.api.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.BtfConversionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.BtfTarget;
-import io.github.nickji2019.kernelsymbolextractor.api.SourceKind;
-import io.github.nickji2019.kernelsymbolextractor.api.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.AnalysisSummary;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.KernelRecordSink;
 import io.github.nickji2019.kernelsymbolextractor.KernelBtfConversions;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
 
 /**

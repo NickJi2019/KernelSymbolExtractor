@@ -1,6 +1,9 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.session
 
-import io.github.nickji2019.kernelsymbolextractor.api.*
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactKind
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery
 
 /** Plans exact hidden nodes and owner-specific dependency edges before any source opens. */
 internal object QueryPlanner {

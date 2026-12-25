@@ -1,5 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.input
 
+
+
 /** Per-call allocation failure seam for direct resource contract tests. */
 internal interface DirectResourceFaults {
     fun beforeStreamingParserInitialization() {}

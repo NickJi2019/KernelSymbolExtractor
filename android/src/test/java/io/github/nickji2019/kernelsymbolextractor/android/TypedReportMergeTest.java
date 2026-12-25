@@ -1,12 +1,26 @@
 package io.github.nickji2019.kernelsymbolextractor.android;
 
-import static org.junit.Assert.*;
-
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.DistributionKind;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
+import io.github.nickji2019.kernelsymbolextractor.api.SourceTreeState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEntry;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderAttempt;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import java.util.List;
 import org.junit.Test;
+import static org.junit.Assert.*;
 
 public final class TypedReportMergeTest {
     private static final ExtractorBuildIdentity PRODUCER = new ExtractorBuildIdentity(

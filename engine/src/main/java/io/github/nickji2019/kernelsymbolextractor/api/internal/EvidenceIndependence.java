@@ -1,6 +1,13 @@
 package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeAddressMapping;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleObservation;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceFamily;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEvidence;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
 import java.util.*;
 
 /**

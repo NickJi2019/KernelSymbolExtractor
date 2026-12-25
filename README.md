@@ -12,6 +12,7 @@ The Maven group is `io.github.nickji2019`.
 |---|---|---|
 | `:engine` | `kernel-symbol-extractor` | Java request, input, and result objects plus blocking provider execution and stateless merge |
 | `:android` | `kernel-symbol-extractor-android` | Android facade with a same-version dependency on the main artifact |
+| `:jvm` | `kernel-symbol-extractor-jvm` | JVM decoder provider with a same-version dependency on the main artifact |
 
 ## Consumer requirements
 
@@ -21,13 +22,36 @@ before migrating an existing caller.
 
 | Caller | What to configure |
 |---|---|
-| [JVM](samples/java-consumer/build.gradle.kts) | Use Java 17 or later. Resolve the main artifact with its transitive dependencies, including the Kotlin standard library. |
+| [JVM](samples/java-consumer/build.gradle.kts) | Use Java 17 or later. Resolve the JVM artifact; it brings in the main artifact at the same KSE version and resolves Kotlin standard library transitively. Its bundled decoder supports macOS arm64. |
 | [Android](samples/android-consumer/build.gradle.kts) | Declare the Android artifact. It brings in the main artifact at the same version. Use Java 17 compile options and `compileSdk` 37 or later. |
 
 The Android library declares `minSdk` 31. The [AAR's compile SDK requirement](https://developer.android.com/reference/tools/gradle-api/9.3/com/android/build/api/dsl/AarMetadata)
 applies to the consuming module at build time. An app can use `compileSdk` 37
 and still declare `minSdk` 31, as the Android sample does.
-The bundled native decoder is available for `arm64-v8a` only.
+The Android AAR contains only the `arm64-v8a` decoder. The JVM artifact contains
+a macOS arm64 dylib; other JVM operating systems and architectures report a
+typed native-unavailable result.
+
+## API packages
+
+Public Java types are grouped by caller task. The top-level blocking facades
+remain in `io.github.nickji2019.kernelsymbolextractor`.
+
+| Package suffix | Use it for |
+|---|---|
+| `api` | Shared numeric values, outcomes, exceptions, and producer identity |
+| `api.resource` | Artifact sources, bounded bytes, preparation, and owner-backed views |
+| `api.fact` | Typed queries, immutable values, reports, and their evidence |
+| `api.code` | Instruction records, Code query/rule descriptions, and proof reports |
+| `api.btf`, `api.symbol`, `api.devicetree` | Capability-specific materials, selectors, and records |
+| `api.provider` | External provider calls and streamed records |
+| `api.probe` | Existing probe/recognition request and result contracts |
+
+These packages are part of the same main artifact. `api.internal` is unsupported
+implementation glue; `api.id.StableCode` keeps stable diagnostic identifiers.
+The package migration changes class names and method binary descriptors; existing
+callers must update imports and recompile. See the [migration notes](docs/release-notes/unreleased-0.x.md#public-api-responsibility-packages)
+and [source map](docs/reference/module-boundaries.md).
 
 ## Direct extraction
 
@@ -38,6 +62,16 @@ returning. The caller continues to own its `ArtifactSource` object. There is no
 session object or `close()` obligation on the returned report.
 
 ```java
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import java.util.List;
+
 var prio = FactQuery.memberOffset("task_struct", "prio");
 CombinedFactReport report = KernelExtractors.extract(
         KernelSource.androidBoot(bootSource), prio);
@@ -61,10 +95,11 @@ retains only BTF target evidence and does not acquire a Code coverage obligation
 The default entry point uses the builtin Code rules; BTF success does not stop an
 applicable Code rule. With an Image and an applicable rule, a missing decoder or
 unresolved function dependency retains available candidates with `complete=false`.
-Check `usable()` for each result. An engine-only JVM installation currently has no
-bundled native decoder; the Android artifact supplies the same-version arm64
-adapter through lazy service discovery. Multiple installed adapters are reported
-as an ambiguous backend rather than selecting one by discovery order.
+Check `usable()` for each result. An engine-only installation has no native
+decoder. Add the same-version JVM artifact on macOS arm64 or the Android
+artifact on arm64-v8a; each supplies its own service provider. Installing both
+providers in one runtime is reported as an ambiguous backend rather than
+selecting one by discovery order.
 
 The builtin catalog contains 15 `task_struct` members: `atomic_flags`, `comm`, `cred`, `normal_prio`, `pi_blocked_on`, `pi_lock`, `pi_top_task`, `pi_waiters`, `pid`, `prio`, `real_cred`, `sched_task_group`, `seccomp`, `tasks`, and `tgid`. Each rule retains its function requirements and specialized proof obligations; an unmatched or incomplete function does not yield a usable offset. The specialized builtin evaluators currently execute on prepared `Arm64Image` views; `ElfCodeRegion` supports caller structural patterns, while builtin ELF binding remains unsupported (`code.builtin_binding_pending`).
 

@@ -1,44 +1,87 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.bridge
 
-import io.github.nickji2019.kernelsymbolextractor.api.*
-import io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits
-import io.github.nickji2019.kernelsymbolextractor.internal.session.ExtractionCoordinator
-import io.github.nickji2019.kernelsymbolextractor.internal.symbol.SymbolExtractionCoordinator
-import io.github.nickji2019.kernelsymbolextractor.internal.symbol.SymbolScanCoordinator
-import io.github.nickji2019.kernelsymbolextractor.internal.symbol.EmbeddedImage
-import io.github.nickji2019.kernelsymbolextractor.internal.symbol.SymbolAllocationFailure
-import io.github.nickji2019.kernelsymbolextractor.internal.symbol.EmbeddedKallsymsParser
-import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeScanCoordinator
-import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeMemberRelationCoordinator
-import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeCallArgumentCoordinator
-import io.github.nickji2019.kernelsymbolextractor.internal.code.CodeMemberDecoder
-import io.github.nickji2019.kernelsymbolextractor.internal.staticdata.StaticDataExtractionCoordinator
-import io.github.nickji2019.kernelsymbolextractor.internal.btf.BtfScanCoordinator
-import io.github.nickji2019.kernelsymbolextractor.internal.session.RequestValidator
-import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider
+import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason
+import io.github.nickji2019.kernelsymbolextractor.api.Endianness
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionFailure
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome
+import io.github.nickji2019.kernelsymbolextractor.api.FailureStage
+import io.github.nickji2019.kernelsymbolextractor.api.RejectionStage
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentQuery
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentReport
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeInput
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationQuery
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationReport
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRange
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeScanSummary
+import io.github.nickji2019.kernelsymbolextractor.api.code.OffsetPattern
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordSink
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
-import io.github.nickji2019.kernelsymbolextractor.internal.session.SourceReader
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ExtractionRequestSet
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport
+import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary
+import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink
+import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionOperation
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionStep
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTable
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
+import io.github.nickji2019.kernelsymbolextractor.api.resource.CoordinateMapping
+import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat
+import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResourcesAccess
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceAttempt
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceOrigin
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState
+import io.github.nickji2019.kernelsymbolextractor.api.resource.StaticDataInput
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection
+import io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits
+import io.github.nickji2019.kernelsymbolextractor.internal.input.*
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchResourceFailed
+import io.github.nickji2019.kernelsymbolextractor.internal.input.elf.*
+import io.github.nickji2019.kernelsymbolextractor.internal.input.fdt.FdtResourceClassifier
+import io.github.nickji2019.kernelsymbolextractor.internal.input.image.*
+import io.github.nickji2019.kernelsymbolextractor.internal.input.image.ScratchImageFaults
+import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.EmbeddedImage
+import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.EmbeddedKallsymsParser
+import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.SymbolAllocationFailure
+import io.github.nickji2019.kernelsymbolextractor.internal.provider.btf.BtfScanCoordinator
+import io.github.nickji2019.kernelsymbolextractor.internal.provider.code.CodeCallArgumentCoordinator
+import io.github.nickji2019.kernelsymbolextractor.internal.provider.code.CodeMemberDecoder
+import io.github.nickji2019.kernelsymbolextractor.internal.provider.code.CodeMemberRelationCoordinator
+import io.github.nickji2019.kernelsymbolextractor.internal.provider.code.CodeScanCoordinator
+import io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree.DeviceTreeScanCoordinator
+import io.github.nickji2019.kernelsymbolextractor.internal.provider.staticdata.StaticDataExtractionCoordinator
+import io.github.nickji2019.kernelsymbolextractor.internal.provider.symbol.SymbolExtractionCoordinator
+import io.github.nickji2019.kernelsymbolextractor.internal.provider.symbol.SymbolScanCoordinator
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
-import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
-import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationStop
-import io.github.nickji2019.kernelsymbolextractor.internal.session.OptionalReadFailed
-import io.github.nickji2019.kernelsymbolextractor.internal.session.OptionalAccessDenied
-import io.github.nickji2019.kernelsymbolextractor.internal.session.MaterialView
+import io.github.nickji2019.kernelsymbolextractor.internal.session.ExtractionCoordinator
 import io.github.nickji2019.kernelsymbolextractor.internal.session.InputCleanupFailed
 import io.github.nickji2019.kernelsymbolextractor.internal.session.InputFailed
-import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchResourceFailed
-import io.github.nickji2019.kernelsymbolextractor.internal.input.OwnedPreparedSymbolAccess
-import io.github.nickji2019.kernelsymbolextractor.internal.input.PreparedSymbolAccess
-import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolImageAccess
-import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchImageFaults
-import java.util.function.BiFunction
-import io.github.nickji2019.kernelsymbolextractor.internal.devicetree.DeviceTreeScanCoordinator
-import io.github.nickji2019.kernelsymbolextractor.internal.devicetree.FdtResourceClassifier
-import io.github.nickji2019.kernelsymbolextractor.internal.input.*
+import io.github.nickji2019.kernelsymbolextractor.internal.session.MaterialView
+import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
+import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationStop
+import io.github.nickji2019.kernelsymbolextractor.internal.session.OptionalAccessDenied
+import io.github.nickji2019.kernelsymbolextractor.internal.session.OptionalReadFailed
+import io.github.nickji2019.kernelsymbolextractor.internal.session.SourceReader
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.function.BiFunction
 
 @InternalEngineApi
 object EngineBridge {
@@ -651,14 +694,14 @@ object EngineBridge {
     @JvmStatic
     fun scanPreparedBtfWithLayoutFaults(request: AnalysisRequest, resource: KernelResource,
         borrow: PreparedResourcesAccess.CallBorrow, sink: KernelRecordSink,
-        faults: io.github.nickji2019.kernelsymbolextractor.internal.btf.LayoutTokenStore.Faults):
+        faults: io.github.nickji2019.kernelsymbolextractor.internal.provider.btf.LayoutTokenStore.Faults):
         ExtractionOutcome<AnalysisSummary> =
         BtfScanCoordinator.scanPrepared(request, resource, borrow, sink, faults)
 
     @JvmStatic
     fun scanBtfSourceWithLayoutFaults(request: AnalysisRequest, source: ArtifactSource,
         kind: SourceKind, target: BtfTarget, sink: KernelRecordSink,
-        faults: io.github.nickji2019.kernelsymbolextractor.internal.btf.LayoutTokenStore.Faults):
+        faults: io.github.nickji2019.kernelsymbolextractor.internal.provider.btf.LayoutTokenStore.Faults):
         ExtractionOutcome<AnalysisSummary> =
         BtfScanCoordinator.scanSource(request, source, kind, target, sink,
             layoutFaults = faults)
@@ -724,14 +767,14 @@ object EngineBridge {
     @JvmStatic
     fun discoverCodeFunctionBounds(resource: KernelResource, borrow: PreparedResourcesAccess.CallBorrow,
         startPc: Long, startByte: Long, endPc: Long, decoder: Aarch64Decoder): CodeFunctionBounds =
-        io.github.nickji2019.kernelsymbolextractor.internal.code.CodePatternRuntime.discoverBounds(
+        io.github.nickji2019.kernelsymbolextractor.internal.provider.code.CodePatternRuntime.discoverBounds(
             resource, borrow, startPc, startByte, endPc, decoder)
 
     @JvmStatic
     fun evaluateCodePattern(resource: KernelResource, borrow: PreparedResourcesAccess.CallBorrow,
         startPc: Long, startByte: Long, endPc: Long, pattern: OffsetPattern,
         calleePc: Long?, decoder: Aarch64Decoder): CodePatternEvaluation =
-        io.github.nickji2019.kernelsymbolextractor.internal.code.CodePatternRuntime.evaluate(
+        io.github.nickji2019.kernelsymbolextractor.internal.provider.code.CodePatternRuntime.evaluate(
             resource, borrow, startPc, startByte, endPc, pattern, calleePc, decoder)
 
     @JvmStatic

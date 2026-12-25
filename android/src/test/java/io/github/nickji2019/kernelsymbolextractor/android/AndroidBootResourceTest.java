@@ -1,9 +1,23 @@
 package io.github.nickji2019.kernelsymbolextractor.android;
 
-import static org.junit.Assert.*;
-
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.CoordinateMapping;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -14,6 +28,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPOutputStream;
 import org.junit.Test;
+import static org.junit.Assert.*;
 
 /** Host-only checks using in-memory boot containers, without vendor artifacts. */
 public final class AndroidBootResourceTest {

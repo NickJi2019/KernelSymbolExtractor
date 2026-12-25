@@ -1,12 +1,30 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
-import static org.junit.jupiter.api.Assertions.*;
-
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial;
+import io.github.nickji2019.kernelsymbolextractor.api.code.Aarch64Instruction;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeInput;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRange;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeWordRecord;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceFamily;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValueType;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
+import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ExtractionRequestSet;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.FactRequirement;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.SourceReport;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
 
 final class ModelConstructionTest {
     @Test void codeRangeAndImageMappingRejectUnalignedOrWrappedValues() {

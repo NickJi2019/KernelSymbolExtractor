@@ -1,15 +1,35 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.input
 
-import io.github.nickji2019.kernelsymbolextractor.api.*
+import io.github.nickji2019.kernelsymbolextractor.api.CheckedInterval
+import io.github.nickji2019.kernelsymbolextractor.api.Endianness
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfData
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfDataFillBridge
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial
+import io.github.nickji2019.kernelsymbolextractor.api.fact.DamageObservation
+import io.github.nickji2019.kernelsymbolextractor.api.fact.DamageRange
+import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
+import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionOperation
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionStep
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTable
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
+import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState
 import io.github.nickji2019.kernelsymbolextractor.internal.ExtractionLimits
 import io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits
+import io.github.nickji2019.kernelsymbolextractor.internal.input.elf.*
+import io.github.nickji2019.kernelsymbolextractor.internal.input.image.*
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
+import io.github.nickji2019.kernelsymbolextractor.internal.session.InputFailed
+import io.github.nickji2019.kernelsymbolextractor.internal.session.MaterialView
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OptionalReadFailed
-import io.github.nickji2019.kernelsymbolextractor.internal.session.InputFailed
 import io.github.nickji2019.kernelsymbolextractor.internal.session.SourceReader
-import io.github.nickji2019.kernelsymbolextractor.internal.session.MaterialView
 import java.nio.ByteBuffer
 
 internal class TargetMismatch : RuntimeException()
@@ -18,12 +38,12 @@ class ScratchResourceFailed : RuntimeException()
 internal data class ResolvedBtfOccurrence(val material: BtfMaterial,
     val damage: DamageObservation? = null)
 
-internal sealed interface PreparedSymbolImage {
+internal sealed interface PreparedKernelImage {
     data class Invalid(val state: SourceState, val reason: String, val format: DetectedFormat,
-        val steps: List<ArtifactConversionStep>) : PreparedSymbolImage
+        val steps: List<ArtifactConversionStep>) : PreparedKernelImage
     data class Ready(val bytes: ByteArray, val size: Int, val declaredSize: Long,
         val endianness: Endianness, val format: DetectedFormat,
-        val steps: List<ArtifactConversionStep>) : PreparedSymbolImage
+        val steps: List<ArtifactConversionStep>) : PreparedKernelImage
 }
 
 /** Converts only the caller-selected source route into an owned BTF table. */
@@ -560,13 +580,13 @@ internal object ArtifactResolver {
 
     /** Prepares one caller-selected boot or Image for the Symbol provider. */
     fun prepareSymbolImage(source: SourceReader, kind: SourceKind,
-        checkpoint: OperationCheckpoint): PreparedSymbolImage {
+        checkpoint: OperationCheckpoint): PreparedKernelImage {
         val steps = ArrayList<ArtifactConversionStep>(2)
         val prefix = source.readFully(0, minOf(source.size, 64L).toInt()).asReadOnlyBuffer()
         val rootFormat = if (prefix.remaining() >= 8 && ascii(prefix, 0, 8) == "ANDROID!")
             DetectedFormat.ANDROID_BOOT else kernelFormat(prefix)
         fun invalid(state: SourceState, reason: String) =
-            PreparedSymbolImage.Invalid(state, reason, rootFormat, steps.toList())
+            PreparedKernelImage.Invalid(state, reason, rootFormat, steps.toList())
         if ((kind == SourceKind.ANDROID_BOOT && rootFormat != DetectedFormat.ANDROID_BOOT) ||
             (kind == SourceKind.ARM64_IMAGE && rootFormat !in setOf(DetectedFormat.ARM64_IMAGE,
                 DetectedFormat.GZIP, DetectedFormat.LZ4_LEGACY)))
@@ -646,7 +666,7 @@ internal object ArtifactResolver {
             "symbol.image_size_unavailable")
         val endianness = if (littleLong(header, 24) and 1L == 0L)
             Endianness.LITTLE else Endianness.BIG
-        return PreparedSymbolImage.Ready(bytes, size, declared, endianness,
+        return PreparedKernelImage.Ready(bytes, size, declared, endianness,
             rootFormat, steps.toList())
     }
 

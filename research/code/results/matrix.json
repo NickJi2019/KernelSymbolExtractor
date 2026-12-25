@@ -1,0 +1,970 @@
+{
+  "pypcode_version": "4.1.0",
+  "python_version": "3.14.11",
+  "machine": "arm64",
+  "language_id": "AARCH64:LE:64:v8A",
+  "method": "Context.disassemble and Context.translate one machine word at a time",
+  "case_count": 25,
+  "requested_instruction_count": 73,
+  "translated_instruction_count": 73,
+  "success_count": 25,
+  "cases": [
+    {
+      "label": "PRIO",
+      "start_pc": 64,
+      "words": [
+        "b9408408",
+        "51019100",
+        "d65f03c0"
+      ],
+      "bytes_le": "088440b900910151c0035fd6",
+      "requested_instruction_count": 3,
+      "translated_instruction_count": 3,
+      "instructions": [
+        {
+          "pc": 64,
+          "word": "b9408408",
+          "bytes_le": "088440b9",
+          "disassembly": "0x40/4: ldr w8, [x0, #0x84]",
+          "pcode": "IMARK ram[40:4]\nunique[c100:8] = x0 + 0x84\nunique[49000:4] = *[ram]unique[c100:8]\nx8 = zext(unique[49000:4])",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 68,
+          "word": "51019100",
+          "bytes_le": "00910151",
+          "disassembly": "0x44/4: sub w0, w8, #0x64",
+          "pcode": "IMARK ram[44:4]\nunique[78d00:4] = w8 - 0x64\nx0 = zext(unique[78d00:4])",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 72,
+          "word": "d65f03c0",
+          "bytes_le": "c0035fd6",
+          "disassembly": "0x48/4: ret ",
+          "pcode": "IMARK ram[48:4]\npc = x30\nreturn pc",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "NORMAL_PRIO",
+      "start_pc": 64,
+      "words": [
+        "b9408008",
+        "b9408409",
+        "6b08013f",
+        "54000040",
+        "b9008408",
+        "d65f03c0"
+      ],
+      "bytes_le": "088040b9098440b93f01086b40000054088400b9c0035fd6",
+      "requested_instruction_count": 6,
+      "translated_instruction_count": 6,
+      "instructions": [
+        {
+          "pc": 64,
+          "word": "b9408008",
+          "bytes_le": "088040b9",
+          "disassembly": "0x40/4: ldr w8, [x0, #0x80]",
+          "pcode": "IMARK ram[40:4]\nunique[c100:8] = x0 + 0x80\nunique[49000:4] = *[ram]unique[c100:8]\nx8 = zext(unique[49000:4])",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 68,
+          "word": "b9408409",
+          "bytes_le": "098440b9",
+          "disassembly": "0x44/4: ldr w9, [x0, #0x84]",
+          "pcode": "IMARK ram[44:4]\nunique[c100:8] = x0 + 0x84\nunique[49000:4] = *[ram]unique[c100:8]\nx9 = zext(unique[49000:4])",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 72,
+          "word": "6b08013f",
+          "bytes_le": "3f01086b",
+          "disassembly": "0x48/4: cmp w9, w8",
+          "pcode": "IMARK ram[48:4]\ntmpCY = w8 <= w9\ntmpOV = sborrow(w9, w8)\nunique[39800:4] = w9 - w8\ntmpNG = unique[39800:4] s< 0x0\ntmpZR = unique[39800:4] == 0x0\nNG = tmpNG\nZR = tmpZR\nCY = tmpCY\nOV = tmpOV",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 76,
+          "word": "54000040",
+          "bytes_le": "40000054",
+          "disassembly": "0x4c/4: b.eq 0x54",
+          "pcode": "IMARK ram[4c:4]\nif (ZR) goto ram[54:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 80,
+          "word": "b9008408",
+          "bytes_le": "088400b9",
+          "disassembly": "0x50/4: str w8, [x0, #0x84]",
+          "pcode": "IMARK ram[50:4]\nunique[c100:8] = x0 + 0x84\n*[ram]unique[c100:8] = w8",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 84,
+          "word": "d65f03c0",
+          "bytes_le": "c0035fd6",
+          "disassembly": "0x54/4: ret ",
+          "pcode": "IMARK ram[54:4]\npc = x30\nreturn pc",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "PID_TGID",
+      "start_pc": 64,
+      "words": [
+        "d5384108",
+        "b40000a8",
+        "b9461d09",
+        "b9861908",
+        "aa098100",
+        "d65f03c0",
+        "928002a0",
+        "d65f03c0"
+      ],
+      "bytes_le": "084138d5a80000b4091d46b9081986b9008109aac0035fd6a0028092c0035fd6",
+      "requested_instruction_count": 8,
+      "translated_instruction_count": 8,
+      "instructions": [
+        {
+          "pc": 64,
+          "word": "d5384108",
+          "bytes_le": "084138d5",
+          "disassembly": "0x40/4: mrs x8, sp_el0",
+          "pcode": "IMARK ram[40:4]\nx8 = sp_el0",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 68,
+          "word": "b40000a8",
+          "bytes_le": "a80000b4",
+          "disassembly": "0x44/4: cbz x8, 0x58",
+          "pcode": "IMARK ram[44:4]\nunique[31700:1] = x8 == 0x0\nif (unique[31700:1]) goto ram[58:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 72,
+          "word": "b9461d09",
+          "bytes_le": "091d46b9",
+          "disassembly": "0x48/4: ldr w9, [x8, #0x61c]",
+          "pcode": "IMARK ram[48:4]\nunique[c100:8] = x8 + 0x61c\nunique[49000:4] = *[ram]unique[c100:8]\nx9 = zext(unique[49000:4])",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 76,
+          "word": "b9861908",
+          "bytes_le": "081986b9",
+          "disassembly": "0x4c/4: ldrsw x8, [x8, #0x618]",
+          "pcode": "IMARK ram[4c:4]\nunique[c100:8] = x8 + 0x618\nunique[4ce00:4] = *[ram]unique[c100:8]\nx8 = sext(unique[4ce00:4])",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 80,
+          "word": "aa098100",
+          "bytes_le": "008109aa",
+          "disassembly": "0x50/4: orr x0, x8, x9, LSL #0x20",
+          "pcode": "IMARK ram[50:4]\nunique[8800:8] = x9 << 0x20\nx0 = x8 | unique[8800:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 84,
+          "word": "d65f03c0",
+          "bytes_le": "c0035fd6",
+          "disassembly": "0x54/4: ret ",
+          "pcode": "IMARK ram[54:4]\npc = x30\nreturn pc",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 88,
+          "word": "928002a0",
+          "bytes_le": "a0028092",
+          "disassembly": "0x58/4: mov x0, #-0x16",
+          "pcode": "IMARK ram[58:4]\nx0 = 0xffffffffffffffea",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 92,
+          "word": "d65f03c0",
+          "bytes_le": "c0035fd6",
+          "disassembly": "0x5c/4: ret ",
+          "pcode": "IMARK ram[5c:4]\npc = x30\nreturn pc",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "TASKS",
+      "start_pc": 64,
+      "words": [
+        "f9420008",
+        "f9420409",
+        "f9000509",
+        "f9000128",
+        "d65f03c0"
+      ],
+      "bytes_le": "080042f9090442f9090500f9280100f9c0035fd6",
+      "requested_instruction_count": 5,
+      "translated_instruction_count": 5,
+      "instructions": [
+        {
+          "pc": 64,
+          "word": "f9420008",
+          "bytes_le": "080042f9",
+          "disassembly": "0x40/4: ldr x8, [x0, #0x400]",
+          "pcode": "IMARK ram[40:4]\nunique[c300:8] = x0 + 0x400\nx8 = *[ram]unique[c300:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 68,
+          "word": "f9420409",
+          "bytes_le": "090442f9",
+          "disassembly": "0x44/4: ldr x9, [x0, #0x408]",
+          "pcode": "IMARK ram[44:4]\nunique[c300:8] = x0 + 0x408\nx9 = *[ram]unique[c300:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 72,
+          "word": "f9000509",
+          "bytes_le": "090500f9",
+          "disassembly": "0x48/4: str x9, [x8, #0x8]",
+          "pcode": "IMARK ram[48:4]\nunique[c300:8] = x8 + 0x8\n*[ram]unique[c300:8] = x9",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 76,
+          "word": "f9000128",
+          "bytes_le": "280100f9",
+          "disassembly": "0x4c/4: str x8, [x9]",
+          "pcode": "IMARK ram[4c:4]\nunique[c900:8] = x9\n*[ram]unique[c900:8] = x8",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 80,
+          "word": "d65f03c0",
+          "bytes_le": "c0035fd6",
+          "disassembly": "0x50/4: ret ",
+          "pcode": "IMARK ram[50:4]\npc = x30\nreturn pc",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "PI_LOCK",
+      "start_pc": 64,
+      "words": [
+        "910a8008",
+        "88e17d02",
+        "d65f03c0"
+      ],
+      "bytes_le": "08800a91027de188c0035fd6",
+      "requested_instruction_count": 3,
+      "translated_instruction_count": 3,
+      "instructions": [
+        {
+          "pc": 64,
+          "word": "910a8008",
+          "bytes_le": "08800a91",
+          "disassembly": "0x40/4: add x8, x0, #0x2a0",
+          "pcode": "IMARK ram[40:4]\nunique[23600:8] = 0x2a0\ntmpCY = carry(x0, unique[23600:8])\ntmpOV = scarry(x0, unique[23600:8])\nunique[23800:8] = x0 + unique[23600:8]\ntmpNG = unique[23800:8] s< 0x0\ntmpZR = unique[23800:8] == 0x0\nx8 = unique[23800:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 68,
+          "word": "88e17d02",
+          "bytes_le": "027de188",
+          "disassembly": "0x44/4: casa w1, w2, [x8]",
+          "pcode": "IMARK ram[44:4]\nunique[2fc00:4] = w1\nunique[2fd00:4] = w2\nunique[2ff00:4] = *[ram]x8\nunique[30000:1] = unique[2ff00:4] != unique[2fc00:4]\nif (unique[30000:1]) goto 0x2\n*[ram]x8 = unique[2fd00:4]\nw1 = unique[2ff00:4]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 72,
+          "word": "d65f03c0",
+          "bytes_le": "c0035fd6",
+          "disassembly": "0x48/4: ret ",
+          "pcode": "IMARK ram[48:4]\npc = x30\nreturn pc",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "ATOMIC_FLAGS",
+      "start_pc": 64,
+      "words": [
+        "d5384114",
+        "aa0003f3",
+        "f9402e89",
+        "360000c9",
+        "91016269",
+        "c85f7d2a",
+        "b240014a",
+        "c80b7d2a",
+        "35ffffab",
+        "d65f03c0"
+      ],
+      "bytes_le": "144138d5f30300aa892e40f9c9000036696201912a7d5fc84a0140b22a7d0bc8abffff35c0035fd6",
+      "requested_instruction_count": 10,
+      "translated_instruction_count": 10,
+      "instructions": [
+        {
+          "pc": 64,
+          "word": "d5384114",
+          "bytes_le": "144138d5",
+          "disassembly": "0x40/4: mrs x20, sp_el0",
+          "pcode": "IMARK ram[40:4]\nx20 = sp_el0",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 68,
+          "word": "aa0003f3",
+          "bytes_le": "f30300aa",
+          "disassembly": "0x44/4: mov x19, x0",
+          "pcode": "IMARK ram[44:4]\nx19 = x0",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 72,
+          "word": "f9402e89",
+          "bytes_le": "892e40f9",
+          "disassembly": "0x48/4: ldr x9, [x20, #0x58]",
+          "pcode": "IMARK ram[48:4]\nunique[c300:8] = x20 + 0x58\nx9 = *[ram]unique[c300:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 76,
+          "word": "360000c9",
+          "bytes_le": "c9000036",
+          "disassembly": "0x4c/4: tbz w9, #0x0, 0x64",
+          "pcode": "IMARK ram[4c:4]\nunique[30a00:4] = w9 >> 0x0\nunique[30b00:4] = unique[30a00:4] & 0x1\nunique[30d00:1] = unique[30b00:4] == 0x0\nunique[7e000:1] = unique[30d00:1] == 0x1\nif (unique[7e000:1]) goto ram[64:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 80,
+          "word": "91016269",
+          "bytes_le": "69620191",
+          "disassembly": "0x50/4: add x9, x19, #0x58",
+          "pcode": "IMARK ram[50:4]\nunique[23600:8] = 0x58\ntmpCY = carry(x19, unique[23600:8])\ntmpOV = scarry(x19, unique[23600:8])\nunique[23800:8] = x19 + unique[23600:8]\ntmpNG = unique[23800:8] s< 0x0\ntmpZR = unique[23800:8] == 0x0\nx9 = unique[23800:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 84,
+          "word": "c85f7d2a",
+          "bytes_le": "2a7d5fc8",
+          "disassembly": "0x54/4: ldxr x10, [x9]",
+          "pcode": "IMARK ram[54:4]\nx10 = *[ram]x9",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 88,
+          "word": "b240014a",
+          "bytes_le": "4a0140b2",
+          "disassembly": "0x58/4: orr x10, x10, #0x1",
+          "pcode": "IMARK ram[58:4]\nx10 = x10 | 0x1",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 92,
+          "word": "c80b7d2a",
+          "bytes_le": "2a7d0bc8",
+          "disassembly": "0x5c/4: stxr w11, x10, [x9]",
+          "pcode": "IMARK ram[5c:4]\nunique[76200:1] = 0x1\nunique[76500:1] = ExclusiveMonitorPass(x9, 0x10)\nunique[76600:1] = !unique[76500:1]\nif (unique[76600:1]) goto 0x3\n*[ram]x9 = x10\nunique[76200:1] = ExclusiveMonitorsStatus()\nx11 = zext(unique[76200:1])",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 96,
+          "word": "35ffffab",
+          "bytes_le": "abffff35",
+          "disassembly": "0x60/4: cbnz w11, 0x54",
+          "pcode": "IMARK ram[60:4]\nunique[31400:1] = w11 != 0x0\nif (unique[31400:1]) goto ram[54:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 100,
+          "word": "d65f03c0",
+          "bytes_le": "c0035fd6",
+          "disassembly": "0x64/4: ret ",
+          "pcode": "IMARK ram[64:4]\npc = x30\nreturn pc",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "REAL_CRED",
+      "start_pc": 64,
+      "words": [
+        "9104800a",
+        "c8dffd53",
+        "aa1303e0",
+        "d65f03c0"
+      ],
+      "bytes_le": "0a80049153fddfc8e00313aac0035fd6",
+      "requested_instruction_count": 4,
+      "translated_instruction_count": 4,
+      "instructions": [
+        {
+          "pc": 64,
+          "word": "9104800a",
+          "bytes_le": "0a800491",
+          "disassembly": "0x40/4: add x10, x0, #0x120",
+          "pcode": "IMARK ram[40:4]\nunique[23600:8] = 0x120\ntmpCY = carry(x0, unique[23600:8])\ntmpOV = scarry(x0, unique[23600:8])\nunique[23800:8] = x0 + unique[23600:8]\ntmpNG = unique[23800:8] s< 0x0\ntmpZR = unique[23800:8] == 0x0\nx10 = unique[23800:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 68,
+          "word": "c8dffd53",
+          "bytes_le": "53fddfc8",
+          "disassembly": "0x44/4: ldar x19, [x10]",
+          "pcode": "IMARK ram[44:4]\nx19 = *[ram]x10",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 72,
+          "word": "aa1303e0",
+          "bytes_le": "e00313aa",
+          "disassembly": "0x48/4: mov x0, x19",
+          "pcode": "IMARK ram[48:4]\nx0 = x19",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 76,
+          "word": "d65f03c0",
+          "bytes_le": "c0035fd6",
+          "disassembly": "0x4c/4: ret ",
+          "pcode": "IMARK ram[4c:4]\npc = x30\nreturn pc",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "CRED commit path",
+      "start_pc": 64,
+      "words": [
+        "d5384114",
+        "f943c288",
+        "911e0289",
+        "c89ffd35",
+        "d65f03c0"
+      ],
+      "bytes_le": "144138d588c243f989021e9135fd9fc8c0035fd6",
+      "requested_instruction_count": 5,
+      "translated_instruction_count": 5,
+      "instructions": [
+        {
+          "pc": 64,
+          "word": "d5384114",
+          "bytes_le": "144138d5",
+          "disassembly": "0x40/4: mrs x20, sp_el0",
+          "pcode": "IMARK ram[40:4]\nx20 = sp_el0",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 68,
+          "word": "f943c288",
+          "bytes_le": "88c243f9",
+          "disassembly": "0x44/4: ldr x8, [x20, #0x780]",
+          "pcode": "IMARK ram[44:4]\nunique[c300:8] = x20 + 0x780\nx8 = *[ram]unique[c300:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 72,
+          "word": "911e0289",
+          "bytes_le": "89021e91",
+          "disassembly": "0x48/4: add x9, x20, #0x780",
+          "pcode": "IMARK ram[48:4]\nunique[23600:8] = 0x780\ntmpCY = carry(x20, unique[23600:8])\ntmpOV = scarry(x20, unique[23600:8])\nunique[23800:8] = x20 + unique[23600:8]\ntmpNG = unique[23800:8] s< 0x0\ntmpZR = unique[23800:8] == 0x0\nx9 = unique[23800:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 76,
+          "word": "c89ffd35",
+          "bytes_le": "35fd9fc8",
+          "disassembly": "0x4c/4: stlr x21, [x9]",
+          "pcode": "IMARK ram[4c:4]\n*[ram]x9 = x21",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 80,
+          "word": "d65f03c0",
+          "bytes_le": "c0035fd6",
+          "disassembly": "0x50/4: ret ",
+          "pcode": "IMARK ram[50:4]\npc = x30\nreturn pc",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "CRED prepare path",
+      "start_pc": 64,
+      "words": [
+        "d5384114",
+        "f943c288",
+        "d65f03c0"
+      ],
+      "bytes_le": "144138d588c243f9c0035fd6",
+      "requested_instruction_count": 3,
+      "translated_instruction_count": 3,
+      "instructions": [
+        {
+          "pc": 64,
+          "word": "d5384114",
+          "bytes_le": "144138d5",
+          "disassembly": "0x40/4: mrs x20, sp_el0",
+          "pcode": "IMARK ram[40:4]\nx20 = sp_el0",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 68,
+          "word": "f943c288",
+          "bytes_le": "88c243f9",
+          "disassembly": "0x44/4: ldr x8, [x20, #0x780]",
+          "pcode": "IMARK ram[44:4]\nunique[c300:8] = x20 + 0x780\nx8 = *[ram]unique[c300:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 72,
+          "word": "d65f03c0",
+          "bytes_le": "c0035fd6",
+          "disassembly": "0x48/4: ret ",
+          "pcode": "IMARK ram[48:4]\npc = x30\nreturn pc",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "PI_TOP_TASK",
+      "start_pc": 64,
+      "words": [
+        "f9409008",
+        "f9009001",
+        "d65f03c0"
+      ],
+      "bytes_le": "089040f9019000f9c0035fd6",
+      "requested_instruction_count": 3,
+      "translated_instruction_count": 3,
+      "instructions": [
+        {
+          "pc": 64,
+          "word": "f9409008",
+          "bytes_le": "089040f9",
+          "disassembly": "0x40/4: ldr x8, [x0, #0x120]",
+          "pcode": "IMARK ram[40:4]\nunique[c300:8] = x0 + 0x120\nx8 = *[ram]unique[c300:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 68,
+          "word": "f9009001",
+          "bytes_le": "019000f9",
+          "disassembly": "0x44/4: str x1, [x0, #0x120]",
+          "pcode": "IMARK ram[44:4]\nunique[c300:8] = x0 + 0x120\n*[ram]unique[c300:8] = x1",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 72,
+          "word": "d65f03c0",
+          "bytes_le": "c0035fd6",
+          "disassembly": "0x48/4: ret ",
+          "pcode": "IMARK ram[48:4]\npc = x30\nreturn pc",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "PI_BLOCKED_ON",
+      "start_pc": 64,
+      "words": [
+        "f903c041",
+        "d65f03c0"
+      ],
+      "bytes_le": "41c003f9c0035fd6",
+      "requested_instruction_count": 2,
+      "translated_instruction_count": 2,
+      "instructions": [
+        {
+          "pc": 64,
+          "word": "f903c041",
+          "bytes_le": "41c003f9",
+          "disassembly": "0x40/4: str x1, [x2, #0x780]",
+          "pcode": "IMARK ram[40:4]\nunique[c300:8] = x2 + 0x780\n*[ram]unique[c300:8] = x1",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 68,
+          "word": "d65f03c0",
+          "bytes_le": "c0035fd6",
+          "disassembly": "0x44/4: ret ",
+          "pcode": "IMARK ram[44:4]\npc = x30\nreturn pc",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "SCHED_TASK_GROUP",
+      "start_pc": 64,
+      "words": [
+        "f9009001",
+        "d65f03c0"
+      ],
+      "bytes_le": "019000f9c0035fd6",
+      "requested_instruction_count": 2,
+      "translated_instruction_count": 2,
+      "instructions": [
+        {
+          "pc": 64,
+          "word": "f9009001",
+          "bytes_le": "019000f9",
+          "disassembly": "0x40/4: str x1, [x0, #0x120]",
+          "pcode": "IMARK ram[40:4]\nunique[c300:8] = x0 + 0x120\n*[ram]unique[c300:8] = x1",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 68,
+          "word": "d65f03c0",
+          "bytes_le": "c0035fd6",
+          "disassembly": "0x44/4: ret ",
+          "pcode": "IMARK ram[44:4]\npc = x30\nreturn pc",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "SECCOMP",
+      "start_pc": 64,
+      "words": [
+        "d5384108",
+        "b9486100",
+        "d65f03c0"
+      ],
+      "bytes_le": "084138d5006148b9c0035fd6",
+      "requested_instruction_count": 3,
+      "translated_instruction_count": 3,
+      "instructions": [
+        {
+          "pc": 64,
+          "word": "d5384108",
+          "bytes_le": "084138d5",
+          "disassembly": "0x40/4: mrs x8, sp_el0",
+          "pcode": "IMARK ram[40:4]\nx8 = sp_el0",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 68,
+          "word": "b9486100",
+          "bytes_le": "006148b9",
+          "disassembly": "0x44/4: ldr w0, [x8, #0x860]",
+          "pcode": "IMARK ram[44:4]\nunique[c100:8] = x8 + 0x860\nunique[49000:4] = *[ram]unique[c100:8]\nx0 = zext(unique[49000:4])",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 72,
+          "word": "d65f03c0",
+          "bytes_le": "c0035fd6",
+          "disassembly": "0x48/4: ret ",
+          "pcode": "IMARK ram[48:4]\npc = x30\nreturn pc",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "COMM",
+      "start_pc": 2048,
+      "words": [
+        "d5384108",
+        "9120c108",
+        "aa0803e1",
+        "9400000d"
+      ],
+      "bytes_le": "084138d508c12091e10308aa0d000094",
+      "requested_instruction_count": 4,
+      "translated_instruction_count": 4,
+      "instructions": [
+        {
+          "pc": 2048,
+          "word": "d5384108",
+          "bytes_le": "084138d5",
+          "disassembly": "0x800/4: mrs x8, sp_el0",
+          "pcode": "IMARK ram[800:4]\nx8 = sp_el0",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 2052,
+          "word": "9120c108",
+          "bytes_le": "08c12091",
+          "disassembly": "0x804/4: add x8, x8, #0x830",
+          "pcode": "IMARK ram[804:4]\nunique[23600:8] = 0x830\ntmpCY = carry(x8, unique[23600:8])\ntmpOV = scarry(x8, unique[23600:8])\nunique[23800:8] = x8 + unique[23600:8]\ntmpNG = unique[23800:8] s< 0x0\ntmpZR = unique[23800:8] == 0x0\nx8 = unique[23800:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 2056,
+          "word": "aa0803e1",
+          "bytes_le": "e10308aa",
+          "disassembly": "0x808/4: mov x1, x8",
+          "pcode": "IMARK ram[808:4]\nx1 = x8",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 2060,
+          "word": "9400000d",
+          "bytes_le": "0d000094",
+          "disassembly": "0x80c/4: bl 0x840",
+          "pcode": "IMARK ram[80c:4]\nx30 = 0x80c + 0x4\ncall ram[840:8]",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "PI_WAITERS",
+      "start_pc": 64,
+      "words": [
+        "91000401",
+        "9400000f"
+      ],
+      "bytes_le": "010400910f000094",
+      "requested_instruction_count": 2,
+      "translated_instruction_count": 2,
+      "instructions": [
+        {
+          "pc": 64,
+          "word": "91000401",
+          "bytes_le": "01040091",
+          "disassembly": "0x40/4: add x1, x0, #0x1",
+          "pcode": "IMARK ram[40:4]\nunique[23600:8] = 0x1\ntmpCY = carry(x0, unique[23600:8])\ntmpOV = scarry(x0, unique[23600:8])\nunique[23800:8] = x0 + unique[23600:8]\ntmpNG = unique[23800:8] s< 0x0\ntmpZR = unique[23800:8] == 0x0\nx1 = unique[23800:8]",
+          "pcode_imark_count": 1
+        },
+        {
+          "pc": 68,
+          "word": "9400000f",
+          "bytes_le": "0f000094",
+          "disassembly": "0x44/4: bl 0x80",
+          "pcode": "IMARK ram[44:4]\nx30 = 0x44 + 0x4\ncall ram[80:8]",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "LDR X19,[X10]",
+      "start_pc": 256,
+      "words": [
+        "f9400153"
+      ],
+      "bytes_le": "530140f9",
+      "requested_instruction_count": 1,
+      "translated_instruction_count": 1,
+      "instructions": [
+        {
+          "pc": 256,
+          "word": "f9400153",
+          "bytes_le": "530140f9",
+          "disassembly": "0x100/4: ldr x19, [x10]",
+          "pcode": "IMARK ram[100:4]\nunique[c900:8] = x10\nx19 = *[ram]unique[c900:8]",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "LDAR X19,[X10]",
+      "start_pc": 256,
+      "words": [
+        "c8dffd53"
+      ],
+      "bytes_le": "53fddfc8",
+      "requested_instruction_count": 1,
+      "translated_instruction_count": 1,
+      "instructions": [
+        {
+          "pc": 256,
+          "word": "c8dffd53",
+          "bytes_le": "53fddfc8",
+          "disassembly": "0x100/4: ldar x19, [x10]",
+          "pcode": "IMARK ram[100:4]\nx19 = *[ram]x10",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "LDXR X19,[X10]",
+      "start_pc": 256,
+      "words": [
+        "c85f7d53"
+      ],
+      "bytes_le": "537d5fc8",
+      "requested_instruction_count": 1,
+      "translated_instruction_count": 1,
+      "instructions": [
+        {
+          "pc": 256,
+          "word": "c85f7d53",
+          "bytes_le": "537d5fc8",
+          "disassembly": "0x100/4: ldxr x19, [x10]",
+          "pcode": "IMARK ram[100:4]\nx19 = *[ram]x10",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "STR X21,[X9]",
+      "start_pc": 256,
+      "words": [
+        "f9000135"
+      ],
+      "bytes_le": "350100f9",
+      "requested_instruction_count": 1,
+      "translated_instruction_count": 1,
+      "instructions": [
+        {
+          "pc": 256,
+          "word": "f9000135",
+          "bytes_le": "350100f9",
+          "disassembly": "0x100/4: str x21, [x9]",
+          "pcode": "IMARK ram[100:4]\nunique[c900:8] = x9\n*[ram]unique[c900:8] = x21",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "STLR X21,[X9]",
+      "start_pc": 256,
+      "words": [
+        "c89ffd35"
+      ],
+      "bytes_le": "35fd9fc8",
+      "requested_instruction_count": 1,
+      "translated_instruction_count": 1,
+      "instructions": [
+        {
+          "pc": 256,
+          "word": "c89ffd35",
+          "bytes_le": "35fd9fc8",
+          "disassembly": "0x100/4: stlr x21, [x9]",
+          "pcode": "IMARK ram[100:4]\n*[ram]x9 = x21",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "STXR W11,X21,[X9]",
+      "start_pc": 256,
+      "words": [
+        "c80b7d35"
+      ],
+      "bytes_le": "357d0bc8",
+      "requested_instruction_count": 1,
+      "translated_instruction_count": 1,
+      "instructions": [
+        {
+          "pc": 256,
+          "word": "c80b7d35",
+          "bytes_le": "357d0bc8",
+          "disassembly": "0x100/4: stxr w11, x21, [x9]",
+          "pcode": "IMARK ram[100:4]\nunique[76200:1] = 0x1\nunique[76500:1] = ExclusiveMonitorPass(x9, 0x10)\nunique[76600:1] = !unique[76500:1]\nif (unique[76600:1]) goto 0x3\n*[ram]x9 = x21\nunique[76200:1] = ExclusiveMonitorsStatus()\nx11 = zext(unique[76200:1])",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "CAS W1,W2,[X8]",
+      "start_pc": 256,
+      "words": [
+        "88a17d02"
+      ],
+      "bytes_le": "027da188",
+      "requested_instruction_count": 1,
+      "translated_instruction_count": 1,
+      "instructions": [
+        {
+          "pc": 256,
+          "word": "88a17d02",
+          "bytes_le": "027da188",
+          "disassembly": "0x100/4: cas w1, w2, [x8]",
+          "pcode": "IMARK ram[100:4]\nunique[2fc00:4] = w1\nunique[2fd00:4] = w2\nunique[2ff00:4] = *[ram]x8\nunique[30000:1] = unique[2ff00:4] != unique[2fc00:4]\nif (unique[30000:1]) goto 0x2\n*[ram]x8 = unique[2fd00:4]\nw1 = unique[2ff00:4]",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "CASA W1,W2,[X8]",
+      "start_pc": 256,
+      "words": [
+        "88e17d02"
+      ],
+      "bytes_le": "027de188",
+      "requested_instruction_count": 1,
+      "translated_instruction_count": 1,
+      "instructions": [
+        {
+          "pc": 256,
+          "word": "88e17d02",
+          "bytes_le": "027de188",
+          "disassembly": "0x100/4: casa w1, w2, [x8]",
+          "pcode": "IMARK ram[100:4]\nunique[2fc00:4] = w1\nunique[2fd00:4] = w2\nunique[2ff00:4] = *[ram]x8\nunique[30000:1] = unique[2ff00:4] != unique[2fc00:4]\nif (unique[30000:1]) goto 0x2\n*[ram]x8 = unique[2fd00:4]\nw1 = unique[2ff00:4]",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "CASL W1,W2,[X8]",
+      "start_pc": 256,
+      "words": [
+        "88a1fd02"
+      ],
+      "bytes_le": "02fda188",
+      "requested_instruction_count": 1,
+      "translated_instruction_count": 1,
+      "instructions": [
+        {
+          "pc": 256,
+          "word": "88a1fd02",
+          "bytes_le": "02fda188",
+          "disassembly": "0x100/4: casl w1, w2, [x8]",
+          "pcode": "IMARK ram[100:4]\nunique[2fc00:4] = w1\nunique[2fd00:4] = w2\nunique[2ff00:4] = *[ram]x8\nunique[30000:1] = unique[2ff00:4] != unique[2fc00:4]\nif (unique[30000:1]) goto 0x2\n*[ram]x8 = unique[2fd00:4]\nw1 = unique[2ff00:4]",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    },
+    {
+      "label": "CASAL W1,W2,[X8]",
+      "start_pc": 256,
+      "words": [
+        "88e1fd02"
+      ],
+      "bytes_le": "02fde188",
+      "requested_instruction_count": 1,
+      "translated_instruction_count": 1,
+      "instructions": [
+        {
+          "pc": 256,
+          "word": "88e1fd02",
+          "bytes_le": "02fde188",
+          "disassembly": "0x100/4: casal w1, w2, [x8]",
+          "pcode": "IMARK ram[100:4]\nunique[2fc00:4] = w1\nunique[2fd00:4] = w2\nunique[2ff00:4] = *[ram]x8\nunique[30000:1] = unique[2ff00:4] != unique[2fc00:4]\nif (unique[30000:1]) goto 0x2\n*[ram]x8 = unique[2fd00:4]\nw1 = unique[2ff00:4]",
+          "pcode_imark_count": 1
+        }
+      ],
+      "success": true
+    }
+  ]
+}

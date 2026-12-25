@@ -1,5 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
+
+
 /** Version-owned limits for public report and request structures. */
 public final class ReportContractLimits {
     private ReportContractLimits() {}

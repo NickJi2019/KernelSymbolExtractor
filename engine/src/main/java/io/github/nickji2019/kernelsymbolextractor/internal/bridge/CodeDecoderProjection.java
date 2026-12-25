@@ -1,8 +1,8 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.bridge;
 
-import io.github.nickji2019.kernelsymbolextractor.api.Aarch64Instruction;
-import io.github.nickji2019.kernelsymbolextractor.api.CodeWordRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.code.Aarch64Instruction;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeWordRecord;
 import java.util.ArrayList;
 import java.util.Optional;
 

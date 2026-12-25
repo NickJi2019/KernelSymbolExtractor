@@ -1,14 +1,13 @@
 package io.github.nickji2019.kernelsymbolextractor.android;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertSame;
-import static org.junit.Assert.assertTrue;
-
 import androidx.test.ext.junit.runners.AndroidJUnit4;
-import io.github.nickji2019.kernelsymbolextractor.api.ByteChunk;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 import java.nio.ByteBuffer;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 
 @RunWith(AndroidJUnit4.class)
 public final class JvmPlatformLinkageTest {

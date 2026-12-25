@@ -1,14 +1,51 @@
 package io.github.nickji2019.kernelsymbolextractor.sample.android;
 
-import static org.junit.Assert.*;
-
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.android.AndroidBtfConversions;
 import io.github.nickji2019.kernelsymbolextractor.android.AndroidBtfProvider;
 import io.github.nickji2019.kernelsymbolextractor.android.AndroidKernelExtractors;
-import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
-import io.github.nickji2019.kernelsymbolextractor.KernelResources;
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
+import io.github.nickji2019.kernelsymbolextractor.api.RejectionStage;
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeInput;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationId;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationResult;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRange;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRelationDiagnostic;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRelationStatus;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeScanSummary;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionOperation;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTable;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolFilter;
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -16,6 +53,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPOutputStream;
 import org.junit.Test;
+import static org.junit.Assert.*;
 
 public final class AndroidConsumerSmokeTest {
     @Test public void stagedMemberAnalysisRejectsNullInputBeforeNativeWork() {

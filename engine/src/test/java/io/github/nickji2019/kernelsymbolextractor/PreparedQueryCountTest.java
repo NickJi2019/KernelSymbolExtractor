@@ -1,20 +1,29 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import static org.junit.jupiter.api.Assertions.*;
-
 import com.sun.jdi.VirtualMachine;
 import com.sun.jdi.event.MethodEntryEvent;
 import com.sun.jdi.event.VMDisconnectEvent;
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
+import io.github.nickji2019.kernelsymbolextractor.internal.session.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
 
 /** Count method entries on synthetic data only. Each interval ends at a child marker. */
 final class PreparedQueryCountTest {
     private static final String ROOT = PreparedQueryCountTest.class.getPackageName() + ".";
-    private static final String INDEX = ROOT + "internal.btf.BtfIndex";
+    private static final String INDEX = ROOT + "internal.provider.btf.BtfIndex";
     private static final String GRAPH = ROOT + "internal.session.FactDependencyGraph";
 
     @Test void countWorkPerPreparedInvocation() throws Exception {

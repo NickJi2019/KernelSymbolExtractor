@@ -1,7 +1,5 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import static org.junit.jupiter.api.Assertions.*;
-
 import com.sun.jdi.Bootstrap;
 import com.sun.jdi.VMDisconnectedException;
 import com.sun.jdi.VirtualMachine;
@@ -12,6 +10,7 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import static org.junit.jupiter.api.Assertions.*;
 
 /** Owns the child JVM. Observers install requests before resuming the VMStart event. */
 public final class ObservedJvm {

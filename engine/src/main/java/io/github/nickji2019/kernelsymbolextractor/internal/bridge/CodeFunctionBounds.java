@@ -1,6 +1,6 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.bridge;
 
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeWordRecord;
 import java.util.List;
 
 /** An Image/section bounded closed reachable CFG, independent of neighboring symbols. */

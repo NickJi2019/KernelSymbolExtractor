@@ -1,8 +1,8 @@
 package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionRequestSet;
-import io.github.nickji2019.kernelsymbolextractor.api.ProviderReport;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ExtractionRequestSet;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport;
 import java.util.concurrent.CancellationException;
 
 /** Per-call cancellation boundary for merge validation shared with the engine. */

@@ -1,9 +1,23 @@
 package io.github.nickji2019.kernelsymbolextractor.sample.android;
 
-import io.github.nickji2019.kernelsymbolextractor.android.AndroidKernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
-
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.android.AndroidKernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild;
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecord;
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordSink;
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;

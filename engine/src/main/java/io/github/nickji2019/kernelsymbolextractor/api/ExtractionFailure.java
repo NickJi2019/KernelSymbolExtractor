@@ -1,6 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import java.util.Objects;
 
 public final class ExtractionFailure {

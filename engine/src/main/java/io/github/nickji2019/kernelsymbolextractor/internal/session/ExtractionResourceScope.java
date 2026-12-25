@@ -1,6 +1,6 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.session;
 
-import io.github.nickji2019.kernelsymbolextractor.api.PreparedResources;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
 import java.util.ArrayList;
 import java.util.List;
 

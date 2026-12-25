@@ -1,12 +1,35 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
-import static org.junit.jupiter.api.Assertions.*;
-
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEntry;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactScope;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderAttempt;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.SourceAttempt;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportObservation;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportingFact;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ValueCandidate;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ViewProvenance;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 import java.lang.reflect.RecordComponent;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
 
 final class ObjectReferenceApiContractTest {
     private static final String API = "io.github.nickji2019.kernelsymbolextractor.api.";

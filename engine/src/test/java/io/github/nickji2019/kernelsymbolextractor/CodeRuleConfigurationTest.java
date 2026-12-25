@@ -1,6 +1,12 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
+import io.github.nickji2019.kernelsymbolextractor.api.ScalarWidth;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodePatterns;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRule;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleSet;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRules;
+import io.github.nickji2019.kernelsymbolextractor.api.code.MemberOffsetRule;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;

@@ -1,6 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
 import java.util.List;
 
 /**

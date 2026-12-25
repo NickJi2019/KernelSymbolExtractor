@@ -1,6 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.input
 
-import io.github.nickji2019.kernelsymbolextractor.api.*
+import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 

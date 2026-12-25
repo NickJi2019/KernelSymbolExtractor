@@ -1,16 +1,35 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.session
 
-import io.github.nickji2019.kernelsymbolextractor.api.*
-import io.github.nickji2019.kernelsymbolextractor.api.internal.MergeValidationBridge
+import io.github.nickji2019.kernelsymbolextractor.api.Endianness
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionFailure
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity
+import io.github.nickji2019.kernelsymbolextractor.api.FailureStage
+import io.github.nickji2019.kernelsymbolextractor.api.RejectionStage
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
+import io.github.nickji2019.kernelsymbolextractor.api.internal.MergeValidationBridge
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ExtractionRequestSet
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport
+import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTable
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget
+import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResourcesAccess
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState
 import io.github.nickji2019.kernelsymbolextractor.internal.ExtractionLimits
-import io.github.nickji2019.kernelsymbolextractor.internal.btf.BtfEvidenceProvider
-import io.github.nickji2019.kernelsymbolextractor.internal.btf.UnrepresentableBtfCount
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactResolver
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ResolvedBtfOccurrence
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchResourceFailed
-import io.github.nickji2019.kernelsymbolextractor.api.PreparedResourcesAccess
+import io.github.nickji2019.kernelsymbolextractor.internal.provider.btf.BtfEvidenceProvider
+import io.github.nickji2019.kernelsymbolextractor.internal.provider.btf.UnrepresentableBtfCount
 import io.github.nickji2019.kernelsymbolextractor.internal.reconcile.EvidenceReconciler
 
 internal object ExtractionCoordinator {

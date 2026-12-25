@@ -1,12 +1,34 @@
 package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.CheckedInterval;
+import io.github.nickji2019.kernelsymbolextractor.api.DistributionKind;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
+import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
+import io.github.nickji2019.kernelsymbolextractor.api.SourceTreeState;
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.DamageObservation;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.DamageRange;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValueType;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.RecoveryStatus;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ExtractionRequestSet;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.FactRequirement;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderObservation;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.SourceReport;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class ProviderReportRecoveryValidationTest {
     private static final ExtractorBuildIdentity PRODUCER = new ExtractorBuildIdentity(

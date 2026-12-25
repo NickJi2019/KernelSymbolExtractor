@@ -1,12 +1,35 @@
 package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
+import io.github.nickji2019.kernelsymbolextractor.api.Endianness;
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.DependencyLink;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEvidence;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactScope;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportObservation;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ValueCandidate;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderObservation;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.SourceReport;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.InternalEngineApi;
+import java.math.BigInteger;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
-import java.math.BigInteger;
 
 /** A3c validation for typed Image handles and their declared dependency graph. */
 @InternalEngineApi

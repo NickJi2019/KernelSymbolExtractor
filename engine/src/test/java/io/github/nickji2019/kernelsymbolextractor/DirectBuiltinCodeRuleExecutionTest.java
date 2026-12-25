@@ -1,14 +1,41 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
+import io.github.nickji2019.kernelsymbolextractor.api.ScalarWidth;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeAccessObservation;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationCandidate;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationId;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationResult;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodePatterns;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRelationStatus;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRules;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeSemanticConfidence;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceFamily;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactScope;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderSelection;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSource;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
-import static org.junit.jupiter.api.Assertions.*;
 import static io.github.nickji2019.kernelsymbolextractor.internal.bridge.Aarch64Decoder.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 final class DirectBuiltinCodeRuleExecutionTest {
     private static Register x(int number) { return Register.plain(number, Width.X64, Role.GENERAL); }

@@ -1,0 +1,44 @@
+package io.github.nickji2019.kernelsymbolextractor.api.fact;
+
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
+import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
+
+/**
+ * Immutable results for the queries in one request, from a single provider or a combination.
+ *
+ * <p>Look up each requested query with {@link #result(FactQuery)}. Check
+ * {@link FactResult#usable()} before consuming its value. If the check fails,
+ * inspect that result's state, attempts and diagnostics. Other queries in the
+ * same report can still have usable values.
+ *
+ * <p>To trace a candidate, follow its {@link FactEvidence#source()} to the source
+ * attempt and then {@link SourceAttempt#providerAttempt()} to the provider invocation.
+ */
+public sealed interface FactReport permits ProviderFactReport, CombinedFactReport {
+    /** @return the ordered queries covered by this report */
+    AnalysisRequest request();
+
+    /** @return the library build that produced this report */
+    ExtractorBuildIdentity producer();
+
+    /**
+     * Looks up an existing result by query equality. The scope and any verification
+     * policy are part of the query, so two policies can yield separate results for
+     * the same fact.
+     *
+     * <p>A requested query with no candidate still has a result. Passing a null
+     * query or one outside the request throws {@link ModelConstructionException}.
+     *
+     * @param <T> the query's value type
+     * @param query a query equal to one in {@link #request()}
+     * @return the stored result, including when the query has no candidate
+     * @throws ModelConstructionException if the query is null or absent from the request
+     */
+    <T extends FactValue> FactResult<T> result(FactQuery<T> query);
+
+    /** @return provider invocations recorded across the report */
+    java.util.List<ProviderAttempt> attempts();
+
+    /** @return source attempts recorded across the report */
+    java.util.List<SourceAttempt> sources();
+}

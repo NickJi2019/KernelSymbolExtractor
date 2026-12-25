@@ -5,9 +5,7 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.TaskAction
-import java.security.MessageDigest
 import java.io.File
-import java.util.Properties
 import java.util.zip.ZipFile
 
 plugins {
@@ -16,29 +14,6 @@ plugins {
 }
 
 val externalAndroidBuildOptIn = gradle.startParameter.projectProperties["kse.externalAndroidBuild"]
-
-abstract class VerifyCapstoneProvenanceTask : DefaultTask() {
-    @get:InputFile abstract val archive: RegularFileProperty
-    @get:InputFile abstract val license: RegularFileProperty
-    @get:InputFile abstract val lock: RegularFileProperty
-
-    @TaskAction fun verify() {
-        val pinned = Properties().apply { lock.get().asFile.inputStream().use { input -> load(input) } }
-        check(pinned.getProperty("tag") == "5.0.9" &&
-                pinned.getProperty("peeledCommit") == "022575848782a4801fd150fdbc927effcbca0864") {
-            "Capstone provenance lock does not identify the approved source"
-        }
-        fun digest(file: java.io.File): String =
-            MessageDigest.getInstance("SHA-256").digest(file.readBytes())
-                .joinToString("") { "%02x".format(it) }
-        check(digest(archive.get().asFile) == pinned.getProperty("archiveSha256")) {
-            "Capstone source archive differs from locked 5.0.9 tag archive"
-        }
-        check(digest(license.get().asFile) == pinned.getProperty("licenseSha256")) {
-            "Capstone LICENSE.TXT differs from vendored source"
-        }
-    }
-}
 
 abstract class VerifyAndroidNativeAarTask : DefaultTask() {
     @get:InputFile abstract val aar: RegularFileProperty
@@ -81,7 +56,7 @@ android {
     ndkVersion = "30.0.16248370"
     externalNativeBuild {
         cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
+            path = rootProject.file("decoder-shared/src/main/cpp/CMakeLists.txt")
             version = "3.22.1"
             if (externalAndroidBuildOptIn == "true") {
                 val approvedCheckout = File(
@@ -104,6 +79,8 @@ android {
 
     sourceSets {
         named("main") {
+            java.directories.add(rootProject.file("decoder-shared/src/main/java").absolutePath)
+            assets.directories.add(rootProject.file("decoder-shared/src/main/resources").absolutePath)
             resources.directories.add(
                 rootProject.layout.buildDirectory.dir("generated/build-identity/kernel-symbol-extractor-android").get().asFile.absolutePath,
             )
@@ -111,7 +88,11 @@ android {
                 rootProject.layout.buildDirectory.dir("generated/legal-resources/kernel-symbol-extractor-android").get().asFile.absolutePath,
             )
         }
+        named("test") {
+            java.directories.add(rootProject.file("decoder-shared/src/test/java").absolutePath)
+        }
         named("androidTest") {
+            java.directories.add(rootProject.file("decoder-shared/src/androidTest/java").absolutePath)
             assets.directories.add(rootProject.file("docs/testing").absolutePath)
         }
     }
@@ -123,17 +104,10 @@ android {
     }
 }
 
-val capstoneArchive = layout.projectDirectory.file("src/main/cpp/vendor/capstone-5.0.9.tar.gz")
-val capstoneLicense = layout.projectDirectory.file("src/main/assets/third-party/capstone/LICENSE.TXT")
-val capstoneLock = layout.projectDirectory.file("src/main/cpp/vendor/capstone-5.0.9.properties")
-val verifyCapstoneProvenance = tasks.register<VerifyCapstoneProvenanceTask>("verifyCapstoneProvenance") {
-    archive.set(capstoneArchive)
-    license.set(capstoneLicense)
-    lock.set(capstoneLock)
-}
-
+val capstoneArchive = rootProject.layout.projectDirectory.file("decoder-shared/src/main/cpp/vendor/capstone-5.0.9.tar.gz")
+val capstoneLicense = rootProject.layout.projectDirectory.file("decoder-shared/src/main/resources/third-party/capstone/LICENSE.TXT")
 val unpackCapstone = tasks.register<org.gradle.api.tasks.Sync>("unpackCapstone") {
-    dependsOn(verifyCapstoneProvenance)
+    dependsOn(rootProject.tasks.named("verifySharedCapstoneProvenance"))
     from(tarTree(resources.gzip(capstoneArchive.asFile)))
     into(layout.buildDirectory.dir("generated/capstone"))
 }
@@ -156,6 +130,17 @@ val androidJavadocJar = tasks.register<Jar>("androidJavadocJar") {
     archiveClassifier.set("javadoc")
     dependsOn(androidJavadoc)
     from(androidJavadoc.map { it.destinationDir })
+}
+
+tasks.withType<Jar>().configureEach {
+    if (name.contains("release", ignoreCase = true) && name.contains("source", ignoreCase = true)) {
+        from(rootProject.file("decoder-shared/src/main/cpp")) {
+            into("decoder-shared/src/main/cpp")
+        }
+        from(rootProject.file("decoder-shared/src/main/resources/third-party/capstone")) {
+            into("decoder-shared/src/main/resources/third-party/capstone")
+        }
+    }
 }
 
 // Compile against Java 17 like :engine. Android stubs would select different ByteBuffer returns.

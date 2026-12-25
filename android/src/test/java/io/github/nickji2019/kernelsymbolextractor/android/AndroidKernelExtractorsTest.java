@@ -2,10 +2,38 @@ package io.github.nickji2019.kernelsymbolextractor.android;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
-import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
+import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleObservation;
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecord;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolFilter;
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
+import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -79,7 +107,7 @@ public final class AndroidKernelExtractorsTest {
         assertEquals(FactAttempt.State.SKIPPED, result.attempts().get(0).state());
         var ruleAttempt = (FactAttempt.FromProvider) result.attempts().get(0);
         assertEquals("code.no_input", ruleAttempt.reason().value());
-        assertEquals(io.github.nickji2019.kernelsymbolextractor.api.CodeRuleObservation.Terminal.NO_INPUT,
+        assertEquals(io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleObservation.Terminal.NO_INPUT,
                 ruleAttempt.codeRule().orElseThrow().terminal());
         assertFalse(result.usable());
     }

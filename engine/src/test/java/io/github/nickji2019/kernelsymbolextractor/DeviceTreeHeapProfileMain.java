@@ -1,14 +1,12 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import io.github.nickji2019.kernelsymbolextractor.api.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.ByteChunk;
-import io.github.nickji2019.kernelsymbolextractor.api.DeviceTreeChild;
-import io.github.nickji2019.kernelsymbolextractor.api.DeviceTreeRecord;
-import io.github.nickji2019.kernelsymbolextractor.api.DeviceTreeView;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.KernelInput;
-import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
-
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild;
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecord;
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput;
 import java.io.BufferedOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;

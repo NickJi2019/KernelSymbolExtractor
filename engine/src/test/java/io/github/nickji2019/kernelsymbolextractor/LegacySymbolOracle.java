@@ -1,11 +1,11 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import io.github.nickji2019.kernelsymbolextractor.api.AnalysisSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.KernelEvidenceProvider;
-import io.github.nickji2019.kernelsymbolextractor.api.KernelRecordSink;
-import io.github.nickji2019.kernelsymbolextractor.api.SymbolInput;
-import io.github.nickji2019.kernelsymbolextractor.api.SymbolSelection;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelEvidenceProvider;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink;
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
 
 /** Test-only access to the frozen root-based Symbol implementation for parity checks. */
 public final class LegacySymbolOracle {

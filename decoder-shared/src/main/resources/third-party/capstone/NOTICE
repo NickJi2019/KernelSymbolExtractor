@@ -1,0 +1,4 @@
+Capstone Disassembly Engine 5.0.9
+The Android arm64 and JVM macOS arm64 native libraries statically link Capstone.
+The original copyright notices and BSD 3-Clause license are in the adjacent
+LICENSE.TXT.

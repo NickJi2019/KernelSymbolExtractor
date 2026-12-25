@@ -1,16 +1,15 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.bridge;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-
-import io.github.nickji2019.kernelsymbolextractor.api.Aarch64Instruction;
-import io.github.nickji2019.kernelsymbolextractor.api.CodeWordRecord;
+import io.github.nickji2019.kernelsymbolextractor.api.code.Aarch64Instruction;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeWordRecord;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 final class Aarch64DecoderContractTest {
     @Test void sameProjectVectorCorpusThroughFakeFactory() throws Exception {

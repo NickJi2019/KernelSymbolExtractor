@@ -1,8 +1,22 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentEffect;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentGrade;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentRegister;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentSiteState;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentTerminal;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.DiagnosticSeverity;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceFamily;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionOperation;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 
 final class EnumVocabularyTest {
     @Test

@@ -1,0 +1,2643 @@
+{
+  "engine_input": "Translation.ops and structured Varnode metadata only",
+  "input_source": "existing CodePrioRecipeTest machine words and deterministic mutations",
+  "language_id": "AARCH64:LE:64:v8A",
+  "pypcode_version": "4.1.0",
+  "python_version": "3.14.11",
+  "reports": [
+    {
+      "checked": 6,
+      "records": [
+        {
+          "case": "existing_positive",
+          "expected_check": 132,
+          "result": {
+            "candidates": [
+              {
+                "offset": 132,
+                "witnesses": [
+                  {
+                    "bindings": {
+                      "bias": {
+                        "op": "const",
+                        "value": 100,
+                        "width": 32
+                      },
+                      "member_delta": {
+                        "op": "const",
+                        "value": 132,
+                        "width": 64
+                      },
+                      "return_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "args": [
+                                      {
+                                        "op": "input",
+                                        "value": [
+                                          "argument",
+                                          0
+                                        ],
+                                        "width": 64
+                                      },
+                                      {
+                                        "op": "const",
+                                        "value": 132,
+                                        "width": 64
+                                      }
+                                    ],
+                                    "op": "add",
+                                    "site_pc": 64,
+                                    "width": 64
+                                  }
+                                ],
+                                "op": "load",
+                                "site_pc": 64,
+                                "width": 32
+                              },
+                              {
+                                "op": "const",
+                                "value": 100,
+                                "width": 32
+                              }
+                            ],
+                            "op": "sub",
+                            "site_pc": 68,
+                            "width": 32
+                          }
+                        ],
+                        "op": "zext",
+                        "site_pc": 68,
+                        "width": 64
+                      }
+                    },
+                    "offset": 132,
+                    "physical_sites": [
+                      {
+                        "pc": 72,
+                        "roles": [
+                          "return"
+                        ],
+                        "scope": 0
+                      }
+                    ],
+                    "value_lineage": [
+                      {
+                        "op": "add",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 32
+                      },
+                      {
+                        "op": "sub",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 32
+                      },
+                      {
+                        "op": "zext",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "rejected_frontiers": [],
+            "rule": "return-value-subtracts-immediate-from-entry-relative-load",
+            "status": "MATCH",
+            "unsupported": []
+          },
+          "words": [
+            "b9408408",
+            "51019100",
+            "d65f03c0"
+          ]
+        },
+        {
+          "case": "changed_offset",
+          "expected_check": 136,
+          "result": {
+            "candidates": [
+              {
+                "offset": 136,
+                "witnesses": [
+                  {
+                    "bindings": {
+                      "bias": {
+                        "op": "const",
+                        "value": 100,
+                        "width": 32
+                      },
+                      "member_delta": {
+                        "op": "const",
+                        "value": 136,
+                        "width": 64
+                      },
+                      "return_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "args": [
+                                      {
+                                        "op": "input",
+                                        "value": [
+                                          "argument",
+                                          0
+                                        ],
+                                        "width": 64
+                                      },
+                                      {
+                                        "op": "const",
+                                        "value": 136,
+                                        "width": 64
+                                      }
+                                    ],
+                                    "op": "add",
+                                    "site_pc": 64,
+                                    "width": 64
+                                  }
+                                ],
+                                "op": "load",
+                                "site_pc": 64,
+                                "width": 32
+                              },
+                              {
+                                "op": "const",
+                                "value": 100,
+                                "width": 32
+                              }
+                            ],
+                            "op": "sub",
+                            "site_pc": 68,
+                            "width": 32
+                          }
+                        ],
+                        "op": "zext",
+                        "site_pc": 68,
+                        "width": 64
+                      }
+                    },
+                    "offset": 136,
+                    "physical_sites": [
+                      {
+                        "pc": 72,
+                        "roles": [
+                          "return"
+                        ],
+                        "scope": 0
+                      }
+                    ],
+                    "value_lineage": [
+                      {
+                        "op": "add",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 32
+                      },
+                      {
+                        "op": "sub",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 32
+                      },
+                      {
+                        "op": "zext",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "rejected_frontiers": [],
+            "rule": "return-value-subtracts-immediate-from-entry-relative-load",
+            "status": "MATCH",
+            "unsupported": []
+          },
+          "words": [
+            "b9408808",
+            "51019100",
+            "d65f03c0"
+          ]
+        },
+        {
+          "case": "register_renamed_and_nop",
+          "expected_check": 132,
+          "result": {
+            "candidates": [
+              {
+                "offset": 132,
+                "witnesses": [
+                  {
+                    "bindings": {
+                      "bias": {
+                        "op": "const",
+                        "value": 100,
+                        "width": 32
+                      },
+                      "member_delta": {
+                        "op": "const",
+                        "value": 132,
+                        "width": 64
+                      },
+                      "return_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "args": [
+                                      {
+                                        "op": "input",
+                                        "value": [
+                                          "argument",
+                                          0
+                                        ],
+                                        "width": 64
+                                      },
+                                      {
+                                        "op": "const",
+                                        "value": 132,
+                                        "width": 64
+                                      }
+                                    ],
+                                    "op": "add",
+                                    "site_pc": 64,
+                                    "width": 64
+                                  }
+                                ],
+                                "op": "load",
+                                "site_pc": 64,
+                                "width": 32
+                              },
+                              {
+                                "op": "const",
+                                "value": 100,
+                                "width": 32
+                              }
+                            ],
+                            "op": "sub",
+                            "site_pc": 72,
+                            "width": 32
+                          }
+                        ],
+                        "op": "zext",
+                        "site_pc": 72,
+                        "width": 64
+                      }
+                    },
+                    "offset": 132,
+                    "physical_sites": [
+                      {
+                        "pc": 80,
+                        "roles": [
+                          "return"
+                        ],
+                        "scope": 0
+                      }
+                    ],
+                    "value_lineage": [
+                      {
+                        "op": "add",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 32
+                      },
+                      {
+                        "op": "sub",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 32
+                      },
+                      {
+                        "op": "zext",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 64
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "rejected_frontiers": [],
+            "rule": "return-value-subtracts-immediate-from-entry-relative-load",
+            "status": "MATCH",
+            "unsupported": []
+          },
+          "words": [
+            "b940840d",
+            "d503201f",
+            "510191a0",
+            "d503201f",
+            "d65f03c0"
+          ]
+        },
+        {
+          "case": "defuse_broken",
+          "expected_check": "no_candidate",
+          "result": {
+            "candidates": [],
+            "rejected_frontiers": [],
+            "rule": "return-value-subtracts-immediate-from-entry-relative-load",
+            "status": "NO_MATCH",
+            "unsupported": []
+          },
+          "words": [
+            "b9408408",
+            "51019120",
+            "d65f03c0"
+          ]
+        },
+        {
+          "case": "base_changed",
+          "expected_check": "no_candidate",
+          "result": {
+            "candidates": [],
+            "rejected_frontiers": [],
+            "rule": "return-value-subtracts-immediate-from-entry-relative-load",
+            "status": "NO_MATCH",
+            "unsupported": []
+          },
+          "words": [
+            "b9408428",
+            "51019100",
+            "d65f03c0"
+          ]
+        },
+        {
+          "case": "unconditional_branch_skips_load",
+          "expected_check": "incomplete_no_candidate",
+          "result": {
+            "candidates": [],
+            "rejected_frontiers": [
+              "unreachable_definition:0:44"
+            ],
+            "rule": "return-value-subtracts-immediate-from-entry-relative-load",
+            "status": "INCOMPLETE",
+            "unsupported": []
+          },
+          "words": [
+            "14000002",
+            "b9408408",
+            "51019100",
+            "d65f03c0"
+          ]
+        }
+      ],
+      "stage": "prio"
+    },
+    {
+      "checked": 6,
+      "records": [
+        {
+          "case": "existing_positive",
+          "expected_check": 128,
+          "result": {
+            "candidates": [
+              {
+                "offset": 128,
+                "witnesses": [
+                  {
+                    "bindings": {
+                      "baseline_delta": {
+                        "op": "const",
+                        "value": 128,
+                        "width": 64
+                      },
+                      "baseline_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "op": "input",
+                                "value": [
+                                  "argument",
+                                  0
+                                ],
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 128,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 64,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 64,
+                        "width": 32
+                      },
+                      "exit_value": {
+                        "op": "input",
+                        "value": [
+                          "argument",
+                          0
+                        ],
+                        "width": 64
+                      },
+                      "guard_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "args": [
+                                      {
+                                        "args": [
+                                          {
+                                            "op": "input",
+                                            "value": [
+                                              "argument",
+                                              0
+                                            ],
+                                            "width": 64
+                                          },
+                                          {
+                                            "op": "const",
+                                            "value": 132,
+                                            "width": 64
+                                          }
+                                        ],
+                                        "op": "add",
+                                        "site_pc": 68,
+                                        "width": 64
+                                      }
+                                    ],
+                                    "op": "load",
+                                    "site_pc": 68,
+                                    "width": 32
+                                  },
+                                  {
+                                    "args": [
+                                      {
+                                        "args": [
+                                          {
+                                            "op": "input",
+                                            "value": [
+                                              "argument",
+                                              0
+                                            ],
+                                            "width": 64
+                                          },
+                                          {
+                                            "op": "const",
+                                            "value": 128,
+                                            "width": 64
+                                          }
+                                        ],
+                                        "op": "add",
+                                        "site_pc": 64,
+                                        "width": 64
+                                      }
+                                    ],
+                                    "op": "load",
+                                    "site_pc": 64,
+                                    "width": 32
+                                  }
+                                ],
+                                "op": "sub",
+                                "site_pc": 72,
+                                "width": 32
+                              },
+                              {
+                                "op": "const",
+                                "value": 0,
+                                "width": 32
+                              }
+                            ],
+                            "op": "eq",
+                            "site_pc": 72,
+                            "width": 8
+                          }
+                        ],
+                        "op": "copy",
+                        "site_pc": 72,
+                        "width": 8
+                      },
+                      "peer_delta": {
+                        "op": "const",
+                        "value": 132,
+                        "width": 64
+                      },
+                      "peer_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "op": "input",
+                                "value": [
+                                  "argument",
+                                  0
+                                ],
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 132,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 68,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 68,
+                        "width": 32
+                      },
+                      "return_value": {
+                        "op": "input",
+                        "value": [
+                          "argument",
+                          0
+                        ],
+                        "width": 64
+                      },
+                      "skip_pc": {
+                        "op": "const",
+                        "value": 84,
+                        "width": 64
+                      },
+                      "write_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "op": "input",
+                                "value": [
+                                  "argument",
+                                  0
+                                ],
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 128,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 64,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 64,
+                        "width": 32
+                      }
+                    },
+                    "offset": 128,
+                    "physical_sites": [
+                      {
+                        "pc": 64,
+                        "roles": [
+                          "baseline"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 68,
+                        "roles": [
+                          "peer"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 76,
+                        "roles": [
+                          "guard"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 80,
+                        "roles": [
+                          "write"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 84,
+                        "roles": [
+                          "exit"
+                        ],
+                        "scope": 0
+                      }
+                    ],
+                    "value_lineage": [
+                      {
+                        "op": "add",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 32
+                      },
+                      {
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 32
+                      },
+                      {
+                        "op": "copy",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 8
+                      },
+                      {
+                        "op": "eq",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 8
+                      },
+                      {
+                        "op": "sub",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 32
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 80,
+                        "scope": 0,
+                        "width": 64
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "rejected_frontiers": [],
+            "rule": "peer-load-compared-to-baseline-and-conditionally-replaced",
+            "status": "MATCH",
+            "unsupported": []
+          },
+          "words": [
+            "b9408008",
+            "b9408409",
+            "6b08013f",
+            "54000040",
+            "b9008408",
+            "d65f03c0"
+          ]
+        },
+        {
+          "case": "baseline_offset_changed",
+          "expected_check": 136,
+          "result": {
+            "candidates": [
+              {
+                "offset": 136,
+                "witnesses": [
+                  {
+                    "bindings": {
+                      "baseline_delta": {
+                        "op": "const",
+                        "value": 136,
+                        "width": 64
+                      },
+                      "baseline_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "op": "input",
+                                "value": [
+                                  "argument",
+                                  0
+                                ],
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 136,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 64,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 64,
+                        "width": 32
+                      },
+                      "exit_value": {
+                        "op": "input",
+                        "value": [
+                          "argument",
+                          0
+                        ],
+                        "width": 64
+                      },
+                      "guard_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "args": [
+                                      {
+                                        "args": [
+                                          {
+                                            "op": "input",
+                                            "value": [
+                                              "argument",
+                                              0
+                                            ],
+                                            "width": 64
+                                          },
+                                          {
+                                            "op": "const",
+                                            "value": 132,
+                                            "width": 64
+                                          }
+                                        ],
+                                        "op": "add",
+                                        "site_pc": 68,
+                                        "width": 64
+                                      }
+                                    ],
+                                    "op": "load",
+                                    "site_pc": 68,
+                                    "width": 32
+                                  },
+                                  {
+                                    "args": [
+                                      {
+                                        "args": [
+                                          {
+                                            "op": "input",
+                                            "value": [
+                                              "argument",
+                                              0
+                                            ],
+                                            "width": 64
+                                          },
+                                          {
+                                            "op": "const",
+                                            "value": 136,
+                                            "width": 64
+                                          }
+                                        ],
+                                        "op": "add",
+                                        "site_pc": 64,
+                                        "width": 64
+                                      }
+                                    ],
+                                    "op": "load",
+                                    "site_pc": 64,
+                                    "width": 32
+                                  }
+                                ],
+                                "op": "sub",
+                                "site_pc": 72,
+                                "width": 32
+                              },
+                              {
+                                "op": "const",
+                                "value": 0,
+                                "width": 32
+                              }
+                            ],
+                            "op": "eq",
+                            "site_pc": 72,
+                            "width": 8
+                          }
+                        ],
+                        "op": "copy",
+                        "site_pc": 72,
+                        "width": 8
+                      },
+                      "peer_delta": {
+                        "op": "const",
+                        "value": 132,
+                        "width": 64
+                      },
+                      "peer_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "op": "input",
+                                "value": [
+                                  "argument",
+                                  0
+                                ],
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 132,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 68,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 68,
+                        "width": 32
+                      },
+                      "return_value": {
+                        "op": "input",
+                        "value": [
+                          "argument",
+                          0
+                        ],
+                        "width": 64
+                      },
+                      "skip_pc": {
+                        "op": "const",
+                        "value": 84,
+                        "width": 64
+                      },
+                      "write_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "op": "input",
+                                "value": [
+                                  "argument",
+                                  0
+                                ],
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 136,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 64,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 64,
+                        "width": 32
+                      }
+                    },
+                    "offset": 136,
+                    "physical_sites": [
+                      {
+                        "pc": 64,
+                        "roles": [
+                          "baseline"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 68,
+                        "roles": [
+                          "peer"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 76,
+                        "roles": [
+                          "guard"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 80,
+                        "roles": [
+                          "write"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 84,
+                        "roles": [
+                          "exit"
+                        ],
+                        "scope": 0
+                      }
+                    ],
+                    "value_lineage": [
+                      {
+                        "op": "add",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 32
+                      },
+                      {
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 32
+                      },
+                      {
+                        "op": "copy",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 8
+                      },
+                      {
+                        "op": "eq",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 8
+                      },
+                      {
+                        "op": "sub",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 32
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 80,
+                        "scope": 0,
+                        "width": 64
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "rejected_frontiers": [],
+            "rule": "peer-load-compared-to-baseline-and-conditionally-replaced",
+            "status": "MATCH",
+            "unsupported": []
+          },
+          "words": [
+            "b9408808",
+            "b9408409",
+            "6b08013f",
+            "54000040",
+            "b9008408",
+            "d65f03c0"
+          ]
+        },
+        {
+          "case": "register_renamed_and_nop",
+          "expected_check": 128,
+          "result": {
+            "candidates": [
+              {
+                "offset": 128,
+                "witnesses": [
+                  {
+                    "bindings": {
+                      "baseline_delta": {
+                        "op": "const",
+                        "value": 128,
+                        "width": 64
+                      },
+                      "baseline_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "op": "input",
+                                "value": [
+                                  "argument",
+                                  0
+                                ],
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 128,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 68,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 68,
+                        "width": 32
+                      },
+                      "exit_value": {
+                        "op": "input",
+                        "value": [
+                          "argument",
+                          0
+                        ],
+                        "width": 64
+                      },
+                      "guard_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "args": [
+                                      {
+                                        "args": [
+                                          {
+                                            "op": "input",
+                                            "value": [
+                                              "argument",
+                                              0
+                                            ],
+                                            "width": 64
+                                          },
+                                          {
+                                            "op": "const",
+                                            "value": 132,
+                                            "width": 64
+                                          }
+                                        ],
+                                        "op": "add",
+                                        "site_pc": 72,
+                                        "width": 64
+                                      }
+                                    ],
+                                    "op": "load",
+                                    "site_pc": 72,
+                                    "width": 32
+                                  },
+                                  {
+                                    "args": [
+                                      {
+                                        "args": [
+                                          {
+                                            "op": "input",
+                                            "value": [
+                                              "argument",
+                                              0
+                                            ],
+                                            "width": 64
+                                          },
+                                          {
+                                            "op": "const",
+                                            "value": 128,
+                                            "width": 64
+                                          }
+                                        ],
+                                        "op": "add",
+                                        "site_pc": 68,
+                                        "width": 64
+                                      }
+                                    ],
+                                    "op": "load",
+                                    "site_pc": 68,
+                                    "width": 32
+                                  }
+                                ],
+                                "op": "sub",
+                                "site_pc": 76,
+                                "width": 32
+                              },
+                              {
+                                "op": "const",
+                                "value": 0,
+                                "width": 32
+                              }
+                            ],
+                            "op": "eq",
+                            "site_pc": 76,
+                            "width": 8
+                          }
+                        ],
+                        "op": "copy",
+                        "site_pc": 76,
+                        "width": 8
+                      },
+                      "peer_delta": {
+                        "op": "const",
+                        "value": 132,
+                        "width": 64
+                      },
+                      "peer_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "op": "input",
+                                "value": [
+                                  "argument",
+                                  0
+                                ],
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 132,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 72,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 72,
+                        "width": 32
+                      },
+                      "return_value": {
+                        "op": "input",
+                        "value": [
+                          "argument",
+                          0
+                        ],
+                        "width": 64
+                      },
+                      "skip_pc": {
+                        "op": "const",
+                        "value": 88,
+                        "width": 64
+                      },
+                      "write_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "op": "input",
+                                "value": [
+                                  "argument",
+                                  0
+                                ],
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 128,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 68,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 68,
+                        "width": 32
+                      }
+                    },
+                    "offset": 128,
+                    "physical_sites": [
+                      {
+                        "pc": 68,
+                        "roles": [
+                          "baseline"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 72,
+                        "roles": [
+                          "peer"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 80,
+                        "roles": [
+                          "guard"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 84,
+                        "roles": [
+                          "write"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 88,
+                        "roles": [
+                          "exit"
+                        ],
+                        "scope": 0
+                      }
+                    ],
+                    "value_lineage": [
+                      {
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 32
+                      },
+                      {
+                        "op": "add",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 32
+                      },
+                      {
+                        "op": "copy",
+                        "pc": 76,
+                        "scope": 0,
+                        "width": 8
+                      },
+                      {
+                        "op": "eq",
+                        "pc": 76,
+                        "scope": 0,
+                        "width": 8
+                      },
+                      {
+                        "op": "sub",
+                        "pc": 76,
+                        "scope": 0,
+                        "width": 32
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 84,
+                        "scope": 0,
+                        "width": 64
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "rejected_frontiers": [],
+            "rule": "peer-load-compared-to-baseline-and-conditionally-replaced",
+            "status": "MATCH",
+            "unsupported": []
+          },
+          "words": [
+            "d503201f",
+            "b940800c",
+            "b940840e",
+            "6b0c01df",
+            "54000040",
+            "b900840c",
+            "d65f03c0"
+          ]
+        },
+        {
+          "case": "compare_uses_unloaded_register",
+          "expected_check": "no_candidate",
+          "result": {
+            "candidates": [],
+            "rejected_frontiers": [],
+            "rule": "peer-load-compared-to-baseline-and-conditionally-replaced",
+            "status": "NO_MATCH",
+            "unsupported": []
+          },
+          "words": [
+            "b9408008",
+            "b9408409",
+            "6b0a013f",
+            "54000040",
+            "b9008408",
+            "d65f03c0"
+          ]
+        },
+        {
+          "case": "store_uses_other_offset",
+          "expected_check": "no_candidate",
+          "result": {
+            "candidates": [],
+            "rejected_frontiers": [],
+            "rule": "peer-load-compared-to-baseline-and-conditionally-replaced",
+            "status": "NO_MATCH",
+            "unsupported": []
+          },
+          "words": [
+            "b9408008",
+            "b9408409",
+            "6b08013f",
+            "54000040",
+            "b9008808",
+            "d65f03c0"
+          ]
+        },
+        {
+          "case": "branch_polarity_reversed",
+          "expected_check": "no_candidate",
+          "result": {
+            "candidates": [],
+            "rejected_frontiers": [],
+            "rule": "peer-load-compared-to-baseline-and-conditionally-replaced",
+            "status": "NO_MATCH",
+            "unsupported": []
+          },
+          "words": [
+            "b9408008",
+            "b9408409",
+            "6b08013f",
+            "54000041",
+            "b9008408",
+            "d65f03c0"
+          ]
+        }
+      ],
+      "stage": "normal_prio"
+    },
+    {
+      "checked": 6,
+      "records": [
+        {
+          "case": "existing_commit_prepare_vectors",
+          "expected_check": [
+            1920
+          ],
+          "functions": [
+            [
+              "d5384114",
+              "f943c288",
+              "911e0289",
+              "c89ffd35",
+              "d65f03c0"
+            ],
+            [
+              "d5384114",
+              "f943c288",
+              "d65f03c0"
+            ]
+          ],
+          "result": {
+            "candidates": [
+              {
+                "offset": 1920,
+                "witnesses": [
+                  {
+                    "bindings": {
+                      "commit_load_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "op": "input",
+                                    "value": [
+                                      "system_register",
+                                      "SP_EL0"
+                                    ],
+                                    "width": 64
+                                  }
+                                ],
+                                "op": "copy",
+                                "site_pc": 64,
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 1920,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 68,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 68,
+                        "width": 64
+                      },
+                      "commit_store_value": {
+                        "op": "input",
+                        "value": [
+                          "register",
+                          "X21"
+                        ],
+                        "width": 64
+                      },
+                      "member_delta": {
+                        "op": "const",
+                        "value": 1920,
+                        "width": 64
+                      },
+                      "prepare_load_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "op": "input",
+                                    "value": [
+                                      "system_register",
+                                      "SP_EL0"
+                                    ],
+                                    "width": 64
+                                  }
+                                ],
+                                "op": "copy",
+                                "site_pc": 64,
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 1920,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 68,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 68,
+                        "width": 64
+                      },
+                      "published_value": {
+                        "op": "input",
+                        "value": [
+                          "register",
+                          "X21"
+                        ],
+                        "width": 64
+                      }
+                    },
+                    "offset": 1920,
+                    "physical_sites": [
+                      {
+                        "pc": 68,
+                        "roles": [
+                          "commit_load"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 76,
+                        "roles": [
+                          "commit_store"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 68,
+                        "roles": [
+                          "prepare_load"
+                        ],
+                        "scope": 1
+                      }
+                    ],
+                    "value_lineage": [
+                      {
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "copy",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 68,
+                        "scope": 1,
+                        "width": 64
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "rejected_frontiers": [],
+            "rule": "cross-function-load-release-store-load-share-one-member-offset",
+            "status": "MATCH",
+            "unsupported": []
+          }
+        },
+        {
+          "case": "shared_offset_changed",
+          "expected_check": [
+            1928
+          ],
+          "functions": [
+            [
+              "d5384114",
+              "f943c688",
+              "911e2289",
+              "c89ffd35",
+              "d65f03c0"
+            ],
+            [
+              "d5384114",
+              "f943c688",
+              "d65f03c0"
+            ]
+          ],
+          "result": {
+            "candidates": [
+              {
+                "offset": 1928,
+                "witnesses": [
+                  {
+                    "bindings": {
+                      "commit_load_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "op": "input",
+                                    "value": [
+                                      "system_register",
+                                      "SP_EL0"
+                                    ],
+                                    "width": 64
+                                  }
+                                ],
+                                "op": "copy",
+                                "site_pc": 64,
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 1928,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 68,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 68,
+                        "width": 64
+                      },
+                      "commit_store_value": {
+                        "op": "input",
+                        "value": [
+                          "register",
+                          "X21"
+                        ],
+                        "width": 64
+                      },
+                      "member_delta": {
+                        "op": "const",
+                        "value": 1928,
+                        "width": 64
+                      },
+                      "prepare_load_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "op": "input",
+                                    "value": [
+                                      "system_register",
+                                      "SP_EL0"
+                                    ],
+                                    "width": 64
+                                  }
+                                ],
+                                "op": "copy",
+                                "site_pc": 64,
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 1928,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 68,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 68,
+                        "width": 64
+                      },
+                      "published_value": {
+                        "op": "input",
+                        "value": [
+                          "register",
+                          "X21"
+                        ],
+                        "width": 64
+                      }
+                    },
+                    "offset": 1928,
+                    "physical_sites": [
+                      {
+                        "pc": 68,
+                        "roles": [
+                          "commit_load"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 76,
+                        "roles": [
+                          "commit_store"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 68,
+                        "roles": [
+                          "prepare_load"
+                        ],
+                        "scope": 1
+                      }
+                    ],
+                    "value_lineage": [
+                      {
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "copy",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 68,
+                        "scope": 1,
+                        "width": 64
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "rejected_frontiers": [],
+            "rule": "cross-function-load-release-store-load-share-one-member-offset",
+            "status": "MATCH",
+            "unsupported": []
+          }
+        },
+        {
+          "case": "register_renamed_and_nop",
+          "expected_check": [
+            1920
+          ],
+          "functions": [
+            [
+              "d5384116",
+              "d503201f",
+              "f943c2c8",
+              "911e02c9",
+              "c89ffd35",
+              "d65f03c0"
+            ],
+            [
+              "d5384116",
+              "d503201f",
+              "f943c2c8",
+              "d65f03c0"
+            ]
+          ],
+          "result": {
+            "candidates": [
+              {
+                "offset": 1920,
+                "witnesses": [
+                  {
+                    "bindings": {
+                      "commit_load_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "op": "input",
+                                    "value": [
+                                      "system_register",
+                                      "SP_EL0"
+                                    ],
+                                    "width": 64
+                                  }
+                                ],
+                                "op": "copy",
+                                "site_pc": 64,
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 1920,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 72,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 72,
+                        "width": 64
+                      },
+                      "commit_store_value": {
+                        "op": "input",
+                        "value": [
+                          "register",
+                          "X21"
+                        ],
+                        "width": 64
+                      },
+                      "member_delta": {
+                        "op": "const",
+                        "value": 1920,
+                        "width": 64
+                      },
+                      "prepare_load_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "op": "input",
+                                    "value": [
+                                      "system_register",
+                                      "SP_EL0"
+                                    ],
+                                    "width": 64
+                                  }
+                                ],
+                                "op": "copy",
+                                "site_pc": 64,
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 1920,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 72,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 72,
+                        "width": 64
+                      },
+                      "published_value": {
+                        "op": "input",
+                        "value": [
+                          "register",
+                          "X21"
+                        ],
+                        "width": 64
+                      }
+                    },
+                    "offset": 1920,
+                    "physical_sites": [
+                      {
+                        "pc": 72,
+                        "roles": [
+                          "commit_load"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 80,
+                        "roles": [
+                          "commit_store"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 72,
+                        "roles": [
+                          "prepare_load"
+                        ],
+                        "scope": 1
+                      }
+                    ],
+                    "value_lineage": [
+                      {
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "add",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 76,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "copy",
+                        "pc": 76,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "op": "add",
+                        "pc": 72,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 72,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 72,
+                        "scope": 1,
+                        "width": 64
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "rejected_frontiers": [],
+            "rule": "cross-function-load-release-store-load-share-one-member-offset",
+            "status": "MATCH",
+            "unsupported": []
+          }
+        },
+        {
+          "case": "cross_function_offsets_disagree",
+          "expected_check": [],
+          "functions": [
+            [
+              "d5384114",
+              "f943c288",
+              "911e0289",
+              "c89ffd35",
+              "d65f03c0"
+            ],
+            [
+              "d5384114",
+              "f943c688",
+              "d65f03c0"
+            ]
+          ],
+          "result": {
+            "candidates": [],
+            "rejected_frontiers": [],
+            "rule": "cross-function-load-release-store-load-share-one-member-offset",
+            "status": "NO_MATCH",
+            "unsupported": []
+          }
+        },
+        {
+          "case": "release_store_replaced_with_plain_store",
+          "expected_check": [],
+          "functions": [
+            [
+              "d5384114",
+              "f943c288",
+              "911e0289",
+              "f9000135",
+              "d65f03c0"
+            ],
+            [
+              "d5384114",
+              "f943c288",
+              "d65f03c0"
+            ]
+          ],
+          "result": {
+            "candidates": [],
+            "rejected_frontiers": [],
+            "rule": "cross-function-load-release-store-load-share-one-member-offset",
+            "status": "NO_MATCH",
+            "unsupported": []
+          }
+        },
+        {
+          "case": "multiple_offsets_preserved",
+          "expected_check": [
+            1920,
+            1928
+          ],
+          "functions": [
+            [
+              "d5384114",
+              "f943c288",
+              "911e0289",
+              "c89ffd35",
+              "f943c688",
+              "911e228b",
+              "c89ffd75",
+              "d65f03c0"
+            ],
+            [
+              "d5384114",
+              "f943c288",
+              "f943c688",
+              "d65f03c0"
+            ]
+          ],
+          "result": {
+            "candidates": [
+              {
+                "offset": 1920,
+                "witnesses": [
+                  {
+                    "bindings": {
+                      "commit_load_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "op": "input",
+                                    "value": [
+                                      "system_register",
+                                      "SP_EL0"
+                                    ],
+                                    "width": 64
+                                  }
+                                ],
+                                "op": "copy",
+                                "site_pc": 64,
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 1920,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 68,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 68,
+                        "width": 64
+                      },
+                      "commit_store_value": {
+                        "op": "input",
+                        "value": [
+                          "register",
+                          "X21"
+                        ],
+                        "width": 64
+                      },
+                      "member_delta": {
+                        "op": "const",
+                        "value": 1920,
+                        "width": 64
+                      },
+                      "prepare_load_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "op": "input",
+                                    "value": [
+                                      "system_register",
+                                      "SP_EL0"
+                                    ],
+                                    "width": 64
+                                  }
+                                ],
+                                "op": "copy",
+                                "site_pc": 64,
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 1920,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 68,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 68,
+                        "width": 64
+                      },
+                      "published_value": {
+                        "op": "input",
+                        "value": [
+                          "register",
+                          "X21"
+                        ],
+                        "width": 64
+                      }
+                    },
+                    "offset": 1920,
+                    "physical_sites": [
+                      {
+                        "pc": 68,
+                        "roles": [
+                          "commit_load"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 76,
+                        "roles": [
+                          "commit_store"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 68,
+                        "roles": [
+                          "prepare_load"
+                        ],
+                        "scope": 1
+                      }
+                    ],
+                    "value_lineage": [
+                      {
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 68,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "copy",
+                        "pc": 72,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 68,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 68,
+                        "scope": 1,
+                        "width": 64
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "offset": 1928,
+                "witnesses": [
+                  {
+                    "bindings": {
+                      "commit_load_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "op": "input",
+                                    "value": [
+                                      "system_register",
+                                      "SP_EL0"
+                                    ],
+                                    "width": 64
+                                  }
+                                ],
+                                "op": "copy",
+                                "site_pc": 64,
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 1928,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 80,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 80,
+                        "width": 64
+                      },
+                      "commit_store_value": {
+                        "op": "input",
+                        "value": [
+                          "register",
+                          "X21"
+                        ],
+                        "width": 64
+                      },
+                      "member_delta": {
+                        "op": "const",
+                        "value": 1928,
+                        "width": 64
+                      },
+                      "prepare_load_value": {
+                        "args": [
+                          {
+                            "args": [
+                              {
+                                "args": [
+                                  {
+                                    "op": "input",
+                                    "value": [
+                                      "system_register",
+                                      "SP_EL0"
+                                    ],
+                                    "width": 64
+                                  }
+                                ],
+                                "op": "copy",
+                                "site_pc": 64,
+                                "width": 64
+                              },
+                              {
+                                "op": "const",
+                                "value": 1928,
+                                "width": 64
+                              }
+                            ],
+                            "op": "add",
+                            "site_pc": 72,
+                            "width": 64
+                          }
+                        ],
+                        "op": "load",
+                        "site_pc": 72,
+                        "width": 64
+                      },
+                      "published_value": {
+                        "op": "input",
+                        "value": [
+                          "register",
+                          "X21"
+                        ],
+                        "width": 64
+                      }
+                    },
+                    "offset": 1928,
+                    "physical_sites": [
+                      {
+                        "pc": 80,
+                        "roles": [
+                          "commit_load"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 88,
+                        "roles": [
+                          "commit_store"
+                        ],
+                        "scope": 0
+                      },
+                      {
+                        "pc": 72,
+                        "roles": [
+                          "prepare_load"
+                        ],
+                        "scope": 1
+                      }
+                    ],
+                    "value_lineage": [
+                      {
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "add",
+                        "pc": 80,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 80,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 80,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 84,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "copy",
+                        "pc": 84,
+                        "scope": 0,
+                        "width": 64
+                      },
+                      {
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "copy",
+                        "pc": 64,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "op": "add",
+                        "pc": 72,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "attribute": "address",
+                        "op": "add",
+                        "pc": 72,
+                        "scope": 1,
+                        "width": 64
+                      },
+                      {
+                        "op": "load",
+                        "pc": 72,
+                        "scope": 1,
+                        "width": 64
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "rejected_frontiers": [],
+            "rule": "cross-function-load-release-store-load-share-one-member-offset",
+            "status": "AMBIGUOUS",
+            "unsupported": []
+          }
+        }
+      ],
+      "stage": "cred"
+    }
+  ]
+}

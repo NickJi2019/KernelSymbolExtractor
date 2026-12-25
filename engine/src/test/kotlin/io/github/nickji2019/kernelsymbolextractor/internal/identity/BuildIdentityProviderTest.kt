@@ -2,10 +2,10 @@ package io.github.nickji2019.kernelsymbolextractor.internal.identity
 
 import io.github.nickji2019.kernelsymbolextractor.api.DistributionKind
 import io.github.nickji2019.kernelsymbolextractor.api.SourceTreeState
-import org.junit.jupiter.api.Assertions.*
-import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
 
 final class BuildIdentityProviderTest {
     private companion object {
