@@ -6,6 +6,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
@@ -13,7 +14,9 @@ public class FirstSymbol {
     public static ArtifactSource snapshot(byte[] input) {
         byte[] bytes = input.clone();
         return () -> new ArtifactSource.ReadLease() {
-            public long size() { return bytes.length; }
+            public long size() {
+                return bytes.length;
+            }
 
             public ByteChunk readFully(long offset, int length) throws IOException {
                 if (offset < 0 || length < 1 || length > ByteChunk.MAX_BYTES
@@ -24,7 +27,8 @@ public class FirstSymbol {
                 return ByteChunk.copyOf(window.asReadOnlyBuffer());
             }
 
-            public void close() { }
+            public void close() {
+            }
         };
     }
 

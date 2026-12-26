@@ -6,11 +6,11 @@ import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeLocat
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecord
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
-import io.github.nickji2019.kernelsymbolextractor.internal.input.fdt.*
+import io.github.nickji2019.kernelsymbolextractor.internal.input.fdt.FdtParser
+import io.github.nickji2019.kernelsymbolextractor.internal.input.fdt.FdtSpan
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 
@@ -19,8 +19,11 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
     internal data class Input(val child: DeviceTreeChild, val span: FdtSpan, val tree: FdtParser.Tree)
     internal data class PropertyKey(val path: String, val name: String)
     internal enum class Recipe { DIRECT, OVERLAY, OVERLAY_LOCAL_FIXUP, OVERLAY_EXTERNAL_FIXUP, OVERLAY_BOTH_FIXUPS }
-    internal data class ControlOrigin(val child: DeviceTreeChild, val path: String, val name: String,
-        val viewOffset: Long, val rootOffset: Long, val length: Int, val bytes: ByteArray)
+    internal data class ControlOrigin(
+        val child: DeviceTreeChild, val path: String, val name: String,
+        val viewOffset: Long, val rootOffset: Long, val length: Int, val bytes: ByteArray
+    )
+
     internal data class PropertyOrigin(
         val child: DeviceTreeChild,
         val viewOffset: Long,
@@ -30,15 +33,22 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
         val recipe: Recipe,
         val controls: List<ControlOrigin>,
     )
-    internal data class NodeOrigin(val child: DeviceTreeChild, val viewOffset: Long, val rootOffset: Long,
-        val controls: List<ControlOrigin>)
+
+    internal data class NodeOrigin(
+        val child: DeviceTreeChild, val viewOffset: Long, val rootOffset: Long,
+        val controls: List<ControlOrigin>
+    )
+
     internal data class Result(
         val tree: FdtParser.Tree,
         val origins: Map<PropertyKey, PropertyOrigin>,
         val nodeOrigins: Map<String, NodeOrigin>,
     )
-    internal class Failure(val code: String, val unsupported: Boolean = false,
-        val child: DeviceTreeChild? = null) : RuntimeException(code)
+
+    internal class Failure(
+        val code: String, val unsupported: Boolean = false,
+        val child: DeviceTreeChild? = null
+    ) : RuntimeException(code)
 
     private data class PropertyValue(
         var bytes: ByteArray,
@@ -55,15 +65,19 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
         fun copyValue() = copy(bytes = bytes.copyOf(), controls = controls.toMutableList())
     }
 
-    private class Node(val name: String, val path: String,
-        val origin: NodeOrigin?) {
+    private class Node(
+        val name: String, val path: String,
+        val origin: NodeOrigin?
+    ) {
         val properties = LinkedHashMap<String, PropertyValue>()
         val children = LinkedHashMap<String, Node>()
         val controls = origin?.controls?.toMutableList() ?: ArrayList()
     }
 
-    private data class ResolvedTarget(val path: String, val relativeNodes: Set<String>,
-        val controls: List<ControlOrigin>)
+    private data class ResolvedTarget(
+        val path: String, val relativeNodes: Set<String>,
+        val controls: List<ControlOrigin>
+    )
 
     fun apply(base: Input, overlays: List<Input>): Result {
         return freeze(compose(base, overlays))
@@ -98,10 +112,16 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
             val (node, parent) = pending.removeLast()
             val origin = node.origin ?: throw Failure("device_tree.overlay.node_origin_missing")
             val nodeRecipe = if (origin.child === baseChild) "device_tree.direct"
-                else "device_tree.overlay.overlay"
-            emit(DeviceTreeRecord.Node(node.path, DeviceTreeLocation(origin.child,
-                UInt64.fromBits(origin.viewOffset), UInt64.fromBits(origin.rootOffset), UInt64.fromBits(4),
-                StableCode(nodeRecipe))))
+            else "device_tree.overlay.overlay"
+            emit(
+                DeviceTreeRecord.Node(
+                    node.path, DeviceTreeLocation(
+                        origin.child,
+                        UInt64.fromBits(origin.viewOffset), UInt64.fromBits(origin.rootOffset), UInt64.fromBits(4),
+                        StableCode(nodeRecipe)
+                    )
+                )
+            )
             for (property in node.properties.values) {
                 checkpoint.check()
                 val recipe = when (property.recipe) {
@@ -111,19 +131,31 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
                     Recipe.OVERLAY_EXTERNAL_FIXUP -> "device_tree.overlay.overlay_external_fixup"
                     Recipe.OVERLAY_BOTH_FIXUPS -> "device_tree.overlay.overlay_both_fixups"
                 }
-                val propertyLocation = DeviceTreeLocation(property.child,
+                val propertyLocation = DeviceTreeLocation(
+                    property.child,
                     UInt64.fromBits(property.viewOffset), UInt64.fromBits(property.rootOffset),
-                    UInt64.fromBits(property.sourceLength.toLong()), StableCode(recipe))
-                emit(DeviceTreeRecord.PropertyBegin(node.path, property.name,
-                    UInt64.fromBits(property.bytes.size.toLong()), propertyLocation))
+                    UInt64.fromBits(property.sourceLength.toLong()), StableCode(recipe)
+                )
+                emit(
+                    DeviceTreeRecord.PropertyBegin(
+                        node.path, property.name,
+                        UInt64.fromBits(property.bytes.size.toLong()), propertyLocation
+                    )
+                )
                 var offset = 0
                 while (offset < property.bytes.size) {
                     checkpoint.check()
                     val count = minOf(ByteChunk.MAX_BYTES, property.bytes.size - offset)
-                    val chunk = ByteChunk.copyOf(ByteBuffer.wrap(property.bytes, offset, count)
-                        .slice().asReadOnlyBuffer())
-                    emit(DeviceTreeRecord.PropertyChunk(node.path, property.name,
-                        UInt64.fromBits(offset.toLong()), chunk))
+                    val chunk = ByteChunk.copyOf(
+                        ByteBuffer.wrap(property.bytes, offset, count)
+                            .slice().asReadOnlyBuffer()
+                    )
+                    emit(
+                        DeviceTreeRecord.PropertyChunk(
+                            node.path, property.name,
+                            UInt64.fromBits(offset.toLong()), chunk
+                        )
+                    )
                     offset += count
                 }
                 if (property.name == "reg" && property.bytes.isNotEmpty())
@@ -133,8 +165,10 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
         }
     }
 
-    private fun emitRegTuples(node: Node, parent: Node?, property: PropertyValue,
-        location: DeviceTreeLocation, emit: (DeviceTreeRecord) -> Unit) {
+    private fun emitRegTuples(
+        node: Node, parent: Node?, property: PropertyValue,
+        location: DeviceTreeLocation, emit: (DeviceTreeRecord) -> Unit
+    ) {
         val addressProperty = parent?.properties?.get("#address-cells")
         val sizeProperty = parent?.properties?.get("#size-cells")
         val malformedAddress = addressProperty != null && addressProperty.bytes.size != 4
@@ -160,20 +194,34 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
         while (tupleIndex < count) {
             checkpoint.check()
             val start = Math.multiplyExact(tupleIndex, stride).toInt()
-            val tupleLocation = DeviceTreeLocation(location.leaf(),
+            val tupleLocation = DeviceTreeLocation(
+                location.leaf(),
                 UInt64.fromBits(Math.addExact(location.leafViewOffset().toBits(), start.toLong())),
                 UInt64.fromBits(Math.addExact(location.rootOffset().toBits(), start.toLong())),
-                UInt64.fromBits(stride), location.recipeCode())
-            emit(DeviceTreeRecord.RegTupleBegin(node.path, UInt64.fromBits(tupleIndex), addressCells,
-                sizeCells, UInt64.fromBits(stride), tupleLocation))
+                UInt64.fromBits(stride), location.recipeCode()
+            )
+            emit(
+                DeviceTreeRecord.RegTupleBegin(
+                    node.path, UInt64.fromBits(tupleIndex), addressCells,
+                    sizeCells, UInt64.fromBits(stride), tupleLocation
+                )
+            )
             var tupleOffset = 0L
             while (tupleOffset < stride) {
                 checkpoint.check()
                 val length = minOf(ByteChunk.MAX_BYTES.toLong(), stride - tupleOffset).toInt()
-                val chunk = ByteChunk.copyOf(ByteBuffer.wrap(property.bytes,
-                    start + tupleOffset.toInt(), length).slice().asReadOnlyBuffer())
-                emit(DeviceTreeRecord.RegTupleChunk(node.path, UInt64.fromBits(tupleIndex),
-                    UInt64.fromBits(tupleOffset), chunk))
+                val chunk = ByteChunk.copyOf(
+                    ByteBuffer.wrap(
+                        property.bytes,
+                        start + tupleOffset.toInt(), length
+                    ).slice().asReadOnlyBuffer()
+                )
+                emit(
+                    DeviceTreeRecord.RegTupleChunk(
+                        node.path, UInt64.fromBits(tupleIndex),
+                        UInt64.fromBits(tupleOffset), chunk
+                    )
+                )
                 tupleOffset += length
             }
             tupleIndex++
@@ -186,8 +234,12 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
             checkpoint.check()
             val path = item.path
             val name = if (path == "/") "" else path.substringAfterLast('/')
-            val node = Node(name, path, NodeOrigin(input.child, item.offset,
-                checkedAdd(input.span.offset, item.offset), emptyList()))
+            val node = Node(
+                name, path, NodeOrigin(
+                    input.child, item.offset,
+                    checkedAdd(input.span.offset, item.offset), emptyList()
+                )
+            )
             if (nodes.put(path, node) != null) throw Failure("device_tree.overlay.tree_duplicate_node")
         }
         if (nodes["/"] == null) throw Failure("device_tree.overlay.tree_root_missing")
@@ -202,10 +254,12 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
         input.tree.properties.forEach { property ->
             checkpoint.check()
             val node = nodes[property.path] ?: throw Failure("device_tree.overlay.tree_property_node_missing")
-            node.properties[property.name] = PropertyValue(property.bytes.copyOf(), property.bytes,
+            node.properties[property.name] = PropertyValue(
+                property.bytes.copyOf(), property.bytes,
                 property.path, property.name, input.child,
                 property.offset, checkedAdd(input.span.offset, property.offset), property.bytes.size,
-                Recipe.DIRECT, ArrayList())
+                Recipe.DIRECT, ArrayList()
+            )
         }
         return nodes.getValue("/")
     }
@@ -349,8 +403,10 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
         var targetSymbols = base.children["__symbols__"]
         if (targetSymbols == null) {
             val origin = symbols.origin ?: throw Failure("device_tree.overlay.symbol_origin_missing")
-            targetSymbols = Node("__symbols__", childPath("/", "__symbols__"),
-                origin.copy(controls = mergeControls(symbols.controls, origin.controls)))
+            targetSymbols = Node(
+                "__symbols__", childPath("/", "__symbols__"),
+                origin.copy(controls = mergeControls(symbols.controls, origin.controls))
+            )
             base.children[targetSymbols.name] = targetSymbols
         }
         symbols.properties.forEach { (label, value) ->
@@ -365,7 +421,8 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
             val marker = "/__overlay__"
             val markerAt = overlayPath.indexOf(marker, first)
             if (markerAt != first || (overlayPath.length > markerAt + marker.length
-                        && overlayPath[markerAt + marker.length] != '/'))
+                        && overlayPath[markerAt + marker.length] != '/')
+            )
                 throw Failure("device_tree.overlay.overlay_symbol_path")
             val suffix = overlayPath.substring(markerAt + marker.length)
             val relative = when {
@@ -409,8 +466,10 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
             source.children.forEach { (name, sourceChild) ->
                 checkpoint.check()
                 val existing = destination.children[name]
-                if (existing == null) destination.children[name] = rebase(sourceChild, destination.path,
-                    fragmentControls)
+                if (existing == null) destination.children[name] = rebase(
+                    sourceChild, destination.path,
+                    fragmentControls
+                )
                 else pending.addLast(Triple(existing, sourceChild, fragmentControls))
             }
         }
@@ -427,7 +486,7 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
         overlay.children["__local_fixups__"]?.let { fixupRoot ->
             indexNodes(fixupRoot).values.forEach { fixup ->
                 val targetPath = if (fixup.path == "/__local_fixups__") "/"
-                    else fixup.path.removePrefix("/__local_fixups__")
+                else fixup.path.removePrefix("/__local_fixups__")
                 fixupsByTarget[targetPath] = fixup
             }
         }
@@ -446,8 +505,10 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
                     property.recipe = combine(property.recipe, Recipe.OVERLAY_LOCAL_FIXUP)
                     phandleControls.forEach { addControl(property.controls, it) }
                 }
-                rewriteLocalReferences(overlayPhandle, basePhandle, phandleControls,
-                    fixupsByTarget, overlayNodes)
+                rewriteLocalReferences(
+                    overlayPhandle, basePhandle, phandleControls,
+                    fixupsByTarget, overlayNodes
+                )
             }
             overlayNode.children.forEach { (name, child) ->
                 val baseChild = baseNode.children[name] ?: return@forEach
@@ -456,9 +517,11 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
         }
     }
 
-    private fun rewriteLocalReferences(oldPhandle: Long, newPhandle: Long,
+    private fun rewriteLocalReferences(
+        oldPhandle: Long, newPhandle: Long,
         phandleControls: List<ControlOrigin>, fixupsByTarget: Map<String, Node>,
-        overlayNodes: Map<String, Node>) {
+        overlayNodes: Map<String, Node>
+    ) {
         fixupsByTarget.forEach { (targetPath, fixupNode) ->
             checkpoint.check()
             val target = overlayNodes[targetPath]
@@ -523,17 +586,26 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
         while (pending.isNotEmpty()) {
             checkpoint.check()
             val node = pending.removeLast()
-            nodes.add(FdtParser.Node(node.path, node.origin?.viewOffset
-                ?: node.properties.values.firstOrNull()?.viewOffset ?: 0L))
+            nodes.add(
+                FdtParser.Node(
+                    node.path, node.origin?.viewOffset
+                        ?: node.properties.values.firstOrNull()?.viewOffset ?: 0L
+                )
+            )
             node.origin?.let { nodeOrigins[node.path] = it.copy(controls = node.controls.toList()) }
             node.properties.forEach { (name, property) ->
                 checkpoint.check()
                 val bytes = property.bytes.copyOf()
                 properties.add(FdtParser.Property(node.path, name, bytes, property.viewOffset))
-                origins[PropertyKey(node.path, name)] = PropertyOrigin(property.child,
-                    property.viewOffset, property.rootOffset, property.sourceLength,
-                    bytes.size == property.sourceBytes.size && bytes.contentEquals(property.sourceBytes), property.recipe,
-                    property.controls.toList())
+                origins[PropertyKey(node.path, name)] = PropertyOrigin(
+                    property.child,
+                    property.viewOffset,
+                    property.rootOffset,
+                    property.sourceLength,
+                    bytes.size == property.sourceBytes.size && bytes.contentEquals(property.sourceBytes),
+                    property.recipe,
+                    property.controls.toList()
+                )
             }
             node.children.values.toList().asReversed().forEach(pending::addLast)
         }
@@ -625,8 +697,10 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
         return controls
     }
 
-    private fun controlOf(property: PropertyValue) = ControlOrigin(property.child, property.path,
-        property.name, property.viewOffset, property.rootOffset, property.sourceLength, property.sourceBytes.copyOf())
+    private fun controlOf(property: PropertyValue) = ControlOrigin(
+        property.child, property.path,
+        property.name, property.viewOffset, property.rootOffset, property.sourceLength, property.sourceBytes.copyOf()
+    )
 
     private fun addControl(controls: MutableList<ControlOrigin>, control: ControlOrigin) {
         if (controls.none { it.child === control.child && it.path == control.path && it.name == control.name })
@@ -683,6 +757,7 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
     private fun combine(current: Recipe, added: Recipe): Recipe = when {
         current == Recipe.OVERLAY_LOCAL_FIXUP && added == Recipe.OVERLAY_EXTERNAL_FIXUP ||
                 current == Recipe.OVERLAY_EXTERNAL_FIXUP && added == Recipe.OVERLAY_LOCAL_FIXUP -> Recipe.OVERLAY_BOTH_FIXUPS
+
         current == Recipe.OVERLAY_LOCAL_FIXUP || added == Recipe.OVERLAY_LOCAL_FIXUP -> Recipe.OVERLAY_LOCAL_FIXUP
         current == Recipe.OVERLAY_EXTERNAL_FIXUP || added == Recipe.OVERLAY_EXTERNAL_FIXUP -> Recipe.OVERLAY_EXTERNAL_FIXUP
         else -> Recipe.OVERLAY
@@ -718,5 +793,7 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
         return left + right
     }
 
-    companion object { private const val MAX_PHANDLE = 0xffff_fffeL }
+    companion object {
+        private const val MAX_PHANDLE = 0xffff_fffeL
+    }
 }

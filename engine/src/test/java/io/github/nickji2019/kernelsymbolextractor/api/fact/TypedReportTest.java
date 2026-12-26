@@ -4,12 +4,15 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
 import io.github.nickji2019.kernelsymbolextractor.api.ObjectReferenceFixtures;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import java.util.List;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class TypedReportTest {
-    @Test void providerAndCombinedReportsExposeTypedResultsAndDirectEvidenceReferences() {
+    @Test
+    void providerAndCombinedReportsExposeTypedResultsAndDirectEvidenceReferences() {
         FactQuery.TypeSize query = ObjectReferenceFixtures.QUERY;
         ProviderFactReport btf = ObjectReferenceFixtures.valueReport(query, 24, ProviderKind.BTF,
                 SourceKind.RAW_BTF, DetectedFormat.RAW_BTF);
@@ -34,7 +37,8 @@ final class TypedReportTest {
         assertEquals(List.of(btf.attempts().get(0), symbols.attempts().get(0)), combined.attempts());
     }
 
-    @Test void noApplicableProviderProducesNoInputWithoutInventingCallIdentity() {
+    @Test
+    void noApplicableProviderProducesNoInputWithoutInventingCallIdentity() {
         FactQuery.TypeSize query = ObjectReferenceFixtures.QUERY;
         CombinedFactReport merged = CombinedFactReport.merge(AnalysisRequest.of(query),
                 ObjectReferenceFixtures.PRODUCER, List.of());
@@ -46,7 +50,8 @@ final class TypedReportTest {
         assertTrue(merged.sources().isEmpty());
     }
 
-    @Test void reportAndResultCollectionsAreImmutableAndQueryEqualityUsesTypedSemantics() {
+    @Test
+    void reportAndResultCollectionsAreImmutableAndQueryEqualityUsesTypedSemantics() {
         FactQuery.TypeSize query = ObjectReferenceFixtures.QUERY;
         ProviderFactReport report = ObjectReferenceFixtures.valueReport(query, 24, ProviderKind.BTF,
                 SourceKind.RAW_BTF, DetectedFormat.RAW_BTF);

@@ -1,27 +1,9 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionOperation;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTable;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.CoordinateMapping;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfCodeRegion;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfDataRegion;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfSymbolTable;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.EmbeddedKallsymsTable;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.IomemText;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SymbolText;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import org.junit.jupiter.api.Test;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -35,61 +17,17 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class KernelResourcesFdtTest {
     private static final int FDT_MAGIC = 0xd00dfeed;
-
-    @Test void rawFactoryReturnsLibraryOwnedHeaderBoundedFdtView() throws Exception {
-        byte[] fdt = fdt();
-        Counts counts = new Counts(fdt);
-        KernelSource source = KernelSource.rawFdt(counts.source);
-        assertEquals(SourceKind.RAW_FDT, source.kind());
-        assertTrue(source.btfTarget().isEmpty());
-        assertTrue(source.addressSpace().isEmpty());
-        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(source));
-        PreparedResources owner = ready.resources();
-        FdtBlob view = assertInstanceOf(FdtBlob.class, owner.resources().get(0));
-        assertArrayEquals(fdt, read(view));
-        assertEquals(OptionalInt.of(0), view.childIndex());
-        assertTrue(view.dtboEntry().isEmpty());
-        assertSame(counts.source, view.origin().root());
-        assertEquals(DetectedFormat.FDT, view.origin().format());
-        assertEquals(fdt.length, view.size());
-        assertEquals(1, counts.opens.get());
-        owner.close();
-        assertEquals(1, counts.closes.get());
-        assertThrows(IllegalStateException.class, () -> view.readFully(0, 1));
-        assertArrayEquals(new Class<?>[] { Arm64Image.class, BtfTable.class, SymbolText.class,
-                ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class },
-                KernelResource.class.getPermittedSubclasses());
-        assertEquals(0, FdtBlob.class.getConstructors().length);
-    }
-
-    @Test void allFdtRootKindsShareEmptyAndMissingMagicTerminalsAndRawAttemptUsesTotalsize() throws Exception {
-        for (KernelSource emptySource : List.of(KernelSource.rawFdt(source(new byte[0])),
-                KernelSource.vendorBoot(source(new byte[0])), KernelSource.dtbo(source(new byte[0])),
-                KernelSource.elfWithDeviceTrees(source(new byte[0])))) {
-            assertRootTerminal(emptySource, SourceState.EMPTY, "input.empty", 0);
-        }
-        byte[] unknown = new byte[64];
-        for (KernelSource unknownSource : List.of(KernelSource.rawFdt(source(unknown)),
-                KernelSource.vendorBoot(source(unknown)), KernelSource.dtbo(source(unknown)),
-                KernelSource.elfWithDeviceTrees(source(unknown)))) {
-            assertRootTerminal(unknownSource, SourceState.FORMAT_UNSUPPORTED,
-                    "input.format_unsupported", unknown.length);
-        }
-
-        byte[] tree = fdt();
-        byte[] padded = concat(tree, new byte[] {9, 8, 7, 6});
-        PreparationOutcome.Ready raw = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.rawFdt(source(padded))));
-        assertEquals(tree.length, raw.resources().attempts().get(0).sourceLength().toBits());
-        assertEquals(tree.length, raw.resources().resources().get(0).size());
-        raw.resources().close();
-    }
+    private static final Path A301_IMAGES = Path.of(
+            "/Users/nickji/Downloads/A301SO_SoftBank_JP_67.2.A.3.178/img-complete-2026-12-04/images");
+    private static final Path A301_VENDOR = A301_IMAGES.resolve("vendor_boot.img");
+    private static final Path A301_DTBO = A301_IMAGES.resolve("dtbo.img");
+    private static final Path A301_ELF = A301_IMAGES.resolve(
+            "bootloader_X_BOOT_SM8550_LA1_1_U_110_X-FLASH-ALL-25B1_segments/xbl_config.img");
 
     private static void assertRootTerminal(KernelSource source, SourceState state, String code, long span)
             throws IOException {
@@ -105,176 +43,34 @@ final class KernelResourcesFdtTest {
         ready.resources().close();
     }
 
-    @Test void rawMalformedHeaderIsRootOnlyAndTokenDamageRemainsReady() throws Exception {
-        byte[] malformedHeader = fdt();
-        ByteBuffer.wrap(malformedHeader).order(ByteOrder.BIG_ENDIAN).putInt(4, 2);
-        PreparationOutcome outcome = KernelResources.prepare(KernelSource.rawFdt(source(malformedHeader)));
-        PreparationOutcome.Ready bad = assertInstanceOf(PreparationOutcome.Ready.class, outcome,
-                () -> outcome instanceof PreparationOutcome.Failed failure
-                        ? failure.stage() + "/" + failure.failure().code().value()
-                        : outcome.toString());
-        assertTrue(bad.resources().resources().isEmpty());
-        ResourceAttempt failure = bad.resources().attempts().get(0);
-        assertEquals(SourceState.SOURCE_CORRUPT, failure.state());
-        assertEquals("fdt.header", failure.code().value());
-        assertNull(failure.childIndex());
-        assertEquals(malformedHeader.length, failure.sourceLength().toBits());
-        bad.resources().close();
-
-        byte[] malformedToken = fdt();
-        ByteBuffer.wrap(malformedToken).order(ByteOrder.BIG_ENDIAN).putInt(56, 0xfeed);
-        PreparationOutcome.Ready token = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.rawFdt(source(malformedToken))));
-        assertEquals(1, token.resources().resources().size());
-        token.resources().close();
-    }
-
-    @Test void fdtOwnerMapsOpenAndPostReadyReadFaultsAndClosesExactlyOnce() throws Exception {
-        ArtifactSource openFailure = () -> { throw new IOException("open fault"); };
-        PreparationOutcome.Failed open = assertInstanceOf(PreparationOutcome.Failed.class,
-                KernelResources.prepare(KernelSource.rawFdt(openFailure)));
-        assertEquals(FailureStage.RESOURCE, open.stage());
-        assertEquals("resource.open_failed", open.failure().code().value());
-
-        AtomicInteger closes = new AtomicInteger();
-        byte[] tree = fdt();
-        ArtifactSource postReadyReadFailure = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return tree.length; }
-            @Override public ByteChunk readFully(long offset, int length) throws IOException {
-                if (offset >= 40) throw new IOException("post-ready read fault");
-                return ByteChunk.copyOf(ByteBuffer.wrap(tree, Math.toIntExact(offset), length)
-                        .slice().asReadOnlyBuffer());
-            }
-            @Override public void close() { closes.incrementAndGet(); }
-        };
-        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.rawFdt(postReadyReadFailure)));
-        FdtBlob blob = assertInstanceOf(FdtBlob.class, ready.resources().resources().get(0));
-        IOException read = assertThrows(IOException.class, () -> blob.readFully(56, 4));
-        assertEquals("resource.read_failed", read.getMessage());
-        ready.resources().close();
-        assertEquals(1, closes.get());
-        assertThrows(IllegalStateException.class, () -> blob.readFully(56, 4));
-        assertEquals(1, closes.get());
-    }
-
-    @Test void sourceFailureCancellationAndCleanupHavePreparationPriority() {
-        AtomicInteger readClose = new AtomicInteger();
-        PreparationOutcome.Failed read = assertInstanceOf(PreparationOutcome.Failed.class,
-                KernelResources.prepare(KernelSource.rawFdt(faultSource(fdt(), true, false, false, readClose))));
-        assertEquals(FailureStage.RESOURCE, read.stage());
-        assertEquals("resource.read_failed", read.failure().code().value());
-        assertEquals(1, readClose.get());
-
-        AtomicInteger shortClose = new AtomicInteger();
-        PreparationOutcome.Failed shortRead = assertInstanceOf(PreparationOutcome.Failed.class,
-                KernelResources.prepare(KernelSource.rawFdt(faultSource(fdt(), false, true, false, shortClose))));
-        assertEquals(FailureStage.COORDINATION, shortRead.stage());
-        assertEquals("input.source_contract", shortRead.failure().code().value());
-        assertEquals(1, shortClose.get());
-
-        Thread.interrupted();
-        AtomicInteger cancelledClose = new AtomicInteger();
-        try {
-            PreparationOutcome.Cancelled cancelled = assertInstanceOf(PreparationOutcome.Cancelled.class,
-                    KernelResources.prepare(KernelSource.rawFdt(
-                            faultSource(fdt(), false, false, true, cancelledClose))));
-            assertEquals(CancellationReason.CALLER_REQUEST, cancelled.reason());
-            assertTrue(Thread.currentThread().isInterrupted());
-            assertEquals(1, cancelledClose.get());
-        } finally { Thread.interrupted(); }
-
-        AtomicInteger cleanupClose = new AtomicInteger();
-        PreparationOutcome.Failed cleanup = assertInstanceOf(PreparationOutcome.Failed.class,
-                KernelResources.prepare(KernelSource.rawFdt(
-                        faultSource(fdt(), true, false, false, cleanupClose, true))));
-        assertEquals(FailureStage.CLEANUP, cleanup.stage());
-        assertEquals("resource.cleanup_failed", cleanup.failure().code().value());
-        assertEquals(1, cleanupClose.get());
-    }
-
     private static ArtifactSource faultSource(byte[] bytes, boolean failRead, boolean shortRead,
-            boolean interruptRead, AtomicInteger closes) {
+                                              boolean interruptRead, AtomicInteger closes) {
         return faultSource(bytes, failRead, shortRead, interruptRead, closes, false);
     }
 
     private static ArtifactSource faultSource(byte[] bytes, boolean failRead, boolean shortRead,
-            boolean interruptRead, AtomicInteger closes, boolean failClose) {
+                                              boolean interruptRead, AtomicInteger closes, boolean failClose) {
         return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) throws IOException {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) throws IOException {
                 if (interruptRead) Thread.currentThread().interrupt();
                 if (failRead) throw new IOException("FDT source read");
                 if (shortRead) return ByteChunk.copyOf(ByteBuffer.wrap(new byte[length - 1]).asReadOnlyBuffer());
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() throws IOException {
+
+            @Override
+            public void close() throws IOException {
                 closes.incrementAndGet();
                 if (failClose) throw new IOException("FDT close");
             }
         };
-    }
-
-    @Test void vendorBootKeepsChildOrderAndRejectsOnlyBadFixedHeader() throws Exception {
-        byte[] valid = fdt();
-        byte[] malformed = fdt();
-        ByteBuffer.wrap(malformed).order(ByteOrder.BIG_ENDIAN).putInt(8, 57);
-        byte[] vendor = vendorBoot(concat(malformed, valid));
-        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.vendorBoot(source(vendor))));
-        assertEquals(3, ready.resources().attempts().size());
-        assertEquals(1, ready.resources().resources().size());
-        assertEquals(SourceKind.VENDOR_BOOT, ready.resources().resources().get(0).origin().sourceKind());
-        assertEquals(DetectedFormat.VENDOR_BOOT, ready.resources().resources().get(0).origin().format());
-        assertEquals(OptionalInt.of(1), ((FdtBlob) ready.resources().resources().get(0)).childIndex());
-        assertArrayEquals(valid, read((FdtBlob) ready.resources().resources().get(0)));
-        assertEquals(SourceState.SOURCE_CORRUPT, ready.resources().attempts().get(1).state());
-        assertEquals(0, ready.resources().attempts().get(1).childIndex());
-        ready.resources().close();
-
-        PreparationOutcome.Ready empty = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.vendorBoot(source(vendorBoot(new byte[0])))));
-        assertEquals(SourceState.EMPTY, empty.resources().attempts().get(0).state());
-        assertEquals("vendor_boot.no_dtb", empty.resources().attempts().get(0).code().value());
-        empty.resources().close();
-    }
-
-    @Test void containerPreparationReadsOnlyFdtHeadersAndPreservesReverseDtboTableOrder() throws Exception {
-        byte[] tokenDamaged = fdt();
-        ByteBuffer.wrap(tokenDamaged).order(ByteOrder.BIG_ENDIAN).putInt(56, 0xfeed);
-        List<Span> vendorReads = new java.util.ArrayList<>();
-        byte[] vendor = vendorBoot(tokenDamaged);
-        PreparationOutcome.Ready vendorReady = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.vendorBoot(tracedSource(vendor, vendorReads))));
-        assertEquals(2, vendorReady.resources().attempts().size());
-        assertEquals(SourceState.READY, vendorReady.resources().attempts().get(0).state());
-        assertEquals(SourceState.READY, vendorReady.resources().attempts().get(1).state());
-        assertEquals(1, vendorReady.resources().resources().size());
-        assertFalse(overlapsAny(vendorReads, 4096 + 56, 4), "vendor preparation must be header-only");
-        vendorReady.resources().close();
-
-        int headerSize = 32, entrySize = 32, tableEnd = headerSize + 2 * entrySize;
-        int secondOffset = tableEnd + 32, firstOffset = secondOffset + tokenDamaged.length;
-        byte[] reverse = dtboEntries(tokenDamaged, tokenDamaged, firstOffset, secondOffset);
-        List<Span> dtboReads = new java.util.ArrayList<>();
-        PreparationOutcome.Ready dtboReady = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.dtbo(tracedSource(reverse, dtboReads))));
-        assertEquals(List.of(0, 1), dtboReady.resources().resources().stream()
-                .map(FdtBlob.class::cast).map(blob -> blob.childIndex().orElseThrow()).toList(),
-                dtboReady.resources().attempts().toString());
-        assertEquals(List.of((long) firstOffset, (long) secondOffset), dtboReady.resources().resources().stream()
-                .map(KernelResource::origin).map(origin -> origin.sourceOffset().toBits()).toList());
-        assertFalse(overlapsAny(dtboReads, firstOffset + 56L, 4), "DTBO preparation must be header-only");
-        assertFalse(overlapsAny(dtboReads, secondOffset + 56L, 4), "DTBO preparation must be header-only");
-        dtboReady.resources().close();
-
-        PreparationOutcome.Ready empty = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.dtbo(source(emptyDtbo()))));
-        assertTrue(empty.resources().resources().isEmpty());
-        assertEquals(SourceState.EMPTY, empty.resources().attempts().get(0).state());
-        assertEquals("dtbo.no_entries", empty.resources().attempts().get(0).code().value());
-        empty.resources().close();
     }
 
     private static boolean overlapsAny(List<Span> reads, long offset, long size) {
@@ -283,70 +79,23 @@ final class KernelResourcesFdtTest {
 
     private static ArtifactSource tracedSource(byte[] bytes, List<Span> trace) {
         return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) throws IOException {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) throws IOException {
                 trace.add(new Span(offset, length));
                 if (offset < 0 || length < 1 || offset > bytes.length - length) throw new IOException("range");
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() { }
+
+            @Override
+            public void close() {
+            }
         };
-    }
-
-    @Test void dtboPreservesUnsignedMetadataAndPaddedInputSpan() throws Exception {
-        byte[] fdt = fdt();
-        byte[] dtbo = dtbo(fdt, 7);
-        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.dtbo(source(dtbo))));
-        FdtBlob blob = assertInstanceOf(FdtBlob.class, ready.resources().resources().get(0));
-        assertEquals(OptionalInt.of(0), blob.childIndex());
-        FdtBlob.DtboEntry metadata = blob.dtboEntry().orElseThrow();
-        assertEquals(fdt.length + 7, metadata.declaredSize());
-        assertEquals(0x80000001L, metadata.id());
-        assertEquals(0xffffffffL, metadata.revision());
-        assertEquals(List.of(0L, 0x80000000L, 0xffffffffL, 3L), metadata.custom());
-        assertEquals(fdt.length, blob.size());
-        assertEquals(fdt.length + 7, blob.origin().sourceLength().toBits());
-        CoordinateMapping.Exact mapping = assertInstanceOf(CoordinateMapping.Exact.class,
-                blob.origin().mappings().get(0));
-        assertEquals(64L, mapping.inputOffset().toBits());
-        assertEquals(0L, mapping.outputOffset().toBits());
-        assertEquals((long) fdt.length, mapping.length().toBits());
-        assertEquals(fdt.length + 7L, blob.origin().steps().get(0).inputLength().toBits());
-        assertEquals((long) fdt.length, blob.origin().steps().get(0).outputByteCount().toBits());
-        assertArrayEquals(fdt, read(blob));
-        ready.resources().close();
-    }
-
-    @Test void elfRootTerminalOrderUsesIdentAndClassSpecificHeaderLengths() throws Exception {
-        assertElfTerminal(new byte[0], SourceState.EMPTY, "input.empty");
-        assertElfTerminal(new byte[] {1, 2, 3, 4}, SourceState.FORMAT_UNSUPPORTED,
-                "input.format_unsupported");
-        byte[] shortIdent = Arrays.copyOf(new byte[] {0x7f, 'E', 'L', 'F'}, 15);
-        assertElfTerminal(shortIdent, SourceState.SOURCE_CORRUPT, "elf_fdt.header");
-        byte[] unsupportedIdent = Arrays.copyOf(shortIdent, 16);
-        unsupportedIdent[4] = 3;
-        assertElfTerminal(unsupportedIdent, SourceState.FORMAT_UNSUPPORTED, "elf_fdt.ident");
-        byte[] short32 = Arrays.copyOf(elf32NoProgramHeaders(), 51);
-        assertElfTerminal(short32, SourceState.SOURCE_CORRUPT, "elf_fdt.header");
-        byte[] badVersion = elf32NoProgramHeaders();
-        ByteBuffer.wrap(badVersion).order(ByteOrder.LITTLE_ENDIAN).putInt(20, 2);
-        assertElfTerminal(badVersion, SourceState.FORMAT_UNSUPPORTED, "elf_fdt.version");
-
-        byte[] badHeaderSize = elf32NoProgramHeaders();
-        ByteBuffer.wrap(badHeaderSize).order(ByteOrder.LITTLE_ENDIAN).putShort(40, (short) 0);
-        assertElfTerminal(badHeaderSize, SourceState.SOURCE_CORRUPT, "elf_fdt.header_size");
-
-        byte[] invalidExtendedCount = elf32NoProgramHeaders();
-        ByteBuffer.wrap(invalidExtendedCount).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(28, 52).putShort(42, (short) 32).putShort(44, (short) 0xffff);
-        assertElfTerminal(invalidExtendedCount, SourceState.SOURCE_CORRUPT,
-                "elf_fdt.extended_program_count");
-
-        byte[] invalidRange = elf64(fdt());
-        ByteBuffer.wrap(invalidRange).order(ByteOrder.LITTLE_ENDIAN).putLong(32, -1L);
-        assertElfTerminal(invalidRange, SourceState.SOURCE_CORRUPT, "elf_fdt.range");
     }
 
     private static void assertElfTerminal(byte[] bytes, SourceState state, String code) throws IOException {
@@ -358,42 +107,6 @@ final class KernelResourcesFdtTest {
         ready.resources().close();
     }
 
-    @Test void elfPreparationAcceptsClassSpecificEmptyHeaderAndFindsFdtInPtLoad() throws Exception {
-        byte[] empty32 = elf32NoProgramHeaders();
-        PreparationOutcome.Ready empty = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.elfWithDeviceTrees(source(empty32))));
-        assertEquals(SourceState.EMPTY, empty.resources().attempts().get(0).state());
-        assertEquals("elf_fdt.no_blob", empty.resources().attempts().get(0).code().value());
-        empty.resources().close();
-
-        byte[] tree = fdt();
-        byte[] elf = elf64(tree);
-        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.elfWithDeviceTrees(source(elf))));
-        assertEquals(SourceKind.ELF_DEVICE_TREES, ready.resources().resources().get(0).origin().sourceKind());
-        FdtBlob view = assertInstanceOf(FdtBlob.class, ready.resources().resources().get(0));
-        assertTrue(view.childIndex().isEmpty());
-        assertEquals(DetectedFormat.ELF, view.origin().format());
-        assertArrayEquals(tree, read(view));
-        ready.resources().close();
-    }
-
-    @Test void publicFdtResourceReadsAtLongRootOffsetWithoutMaterializingRoot() throws Exception {
-        byte[] tree = fdt();
-        long rootOffset = 0x8000_2000L;
-        AtomicInteger closes = new AtomicInteger();
-        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.elfWithDeviceTrees(
-                        sparseElfSource(tree, rootOffset, closes))));
-        try (PreparedResources owner = ready.resources()) {
-            FdtBlob blob = assertInstanceOf(FdtBlob.class, owner.resources().get(0));
-            assertEquals(rootOffset, blob.origin().sourceOffset().toBits());
-            assertTrue(rootOffset > Integer.MAX_VALUE);
-            assertArrayEquals(tree, read(blob));
-        }
-        assertEquals(1, closes.get());
-    }
-
     private static ArtifactSource sparseElfSource(byte[] tree, long offset, AtomicInteger closes) {
         byte[] fixture = elf64(tree);
         byte[] header = Arrays.copyOf(fixture, 64);
@@ -401,8 +114,13 @@ final class KernelResourcesFdtTest {
         ByteBuffer.wrap(program).order(ByteOrder.LITTLE_ENDIAN).putLong(8, offset);
         long size = offset + tree.length;
         return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return size; }
-            @Override public ByteChunk readFully(long at, int length) throws IOException {
+            @Override
+            public long size() {
+                return size;
+            }
+
+            @Override
+            public ByteChunk readFully(long at, int length) throws IOException {
                 if (at < 0 || length < 1 || at > size - length) throw new IOException("range");
                 byte[] out = new byte[length];
                 copySparse(header, 0, out, at);
@@ -410,7 +128,11 @@ final class KernelResourcesFdtTest {
                 copySparse(tree, offset, out, at);
                 return ByteChunk.copyOf(ByteBuffer.wrap(out).asReadOnlyBuffer());
             }
-            @Override public void close() { closes.incrementAndGet(); }
+
+            @Override
+            public void close() {
+                closes.incrementAndGet();
+            }
         };
     }
 
@@ -421,50 +143,8 @@ final class KernelResourcesFdtTest {
                 Math.toIntExact(start - targetOffset), Math.toIntExact(end - start));
     }
 
-    private record Span(long offset, long size) {}
-
-    private static final Path A301_IMAGES = Path.of(
-            "/Users/nickji/Downloads/A301SO_SoftBank_JP_67.2.A.3.178/img-complete-2026-12-04/images");
-    private static final Path A301_VENDOR = A301_IMAGES.resolve("vendor_boot.img");
-    private static final Path A301_DTBO = A301_IMAGES.resolve("dtbo.img");
-    private static final Path A301_ELF = A301_IMAGES.resolve(
-            "bootloader_X_BOOT_SM8550_LA1_1_U_110_X-FLASH-ALL-25B1_segments/xbl_config.img");
-
-    @Test void realA301VendorBootMatchesFrozenIndependentSpans() throws Exception {
-        verifyRealContainer(A301_VENDOR, SourceKind.VENDOR_BOOT,
-                "3d36db28b21ad097379b5d90b047a41e959b2f4f6b07a1b93ec7948a469e6b74",
-                100663296L,
-                List.of(new Span(0xd4f000L, 0x6ab5dL), new Span(0xdb9b5dL, 0x7a4e0L),
-                        new Span(0xe3403dL, 0x7ebc6L)));
-    }
-
-    @Test void realA301DtboMatchesFrozenIndependentSpansAndMetadata() throws Exception {
-        verifyRealContainer(A301_DTBO, SourceKind.DTBO,
-                "7e4e0bc9199f2a26c52c0c1081b95a2c5e151cc2949cb4d4fd4f055c9a66f77d",
-                25165824L,
-                List.of(new Span(0x300L, 0x5db54L), new Span(0x5de54L, 0x1dfe3L),
-                        new Span(0x7be37L, 0x5dbd8L), new Span(0xd9a0fL, 0x1e087L),
-                        new Span(0xf7a96L, 0x5ea58L), new Span(0x1564eeL, 0x1e080L),
-                        new Span(0x17456eL, 0x312f4L), new Span(0x1a5862L, 0x1dfe4L),
-                        new Span(0x1c3846L, 0x651ebL), new Span(0x228a31L, 0x651cdL),
-                        new Span(0x28dbfeL, 0x1e22eL), new Span(0x2abe2cL, 0x5d663L),
-                        new Span(0x30948fL, 0x1de1aL), new Span(0x3272a9L, 0x5d5e7L),
-                        new Span(0x384890L, 0x1dd7eL), new Span(0x3a260eL, 0x5d75fL),
-                        new Span(0x3ffd6dL, 0x1dd86L), new Span(0x41daf3L, 0x5f58eL),
-                        new Span(0x47d081L, 0x208b8L), new Span(0x49d939L, 0x5f502L),
-                        new Span(0x4fce3bL, 0x2081cL), new Span(0x51d657L, 0x5f64eL),
-                        new Span(0x57cca5L, 0x20814L)));
-    }
-
-    @Test void realA301ElfMatchesFrozenIndependentPtLoadSpans() throws Exception {
-        verifyRealContainer(A301_ELF, SourceKind.ELF_DEVICE_TREES,
-                "79d535f4228e01ff76b38154bbe350da1d89fedcdf05bbe1efe66e19846d0dca",
-                184360L,
-                List.of(new Span(0xcb20L, 0x343bL), new Span(0xff5cL, 0xdc65L)));
-    }
-
     private static void verifyRealContainer(Path path, SourceKind kind, String expectedDigest,
-            long expectedRootSize, List<Span> expected) throws Exception {
+                                            long expectedRootSize, List<Span> expected) throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(Files.isRegularFile(path),
                 "NOT_RUN: A301 source missing: " + path);
         long actualRootSize = Files.size(path);
@@ -538,7 +218,8 @@ final class KernelResourcesFdtTest {
                 if (kind == SourceKind.DTBO) {
                     FdtBlob.DtboEntry metadata = blob.dtboEntry().orElseThrow();
                     assertEquals(span.size(), metadata.declaredSize());
-                    assertEquals(0L, metadata.id()); assertEquals(0L, metadata.revision());
+                    assertEquals(0L, metadata.id());
+                    assertEquals(0L, metadata.revision());
                     assertEquals(List.of(0L, 0L, 0L, 0L), metadata.custom());
                 }
             }
@@ -546,7 +227,7 @@ final class KernelResourcesFdtTest {
     }
 
     private static void compareWindow(Path path, long sourceOffset, FdtBlob blob,
-            long relativeOffset, int length) throws Exception {
+                                      long relativeOffset, int length) throws Exception {
         assertArrayEquals(readFile(path, sourceOffset + relativeOffset, length),
                 chunkBytes(blob.readFully(relativeOffset, length)), "public FDT bytes at " + relativeOffset);
     }
@@ -581,8 +262,13 @@ final class KernelResourcesFdtTest {
             FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
             long size = channel.size();
             return new ArtifactSource.ReadLease() {
-                @Override public long size() { return size; }
-                @Override public ByteChunk readFully(long offset, int length) throws IOException {
+                @Override
+                public long size() {
+                    return size;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) throws IOException {
                     if (offset < 0 || length < 1 || offset > size - length) throw new IOException("range");
                     ByteBuffer buffer = ByteBuffer.allocate(length);
                     while (buffer.hasRemaining()) {
@@ -591,7 +277,11 @@ final class KernelResourcesFdtTest {
                     }
                     return ByteChunk.copyOf(ByteBuffer.wrap(buffer.array()).asReadOnlyBuffer());
                 }
-                @Override public void close() throws IOException { channel.close(); }
+
+                @Override
+                public void close() throws IOException {
+                    channel.close();
+                }
             };
         };
     }
@@ -676,8 +366,13 @@ final class KernelResourcesFdtTest {
     private static byte[] elf64(byte[] fdt) {
         int phoff = 64, phsize = 56, segmentOffset = 4096;
         byte[] bytes = new byte[segmentOffset + fdt.length];
-        bytes[0] = 0x7f; bytes[1] = 'E'; bytes[2] = 'L'; bytes[3] = 'F';
-        bytes[4] = 2; bytes[5] = 1; bytes[6] = 1;
+        bytes[0] = 0x7f;
+        bytes[1] = 'E';
+        bytes[2] = 'L';
+        bytes[3] = 'F';
+        bytes[4] = 2;
+        bytes[5] = 1;
+        bytes[6] = 1;
         ByteBuffer b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         b.putInt(16, 2).putInt(20, 1).putLong(32, phoff).putShort(52, (short) 64)
                 .putShort(54, (short) phsize).putShort(56, (short) 1);
@@ -689,8 +384,13 @@ final class KernelResourcesFdtTest {
 
     private static byte[] elf32NoProgramHeaders() {
         byte[] bytes = new byte[52];
-        bytes[0] = 0x7f; bytes[1] = 'E'; bytes[2] = 'L'; bytes[3] = 'F';
-        bytes[4] = 1; bytes[5] = 1; bytes[6] = 1;
+        bytes[0] = 0x7f;
+        bytes[1] = 'E';
+        bytes[2] = 'L';
+        bytes[3] = 'F';
+        bytes[4] = 1;
+        bytes[5] = 1;
+        bytes[6] = 1;
         ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(20, 1)
                 .putShort(40, (short) 52).putShort(42, (short) 32).putShort(44, (short) 0);
         return bytes;
@@ -704,31 +404,402 @@ final class KernelResourcesFdtTest {
 
     private static ArtifactSource source(byte[] bytes) {
         return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) throws IOException {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) throws IOException {
                 if (offset < 0 || length < 1 || offset > bytes.length - length) throw new IOException("range");
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() { }
+
+            @Override
+            public void close() {
+            }
         };
+    }
+
+    @Test
+    void rawFactoryReturnsLibraryOwnedHeaderBoundedFdtView() throws Exception {
+        byte[] fdt = fdt();
+        Counts counts = new Counts(fdt);
+        KernelSource source = KernelSource.rawFdt(counts.source);
+        assertEquals(SourceKind.RAW_FDT, source.kind());
+        assertTrue(source.btfTarget().isEmpty());
+        assertTrue(source.addressSpace().isEmpty());
+        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(source));
+        PreparedResources owner = ready.resources();
+        FdtBlob view = assertInstanceOf(FdtBlob.class, owner.resources().get(0));
+        assertArrayEquals(fdt, read(view));
+        assertEquals(OptionalInt.of(0), view.childIndex());
+        assertTrue(view.dtboEntry().isEmpty());
+        assertSame(counts.source, view.origin().root());
+        assertEquals(DetectedFormat.FDT, view.origin().format());
+        assertEquals(fdt.length, view.size());
+        assertEquals(1, counts.opens.get());
+        owner.close();
+        assertEquals(1, counts.closes.get());
+        assertThrows(IllegalStateException.class, () -> view.readFully(0, 1));
+        assertArrayEquals(new Class<?>[]{Arm64Image.class, BtfTable.class, SymbolText.class,
+                        ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class},
+                KernelResource.class.getPermittedSubclasses());
+        assertEquals(0, FdtBlob.class.getConstructors().length);
+    }
+
+    @Test
+    void allFdtRootKindsShareEmptyAndMissingMagicTerminalsAndRawAttemptUsesTotalsize() throws Exception {
+        for (KernelSource emptySource : List.of(KernelSource.rawFdt(source(new byte[0])),
+                KernelSource.vendorBoot(source(new byte[0])), KernelSource.dtbo(source(new byte[0])),
+                KernelSource.elfWithDeviceTrees(source(new byte[0])))) {
+            assertRootTerminal(emptySource, SourceState.EMPTY, "input.empty", 0);
+        }
+        byte[] unknown = new byte[64];
+        for (KernelSource unknownSource : List.of(KernelSource.rawFdt(source(unknown)),
+                KernelSource.vendorBoot(source(unknown)), KernelSource.dtbo(source(unknown)),
+                KernelSource.elfWithDeviceTrees(source(unknown)))) {
+            assertRootTerminal(unknownSource, SourceState.FORMAT_UNSUPPORTED,
+                    "input.format_unsupported", unknown.length);
+        }
+
+        byte[] tree = fdt();
+        byte[] padded = concat(tree, new byte[]{9, 8, 7, 6});
+        PreparationOutcome.Ready raw = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.rawFdt(source(padded))));
+        assertEquals(tree.length, raw.resources().attempts().get(0).sourceLength().toBits());
+        assertEquals(tree.length, raw.resources().resources().get(0).size());
+        raw.resources().close();
+    }
+
+    @Test
+    void rawMalformedHeaderIsRootOnlyAndTokenDamageRemainsReady() throws Exception {
+        byte[] malformedHeader = fdt();
+        ByteBuffer.wrap(malformedHeader).order(ByteOrder.BIG_ENDIAN).putInt(4, 2);
+        PreparationOutcome outcome = KernelResources.prepare(KernelSource.rawFdt(source(malformedHeader)));
+        PreparationOutcome.Ready bad = assertInstanceOf(PreparationOutcome.Ready.class, outcome,
+                () -> outcome instanceof PreparationOutcome.Failed failure
+                        ? failure.stage() + "/" + failure.failure().code().value()
+                        : outcome.toString());
+        assertTrue(bad.resources().resources().isEmpty());
+        ResourceAttempt failure = bad.resources().attempts().get(0);
+        assertEquals(SourceState.SOURCE_CORRUPT, failure.state());
+        assertEquals("fdt.header", failure.code().value());
+        assertNull(failure.childIndex());
+        assertEquals(malformedHeader.length, failure.sourceLength().toBits());
+        bad.resources().close();
+
+        byte[] malformedToken = fdt();
+        ByteBuffer.wrap(malformedToken).order(ByteOrder.BIG_ENDIAN).putInt(56, 0xfeed);
+        PreparationOutcome.Ready token = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.rawFdt(source(malformedToken))));
+        assertEquals(1, token.resources().resources().size());
+        token.resources().close();
+    }
+
+    @Test
+    void fdtOwnerMapsOpenAndPostReadyReadFaultsAndClosesExactlyOnce() throws Exception {
+        ArtifactSource openFailure = () -> {
+            throw new IOException("open fault");
+        };
+        PreparationOutcome.Failed open = assertInstanceOf(PreparationOutcome.Failed.class,
+                KernelResources.prepare(KernelSource.rawFdt(openFailure)));
+        assertEquals(FailureStage.RESOURCE, open.stage());
+        assertEquals("resource.open_failed", open.failure().code().value());
+
+        AtomicInteger closes = new AtomicInteger();
+        byte[] tree = fdt();
+        ArtifactSource postReadyReadFailure = () -> new ArtifactSource.ReadLease() {
+            @Override
+            public long size() {
+                return tree.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) throws IOException {
+                if (offset >= 40) throw new IOException("post-ready read fault");
+                return ByteChunk.copyOf(ByteBuffer.wrap(tree, Math.toIntExact(offset), length)
+                        .slice().asReadOnlyBuffer());
+            }
+
+            @Override
+            public void close() {
+                closes.incrementAndGet();
+            }
+        };
+        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.rawFdt(postReadyReadFailure)));
+        FdtBlob blob = assertInstanceOf(FdtBlob.class, ready.resources().resources().get(0));
+        IOException read = assertThrows(IOException.class, () -> blob.readFully(56, 4));
+        assertEquals("resource.read_failed", read.getMessage());
+        ready.resources().close();
+        assertEquals(1, closes.get());
+        assertThrows(IllegalStateException.class, () -> blob.readFully(56, 4));
+        assertEquals(1, closes.get());
+    }
+
+    @Test
+    void sourceFailureCancellationAndCleanupHavePreparationPriority() {
+        AtomicInteger readClose = new AtomicInteger();
+        PreparationOutcome.Failed read = assertInstanceOf(PreparationOutcome.Failed.class,
+                KernelResources.prepare(KernelSource.rawFdt(faultSource(fdt(), true, false, false, readClose))));
+        assertEquals(FailureStage.RESOURCE, read.stage());
+        assertEquals("resource.read_failed", read.failure().code().value());
+        assertEquals(1, readClose.get());
+
+        AtomicInteger shortClose = new AtomicInteger();
+        PreparationOutcome.Failed shortRead = assertInstanceOf(PreparationOutcome.Failed.class,
+                KernelResources.prepare(KernelSource.rawFdt(faultSource(fdt(), false, true, false, shortClose))));
+        assertEquals(FailureStage.COORDINATION, shortRead.stage());
+        assertEquals("input.source_contract", shortRead.failure().code().value());
+        assertEquals(1, shortClose.get());
+
+        Thread.interrupted();
+        AtomicInteger cancelledClose = new AtomicInteger();
+        try {
+            PreparationOutcome.Cancelled cancelled = assertInstanceOf(PreparationOutcome.Cancelled.class,
+                    KernelResources.prepare(KernelSource.rawFdt(
+                            faultSource(fdt(), false, false, true, cancelledClose))));
+            assertEquals(CancellationReason.CALLER_REQUEST, cancelled.reason());
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertEquals(1, cancelledClose.get());
+        } finally {
+            Thread.interrupted();
+        }
+
+        AtomicInteger cleanupClose = new AtomicInteger();
+        PreparationOutcome.Failed cleanup = assertInstanceOf(PreparationOutcome.Failed.class,
+                KernelResources.prepare(KernelSource.rawFdt(
+                        faultSource(fdt(), true, false, false, cleanupClose, true))));
+        assertEquals(FailureStage.CLEANUP, cleanup.stage());
+        assertEquals("resource.cleanup_failed", cleanup.failure().code().value());
+        assertEquals(1, cleanupClose.get());
+    }
+
+    @Test
+    void vendorBootKeepsChildOrderAndRejectsOnlyBadFixedHeader() throws Exception {
+        byte[] valid = fdt();
+        byte[] malformed = fdt();
+        ByteBuffer.wrap(malformed).order(ByteOrder.BIG_ENDIAN).putInt(8, 57);
+        byte[] vendor = vendorBoot(concat(malformed, valid));
+        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.vendorBoot(source(vendor))));
+        assertEquals(3, ready.resources().attempts().size());
+        assertEquals(1, ready.resources().resources().size());
+        assertEquals(SourceKind.VENDOR_BOOT, ready.resources().resources().get(0).origin().sourceKind());
+        assertEquals(DetectedFormat.VENDOR_BOOT, ready.resources().resources().get(0).origin().format());
+        assertEquals(OptionalInt.of(1), ((FdtBlob) ready.resources().resources().get(0)).childIndex());
+        assertArrayEquals(valid, read((FdtBlob) ready.resources().resources().get(0)));
+        assertEquals(SourceState.SOURCE_CORRUPT, ready.resources().attempts().get(1).state());
+        assertEquals(0, ready.resources().attempts().get(1).childIndex());
+        ready.resources().close();
+
+        PreparationOutcome.Ready empty = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.vendorBoot(source(vendorBoot(new byte[0])))));
+        assertEquals(SourceState.EMPTY, empty.resources().attempts().get(0).state());
+        assertEquals("vendor_boot.no_dtb", empty.resources().attempts().get(0).code().value());
+        empty.resources().close();
+    }
+
+    @Test
+    void containerPreparationReadsOnlyFdtHeadersAndPreservesReverseDtboTableOrder() throws Exception {
+        byte[] tokenDamaged = fdt();
+        ByteBuffer.wrap(tokenDamaged).order(ByteOrder.BIG_ENDIAN).putInt(56, 0xfeed);
+        List<Span> vendorReads = new java.util.ArrayList<>();
+        byte[] vendor = vendorBoot(tokenDamaged);
+        PreparationOutcome.Ready vendorReady = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.vendorBoot(tracedSource(vendor, vendorReads))));
+        assertEquals(2, vendorReady.resources().attempts().size());
+        assertEquals(SourceState.READY, vendorReady.resources().attempts().get(0).state());
+        assertEquals(SourceState.READY, vendorReady.resources().attempts().get(1).state());
+        assertEquals(1, vendorReady.resources().resources().size());
+        assertFalse(overlapsAny(vendorReads, 4096 + 56, 4), "vendor preparation must be header-only");
+        vendorReady.resources().close();
+
+        int headerSize = 32, entrySize = 32, tableEnd = headerSize + 2 * entrySize;
+        int secondOffset = tableEnd + 32, firstOffset = secondOffset + tokenDamaged.length;
+        byte[] reverse = dtboEntries(tokenDamaged, tokenDamaged, firstOffset, secondOffset);
+        List<Span> dtboReads = new java.util.ArrayList<>();
+        PreparationOutcome.Ready dtboReady = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.dtbo(tracedSource(reverse, dtboReads))));
+        assertEquals(List.of(0, 1), dtboReady.resources().resources().stream()
+                        .map(FdtBlob.class::cast).map(blob -> blob.childIndex().orElseThrow()).toList(),
+                dtboReady.resources().attempts().toString());
+        assertEquals(List.of((long) firstOffset, (long) secondOffset), dtboReady.resources().resources().stream()
+                .map(KernelResource::origin).map(origin -> origin.sourceOffset().toBits()).toList());
+        assertFalse(overlapsAny(dtboReads, firstOffset + 56L, 4), "DTBO preparation must be header-only");
+        assertFalse(overlapsAny(dtboReads, secondOffset + 56L, 4), "DTBO preparation must be header-only");
+        dtboReady.resources().close();
+
+        PreparationOutcome.Ready empty = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.dtbo(source(emptyDtbo()))));
+        assertTrue(empty.resources().resources().isEmpty());
+        assertEquals(SourceState.EMPTY, empty.resources().attempts().get(0).state());
+        assertEquals("dtbo.no_entries", empty.resources().attempts().get(0).code().value());
+        empty.resources().close();
+    }
+
+    @Test
+    void dtboPreservesUnsignedMetadataAndPaddedInputSpan() throws Exception {
+        byte[] fdt = fdt();
+        byte[] dtbo = dtbo(fdt, 7);
+        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.dtbo(source(dtbo))));
+        FdtBlob blob = assertInstanceOf(FdtBlob.class, ready.resources().resources().get(0));
+        assertEquals(OptionalInt.of(0), blob.childIndex());
+        FdtBlob.DtboEntry metadata = blob.dtboEntry().orElseThrow();
+        assertEquals(fdt.length + 7, metadata.declaredSize());
+        assertEquals(0x80000001L, metadata.id());
+        assertEquals(0xffffffffL, metadata.revision());
+        assertEquals(List.of(0L, 0x80000000L, 0xffffffffL, 3L), metadata.custom());
+        assertEquals(fdt.length, blob.size());
+        assertEquals(fdt.length + 7, blob.origin().sourceLength().toBits());
+        CoordinateMapping.Exact mapping = assertInstanceOf(CoordinateMapping.Exact.class,
+                blob.origin().mappings().get(0));
+        assertEquals(64L, mapping.inputOffset().toBits());
+        assertEquals(0L, mapping.outputOffset().toBits());
+        assertEquals(fdt.length, mapping.length().toBits());
+        assertEquals(fdt.length + 7L, blob.origin().steps().get(0).inputLength().toBits());
+        assertEquals(fdt.length, blob.origin().steps().get(0).outputByteCount().toBits());
+        assertArrayEquals(fdt, read(blob));
+        ready.resources().close();
+    }
+
+    @Test
+    void elfRootTerminalOrderUsesIdentAndClassSpecificHeaderLengths() throws Exception {
+        assertElfTerminal(new byte[0], SourceState.EMPTY, "input.empty");
+        assertElfTerminal(new byte[]{1, 2, 3, 4}, SourceState.FORMAT_UNSUPPORTED,
+                "input.format_unsupported");
+        byte[] shortIdent = Arrays.copyOf(new byte[]{0x7f, 'E', 'L', 'F'}, 15);
+        assertElfTerminal(shortIdent, SourceState.SOURCE_CORRUPT, "elf_fdt.header");
+        byte[] unsupportedIdent = Arrays.copyOf(shortIdent, 16);
+        unsupportedIdent[4] = 3;
+        assertElfTerminal(unsupportedIdent, SourceState.FORMAT_UNSUPPORTED, "elf_fdt.ident");
+        byte[] short32 = Arrays.copyOf(elf32NoProgramHeaders(), 51);
+        assertElfTerminal(short32, SourceState.SOURCE_CORRUPT, "elf_fdt.header");
+        byte[] badVersion = elf32NoProgramHeaders();
+        ByteBuffer.wrap(badVersion).order(ByteOrder.LITTLE_ENDIAN).putInt(20, 2);
+        assertElfTerminal(badVersion, SourceState.FORMAT_UNSUPPORTED, "elf_fdt.version");
+
+        byte[] badHeaderSize = elf32NoProgramHeaders();
+        ByteBuffer.wrap(badHeaderSize).order(ByteOrder.LITTLE_ENDIAN).putShort(40, (short) 0);
+        assertElfTerminal(badHeaderSize, SourceState.SOURCE_CORRUPT, "elf_fdt.header_size");
+
+        byte[] invalidExtendedCount = elf32NoProgramHeaders();
+        ByteBuffer.wrap(invalidExtendedCount).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(28, 52).putShort(42, (short) 32).putShort(44, (short) 0xffff);
+        assertElfTerminal(invalidExtendedCount, SourceState.SOURCE_CORRUPT,
+                "elf_fdt.extended_program_count");
+
+        byte[] invalidRange = elf64(fdt());
+        ByteBuffer.wrap(invalidRange).order(ByteOrder.LITTLE_ENDIAN).putLong(32, -1L);
+        assertElfTerminal(invalidRange, SourceState.SOURCE_CORRUPT, "elf_fdt.range");
+    }
+
+    @Test
+    void elfPreparationAcceptsClassSpecificEmptyHeaderAndFindsFdtInPtLoad() throws Exception {
+        byte[] empty32 = elf32NoProgramHeaders();
+        PreparationOutcome.Ready empty = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.elfWithDeviceTrees(source(empty32))));
+        assertEquals(SourceState.EMPTY, empty.resources().attempts().get(0).state());
+        assertEquals("elf_fdt.no_blob", empty.resources().attempts().get(0).code().value());
+        empty.resources().close();
+
+        byte[] tree = fdt();
+        byte[] elf = elf64(tree);
+        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.elfWithDeviceTrees(source(elf))));
+        assertEquals(SourceKind.ELF_DEVICE_TREES, ready.resources().resources().get(0).origin().sourceKind());
+        FdtBlob view = assertInstanceOf(FdtBlob.class, ready.resources().resources().get(0));
+        assertTrue(view.childIndex().isEmpty());
+        assertEquals(DetectedFormat.ELF, view.origin().format());
+        assertArrayEquals(tree, read(view));
+        ready.resources().close();
+    }
+
+    @Test
+    void publicFdtResourceReadsAtLongRootOffsetWithoutMaterializingRoot() throws Exception {
+        byte[] tree = fdt();
+        long rootOffset = 0x8000_2000L;
+        AtomicInteger closes = new AtomicInteger();
+        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.elfWithDeviceTrees(
+                        sparseElfSource(tree, rootOffset, closes))));
+        try (PreparedResources owner = ready.resources()) {
+            FdtBlob blob = assertInstanceOf(FdtBlob.class, owner.resources().get(0));
+            assertEquals(rootOffset, blob.origin().sourceOffset().toBits());
+            assertTrue(rootOffset > Integer.MAX_VALUE);
+            assertArrayEquals(tree, read(blob));
+        }
+        assertEquals(1, closes.get());
+    }
+
+    @Test
+    void realA301VendorBootMatchesFrozenIndependentSpans() throws Exception {
+        verifyRealContainer(A301_VENDOR, SourceKind.VENDOR_BOOT,
+                "3d36db28b21ad097379b5d90b047a41e959b2f4f6b07a1b93ec7948a469e6b74",
+                100663296L,
+                List.of(new Span(0xd4f000L, 0x6ab5dL), new Span(0xdb9b5dL, 0x7a4e0L),
+                        new Span(0xe3403dL, 0x7ebc6L)));
+    }
+
+    @Test
+    void realA301DtboMatchesFrozenIndependentSpansAndMetadata() throws Exception {
+        verifyRealContainer(A301_DTBO, SourceKind.DTBO,
+                "7e4e0bc9199f2a26c52c0c1081b95a2c5e151cc2949cb4d4fd4f055c9a66f77d",
+                25165824L,
+                List.of(new Span(0x300L, 0x5db54L), new Span(0x5de54L, 0x1dfe3L),
+                        new Span(0x7be37L, 0x5dbd8L), new Span(0xd9a0fL, 0x1e087L),
+                        new Span(0xf7a96L, 0x5ea58L), new Span(0x1564eeL, 0x1e080L),
+                        new Span(0x17456eL, 0x312f4L), new Span(0x1a5862L, 0x1dfe4L),
+                        new Span(0x1c3846L, 0x651ebL), new Span(0x228a31L, 0x651cdL),
+                        new Span(0x28dbfeL, 0x1e22eL), new Span(0x2abe2cL, 0x5d663L),
+                        new Span(0x30948fL, 0x1de1aL), new Span(0x3272a9L, 0x5d5e7L),
+                        new Span(0x384890L, 0x1dd7eL), new Span(0x3a260eL, 0x5d75fL),
+                        new Span(0x3ffd6dL, 0x1dd86L), new Span(0x41daf3L, 0x5f58eL),
+                        new Span(0x47d081L, 0x208b8L), new Span(0x49d939L, 0x5f502L),
+                        new Span(0x4fce3bL, 0x2081cL), new Span(0x51d657L, 0x5f64eL),
+                        new Span(0x57cca5L, 0x20814L)));
+    }
+
+    @Test
+    void realA301ElfMatchesFrozenIndependentPtLoadSpans() throws Exception {
+        verifyRealContainer(A301_ELF, SourceKind.ELF_DEVICE_TREES,
+                "79d535f4228e01ff76b38154bbe350da1d89fedcdf05bbe1efe66e19846d0dca",
+                184360L,
+                List.of(new Span(0xcb20L, 0x343bL), new Span(0xff5cL, 0xdc65L)));
+    }
+
+    private record Span(long offset, long size) {
     }
 
     private static final class Counts {
         final AtomicInteger opens = new AtomicInteger();
         final AtomicInteger closes = new AtomicInteger();
         final ArtifactSource source;
+
         Counts(byte[] bytes) {
             source = () -> {
                 opens.incrementAndGet();
                 return new ArtifactSource.ReadLease() {
-                    @Override public long size() { return bytes.length; }
-                    @Override public ByteChunk readFully(long offset, int length) throws IOException {
+                    @Override
+                    public long size() {
+                        return bytes.length;
+                    }
+
+                    @Override
+                    public ByteChunk readFully(long offset, int length) throws IOException {
                         if (offset < 0 || length < 1 || offset > bytes.length - length) throw new IOException("range");
                         return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                 .slice().asReadOnlyBuffer());
                     }
-                    @Override public void close() { closes.incrementAndGet(); }
+
+                    @Override
+                    public void close() {
+                        closes.incrementAndGet();
+                    }
                 };
             };
         }

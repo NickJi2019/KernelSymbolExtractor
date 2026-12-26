@@ -2,7 +2,9 @@ package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
 import java.io.IOException;
 
-/** Opens read access to data prepared by the caller. */
+/**
+ * Opens read access to data prepared by the caller.
+ */
 public interface ArtifactSource {
     /**
      * Opens a fresh, independently closeable lease. The source releases any
@@ -27,7 +29,9 @@ public interface ArtifactSource {
      * interrupt flag.
      */
     interface ReadLease extends AutoCloseable {
-        /** @return the fixed number of readable bytes */
+        /**
+         * @return the fixed number of readable bytes
+         */
         long size();
 
         /**
@@ -44,8 +48,10 @@ public interface ArtifactSource {
 
         /**
          * Releases this lease.
+         *
          * @throws IOException if the lease could not be released cleanly
          */
-        @Override void close() throws IOException;
+        @Override
+        void close() throws IOException;
     }
 }

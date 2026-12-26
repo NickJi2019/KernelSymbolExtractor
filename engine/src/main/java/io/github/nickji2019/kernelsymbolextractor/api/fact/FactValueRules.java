@@ -1,11 +1,15 @@
 package io.github.nickji2019.kernelsymbolextractor.api.fact;
 
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+
 import java.util.List;
 
-/** Shared, pure type and caller-constraint rules for eager and candidate reconciliation. */
+/**
+ * Shared, pure type and caller-constraint rules for eager and candidate reconciliation.
+ */
 public final class FactValueRules {
-    private FactValueRules() {}
+    private FactValueRules() {
+    }
 
     public static boolean matchesType(FactValue value, FactValueType type) {
         if (type instanceof FactValueType.StructLayoutType) return value instanceof FactValue.StructLayoutValue;

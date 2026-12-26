@@ -3,41 +3,18 @@ package io.github.nickji2019.kernelsymbolextractor.api.internal;
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.DamageObservation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.DamageRange;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.DependencyLink;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderProbeCatalog;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.RecoveryEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportObservation;
-import io.github.nickji2019.kernelsymbolextractor.api.probe.ExtractionRequestSet;
-import io.github.nickji2019.kernelsymbolextractor.api.probe.FactRequirement;
-import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderObservation;
-import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport;
-import io.github.nickji2019.kernelsymbolextractor.api.probe.SourceReport;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
-import java.util.ArrayList;
-import java.util.EnumSet;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
-/** Structural contract shared by public report constructors and the engine. */
+import java.util.*;
+
+/**
+ * Structural contract shared by public report constructors and the engine.
+ */
 public final class ProviderReportContractValidator {
-    private ProviderReportContractValidator() {}
-    private record Key(String fact, ProbeSpec probe) {}
     private static final Set<SourceState> BTF_HARD = EnumSet.of(SourceState.BTF_AMBIGUOUS,
             SourceState.LIMIT_EXCEEDED);
     private static final Set<SourceState> SYMBOL_HARD = EnumSet.of(SourceState.SOURCE_CORRUPT,
@@ -57,9 +34,12 @@ public final class ProviderReportContractValidator {
             SourceState.LIMIT_EXCEEDED, SourceState.NOT_OPENED);
     private static final Set<SourceState> IMAGE_HARD = EnumSet.of(SourceState.SOURCE_CORRUPT,
             SourceState.TARGET_MISMATCH, SourceState.LIMIT_EXCEEDED);
+    private ProviderReportContractValidator() {
+    }
 
     public static boolean valid(ExtractionRequestSet request, ProviderReport provider) {
-        return valid(request, provider, () -> {});
+        return valid(request, provider, () -> {
+        });
     }
 
     static boolean valid(ExtractionRequestSet request, ProviderReport provider, Runnable checkpoint) {
@@ -86,12 +66,16 @@ public final class ProviderReportContractValidator {
         long observations = 0, supports = 0;
         for (SourceReport source : provider.sources()) {
             checkpoint.run();
-            try { observations = Math.addExact(observations, source.observations().size()); }
-            catch (ArithmeticException overflow) { return false; }
+            try {
+                observations = Math.addExact(observations, source.observations().size());
+            } catch (ArithmeticException overflow) {
+                return false;
+            }
             for (ProviderObservation observation : source.observations()) {
                 checkpoint.run();
                 if (!(observation instanceof ProviderObservation.Candidate candidate)) continue;
-                record Frame(SupportObservation item, boolean exit) {}
+                record Frame(SupportObservation item, boolean exit) {
+                }
                 java.util.ArrayDeque<Frame> pending = new java.util.ArrayDeque<>();
                 java.util.IdentityHashMap<SupportObservation, Byte> states = new java.util.IdentityHashMap<>();
                 for (SupportObservation support : candidate.supports()) pending.push(new Frame(support, false));
@@ -99,12 +83,18 @@ public final class ProviderReportContractValidator {
                     checkpoint.run();
                     Frame frame = pending.pop();
                     byte state = states.getOrDefault(frame.item(), (byte) 0);
-                    if (frame.exit()) { states.put(frame.item(), (byte) 2); continue; }
+                    if (frame.exit()) {
+                        states.put(frame.item(), (byte) 2);
+                        continue;
+                    }
                     if (state == 1) return false;
                     if (state == 2) continue;
                     states.put(frame.item(), (byte) 1);
-                    try { supports = Math.addExact(supports, 1); }
-                    catch (ArithmeticException overflow) { return false; }
+                    try {
+                        supports = Math.addExact(supports, 1);
+                    } catch (ArithmeticException overflow) {
+                        return false;
+                    }
                     pending.push(new Frame(frame.item(), true));
                     List<SupportObservation> children = supportChildren(frame.item(), checkpoint);
                     for (int index = children.size() - 1; index >= 0; index--)
@@ -150,8 +140,7 @@ public final class ProviderReportContractValidator {
                     valid = family.stream().allMatch(observation ->
                             observation instanceof ProviderObservation.RecoveryCandidate recovery
                                     && validRecoveryCandidate(source, recovery));
-                }
-                else if (btf && state == SourceState.PARTIAL)
+                } else if (btf && state == SourceState.PARTIAL)
                     valid = family.size() == 1 && (first instanceof ProviderObservation.Unavailable
                             || first instanceof ProviderObservation.Miss
                             || first instanceof ProviderObservation.Failed);
@@ -159,10 +148,12 @@ public final class ProviderReportContractValidator {
                     valid = true;
                     for (ProviderObservation observation : family) {
                         checkpoint.run();
-                        if (!(observation instanceof ProviderObservation.Candidate)) { valid = false; break; }
+                        if (!(observation instanceof ProviderObservation.Candidate)) {
+                            valid = false;
+                            break;
+                        }
                     }
-                }
-                else if (first instanceof ProviderObservation.Miss)
+                } else if (first instanceof ProviderObservation.Miss)
                     valid = family.size() == 1;
                 else if (first instanceof ProviderObservation.Unavailable)
                     valid = !btf && family.size() == 1;
@@ -173,7 +164,7 @@ public final class ProviderReportContractValidator {
         }
         ProviderTerminalState terminal = anyHard || anyFailed && !btf ? ProviderTerminalState.FAILED
                 : !anyReady && !anyPartial && !anyScannedBtfDamage
-                    ? ProviderTerminalState.NOT_APPLICABLE : ProviderTerminalState.COMPLETED;
+                ? ProviderTerminalState.NOT_APPLICABLE : ProviderTerminalState.COMPLETED;
         return provider.terminal() == terminal;
     }
 
@@ -194,7 +185,7 @@ public final class ProviderReportContractValidator {
     }
 
     private static boolean validRecoveryCandidate(SourceReport source,
-            ProviderObservation.RecoveryCandidate recovery) {
+                                                  ProviderObservation.RecoveryCandidate recovery) {
         if (source.state() != SourceState.PARTIAL || !ProviderProbeCatalog.accepts(ProviderKind.BTF,
                 recovery.probe()) || !source.damageObservations().contains(recovery.damage())) return false;
         UInt64 viewSize = source.conversionSteps().isEmpty() ? source.sourceByteCount()
@@ -290,7 +281,8 @@ public final class ProviderReportContractValidator {
                         || !loc.objectByteSize().equals(value.value().byteSize())
                         || mapping != null && !mapping.equals(loc.textImageOffset())
                         || effective != null && !effective.equals(loc.effectiveImageByteCount())) return false;
-                mapping = loc.textImageOffset(); effective = loc.effectiveImageByteCount();
+                mapping = loc.textImageOffset();
+                effective = loc.effectiveImageByteCount();
                 long base = mapping.toBits(), at = base + loc.symbolTextOffset().toBits();
                 long end = at + loc.objectByteSize().toBits(), limit = effective.toBits();
                 if (Long.compareUnsigned(at, base) < 0 || Long.compareUnsigned(end, at) < 0
@@ -303,7 +295,7 @@ public final class ProviderReportContractValidator {
     }
 
     private static boolean validObjectSupports(ProviderObservation.Candidate candidate,
-            ProbeSpec.InitializedObject probe, FactValue.InitializedObjectValue value, Runnable checkpoint) {
+                                               ProbeSpec.InitializedObject probe, FactValue.InitializedObjectValue value, Runnable checkpoint) {
         if (candidate.supports().isEmpty()) return false;
         DependencyLink layout = null, symbol = null;
         int layoutIndex = 0, symbolIndex = 0;
@@ -339,9 +331,9 @@ public final class ProviderReportContractValidator {
     }
 
     private static boolean supportMatches(SupportObservation support, FactEvidence evidence,
-            Runnable checkpoint) {
+                                          Runnable checkpoint) {
         return (!(evidence instanceof CandidateEvidence ordinary)
-                    || support.query().factKind() == ordinary.factKind())
+                || support.query().factKind() == ordinary.factKind())
                 && !(evidence instanceof RecoveryEvidence)
                 && support.method().equals(evidence.method())
                 && support.location().equals(evidence.location())
@@ -349,7 +341,7 @@ public final class ProviderReportContractValidator {
     }
 
     private static boolean hasCandidateDependencyLink(List<ProviderObservation> observations,
-            Runnable checkpoint) {
+                                                      Runnable checkpoint) {
         for (ProviderObservation observation : observations) {
             checkpoint.run();
             if (observation instanceof ProviderObservation.Candidate candidate
@@ -419,7 +411,7 @@ public final class ProviderReportContractValidator {
     }
 
     private static boolean normalizedEquals(List<List<Object>> left, List<List<Object>> right,
-            Runnable checkpoint) {
+                                            Runnable checkpoint) {
         if (left.size() != right.size()) return false;
         for (int row = 0; row < left.size(); row++) {
             checkpoint.run();
@@ -443,6 +435,9 @@ public final class ProviderReportContractValidator {
             if (!right.contains(key)) return false;
         }
         return true;
+    }
+
+    private record Key(String fact, ProbeSpec probe) {
     }
 
 

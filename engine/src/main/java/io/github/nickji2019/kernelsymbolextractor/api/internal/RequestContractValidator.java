@@ -8,41 +8,35 @@ import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.ExtractionRequestSet;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.FactRequirement;
-import java.util.ArrayDeque;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.IdentityHashMap;
-import java.util.LinkedHashSet;
-import java.util.Map;
-import java.util.Set;
 
-/** Pure request rules used before provider execution and public report construction. */
+import java.util.*;
+
+/**
+ * Pure request rules used before provider execution and public report construction.
+ */
 public final class RequestContractValidator {
-    private RequestContractValidator() {}
-    private static final StableCode LIMIT = new StableCode("object.limit");
-    private static final StableCode INVALID = new StableCode("request.invalid");
-    public record Limits(int facts, int probesPerFact, long totalProbes, int btfDepth,
-            int expressionNodes, int expressionDepth, int evidenceDependencies) {
-        public Limits {
-            if (facts < 1 || probesPerFact < 1 || totalProbes < 1 || btfDepth < 1
-                    || expressionNodes < 1 || expressionDepth < 1 || evidenceDependencies < 1)
-                throw new IllegalArgumentException("limits");
-        }
-    }
     public static final Limits REPORT_LIMITS = new Limits(Integer.MAX_VALUE,
             Integer.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE,
             Integer.MAX_VALUE, Integer.MAX_VALUE);
+    private static final StableCode LIMIT = new StableCode("object.limit");
+    private static final StableCode INVALID = new StableCode("request.invalid");
+
+    private RequestContractValidator() {
+    }
 
     public static StableCode validate(ExtractionRequestSet request, Limits limits) {
-        return validate(request, limits, () -> {});
+        return validate(request, limits, () -> {
+        });
     }
 
     static StableCode validate(ExtractionRequestSet request, Limits limits, Runnable checkpoint) {
         if (request == null || limits == null || checkpoint == null) return INVALID;
         if (request.facts().size() > limits.facts()) return LIMIT;
         Set<String> keys = new LinkedHashSet<>();
-        for (FactRequirement fact : request.facts()) { checkpoint.run(); keys.add(fact.key()); }
+        for (FactRequirement fact : request.facts()) {
+            checkpoint.run();
+            keys.add(fact.key());
+        }
         Map<String, Set<String>> dependencies = new HashMap<>();
         long total = 0;
         for (FactRequirement fact : request.facts()) {
@@ -53,8 +47,11 @@ public final class RequestContractValidator {
                 checkpoint.run();
                 if (!uniqueProbes.add(probe)) return new StableCode("request.duplicate_probe");
             }
-            try { total = Math.addExact(total, fact.probes().size()); }
-            catch (ArithmeticException overflow) { return LIMIT; }
+            try {
+                total = Math.addExact(total, fact.probes().size());
+            } catch (ArithmeticException overflow) {
+                return LIMIT;
+            }
             if (total > limits.totalProbes()) return LIMIT;
             if (fact.verification() instanceof VerificationPolicy.AllowIndependentRecipes policy
                     && policy.minimum() > limits.probesPerFact()) return LIMIT;
@@ -96,20 +93,8 @@ public final class RequestContractValidator {
         return dependencyOrder(keys, dependencies, limits.expressionDepth(), checkpoint);
     }
 
-    private static final class DependencyFrame {
-        final String key;
-        final long depth;
-        final java.util.Iterator<String> dependencies;
-        long longest = 1;
-        DependencyFrame(String key, long depth, Map<String, Set<String>> graph) {
-            this.key = key;
-            this.depth = depth;
-            this.dependencies = graph.getOrDefault(key, Set.of()).iterator();
-        }
-    }
-
     private static StableCode dependencyOrder(Set<String> keys, Map<String, Set<String>> graph, int maxDepth,
-            Runnable checkpoint) {
+                                              Runnable checkpoint) {
         Map<String, Integer> states = new HashMap<>();
         Map<String, Long> longest = new HashMap<>();
         ArrayDeque<DependencyFrame> pending = new ArrayDeque<>();
@@ -127,12 +112,18 @@ public final class RequestContractValidator {
                     if (state == 1) return new StableCode("dependency.cycle");
                     if (state == 2) {
                         long pathDepth;
-                        try { pathDepth = Math.addExact(frame.depth, longest.get(dependency)); }
-                        catch (ArithmeticException overflow) { return LIMIT; }
+                        try {
+                            pathDepth = Math.addExact(frame.depth, longest.get(dependency));
+                        } catch (ArithmeticException overflow) {
+                            return LIMIT;
+                        }
                         if (pathDepth > maxDepth) return LIMIT;
                         long dependencyDepth;
-                        try { dependencyDepth = Math.addExact(1L, longest.get(dependency)); }
-                        catch (ArithmeticException overflow) { return LIMIT; }
+                        try {
+                            dependencyDepth = Math.addExact(1L, longest.get(dependency));
+                        } catch (ArithmeticException overflow) {
+                            return LIMIT;
+                        }
                         frame.longest = Math.max(frame.longest, dependencyDepth);
                     } else {
                         if (frame.depth >= maxDepth) return LIMIT;
@@ -146,8 +137,11 @@ public final class RequestContractValidator {
                     if (!pending.isEmpty()) {
                         DependencyFrame parent = pending.peek();
                         long dependencyDepth;
-                        try { dependencyDepth = Math.addExact(1L, frame.longest); }
-                        catch (ArithmeticException overflow) { return LIMIT; }
+                        try {
+                            dependencyDepth = Math.addExact(1L, frame.longest);
+                        } catch (ArithmeticException overflow) {
+                            return LIMIT;
+                        }
                         parent.longest = Math.max(parent.longest, dependencyDepth);
                     }
                 }
@@ -156,9 +150,8 @@ public final class RequestContractValidator {
         return null;
     }
 
-    private record Frame(CheckedExpression expression, long depth) {}
     private static StableCode references(CheckedExpression root, Limits limits, Set<String> result,
-            Runnable checkpoint) {
+                                         Runnable checkpoint) {
         ArrayDeque<Frame> pending = new ArrayDeque<>();
         Set<CheckedExpression> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         pending.add(new Frame(root, 1));
@@ -168,8 +161,11 @@ public final class RequestContractValidator {
             Frame frame = pending.removeLast();
             CheckedExpression node = frame.expression();
             if (!seen.add(node)) continue;
-            try { nodes = Math.addExact(nodes, 1); }
-            catch (ArithmeticException overflow) { return LIMIT; }
+            try {
+                nodes = Math.addExact(nodes, 1);
+            } catch (ArithmeticException overflow) {
+                return LIMIT;
+            }
             if (nodes > limits.expressionNodes() || frame.depth() > limits.expressionDepth()) return LIMIT;
             if (node instanceof CheckedExpression.Reference ref) {
                 result.add(ref.key());
@@ -193,5 +189,30 @@ public final class RequestContractValidator {
             }
         }
         return null;
+    }
+
+    public record Limits(int facts, int probesPerFact, long totalProbes, int btfDepth,
+                         int expressionNodes, int expressionDepth, int evidenceDependencies) {
+        public Limits {
+            if (facts < 1 || probesPerFact < 1 || totalProbes < 1 || btfDepth < 1
+                    || expressionNodes < 1 || expressionDepth < 1 || evidenceDependencies < 1)
+                throw new IllegalArgumentException("limits");
+        }
+    }
+
+    private static final class DependencyFrame {
+        final String key;
+        final long depth;
+        final java.util.Iterator<String> dependencies;
+        long longest = 1;
+
+        DependencyFrame(String key, long depth, Map<String, Set<String>> graph) {
+            this.key = key;
+            this.depth = depth;
+            this.dependencies = graph.getOrDefault(key, Set.of()).iterator();
+        }
+    }
+
+    private record Frame(CheckedExpression expression, long depth) {
     }
 }

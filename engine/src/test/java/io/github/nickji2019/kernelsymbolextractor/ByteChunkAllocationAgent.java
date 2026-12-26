@@ -7,7 +7,9 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.ProtectionDomain;
 
-/** Test-JVM-only allocation fault at ByteChunk.copyOf's ByteBuffer.allocate call. */
+/**
+ * Test-JVM-only allocation fault at ByteChunk.copyOf's ByteBuffer.allocate call.
+ */
 public final class ByteChunkAllocationAgent {
     private static final String TARGET =
             "io/github/nickji2019/kernelsymbolextractor/api/resource/ByteChunk";
@@ -16,7 +18,8 @@ public final class ByteChunkAllocationAgent {
             "io/github/nickji2019/kernelsymbolextractor/ByteChunkAllocationAgent";
     private static final ThreadLocal<FailureState> FAILURE = ThreadLocal.withInitial(FailureState::new);
 
-    private ByteChunkAllocationAgent() {}
+    private ByteChunkAllocationAgent() {
+    }
 
     public static void premain(String arguments, Instrumentation instrumentation) {
         instrumentation.addTransformer(new Transformer());
@@ -49,23 +52,6 @@ public final class ByteChunkAllocationAgent {
         boolean consumed = FAILURE.get().consumed;
         FAILURE.remove();
         return consumed;
-    }
-
-    private static final class FailureState {
-        private boolean armed;
-        private boolean consumed;
-    }
-
-    private static final class Transformer implements ClassFileTransformer {
-        @Override public byte[] transform(ClassLoader loader, String className, Class<?> classBeingRedefined,
-                ProtectionDomain protectionDomain, byte[] classfileBuffer) {
-            if (!TARGET.equals(className)) return null;
-            try {
-                return replaceCopyOfAllocation(classfileBuffer);
-            } catch (RuntimeException failure) {
-                throw new IllegalStateException("could not instrument ByteChunk.copyOf", failure);
-            }
-        }
     }
 
     private static byte[] replaceCopyOfAllocation(byte[] input) {
@@ -122,7 +108,7 @@ public final class ByteChunkAllocationAgent {
             int methodDescriptorIndex = unsignedShort(input, cursor + 4);
             boolean copyOf = "copyOf".equals(utf8[methodNameIndex])
                     && "(Ljava/nio/ByteBuffer;)Lio/github/nickji2019/kernelsymbolextractor/api/resource/ByteChunk;"
-                            .equals(utf8[methodDescriptorIndex]);
+                    .equals(utf8[methodDescriptorIndex]);
             int attributeCount = unsignedShort(input, cursor + 6);
             cursor += 8;
             for (int attribute = 0; attribute < attributeCount; attribute++) {
@@ -132,7 +118,7 @@ public final class ByteChunkAllocationAgent {
                 if ("Code".equals(utf8[attributeNameIndex])) {
                     int codeLength = unsignedInt(input, attributeInfo + 4);
                     int codeStart = attributeInfo + 8;
-                    for (int position = codeStart; position < codeStart + codeLength;) {
+                    for (int position = codeStart; position < codeStart + codeLength; ) {
                         int opcode = input[position] & 0xff;
                         if (opcode == 0xb8) {
                             int methodReference = unsignedShort(input, position + 1);
@@ -206,11 +192,11 @@ public final class ByteChunkAllocationAgent {
         if (opcode == 0xc4) return (code[position + 1] & 0xff) == 0x84 ? 6 : 4; // wide
         int length = switch (opcode) {
             case 0x10, 0x12, 0x15, 0x16, 0x17, 0x18, 0x19, 0x36, 0x37, 0x38, 0x39, 0x3a,
-                    0xa9, 0xbc -> 2;
+                 0xa9, 0xbc -> 2;
             case 0x11, 0x13, 0x14, 0x84, 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e,
-                    0x9f, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8,
-                    0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xbb, 0xbd, 0xc0, 0xc1,
-                    0xc6, 0xc7 -> 3;
+                 0x9f, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8,
+                 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xbb, 0xbd, 0xc0, 0xc1,
+                 0xc6, 0xc7 -> 3;
             case 0xb9, 0xba, 0xc8, 0xc9 -> 5;
             case 0xc5 -> 4;
             default -> 1;
@@ -220,7 +206,7 @@ public final class ByteChunkAllocationAgent {
     }
 
     private static boolean isAllocationMethod(int classIndex, int nameAndTypeIndex,
-            int[] tags, int[] first, int[] second, String[] utf8) {
+                                              int[] tags, int[] first, int[] second, String[] utf8) {
         if (tags[classIndex] != 7 || !ORIGINAL_OWNER.equals(utf8[first[classIndex]])) return false;
         if (tags[nameAndTypeIndex] != 12) return false;
         return "allocate".equals(utf8[first[nameAndTypeIndex]])
@@ -243,5 +229,23 @@ public final class ByteChunkAllocationAgent {
     private static void writeU2(ByteArrayOutputStream output, int value) {
         output.write((value >>> 8) & 0xff);
         output.write(value & 0xff);
+    }
+
+    private static final class FailureState {
+        private boolean armed;
+        private boolean consumed;
+    }
+
+    private static final class Transformer implements ClassFileTransformer {
+        @Override
+        public byte[] transform(ClassLoader loader, String className, Class<?> classBeingRedefined,
+                                ProtectionDomain protectionDomain, byte[] classfileBuffer) {
+            if (!TARGET.equals(className)) return null;
+            try {
+                return replaceCopyOfAllocation(classfileBuffer);
+            } catch (RuntimeException failure) {
+                throw new IllegalStateException("could not instrument ByteChunk.copyOf", failure);
+            }
+        }
     }
 }

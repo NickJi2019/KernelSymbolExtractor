@@ -9,6 +9,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversio
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+
 import java.util.List;
 
 /**
@@ -16,25 +17,26 @@ import java.util.List;
  * call. Conversion steps describe how the selected input view was derived; damage observations
  * retain localized input damage without implying that all other bytes were unusable.
  *
- * @param sourceKind selected source route
- * @param detectedFormat detected source format, or {@link DetectedFormat#UNKNOWN} if unavailable
- * @param state terminal source state
- * @param sourceByteCount byte count when the source size is known, otherwise {@code null}
- * @param reasonCode stable reason code for this source state
- * @param conversionSteps conversions applied while deriving this view
- * @param observations provider observations associated with this source
+ * @param sourceKind         selected source route
+ * @param detectedFormat     detected source format, or {@link DetectedFormat#UNKNOWN} if unavailable
+ * @param state              terminal source state
+ * @param sourceByteCount    byte count when the source size is known, otherwise {@code null}
+ * @param reasonCode         stable reason code for this source state
+ * @param conversionSteps    conversions applied while deriving this view
+ * @param observations       provider observations associated with this source
  * @param damageObservations localized damage observations retained for this source
  */
 public record SourceReport(SourceKind sourceKind, DetectedFormat detectedFormat,
-        SourceState state, UInt64 sourceByteCount,
-        StableCode reasonCode, List<ArtifactConversionStep> conversionSteps,
-        List<ProviderObservation> observations, List<DamageObservation> damageObservations) {
+                           SourceState state, UInt64 sourceByteCount,
+                           StableCode reasonCode, List<ArtifactConversionStep> conversionSteps,
+                           List<ProviderObservation> observations, List<DamageObservation> damageObservations) {
     public SourceReport(SourceKind sourceKind, DetectedFormat detectedFormat,
-            SourceState state, UInt64 sourceByteCount, StableCode reasonCode,
-            List<ArtifactConversionStep> conversionSteps, List<ProviderObservation> observations) {
+                        SourceState state, UInt64 sourceByteCount, StableCode reasonCode,
+                        List<ArtifactConversionStep> conversionSteps, List<ProviderObservation> observations) {
         this(sourceKind, detectedFormat, state, sourceByteCount, reasonCode, conversionSteps,
                 observations, List.of());
     }
+
     public SourceReport {
         ModelSupport.require(sourceKind, "sourceKind");
         ModelSupport.require(detectedFormat, "detectedFormat");

@@ -26,6 +26,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -33,12 +34,15 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-/** Public blocking PhysicalLayout caller, compiled only against staged Maven artifacts. */
+/**
+ * Public blocking PhysicalLayout caller, compiled only against staged Maven artifacts.
+ */
 final class PhysicalLayoutSmoke {
     private static final String ROW =
             "0x20000000, 0x01000000, \"Kernel\", AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN";
 
-    private PhysicalLayoutSmoke() {}
+    private PhysicalLayoutSmoke() {
+    }
 
     static void verify() {
         byte[] payload = ("[MemoryMap]\n" + ROW + "\n")
@@ -141,8 +145,13 @@ final class PhysicalLayoutSmoke {
         byte[] tree = fdt(payload);
         int spanOffset = 4096;
         byte[] result = new byte[spanOffset + tree.length];
-        result[0] = 0x7f; result[1] = 'E'; result[2] = 'L'; result[3] = 'F';
-        result[4] = 2; result[5] = 1; result[6] = 1;
+        result[0] = 0x7f;
+        result[1] = 'E';
+        result[2] = 'L';
+        result[3] = 'F';
+        result[4] = 2;
+        result[5] = 1;
+        result[6] = 1;
         ByteBuffer elf = ByteBuffer.wrap(result).order(ByteOrder.LITTLE_ENDIAN);
         elf.putShort(16, (short) 2).putShort(18, (short) 183).putInt(20, 1)
                 .putLong(32, 64).putShort(52, (short) 64).putShort(54, (short) 56).putShort(56, (short) 1);
@@ -158,9 +167,16 @@ final class PhysicalLayoutSmoke {
         beginNode(structure, "sw");
         beginNode(structure, "uefi");
         beginNode(structure, "uefiplat");
-        word(structure, 3); word(structure, payload.length); word(structure, 0);
-        structure.writeBytes(payload); align(structure);
-        word(structure, 2); word(structure, 2); word(structure, 2); word(structure, 2); word(structure, 9);
+        word(structure, 3);
+        word(structure, payload.length);
+        word(structure, 0);
+        structure.writeBytes(payload);
+        align(structure);
+        word(structure, 2);
+        word(structure, 2);
+        word(structure, 2);
+        word(structure, 2);
+        word(structure, 9);
         byte[] strings = "payload\0".getBytes(StandardCharsets.US_ASCII);
         int structureOffset = 56;
         int stringsOffset = structureOffset + structure.size();
@@ -177,19 +193,30 @@ final class PhysicalLayoutSmoke {
         align(structure);
     }
 
-    private static void align(ByteArrayOutputStream out) { while ((out.size() & 3) != 0) out.write(0); }
+    private static void align(ByteArrayOutputStream out) {
+        while ((out.size() & 3) != 0) out.write(0);
+    }
+
     private static void word(ByteArrayOutputStream out, int value) {
         out.writeBytes(ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(value).array());
     }
 
     private static ArtifactSource source(byte[] bytes) {
         return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() {}
+
+            @Override
+            public void close() {
+            }
         };
     }
 }

@@ -7,22 +7,22 @@ not require a running device or a kernel build.
 
 The first release version is `0.1.0`. The repository contains two artifacts:
 
-| Artifact | Maven coordinate | Use |
-| --- | --- | --- |
-| Engine | `io.github.nickji2019:kernel-symbol-extractor:0.1.0` | Java API and Kotlin/JVM implementation for symbols, BTF, initialized data, device trees, and physical layout. |
-| Android facade | `io.github.nickji2019:kernel-symbol-extractor-android:0.1.0` | Android-facing APIs; depends on the engine artifact. |
+| Artifact       | Maven coordinate                                             | Use                                                                                                           |
+|----------------|--------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------|
+| Engine         | `io.github.nickji2019:kernel-symbol-extractor:0.1.0`         | Java API and Kotlin/JVM implementation for symbols, BTF, initialized data, device trees, and physical layout. |
+| Android facade | `io.github.nickji2019:kernel-symbol-extractor-android:0.1.0` | Android-facing APIs; depends on the engine artifact.                                                          |
 
 Both artifacts use the Apache License 2.0. This checkout does not establish
 whether a release is available from a public Maven repository.
 
 ## Installation
 
-| Task | Environment |
-| --- | --- |
-| Use the engine on the JVM | Java 17 or later |
-| Build the engine locally | JDK 21. No Android SDK is needed for the engine publication task. |
-| Build the Android library | JDK 21 and Android SDK Platform 37 |
-| Use the Android example | Java 17 compatibility, `compileSdk` 37 or later and `minSdk` 31 |
+| Task                      | Environment                                                       |
+|---------------------------|-------------------------------------------------------------------|
+| Use the engine on the JVM | Java 17 or later                                                  |
+| Build the engine locally  | JDK 21. No Android SDK is needed for the engine publication task. |
+| Build the Android library | JDK 21 and Android SDK Platform 37                                |
+| Use the Android example   | Java 17 compatibility, `compileSdk` 37 or later and `minSdk` 31   |
 
 The Android example uses API 31 as its baseline. The engine and facade
 ship no native libraries. ARM64 describes the [input image](docs/reference/inputs.md#format-boundaries),
@@ -107,14 +107,14 @@ candidate can be present even when the answer is incomplete or disputed;
 
 ## What can I read?
 
-| Input | Information | Guide |
-|---|---|---|
-| System.map or saved kallsyms | Symbol addresses | [Choose an address space](docs/reference/inputs.md#symbol-text) |
-| BTF snapshot | Type sizes, member offsets, or layouts | [Inspect results](docs/guides/reading-results.md#query-several-facts) |
-| boot.img, ARM64 Image, or ELF vmlinux | Embedded symbols or BTF, when present | [Image contents](docs/reference/inputs.md#kernel-images) |
-| Image with matching layout and symbol information | Initialized data | [Supply a mapping](docs/guides/initialized-data.md) |
-| DTB, DTBO, vendor_boot, or ELF containing FDT | Nodes and properties | [Select a tree](docs/guides/device-trees.md) |
-| Selected firmware tree | Named memory region | [Physical layout](docs/reference/physical-layout.md) |
+| Input                                             | Information                            | Guide                                                                 |
+|---------------------------------------------------|----------------------------------------|-----------------------------------------------------------------------|
+| System.map or saved kallsyms                      | Symbol addresses                       | [Choose an address space](docs/reference/inputs.md#symbol-text)       |
+| BTF snapshot                                      | Type sizes, member offsets, or layouts | [Inspect results](docs/guides/reading-results.md#query-several-facts) |
+| boot.img, ARM64 Image, or ELF vmlinux             | Embedded symbols or BTF, when present  | [Image contents](docs/reference/inputs.md#kernel-images)              |
+| Image with matching layout and symbol information | Initialized data                       | [Supply a mapping](docs/guides/initialized-data.md)                   |
+| DTB, DTBO, vendor_boot, or ELF containing FDT     | Nodes and properties                   | [Select a tree](docs/guides/device-trees.md)                          |
+| Selected firmware tree                            | Named memory region                    | [Physical layout](docs/reference/physical-layout.md)                  |
 
 For repeated reads from the same input, [prepare the resource once](docs/guides/prepared-resources.md)
 and keep it open until the last scan finishes.

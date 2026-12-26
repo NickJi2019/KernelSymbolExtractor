@@ -1,8 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree
 
-import io.github.nickji2019.kernelsymbolextractor.internal.input.fdt.*
+import io.github.nickji2019.kernelsymbolextractor.internal.input.fdt.FdtParser
 import java.nio.ByteBuffer
-import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 
@@ -14,9 +13,9 @@ internal object FdtValues {
 
     private fun cell(bytes: ByteArray, offset: Int): Long =
         ((bytes[offset].toLong() and 255L) shl 24) or
-            ((bytes[offset + 1].toLong() and 255L) shl 16) or
-            ((bytes[offset + 2].toLong() and 255L) shl 8) or
-            (bytes[offset + 3].toLong() and 255L)
+                ((bytes[offset + 1].toLong() and 255L) shl 16) or
+                ((bytes[offset + 2].toLong() and 255L) shl 8) or
+                (bytes[offset + 3].toLong() and 255L)
 
     private fun directParent(path: String): String {
         val slash = path.lastIndexOf('/')
@@ -36,6 +35,7 @@ internal object FdtValues {
                 throw Unrepresentable("fdt.cells.unrepresentable")
             return value.toInt()
         }
+
         val addressCells = count("#address-cells", 2)
         val sizeCells = count("#size-cells", 1)
         if (sizeCells == 0) throw Unrepresentable("fdt.size_cells_zero_no_range")
@@ -44,10 +44,10 @@ internal object FdtValues {
         val result = ArrayList<Range>(reg.bytes.size / stride)
         for (offset in reg.bytes.indices step stride) {
             val base = if (addressCells == 2) (cell(reg.bytes, offset) shl 32) or cell(reg.bytes, offset + 4)
-                else cell(reg.bytes, offset)
+            else cell(reg.bytes, offset)
             val sizeOffset = offset + addressCells * 4
             val size = if (sizeCells == 2) (cell(reg.bytes, sizeOffset) shl 32) or cell(reg.bytes, sizeOffset + 4)
-                else cell(reg.bytes, sizeOffset)
+            else cell(reg.bytes, sizeOffset)
             if (java.lang.Long.compareUnsigned(base + size, base) < 0)
                 throw FdtParser.Malformed("fdt.reg.overflow")
             result.add(Range(base, size))
@@ -73,15 +73,17 @@ internal object FdtValues {
     }
 
     fun reservedMemoryNodes(tree: FdtParser.Tree): List<MemoryNode> = tree.nodes.asSequence()
-        .filter { node -> node.path.startsWith("/reserved-memory/") &&
-            node.path.substringAfter("/reserved-memory/").isNotEmpty() &&
-            '/' !in node.path.substringAfter("/reserved-memory/") }
+        .filter { node ->
+            node.path.startsWith("/reserved-memory/") &&
+                    node.path.substringAfter("/reserved-memory/").isNotEmpty() &&
+                    '/' !in node.path.substringAfter("/reserved-memory/")
+        }
         .filter { node -> tree.properties.any { it.path == node.path && it.name == "reg" && it.bytes.isNotEmpty() } }
         .map { node -> MemoryNode(node.path, ranges(tree, node.path)) }
         .toList()
 
     private fun isRootChild(path: String): Boolean = path.startsWith("/") && path.length > 1 &&
-        '/' !in path.substring(1)
+            '/' !in path.substring(1)
 
     private fun deviceTypeIsMemory(bytes: ByteArray): Boolean =
         bytes.size == 7 && bytes[6] == 0.toByte() && bytes.copyOfRange(0, 6)

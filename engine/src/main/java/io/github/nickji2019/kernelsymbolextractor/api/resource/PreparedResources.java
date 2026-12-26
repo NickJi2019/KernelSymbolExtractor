@@ -5,6 +5,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.Endianness;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
@@ -19,8 +20,6 @@ import java.util.Map;
  * then releases owned resources in reverse acquisition order.
  */
 public final class PreparedResources implements AutoCloseable {
-    @FunctionalInterface interface Reader { ByteChunk read(long offset, int length) throws IOException; }
-    @FunctionalInterface interface Releaser { void close() throws IOException; }
     private final List<KernelResource> resources = new ArrayList<>();
     private final List<ResourceAttempt> attempts;
     private final List<Releaser> releases;
@@ -34,53 +33,80 @@ public final class PreparedResources implements AutoCloseable {
     private int active;
     private IOException closeFailure;
     private Error closeFatal;
-
     PreparedResources(List<ResourceAttempt> attempts, Reader reader, List<Releaser> releases,
-            long rootSourceSize) {
+                      long rootSourceSize) {
         this.attempts = List.copyOf(ModelSupport.require(attempts, "attempts"));
         this.reader = ModelSupport.require(reader, "reader");
         this.releases = List.copyOf(ModelSupport.require(releases, "releases"));
         if (rootSourceSize < 0) throw new IllegalArgumentException("rootSourceSize");
         this.rootSourceSize = rootSourceSize;
     }
+
+    private static void validateResourceRange(long size, long sourceOffset) {
+        if (size < 0 || sourceOffset < 0 || (size > 0 && sourceOffset > Long.MAX_VALUE - size))
+            throw new IllegalArgumentException("size/sourceOffset");
+    }
+
+    private static IOException publicReadFailure(PreparedResourcesAccess.ReadFault fault) {
+        String code = switch (fault.kind()) {
+            case READ -> "resource.read_failed";
+            case DENIED -> "input.denied";
+            case SOURCE_CONTRACT -> "input.source_contract";
+            case RESOURCE -> "resource.scratch_failed";
+            case CANCELLED -> "resource.read_failed";
+        };
+        if (fault.kind() == PreparedResourcesAccess.ReadFaultKind.CANCELLED)
+            Thread.currentThread().interrupt();
+        return new IOException(code, fault.getCause());
+    }
+
     Arm64Image addArm64Image(ResourceOrigin origin, long size, UInt64 declaredImageSize,
-            Endianness endianness, long sourceOffset) {
+                             Endianness endianness, long sourceOffset) {
         validateResourceRange(size, sourceOffset);
         Arm64Image resource = new Arm64Image(this, origin, size, declaredImageSize, endianness, sourceOffset);
         addResource(resource);
         return resource;
     }
+
     BtfTable addBtfTable(ResourceOrigin origin, long size, BtfTarget target,
-            Endianness endianness, long sourceOffset) {
+                         Endianness endianness, long sourceOffset) {
         return addBtfTable(origin, size, target, endianness, sourceOffset, -1);
     }
+
     BtfTable addBtfTable(ResourceOrigin origin, long size, BtfTarget target,
-            Endianness endianness, long sourceOffset, int sectionIndex) {
+                         Endianness endianness, long sourceOffset, int sectionIndex) {
         validateResourceRange(size, sourceOffset);
         BtfTable resource = new BtfTable(this, origin, size, target, endianness, sourceOffset, sectionIndex);
         addResource(resource);
         return resource;
     }
+
     SymbolText addSymbolText(ResourceOrigin origin, long size, AddressSpace addressSpace,
-            long sourceOffset) {
+                             long sourceOffset) {
         validateResourceRange(size, sourceOffset);
         SymbolText resource = new SymbolText(this, origin, size, addressSpace, sourceOffset);
         addResource(resource);
         return resource;
     }
+
     EmbeddedKallsymsTable addEmbeddedKallsymsTable(Arm64Image image, long count,
-            EmbeddedKallsymsTable.Encoding encoding, List<EvidenceLocation.ArtifactByteRange> regions,
-            Object metadata) {
+                                                   EmbeddedKallsymsTable.Encoding encoding, List<EvidenceLocation.ArtifactByteRange> regions,
+                                                   Object metadata) {
         if (image.owner() != this) throw new IllegalArgumentException("foreign parent Image");
         EmbeddedKallsymsTable table = new EmbeddedKallsymsTable(image, count, encoding, regions, metadata);
-        addResource(table); return table;
+        addResource(table);
+        return table;
     }
+
     IomemText addIomemText(ResourceOrigin origin, long size) {
         validateResourceRange(size, 0);
-        IomemText resource = new IomemText(this, origin, size); addResource(resource); return resource;
+        IomemText resource = new IomemText(this, origin, size);
+        addResource(resource);
+        return resource;
     }
+
     FdtBlob addFdtBlob(ResourceOrigin origin, long size, long sourceOffset,
-            Integer childIndex, FdtBlob.DtboEntry entry) {
+                       Integer childIndex, FdtBlob.DtboEntry entry) {
         validateResourceRange(size, sourceOffset);
         FdtBlob resource = new FdtBlob(this, origin, size, sourceOffset, childIndex, entry);
         synchronized (lock) {
@@ -89,46 +115,64 @@ public final class PreparedResources implements AutoCloseable {
         }
         return resource;
     }
+
     ElfSymbolTable addElfSymbolTable(ResourceOrigin origin, long size, int sectionIndex,
-            String sectionName, int elfMachine, Endianness endianness, long sourceOffset,
-            Object support) {
+                                     String sectionName, int elfMachine, Endianness endianness, long sourceOffset,
+                                     Object support) {
         validateResourceRange(size, sourceOffset);
         ElfSymbolTable resource = new ElfSymbolTable(this, origin, size, sectionIndex, sectionName,
                 elfMachine, endianness, sourceOffset);
-        synchronized (lock) { elfCompanions.put(resource, ModelSupport.require(support, "support")); }
-        addResource(resource); return resource;
+        synchronized (lock) {
+            elfCompanions.put(resource, ModelSupport.require(support, "support"));
+        }
+        addResource(resource);
+        return resource;
     }
+
     Object elfCompanion(ElfSymbolTable resource) {
-        synchronized (lock) { return elfCompanions.get(resource); }
+        synchronized (lock) {
+            return elfCompanions.get(resource);
+        }
     }
+
     ElfDataRegion addElfDataRegion(ResourceOrigin origin, long size, int sectionIndex,
-            String sectionName, int elfMachine, Endianness endianness, UInt64 address, long sourceOffset) {
+                                   String sectionName, int elfMachine, Endianness endianness, UInt64 address, long sourceOffset) {
         validateResourceRange(size, sourceOffset);
         ElfDataRegion resource = new ElfDataRegion(this, origin, size, sectionIndex, sectionName,
                 elfMachine, endianness, address, sourceOffset);
-        addResource(resource); return resource;
+        addResource(resource);
+        return resource;
     }
+
     private void addResource(KernelResource resource) {
         synchronized (lock) {
             if (closing || closed) throw new IllegalStateException("resources are closing");
             resources.add(resource);
         }
     }
-    private static void validateResourceRange(long size, long sourceOffset) {
-        if (size < 0 || sourceOffset < 0 || (size > 0 && sourceOffset > Long.MAX_VALUE - size))
-            throw new IllegalArgumentException("size/sourceOffset");
-    }
+
     /**
      * Returns an immutable snapshot of the resource views prepared from this root.
      * The views remain owned by this object and are not detached copies.
      *
      * @return resource views in preparation order
      */
-    public List<KernelResource> resources() { synchronized (lock) { return List.copyOf(resources); } }
+    public List<KernelResource> resources() {
+        synchronized (lock) {
+            return List.copyOf(resources);
+        }
+    }
 
-    /** @return immutable preparation attempts for this root */
-    public List<ResourceAttempt> attempts() { return attempts; }
-    long rootSourceSize() { return rootSourceSize; }
+    /**
+     * @return immutable preparation attempts for this root
+     */
+    public List<ResourceAttempt> attempts() {
+        return attempts;
+    }
+
+    long rootSourceSize() {
+        return rootSourceSize;
+    }
 
     void admitCall() {
         Thread current = Thread.currentThread();
@@ -147,7 +191,8 @@ public final class PreparedResources implements AutoCloseable {
         synchronized (lock) {
             Integer count = borrowers.get(caller);
             if (count == null || count == 0) throw new IllegalStateException("borrow not active");
-            if (count == 1) borrowers.remove(caller); else borrowers.put(caller, count - 1);
+            if (count == 1) borrowers.remove(caller);
+            else borrowers.put(caller, count - 1);
             active--;
             lock.notifyAll();
         }
@@ -165,7 +210,9 @@ public final class PreparedResources implements AutoCloseable {
         ByteChunk block;
         try {
             long absolute = Math.addExact(sourceOffset, offset);
-            synchronized (reader) { block = reader.read(absolute, length); }
+            synchronized (reader) {
+                block = reader.read(absolute, length);
+            }
         } catch (UncheckedIOException failure) {
             throw failure.getCause();
         } catch (ArithmeticException overflow) {
@@ -176,6 +223,7 @@ public final class PreparedResources implements AutoCloseable {
                 new IOException("prepared reader returned null or a short block"));
         return block;
     }
+
     ByteChunk readResource(long sourceOffset, long size, long offset, int length) throws IOException {
         Thread current = Thread.currentThread();
         synchronized (lock) {
@@ -191,7 +239,9 @@ public final class PreparedResources implements AutoCloseable {
         try {
             ByteChunk block;
             try {
-                synchronized (reader) { block = reader.read(Math.addExact(sourceOffset, offset), length); }
+                synchronized (reader) {
+                    block = reader.read(Math.addExact(sourceOffset, offset), length);
+                }
             } catch (UncheckedIOException failure) {
                 IOException cause = failure.getCause();
                 if (cause instanceof PreparedResourcesAccess.ReadFault fault)
@@ -200,44 +250,44 @@ public final class PreparedResources implements AutoCloseable {
             }
             if (block == null || block.size() != length) throw new IOException("input.source_contract");
             return block;
+        } finally {
+            synchronized (lock) {
+                active--;
+                int count = borrowers.get(current) - 1;
+                if (count == 0) borrowers.remove(current);
+                else borrowers.put(current, count);
+                lock.notifyAll();
+            }
         }
-        finally { synchronized (lock) {
-            active--;
-            int count = borrowers.get(current) - 1;
-            if (count == 0) borrowers.remove(current); else borrowers.put(current, count);
-            lock.notifyAll();
-        } }
     }
 
-    private static IOException publicReadFailure(PreparedResourcesAccess.ReadFault fault) {
-        String code = switch (fault.kind()) {
-            case READ -> "resource.read_failed";
-            case DENIED -> "input.denied";
-            case SOURCE_CONTRACT -> "input.source_contract";
-            case RESOURCE -> "resource.scratch_failed";
-            case CANCELLED -> "resource.read_failed";
-        };
-        if (fault.kind() == PreparedResourcesAccess.ReadFaultKind.CANCELLED)
-            Thread.currentThread().interrupt();
-        return new IOException(code, fault.getCause());
-    }
     /**
      * Closes the prepared root lease after active borrowers have returned.
      * Calls from a thread currently borrowing this owner are rejected to avoid self-deadlock.
      * Repeated calls are safe and repeat any recorded cleanup failure.
      *
-     * @throws IOException if one or more owned resources fail to close
+     * @throws IOException           if one or more owned resources fail to close
      * @throws IllegalStateException if called by an active borrower or reentrant close
      */
-    @Override public void close() throws IOException {
+    @Override
+    public void close() throws IOException {
         boolean interrupted = false;
         synchronized (lock) {
-            if (borrowers.containsKey(Thread.currentThread())) throw new IllegalStateException("close from active resource borrow");
-            if (closed) { if (closeFatal != null) throw closeFatal; if (closeFailure != null) throw closeFailure; return; }
+            if (borrowers.containsKey(Thread.currentThread()))
+                throw new IllegalStateException("close from active resource borrow");
+            if (closed) {
+                if (closeFatal != null) throw closeFatal;
+                if (closeFailure != null) throw closeFailure;
+                return;
+            }
             if (closing) {
                 if (closingThread == Thread.currentThread())
                     throw new IllegalStateException("reentrant owner close");
-                while (!closed) try { lock.wait(); } catch (InterruptedException ignored) { interrupted = true; }
+                while (!closed) try {
+                    lock.wait();
+                } catch (InterruptedException ignored) {
+                    interrupted = true;
+                }
                 if (interrupted) Thread.currentThread().interrupt();
                 if (closeFatal != null) throw closeFatal;
                 if (closeFailure != null) throw closeFailure;
@@ -245,20 +295,50 @@ public final class PreparedResources implements AutoCloseable {
             }
             closing = true;
             closingThread = Thread.currentThread();
-            while (active != 0) try { lock.wait(); } catch (InterruptedException ignored) { interrupted = true; }
+            while (active != 0) try {
+                lock.wait();
+            } catch (InterruptedException ignored) {
+                interrupted = true;
+            }
         }
         IOException failure = null;
         Error fatal = null;
-        for (int i = releases.size() - 1; i >= 0; i--) try { releases.get(i).close(); }
-        catch (IOException error) { if (failure == null) failure = error; else failure.addSuppressed(error); }
-        catch (Error error) { if (fatal == null) fatal = error; else if (fatal != error) fatal.addSuppressed(error); }
-        catch (Exception error) {
-            IOException wrapped = new IOException("resource.cleanup_failed", error);
-            if (failure == null) failure = wrapped; else failure.addSuppressed(wrapped);
+        for (int i = releases.size() - 1; i >= 0; i--)
+            try {
+                releases.get(i).close();
+            } catch (IOException error) {
+                if (failure == null) failure = error;
+                else failure.addSuppressed(error);
+            } catch (Error error) {
+                if (fatal == null) fatal = error;
+                else if (fatal != error) fatal.addSuppressed(error);
+            } catch (Exception error) {
+                IOException wrapped = new IOException("resource.cleanup_failed", error);
+                if (failure == null) failure = wrapped;
+                else failure.addSuppressed(wrapped);
+            }
+        synchronized (lock) {
+            closeFailure = failure;
+            closeFatal = fatal;
+            closed = true;
+            closingThread = null;
+            lock.notifyAll();
         }
-        synchronized (lock) { closeFailure = failure; closeFatal = fatal; closed = true; closingThread = null; lock.notifyAll(); }
         if (interrupted) Thread.currentThread().interrupt();
-        if (fatal != null) { if (failure != null) fatal.addSuppressed(failure); throw fatal; }
+        if (fatal != null) {
+            if (failure != null) fatal.addSuppressed(failure);
+            throw fatal;
+        }
         if (failure != null) throw failure;
+    }
+
+    @FunctionalInterface
+    interface Reader {
+        ByteChunk read(long offset, int length) throws IOException;
+    }
+
+    @FunctionalInterface
+    interface Releaser {
+        void close() throws IOException;
     }
 }

@@ -2,43 +2,20 @@ package io.github.nickji2019.kernelsymbolextractor.internal.session;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelAnalyzer;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReportProjectionBridge;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactScope;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.RecoveredCandidate;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SourceAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportingFact;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ValueCandidate;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
-import io.github.nickji2019.kernelsymbolextractor.api.internal.EvidenceIndependence;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceAttempt;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
+
+import java.util.*;
 import java.util.stream.Collectors;
 
-/** Per-invocation fact nodes, owner edges, validated observations, and final ledger. */
+/**
+ * Per-invocation fact nodes, owner edges, validated observations, and final ledger.
+ */
 public final class FactDependencyGraph {
     private final AnalysisRequest callerRequest;
     private final AnalysisRequest plannedRequest;
@@ -49,17 +26,12 @@ public final class FactDependencyGraph {
     private final List<FactReport> externalReports = new ArrayList<>();
     private final LinkedHashMap<FactQuery<?>, FactResult<? extends FactValue>> completedNodes =
             new LinkedHashMap<>();
-    private ExtractorBuildIdentity producer;
     private final List<ResourceAttempt> preparationAttempts = new ArrayList<>();
-
-    /** Preparation diagnostics for roots that produced no provider-consumable views. */
-    public void recordPreparationAttempts(List<ResourceAttempt> attempts) {
-        preparationAttempts.addAll(List.copyOf(attempts));
-    }
+    private ExtractorBuildIdentity producer;
 
     public FactDependencyGraph(AnalysisRequest callerRequest, AnalysisRequest plannedRequest,
-            List<FactQuery<?>> callerQueries, List<FactQuery<?>> hiddenQueries,
-            List<ObjectDependencyEdge> edges) {
+                               List<FactQuery<?>> callerQueries, List<FactQuery<?>> hiddenQueries,
+                               List<ObjectDependencyEdge> edges) {
         this.callerRequest = java.util.Objects.requireNonNull(callerRequest);
         this.plannedRequest = java.util.Objects.requireNonNull(plannedRequest);
         this.callerQueries = List.copyOf(callerQueries);
@@ -75,18 +47,115 @@ public final class FactDependencyGraph {
                 throw new IllegalArgumentException("dependency edge outside plan");
     }
 
-    public AnalysisRequest getCallerRequest() { return callerRequest; }
-    public AnalysisRequest getPlannedRequest() { return plannedRequest; }
-    public List<FactQuery<?>> getCallerQueries() { return callerQueries; }
-    public List<FactQuery<?>> getHiddenQueries() { return hiddenQueries; }
-    public List<ObjectDependencyEdge> getEdges() { return edges; }
+    private static boolean preparationProvider(SourceKind source, ProviderKind provider) {
+        return switch (source) {
+            case IOMEM -> provider == ProviderKind.PHYSICAL_LAYOUT;
+            case RAW_BTF, SYSFS_BTF_VMLINUX -> provider == ProviderKind.BTF;
+            case SYSTEM_MAP, KALLSYMS_TEXT, PROC_KALLSYMS -> provider == ProviderKind.SYMBOL;
+            case RAW_FDT, VENDOR_BOOT, DTBO, ELF_DEVICE_TREES -> provider == ProviderKind.DEVICE_TREE;
+            case ANDROID_BOOT, ARM64_IMAGE, ELF_VMLINUX -> provider == ProviderKind.BTF
+                    || provider == ProviderKind.SYMBOL
+                    || provider == ProviderKind.STATIC_DATA;
+        };
+    }
+
+    private static boolean applies(FactResult<?> result) {
+        if (result.state() == FactState.UNSUPPORTED) return false;
+        if (!result.candidates().isEmpty()) return true;
+        if (result.state() != FactState.UNSUPPORTED && result.attempts().isEmpty()) return true;
+        return result.attempts().stream().anyMatch(attempt -> attempt.state() != FactAttempt.State.NO_INPUT
+                && attempt.state() != FactAttempt.State.SKIPPED
+                && (!(attempt instanceof FactAttempt.FromSource from)
+                || from.source().state() != SourceState.BTF_ABSENT && from.source().state() != SourceState.SYMBOL_ABSENT));
+    }
+
+    private static FactState finalState(List<FactResult<?>> results,
+                                        List<ValueCandidate<?>> candidates, List<RecoveredCandidate<?>> recovered,
+                                        LinkedHashSet<StableCode> diagnostics) {
+        if (results.stream().anyMatch(result -> result.state() != FactState.PARTIAL
+                && !result.diagnostics().isEmpty())
+                || results.stream().anyMatch(result -> result.state() == FactState.INVALID))
+            return FactState.INVALID;
+        if (results.stream().anyMatch(result -> result.state() == FactState.FAILED)) return FactState.FAILED;
+        if (results.stream().anyMatch(result -> result.state() == FactState.PARTIAL)
+                && results.stream().flatMap(result -> result.candidates().stream())
+                .flatMap(candidate -> candidate.evidence().stream())
+                .noneMatch(evidence -> evidence instanceof CandidateEvidence
+                        && evidence.source().state() == SourceState.READY)) return FactState.PARTIAL;
+        if (candidates.size() > 1 || results.stream().anyMatch(result ->
+                result.state() == FactState.CONFLICT && result.candidates().isEmpty())) return FactState.CONFLICT;
+        if (candidates.size() == 1) return FactState.VALUE;
+        if (!recovered.isEmpty()) return FactState.PARTIAL;
+        if (results.stream().anyMatch(result -> result.state() == FactState.PARTIAL)) return FactState.PARTIAL;
+        if (!results.isEmpty() && results.stream().allMatch(result -> result.state() == FactState.UNSUPPORTED))
+            return FactState.UNSUPPORTED;
+        return FactState.NO_CANDIDATE;
+    }
+
+    private static VerificationLevel evidenceLevel(List<FactEvidence> evidence) {
+        return io.github.nickji2019.kernelsymbolextractor.api.internal.EvidenceIndependence.level(evidence);
+    }
+
+    private static boolean candidatePolicySatisfied(FactQuery<?> query, List<FactEvidence> evidence) {
+        return io.github.nickji2019.kernelsymbolextractor.api.internal.EvidenceIndependence.satisfies(query, evidence);
+    }
+
+    private static VerificationPolicy verification(FactQuery<?> query) {
+        if (query instanceof FactQuery.MemberOffset value) return value.verification();
+        if (query instanceof FactQuery.TypeSize value) return value.verification();
+        if (query instanceof FactQuery.StructLayout value) return value.verification();
+        if (query instanceof FactQuery.EnumValue value) return value.verification();
+        if (query instanceof FactQuery.SymbolLookup value) return value.verification();
+        if (query instanceof FactQuery.SymbolNeighbor value) return value.verification();
+        return ((FactQuery.InitializedObject) query).verification();
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static SupportingFact<?> supporting(FactQuery<?> query, FactResult<?> result) {
+        return new SupportingFact(query, result);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends FactValue> FactQuery<T> castQuery(FactQuery<?> query) {
+        return (FactQuery<T>) query;
+    }
+
+    /**
+     * Preparation diagnostics for roots that produced no provider-consumable views.
+     */
+    public void recordPreparationAttempts(List<ResourceAttempt> attempts) {
+        preparationAttempts.addAll(List.copyOf(attempts));
+    }
+
+    public AnalysisRequest getCallerRequest() {
+        return callerRequest;
+    }
+
+    public AnalysisRequest getPlannedRequest() {
+        return plannedRequest;
+    }
+
+    public List<FactQuery<?>> getCallerQueries() {
+        return callerQueries;
+    }
+
+    public List<FactQuery<?>> getHiddenQueries() {
+        return hiddenQueries;
+    }
+
+    public List<ObjectDependencyEdge> getEdges() {
+        return edges;
+    }
 
     public void record(ObservationBatch batch) {
         java.util.Objects.requireNonNull(batch);
         for (FactQuery<?> query : batch.request().queries()) {
             boolean retained = false;
             for (FactQuery<?> planned : plannedRequest.queries())
-                if (planned == query) { retained = true; break; }
+                if (planned == query) {
+                    retained = true;
+                    break;
+                }
             if (!retained) throw new IllegalArgumentException("observation outside exact planned request");
         }
         selectProducer(batch.producer());
@@ -106,9 +175,13 @@ public final class FactDependencyGraph {
         else if (!producer.equals(candidate)) throw new IllegalArgumentException("producer mismatch");
     }
 
-    public CombinedFactReport merge() { return project(true); }
+    public CombinedFactReport merge() {
+        return project(true);
+    }
 
-    public CombinedFactReport mergePlanned() { return project(false); }
+    public CombinedFactReport mergePlanned() {
+        return project(false);
+    }
 
     private CombinedFactReport project(boolean callerOnly) {
         ExtractorBuildIdentity selectedProducer = producer == null
@@ -135,9 +208,10 @@ public final class FactDependencyGraph {
                 attempts.add(skipped);
                 java.util.LinkedHashSet<FactScope> scopes = new java.util.LinkedHashSet<>();
                 for (FactQuery<?> query : callerQueries) if (query.providers().allows(kind)) scopes.add(query.scope());
-                for (FactScope scope : scopes) sources.add(new SourceAttempt(scope, preparation.sourceKind(),
-                        DetectedFormat.UNKNOWN, preparation.state(), preparation.code(),
-                        preparation.sourceLength(), skipped));
+                for (FactScope scope : scopes)
+                    sources.add(new SourceAttempt(scope, preparation.sourceKind(),
+                            DetectedFormat.UNKNOWN, preparation.state(), preparation.code(),
+                            preparation.sourceLength(), skipped));
             }
         }
 
@@ -165,21 +239,9 @@ public final class FactDependencyGraph {
                 projection, attempts, sources);
     }
 
-    private static boolean preparationProvider(SourceKind source, ProviderKind provider) {
-        return switch (source) {
-            case IOMEM -> provider == ProviderKind.PHYSICAL_LAYOUT;
-            case RAW_BTF, SYSFS_BTF_VMLINUX -> provider == ProviderKind.BTF;
-            case SYSTEM_MAP, KALLSYMS_TEXT, PROC_KALLSYMS -> provider == ProviderKind.SYMBOL;
-            case RAW_FDT, VENDOR_BOOT, DTBO, ELF_DEVICE_TREES -> provider == ProviderKind.DEVICE_TREE;
-            case ANDROID_BOOT, ARM64_IMAGE, ELF_VMLINUX -> provider == ProviderKind.BTF
-                    || provider == ProviderKind.SYMBOL
-                    || provider == ProviderKind.STATIC_DATA;
-        };
-    }
-
     @SuppressWarnings({"unchecked", "rawtypes"})
     private FactResult<? extends FactValue> mergeNode(FactQuery<?> query,
-            List<FactResult<?>> inputs) {
+                                                      List<FactResult<?>> inputs) {
         LinkedHashMap<FactValue, ArrayList<FactEvidence>> groups = new LinkedHashMap<>();
         ArrayList<FactAttempt> attempts = new ArrayList<>();
         LinkedHashSet<StableCode> diagnostics = new LinkedHashSet<>();
@@ -188,12 +250,15 @@ public final class FactDependencyGraph {
         ArrayList<RecoveredCandidate<?>> recovered = new ArrayList<>();
         boolean complete = true;
         for (ResourceAttempt preparation : preparationAttempts)
-            attempts.add(new FactAttempt.NoInput((FactQuery) query, preparation.code()));
+            attempts.add(new FactAttempt.NoInput(query, preparation.code()));
         for (FactResult<?> input : inputs) {
             // Non-applicable coverage can still explain an attempted derivation with real facts.
             for (SupportingFact<?> support : input.supportingFacts())
                 supports.putIfAbsent(support.query(), support);
-            if (!applies(input)) { attempts.addAll(input.attempts()); continue; }
+            if (!applies(input)) {
+                attempts.addAll(input.attempts());
+                continue;
+            }
             participating.add(input);
             complete &= input.complete();
             attempts.addAll(input.attempts());
@@ -206,7 +271,7 @@ public final class FactDependencyGraph {
         if (participating.isEmpty()) {
             complete = false;
             if (attempts.isEmpty())
-                attempts.add(new FactAttempt.NoInput((FactQuery) query, new StableCode("analysis.no_input")));
+                attempts.add(new FactAttempt.NoInput(query, new StableCode("analysis.no_input")));
         }
         boolean hasAuthoritativeCandidate = participating.stream().flatMap(result -> result.candidates().stream())
                 .flatMap(candidate -> candidate.evidence().stream())
@@ -285,76 +350,19 @@ public final class FactDependencyGraph {
         throw new IllegalStateException("planned object dependency edge missing");
     }
 
-    private static boolean applies(FactResult<?> result) {
-        if (result.state() == FactState.UNSUPPORTED) return false;
-        if (!result.candidates().isEmpty()) return true;
-        if (result.state() != FactState.UNSUPPORTED && result.attempts().isEmpty()) return true;
-        return result.attempts().stream().anyMatch(attempt -> attempt.state() != FactAttempt.State.NO_INPUT
-                && attempt.state() != FactAttempt.State.SKIPPED
-                && (!(attempt instanceof FactAttempt.FromSource from)
-                    || from.source().state() != SourceState.BTF_ABSENT && from.source().state() != SourceState.SYMBOL_ABSENT));
-    }
-
-    private static FactState finalState(List<FactResult<?>> results,
-            List<ValueCandidate<?>> candidates, List<RecoveredCandidate<?>> recovered,
-            LinkedHashSet<StableCode> diagnostics) {
-        if (results.stream().anyMatch(result -> result.state() != FactState.PARTIAL
-                && !result.diagnostics().isEmpty())
-                || results.stream().anyMatch(result -> result.state() == FactState.INVALID))
-            return FactState.INVALID;
-        if (results.stream().anyMatch(result -> result.state() == FactState.FAILED)) return FactState.FAILED;
-        if (results.stream().anyMatch(result -> result.state() == FactState.PARTIAL)
-                && results.stream().flatMap(result -> result.candidates().stream())
-                        .flatMap(candidate -> candidate.evidence().stream())
-                        .noneMatch(evidence -> evidence instanceof CandidateEvidence
-                                && evidence.source().state() == SourceState.READY)) return FactState.PARTIAL;
-        if (candidates.size() > 1 || results.stream().anyMatch(result ->
-                result.state() == FactState.CONFLICT && result.candidates().isEmpty())) return FactState.CONFLICT;
-        if (candidates.size() == 1) return FactState.VALUE;
-        if (!recovered.isEmpty()) return FactState.PARTIAL;
-        if (results.stream().anyMatch(result -> result.state() == FactState.PARTIAL)) return FactState.PARTIAL;
-        if (!results.isEmpty() && results.stream().allMatch(result -> result.state() == FactState.UNSUPPORTED))
-            return FactState.UNSUPPORTED;
-        return FactState.NO_CANDIDATE;
-    }
-
-    private static VerificationLevel evidenceLevel(List<FactEvidence> evidence) {
-        return io.github.nickji2019.kernelsymbolextractor.api.internal.EvidenceIndependence.level(evidence);
-    }
-
-    private static boolean candidatePolicySatisfied(FactQuery<?> query, List<FactEvidence> evidence) {
-        return io.github.nickji2019.kernelsymbolextractor.api.internal.EvidenceIndependence.satisfies(query, evidence);
-    }
-
-    private static VerificationPolicy verification(FactQuery<?> query) {
-        if (query instanceof FactQuery.MemberOffset value) return value.verification();
-        if (query instanceof FactQuery.TypeSize value) return value.verification();
-        if (query instanceof FactQuery.StructLayout value) return value.verification();
-        if (query instanceof FactQuery.EnumValue value) return value.verification();
-        if (query instanceof FactQuery.SymbolLookup value) return value.verification();
-        if (query instanceof FactQuery.SymbolNeighbor value) return value.verification();
-        return ((FactQuery.InitializedObject) query).verification();
-    }
-
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private static SupportingFact<?> supporting(FactQuery<?> query, FactResult<?> result) {
-        return new SupportingFact((FactQuery) query, (FactResult) result);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static <T extends FactValue> FactQuery<T> castQuery(FactQuery<?> query) {
-        return (FactQuery<T>) query;
-    }
-
     public record DependencyNodeKey(FactQuery<?> query) {
-        public DependencyNodeKey { java.util.Objects.requireNonNull(query); }
+        public DependencyNodeKey {
+            java.util.Objects.requireNonNull(query);
+        }
     }
+
     public record ObjectDependencyEdgeKey(FactQuery.InitializedObject owner, FactKind kind) {
         public ObjectDependencyEdgeKey {
             java.util.Objects.requireNonNull(owner);
             java.util.Objects.requireNonNull(kind);
         }
     }
+
     public record ObjectDependencyEdge(ObjectDependencyEdgeKey key, DependencyNodeKey nodeKey) {
         public ObjectDependencyEdge {
             java.util.Objects.requireNonNull(key);

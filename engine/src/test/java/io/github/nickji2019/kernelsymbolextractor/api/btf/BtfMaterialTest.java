@@ -4,13 +4,9 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.SourceReport;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionOperation;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionStep;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import org.junit.jupiter.api.Test;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.ReadOnlyBufferException;
@@ -18,12 +14,13 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
-import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class BtfMaterialTest {
-    @Test void materialRequiresBytesExactlyWhenReady() {
-        BtfData data = BtfData.copyOf(ByteBuffer.wrap(new byte[] {1}));
+    @Test
+    void materialRequiresBytesExactlyWhenReady() {
+        BtfData data = BtfData.copyOf(ByteBuffer.wrap(new byte[]{1}));
         assertThrows(ModelConstructionException.class, () -> new BtfMaterial(SourceKind.RAW_BTF,
                 DetectedFormat.RAW_BTF, BtfTarget.AARCH64_LE, SourceState.READY,
                 new StableCode("btf.ready"), UInt64.fromBits(1), List.of(), null));
@@ -35,8 +32,9 @@ final class BtfMaterialTest {
                 new StableCode("btf.ready"), null, List.of(), data));
     }
 
-    @Test void compressedSourceMayBeSmallerThanExtractedBtf() {
-        BtfData data = BtfData.copyOf(ByteBuffer.wrap(new byte[] {1, 2, 3}));
+    @Test
+    void compressedSourceMayBeSmallerThanExtractedBtf() {
+        BtfData data = BtfData.copyOf(ByteBuffer.wrap(new byte[]{1, 2, 3}));
         BtfMaterial material = new BtfMaterial(SourceKind.ARM64_IMAGE, DetectedFormat.GZIP,
                 BtfTarget.AARCH64_LE, SourceState.READY, new StableCode("btf.ready"),
                 UInt64.fromBits(1), List.of(), data);
@@ -44,7 +42,8 @@ final class BtfMaterialTest {
         assertEquals(UInt64.fromBits(1), material.sourceByteCount());
     }
 
-    @Test void btfDataOwnsCopiedWindow() {
+    @Test
+    void btfDataOwnsCopiedWindow() {
         byte[] bytes = {1, 2, 3};
         ByteBuffer window = ByteBuffer.wrap(bytes).position(1);
         BtfData data = BtfData.copyOf(window);
@@ -55,10 +54,11 @@ final class BtfMaterialTest {
         assertEquals(0, data.asReadOnlyBuffer().position());
         assertEquals(ModelConstructionException.Reason.INVALID_VALUE,
                 assertThrows(ModelConstructionException.class,
-                    () -> BtfData.copyOf(ByteBuffer.allocate(0))).reason());
+                        () -> BtfData.copyOf(ByteBuffer.allocate(0))).reason());
     }
 
-    @Test void btfDataMaxIsJavaIntRepresentationAndFormerLimitPlusOneCopiesValidTableBytes()
+    @Test
+    void btfDataMaxIsJavaIntRepresentationAndFormerLimitPlusOneCopiesValidTableBytes()
             throws NoSuchAlgorithmException {
         assertEquals(Integer.MAX_VALUE, BtfData.MAX_BYTES);
         int formerLimitPlusOne = 134_217_729;
@@ -95,12 +95,14 @@ final class BtfMaterialTest {
         assertArrayEquals(expectedDigest, copyDigest.digest());
     }
 
-    @Test void btfMaterialAndSourceReportPreserveSeventeenImmutableConversionSteps() {
+    @Test
+    void btfMaterialAndSourceReportPreserveSeventeenImmutableConversionSteps() {
         ArrayList<ArtifactConversionStep> steps = new ArrayList<>();
-        for (int i = 0; i < 17; i++) steps.add(new ArtifactConversionStep(
-                ArtifactConversionOperation.IMAGE_BTF_SLICE, UInt64.fromBits(i),
-                UInt64.fromBits(1), DetectedFormat.RAW_BTF, UInt64.fromBits(1)));
-        BtfData data = BtfData.copyOf(ByteBuffer.wrap(new byte[] {1}));
+        for (int i = 0; i < 17; i++)
+            steps.add(new ArtifactConversionStep(
+                    ArtifactConversionOperation.IMAGE_BTF_SLICE, UInt64.fromBits(i),
+                    UInt64.fromBits(1), DetectedFormat.RAW_BTF, UInt64.fromBits(1)));
+        BtfData data = BtfData.copyOf(ByteBuffer.wrap(new byte[]{1}));
         BtfMaterial material = new BtfMaterial(SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
                 BtfTarget.AARCH64_LE, SourceState.READY, new StableCode("btf.ready"),
                 UInt64.fromBits(1), steps, data);
@@ -114,7 +116,8 @@ final class BtfMaterialTest {
         assertThrows(UnsupportedOperationException.class, report.conversionSteps()::clear);
     }
 
-    @Test void byteChunkOwnsReadOnlyWindow() {
+    @Test
+    void byteChunkOwnsReadOnlyWindow() {
         ByteBuffer backing = ByteBuffer.allocate(4).put((byte) 1).put((byte) 2)
                 .put((byte) 3).put((byte) 4).flip();
         ByteBuffer window = backing.asReadOnlyBuffer().position(1).limit(3);
@@ -128,7 +131,8 @@ final class BtfMaterialTest {
                 () -> ByteChunk.copyOf(ByteBuffer.allocate(1)));
     }
 
-    @Test void btfFillBridgeCopiesExactChunksAndDoesNotPublishPartialTables() {
+    @Test
+    void btfFillBridgeCopiesExactChunksAndDoesNotPublishPartialTables() {
         byte[] expected = new byte[ByteChunk.MAX_BYTES + 37];
         for (int i = 0; i < expected.length; i++) expected[i] = (byte) (i * 31 + 7);
         ByteBuffer source = ByteBuffer.wrap(expected).asReadOnlyBuffer();
@@ -151,7 +155,9 @@ final class BtfMaterialTest {
 
         IllegalStateException readerFailure = new IllegalStateException("read failed");
         assertSame(readerFailure, assertThrows(IllegalStateException.class,
-                () -> BtfDataFillBridge.copyFrom(1, (offset, length) -> { throw readerFailure; })));
+                () -> BtfDataFillBridge.copyFrom(1, (offset, length) -> {
+                    throw readerFailure;
+                })));
         assertThrows(ModelConstructionException.class,
                 () -> BtfDataFillBridge.copyFrom(2, (offset, length) ->
                         ByteChunk.copyOf(ByteBuffer.allocate(1).asReadOnlyBuffer())));

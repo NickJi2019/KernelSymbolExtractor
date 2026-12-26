@@ -4,13 +4,16 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
 import io.github.nickji2019.kernelsymbolextractor.api.ObjectReferenceFixtures;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
+import org.junit.jupiter.api.Test;
+
 import java.util.LinkedHashMap;
 import java.util.List;
-import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class CombinedFactReportProjectionBridgeTest {
-    @Test void projectsOnlyExactCallerKeysAndKeepsValidatedIdentityClosure() {
+    @Test
+    void projectsOnlyExactCallerKeysAndKeepsValidatedIdentityClosure() {
         FactQuery.TypeSize query = ObjectReferenceFixtures.QUERY;
         ProviderFactReport direct = ObjectReferenceFixtures.valueReport(query, 24,
                 ProviderKind.BTF, SourceKind.RAW_BTF, DetectedFormat.RAW_BTF);
@@ -26,7 +29,8 @@ final class CombinedFactReportProjectionBridgeTest {
         assertSame(direct.attempts().get(0), projected.attempts().get(0));
     }
 
-    @Test void rejectsMissingExtraOrReorderedCallerKeys() {
+    @Test
+    void rejectsMissingExtraOrReorderedCallerKeys() {
         FactQuery.TypeSize first = ObjectReferenceFixtures.QUERY;
         FactQuery.TypeSize second = FactQuery.typeSize("other", ObjectReferenceFixtures.ONE);
         ProviderFactReport direct = ObjectReferenceFixtures.valueReport(first, 24,
@@ -52,7 +56,8 @@ final class CombinedFactReportProjectionBridgeTest {
                 target, direct.producer(), reordered, direct.attempts(), direct.sources()));
     }
 
-    @Test void ordinaryMergeStillRequiresExactRequestsAndCombinedReportHasNoBridgeMethod() {
+    @Test
+    void ordinaryMergeStillRequiresExactRequestsAndCombinedReportHasNoBridgeMethod() {
         FactQuery.TypeSize query = ObjectReferenceFixtures.QUERY;
         ProviderFactReport direct = ObjectReferenceFixtures.valueReport(query, 24,
                 ProviderKind.BTF, SourceKind.RAW_BTF, DetectedFormat.RAW_BTF);

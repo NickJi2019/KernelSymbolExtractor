@@ -3,15 +3,7 @@ package io.github.nickji2019.kernelsymbolextractor.internal.session
 import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionStep
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
-import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfSymbolTable
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResourcesAccess
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchResourceFailed
 import java.io.IOException
 import java.nio.file.AccessDeniedException
@@ -63,7 +55,8 @@ internal class SourceReader private constructor(
     private fun read(offset: Long, length: Int, classifyDenial: Boolean): ByteChunk {
         checkpoint.check()
         if (length !in 1..ByteChunk.MAX_BYTES || offset < 0 || offset > size ||
-            length.toLong() > size - offset) throw InputFailed(StableCode("input.invalid_range"))
+            length.toLong() > size - offset
+        ) throw InputFailed(StableCode("input.invalid_range"))
         val block = try {
             readBlock(offset, length)
         } catch (fault: PreparedResourcesAccess.ReadFault) {
@@ -71,9 +64,11 @@ internal class SourceReader private constructor(
             when (fault.kind()) {
                 PreparedResourcesAccess.ReadFaultKind.DENIED -> if (classifyDenial)
                     throw OptionalAccessDenied() else throw OptionalReadFailed()
+
                 PreparedResourcesAccess.ReadFaultKind.READ -> throw OptionalReadFailed()
                 PreparedResourcesAccess.ReadFaultKind.SOURCE_CONTRACT ->
                     throw InputFailed(StableCode("input.source_contract"))
+
                 PreparedResourcesAccess.ReadFaultKind.RESOURCE -> throw ScratchResourceFailed()
                 PreparedResourcesAccess.ReadFaultKind.CANCELLED -> {
                     Thread.currentThread().interrupt()
@@ -104,27 +99,35 @@ internal class SourceReader private constructor(
     companion object {
         /** Wraps a lease owned by a longer-lived preparation owner. */
         fun fromLease(lease: ArtifactSource.ReadLease, checkpoint: OperationCheckpoint): SourceReader {
-            val size = try { lease.size() } catch (_: Exception) {
+            val size = try {
+                lease.size()
+            } catch (_: Exception) {
                 throw InputFailed(StableCode("input.source_contract"))
             }
             if (size < 0) throw InputFailed(StableCode("input.source_contract"))
             return SourceReader(size, checkpoint, false) { offset, length -> lease.readFully(offset, length) }
         }
 
-        fun fromPrepared(borrow: PreparedResourcesAccess.CallBorrow, resource: KernelResource,
-            checkpoint: OperationCheckpoint): SourceReader = SourceReader(resource.size(), checkpoint, true) {
-                offset, length -> borrow.readFully(resource, offset, length)
-            }
+        fun fromPrepared(
+            borrow: PreparedResourcesAccess.CallBorrow, resource: KernelResource,
+            checkpoint: OperationCheckpoint
+        ): SourceReader = SourceReader(resource.size(), checkpoint, true) { offset, length ->
+            borrow.readFully(resource, offset, length)
+        }
 
-        fun fromPreparedElfCompanion(borrow: PreparedResourcesAccess.CallBorrow,
+        fun fromPreparedElfCompanion(
+            borrow: PreparedResourcesAccess.CallBorrow,
             table: ElfSymbolTable, sectionIndex: Int, size: Long,
-            checkpoint: OperationCheckpoint): SourceReader = SourceReader(size, checkpoint, true) {
-                offset, length -> borrow.readElfCompanion(table, sectionIndex, offset, length)
-            }
+            checkpoint: OperationCheckpoint
+        ): SourceReader = SourceReader(size, checkpoint, true) { offset, length ->
+            borrow.readElfCompanion(table, sectionIndex, offset, length)
+        }
 
         /** Opens several distinct roots without recursive calls and closes them in reverse order. */
-        fun <T> useAll(sources: List<ArtifactSource>, checkpoint: OperationCheckpoint,
-            operation: (List<SourceReader>) -> T): T {
+        fun <T> useAll(
+            sources: List<ArtifactSource>, checkpoint: OperationCheckpoint,
+            operation: (List<SourceReader>) -> T
+        ): T {
             val leases = ArrayList<ArtifactSource.ReadLease>(sources.size)
             val readers = ArrayList<SourceReader>(sources.size)
             var primary: Throwable? = null
@@ -148,7 +151,9 @@ internal class SourceReader private constructor(
                     } ?: throw InputFailed(StableCode("input.source_contract"))
                     leases.add(lease)
                     checkpoint.check()
-                    val size = try { lease.size() } catch (_: SecurityException) {
+                    val size = try {
+                        lease.size()
+                    } catch (_: SecurityException) {
                         checkpoint.check()
                         throw InputFailed(StableCode("input.source_contract"))
                     } catch (_: Exception) {
@@ -186,10 +191,12 @@ internal class SourceReader private constructor(
             }
         }
 
-        fun <T> use(source: ArtifactSource, checkpoint: OperationCheckpoint,
+        fun <T> use(
+            source: ArtifactSource, checkpoint: OperationCheckpoint,
             classifyAccessDenial: Boolean = false,
             cleanupFailureDominates: Boolean = false,
-            operation: (SourceReader) -> T): T {
+            operation: (SourceReader) -> T
+        ): T {
             checkpoint.check()
             val lease = try {
                 source.openRead()
@@ -211,7 +218,9 @@ internal class SourceReader private constructor(
             var primary: Throwable? = null
             try {
                 checkpoint.check()
-                val size = try { lease.size() } catch (_: SecurityException) {
+                val size = try {
+                    lease.size()
+                } catch (_: SecurityException) {
                     checkpoint.check()
                     if (classifyAccessDenial) throw OptionalAccessDenied()
                     throw InputFailed(StableCode("input.source_contract"))

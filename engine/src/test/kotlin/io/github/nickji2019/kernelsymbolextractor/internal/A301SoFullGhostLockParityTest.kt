@@ -1,28 +1,23 @@
 package io.github.nickji2019.kernelsymbolextractor.internal
 
-import io.github.nickji2019.kernelsymbolextractor.PreparedAnalyzerTestSupport;
+import io.github.nickji2019.kernelsymbolextractor.PreparedAnalyzerTestSupport
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue
-import io.github.nickji2019.kernelsymbolextractor.api.fact.InitializedValue
-import io.github.nickji2019.kernelsymbolextractor.api.fact.MemberResult
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource
 import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Assumptions.assumeTrue
-import org.junit.jupiter.api.Test
 
 /** Real boot to production-profile acceptance gate; missing caller rules remain visible. */
 internal class A301SoFullGhostLockParityTest {
@@ -36,6 +31,7 @@ internal class A301SoFullGhostLockParityTest {
                 file.readFully(bytes)
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
             }
+
             override fun close() = file.close()
         }
     }
@@ -77,16 +73,18 @@ internal class A301SoFullGhostLockParityTest {
         is InitializedValue.IntegerValue -> value.bits().toBits()
         is InitializedValue.StructValue -> {
             val array = ((value.members().single().read() as MemberResult.Value).value()
-                as InitializedValue.ArrayValue)
+                    as InitializedValue.ArrayValue)
             check(array.elements().size == 2)
             array.elements().foldIndexed(0L) { index, acc, item ->
                 acc or ((item as InitializedValue.IntegerValue).bits().toBits() shl (index * 32))
             }
         }
+
         else -> error("Unusable initialized value: $value")
     }
 
-    @Test fun completeRealBootProjectionMustEqualProductionProfile() {
+    @Test
+    fun completeRealBootProjectionMustEqualProductionProfile() {
         val imageText = System.getenv("KSE_TEST_BOOT_IMAGE")
         val profileText = System.getenv("KSE_GHOSTLOCK_PROFILE")
         assumeTrue(imageText != null && profileText != null)
@@ -102,27 +100,33 @@ internal class A301SoFullGhostLockParityTest {
                 digest.update(bytes, 0, count)
             }
         }
-        assertEquals("5f250c28ecee017fb956180a93a1fc6a22dedb6ecaaad7a6c0f513d3dc202027",
+        assertEquals(
+            "5f250c28ecee017fb956180a93a1fc6a22dedb6ecaaad7a6c0f513d3dc202027",
             digest.digest().joinToString("") { "%02x".format(it) })
         val expected = productionValues(profile)
 
         val policy = VerificationPolicy.RequireIndependentFamilies(1)
         val queries = linkedMapOf<String, FactQuery<*>>()
-        for (field in listOf("prio", "normal_prio", "sched_task_group", "pi_lock",
+        for (field in listOf(
+            "prio", "normal_prio", "sched_task_group", "pi_lock",
             "pi_waiters", "pi_top_task", "pi_blocked_on", "pid", "tgid", "atomic_flags",
-            "real_cred", "cred", "comm", "tasks", "seccomp"))
+            "real_cred", "cred", "comm", "tasks", "seccomp"
+        ))
             queries["task_struct.$field"] = FactQuery.memberOffset("task_struct", listOf(field), policy)
         queries["route.multicast_waiter.task_offset"] = FactQuery.memberOffset(
-            "rt_mutex_waiter", listOf("task"), policy)
+            "rt_mutex_waiter", listOf("task"), policy
+        )
         queries["route.multicast_waiter.lock_offset"] = FactQuery.memberOffset(
-            "rt_mutex_waiter", listOf("lock"), policy)
+            "rt_mutex_waiter", listOf("lock"), policy
+        )
         queries["cred.copy_size"] = FactQuery.typeSize("cred", policy)
         for ((key, symbol) in linkedMapOf(
             "init_task" to "init_task", "init_cred" to "init_cred",
             "empty_zero_page" to "empty_zero_page", "root_task_group" to "root_task_group",
             "selinux_enforcing" to "selinux_state", "selinux_blob_sizes" to "selinux_blob_sizes",
             "security_hook_heads" to "security_hook_heads",
-            "slide_nfulnl_logger" to "nfulnl_logger", "slide_boot_id" to "sysctl_bootid"))
+            "slide_nfulnl_logger" to "nfulnl_logger", "slide_boot_id" to "sysctl_bootid"
+        ))
             queries["offset.$key"] = FactQuery.symbol(symbol, AddressSpace.TEXT_RELATIVE, policy)
         val directKeys = queries.keys.toList()
         val objectQuery = FactQuery.initializedObject("init_cred", "cred", policy)
@@ -131,8 +135,10 @@ internal class A301SoFullGhostLockParityTest {
         val symbolQuery = FactQuery.symbol("init_cred", AddressSpace.TEXT_RELATIVE, policy)
         val request = AnalysisRequest.of(*(queries.values + listOf(layoutQuery, symbolQuery)).toTypedArray())
         val boot = source(image)
-        val outcome = PreparedAnalyzerTestSupport.analyze(request,
-            listOf(KernelInput.androidBoot(boot, BtfTarget.AARCH64_LE, UInt64.fromBits(0))), emptyList())
+        val outcome = PreparedAnalyzerTestSupport.analyze(
+            request,
+            listOf(KernelInput.androidBoot(boot, BtfTarget.AARCH64_LE, UInt64.fromBits(0))), emptyList()
+        )
         val report = (outcome as ExtractionOutcome.Completed).report()
         val computed = linkedMapOf<String, String>()
         for (key in directKeys) {

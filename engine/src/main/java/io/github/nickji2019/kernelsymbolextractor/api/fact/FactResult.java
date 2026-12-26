@@ -3,6 +3,7 @@ package io.github.nickji2019.kernelsymbolextractor.api.fact;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import java.util.List;
 
 /**
@@ -20,28 +21,30 @@ import java.util.List;
  * Inspect {@link #recoveredCandidates()} for observations retained from
  * damaged input and {@link #diagnostics()} for details.
  *
- * @param <T> the value type declared by the query
- * @param state the query's outcome after accounting for supporting facts
- * @param complete whether coverage is complete for this query and its supporting facts
- * @param candidates distinct values and their evidence, with no preference implied by order
- * @param attempts query-specific records of provider, source or missing-input outcomes
- * @param diagnostics distinct diagnostic codes, including those from supporting facts
- * @param supportingFacts results used to derive or explain this result
+ * @param <T>                 the value type declared by the query
+ * @param state               the query's outcome after accounting for supporting facts
+ * @param complete            whether coverage is complete for this query and its supporting facts
+ * @param candidates          distinct values and their evidence, with no preference implied by order
+ * @param attempts            query-specific records of provider, source or missing-input outcomes
+ * @param diagnostics         distinct diagnostic codes, including those from supporting facts
+ * @param supportingFacts     results used to derive or explain this result
  * @param recoveredCandidates observations retained with their recovery and damage information
  */
 public record FactResult<T extends FactValue>(FactState state, boolean complete,
-        List<ValueCandidate<T>> candidates, List<FactAttempt> attempts,
-        List<StableCode> diagnostics, List<SupportingFact<?>> supportingFacts,
-        List<RecoveredCandidate<T>> recoveredCandidates) {
+                                              List<ValueCandidate<T>> candidates, List<FactAttempt> attempts,
+                                              List<StableCode> diagnostics, List<SupportingFact<?>> supportingFacts,
+                                              List<RecoveredCandidate<T>> recoveredCandidates) {
     public FactResult(FactState state, boolean complete, List<ValueCandidate<T>> candidates,
-            List<FactAttempt> attempts, List<StableCode> diagnostics) {
+                      List<FactAttempt> attempts, List<StableCode> diagnostics) {
         this(state, complete, candidates, attempts, diagnostics, List.of(), List.of());
     }
+
     public FactResult(FactState state, boolean complete, List<ValueCandidate<T>> candidates,
-            List<FactAttempt> attempts, List<StableCode> diagnostics,
-            List<SupportingFact<?>> supportingFacts) {
+                      List<FactAttempt> attempts, List<StableCode> diagnostics,
+                      List<SupportingFact<?>> supportingFacts) {
         this(state, complete, candidates, attempts, diagnostics, supportingFacts, List.of());
     }
+
     public FactResult {
         ModelSupport.require(state, "state");
         candidates = ModelSupport.copyList(candidates, "candidates");
@@ -77,10 +80,10 @@ public record FactResult<T extends FactValue>(FactState state, boolean complete,
         boolean supportedConflict = hiddenConflict;
         if (!uniqueValues || state == FactState.VALUE && candidates.size() != 1
                 || state == FactState.CONFLICT && !(candidates.size() >= 2
-                        || !complete && supportedConflict)
+                || !complete && supportedConflict)
                 || (state == FactState.NO_CANDIDATE || state == FactState.UNSUPPORTED) && !candidates.isEmpty()
                 || (state == FactState.FAILED || state == FactState.INVALID || state == FactState.UNSUPPORTED)
-                        && complete
+                && complete
                 || state == FactState.PARTIAL && (complete || !candidates.isEmpty()))
             throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "result");
     }
@@ -90,11 +93,20 @@ public record FactResult<T extends FactValue>(FactState state, boolean complete,
      * A recovered observation alone cannot satisfy this check.
      *
      * @return true only for a complete {@link FactState#VALUE} result whose sole
-     *         candidate satisfies the policy
+     * candidate satisfies the policy
      */
     public boolean usable() {
         return state == FactState.VALUE && complete && !candidates.isEmpty() && candidates.get(0).policySatisfied();
     }
-    @Override public boolean equals(Object other) { return SupportStructure.graphEquals(this, other); }
-    @Override public int hashCode() { return SupportStructure.graphHash(this, () -> {}); }
+
+    @Override
+    public boolean equals(Object other) {
+        return SupportStructure.graphEquals(this, other);
+    }
+
+    @Override
+    public int hashCode() {
+        return SupportStructure.graphHash(this, () -> {
+        });
+    }
 }

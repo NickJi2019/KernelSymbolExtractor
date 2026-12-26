@@ -1,29 +1,9 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionOperation;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionStep;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTable;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.CoordinateMapping;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfCodeRegion;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfDataRegion;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfSymbolTable;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.EmbeddedKallsymsTable;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.IomemText;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SymbolText;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import org.junit.jupiter.api.Test;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -34,93 +14,150 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 final class KernelResourcesElfVmlinuxTest {
     private static final long SIZE = 173_513_248L;
     private static final String SHA = "7569135032c26cf8035dfaf62993508610d7c996288b42f24bc54787072f357b";
-    private record SectionOracle(int index, Class<? extends KernelResource> type, String name,
-            long offset, long size, long address, DetectedFormat outputFormat,
-            ArtifactConversionOperation operation) {}
+    // Fixed directly from the pinned llvm-readelf -SW output, not from the prepared views.
+    private static final List<SectionOracle> GKI_SECTIONS = List.of(
+            section(1, ElfCodeRegion.class, ".head.text", 0x10000, 0x10000, 0xffffffc080000000L, DetectedFormat.ELF_CODE_REGION),
+            section(2, ElfCodeRegion.class, ".text", 0x20000, 0x102c000, 0xffffffc080010000L, DetectedFormat.ELF_CODE_REGION),
+            section(3, ElfDataRegion.class, ".rodata", 0x1050000, 0x5cffd4, 0xffffffc081040000L, DetectedFormat.ELF_DATA_REGION),
+            section(5, ElfDataRegion.class, ".pci_fixup", 0x161ffe0, 0x2b90, 0xffffffc08160ffe0L, DetectedFormat.ELF_DATA_REGION),
+            section(7, ElfDataRegion.class, "__ksymtab", 0x1622b70, 0x91f8, 0xffffffc081612b70L, DetectedFormat.ELF_DATA_REGION),
+            section(8, ElfDataRegion.class, "__ksymtab_gpl", 0x162bd68, 0xdca4, 0xffffffc08161bd68L, DetectedFormat.ELF_DATA_REGION),
+            section(9, ElfDataRegion.class, "__kcrctab", 0x1639a0c, 0x30a8, 0xffffffc081629a0cL, DetectedFormat.ELF_DATA_REGION),
+            section(10, ElfDataRegion.class, "__kcrctab_gpl", 0x163cab4, 0x498c, 0xffffffc08162cab4L, DetectedFormat.ELF_DATA_REGION),
+            section(11, ElfDataRegion.class, "__ksymtab_strings", 0x1641440, 0x2cdb8, 0xffffffc081631440L, DetectedFormat.ELF_DATA_REGION),
+            section(13, ElfDataRegion.class, "__param", 0x166e1f8, 0x3bb0, 0xffffffc08165e1f8L, DetectedFormat.ELF_DATA_REGION),
+            section(14, ElfDataRegion.class, "__modver", 0x1671da8, 0x3a8, 0xffffffc081661da8L, DetectedFormat.ELF_DATA_REGION),
+            section(15, ElfDataRegion.class, "__ex_table", 0x1672150, 0x30e4, 0xffffffc081662150L, DetectedFormat.ELF_DATA_REGION),
+            section(17, BtfTable.class, ".BTF", 0x1675288, 0x59945d, 0xffffffc081665288L, DetectedFormat.RAW_BTF),
+            section(18, ElfDataRegion.class, ".BTF_ids", 0x1c0e6e8, 0xa7c, 0xffffffc081bfe6e8L, DetectedFormat.ELF_DATA_REGION),
+            section(19, ElfDataRegion.class, ".hyp.rodata", 0x1c10000, 0x6000, 0xffffffc081c00000L, DetectedFormat.ELF_DATA_REGION),
+            section(20, ElfDataRegion.class, ".got", 0x1c16000, 0x68, 0xffffffc081c06000L, DetectedFormat.ELF_DATA_REGION),
+            section(21, ElfDataRegion.class, ".rodata.hyp_events", 0x1c16068, 0x288, 0xffffffc081c06068L, DetectedFormat.ELF_DATA_REGION),
+            section(23, ElfCodeRegion.class, ".rodata.text", 0x1c16800, 0x5800, 0xffffffc081c06800L, DetectedFormat.ELF_CODE_REGION),
+            section(24, ElfCodeRegion.class, ".init.text", 0x1c20000, 0x61ad8, 0xffffffc081c10000L, DetectedFormat.ELF_CODE_REGION),
+            section(25, ElfCodeRegion.class, ".exit.text", 0x1c81ad8, 0x6de4, 0xffffffc081c71ad8L, DetectedFormat.ELF_CODE_REGION),
+            section(26, ElfDataRegion.class, ".altinstructions", 0x1c888bc, 0x56bc8, 0xffffffc081c788bcL, DetectedFormat.ELF_DATA_REGION),
+            section(27, ElfDataRegion.class, ".eh_frame", 0x1cdf488, 0x2ea600, 0xffffffc081ccf488L, DetectedFormat.ELF_DATA_REGION),
+            section(28, ElfDataRegion.class, ".init.data", 0x1fd5000, 0x1eee8, 0xffffffc081fc5000L, DetectedFormat.ELF_DATA_REGION),
+            section(29, ElfDataRegion.class, ".data..percpu", 0x1ff4000, 0x15828, 0xffffffc081fe4000L, DetectedFormat.ELF_DATA_REGION),
+            section(30, ElfDataRegion.class, ".hyp.data..percpu", 0x200a000, 0x4250, 0xffffffc081ffa000L, DetectedFormat.ELF_DATA_REGION),
+            section(31, ElfDataRegion.class, ".hyp.reloc", 0x200e250, 0x6d4, 0xffffffc081ffe250L, DetectedFormat.ELF_DATA_REGION),
+            section(34, ElfDataRegion.class, ".data", 0x2020000, 0x1d3f70, 0xffffffc082010000L, DetectedFormat.ELF_DATA_REGION),
+            section(35, ElfDataRegion.class, "__bug_table", 0x21f3f70, 0x25c44, 0xffffffc0821e3f70L, DetectedFormat.ELF_DATA_REGION),
+            section(36, ElfDataRegion.class, ".hyp.data", 0x2219bb8, 0x1448, 0xffffffc082209bb8L, DetectedFormat.ELF_DATA_REGION),
+            section(37, ElfDataRegion.class, ".mmuoff.data.write", 0x221b000, 8, 0xffffffc08220b000L, DetectedFormat.ELF_DATA_REGION),
+            section(38, ElfDataRegion.class, ".mmuoff.data.read", 0x221b800, 8, 0xffffffc08220b800L, DetectedFormat.ELF_DATA_REGION),
+            section(39, ElfDataRegion.class, ".pecoff_edata_padding", 0x221b808, 0x1f8, 0xffffffc08220b808L, DetectedFormat.ELF_DATA_REGION),
+            section(54, ElfSymbolTable.class, ".symtab", 0x977bbc8, 0x90e400, 0, DetectedFormat.ELF_SYMBOL_TABLE));
+    // Literal first eight bytes for every oracle view, captured from the pinned input independently.
+    private static final Map<Integer, String> GKI_FIRST_EIGHT = Map.ofEntries(
+            Map.entry(1, "4d5a40fa192c7014"), Map.entry(2, "226a57f33f2303d5"),
+            Map.entry(3, "696e697463616c6c"), Map.entry(5, "8680ffff00020000"),
+            Map.entry(7, "588f04ff0ea60400"), Map.entry(8, "50c0c1ffdff80100"),
+            Map.entry(9, "4f4b360c7a10c1c7"), Map.entry(10, "6f8c1d23036f4bd9"),
+            Map.entry(11, "5f5f747261636570"), Map.entry(13, "09000481c0ffffff"),
+            Map.entry(14, "1a155681c0ffffff"), Map.entry(15, "183e9bfe183e9bfe"),
+            Map.entry(17, "9feb010018000000"), Map.entry(18, "b527000002000000"),
+            Map.entry(19, "ffffffffffffffff"), Map.entry(20, "34526681c0ffffff"),
+            Map.entry(21, "6879705f656e7465"), Map.entry(23, "0000000000000000"),
+            Map.entry(24, "ee931d42283000d0"), Map.entry(25, "0c6740a53f2303d5"),
+            Map.entry(26, "98bd39fe28c839fe"), Map.entry(27, "1000000000000000"),
+            Map.entry(28, "0000000000000000"), Map.entry(29, "00080180c0ffffff"),
+            Map.entry(30, "0000000000000000"), Map.entry(31, "f036c0fffc36c0ff"),
+            Map.entry(34, "0000000000000000"), Map.entry(35, "00c8a2ff33393eff"),
+            Map.entry(36, "0000000000000000"), Map.entry(37, "0000000000000000"),
+            Map.entry(38, "ffffffffffffffff"), Map.entry(39, "0000000000000000"),
+            Map.entry(54, "0000000000000000"));
+
     private static SectionOracle section(int index, Class<? extends KernelResource> type, String name,
-            long offset, long size, long address, DetectedFormat format) {
+                                         long offset, long size, long address, DetectedFormat format) {
         return new SectionOracle(index, type, name, offset, size, address, format,
                 type == BtfTable.class ? ArtifactConversionOperation.ELF_BTF_SECTION
                         : ArtifactConversionOperation.ELF_SECTION_SLICE);
     }
-    // Fixed directly from the pinned llvm-readelf -SW output, not from the prepared views.
-    private static final List<SectionOracle> GKI_SECTIONS = List.of(
-            section(1,ElfCodeRegion.class,".head.text",0x10000,0x10000,0xffffffc080000000L,DetectedFormat.ELF_CODE_REGION),
-            section(2,ElfCodeRegion.class,".text",0x20000,0x102c000,0xffffffc080010000L,DetectedFormat.ELF_CODE_REGION),
-            section(3,ElfDataRegion.class,".rodata",0x1050000,0x5cffd4,0xffffffc081040000L,DetectedFormat.ELF_DATA_REGION),
-            section(5,ElfDataRegion.class,".pci_fixup",0x161ffe0,0x2b90,0xffffffc08160ffe0L,DetectedFormat.ELF_DATA_REGION),
-            section(7,ElfDataRegion.class,"__ksymtab",0x1622b70,0x91f8,0xffffffc081612b70L,DetectedFormat.ELF_DATA_REGION),
-            section(8,ElfDataRegion.class,"__ksymtab_gpl",0x162bd68,0xdca4,0xffffffc08161bd68L,DetectedFormat.ELF_DATA_REGION),
-            section(9,ElfDataRegion.class,"__kcrctab",0x1639a0c,0x30a8,0xffffffc081629a0cL,DetectedFormat.ELF_DATA_REGION),
-            section(10,ElfDataRegion.class,"__kcrctab_gpl",0x163cab4,0x498c,0xffffffc08162cab4L,DetectedFormat.ELF_DATA_REGION),
-            section(11,ElfDataRegion.class,"__ksymtab_strings",0x1641440,0x2cdb8,0xffffffc081631440L,DetectedFormat.ELF_DATA_REGION),
-            section(13,ElfDataRegion.class,"__param",0x166e1f8,0x3bb0,0xffffffc08165e1f8L,DetectedFormat.ELF_DATA_REGION),
-            section(14,ElfDataRegion.class,"__modver",0x1671da8,0x3a8,0xffffffc081661da8L,DetectedFormat.ELF_DATA_REGION),
-            section(15,ElfDataRegion.class,"__ex_table",0x1672150,0x30e4,0xffffffc081662150L,DetectedFormat.ELF_DATA_REGION),
-            section(17,BtfTable.class,".BTF",0x1675288,0x59945d,0xffffffc081665288L,DetectedFormat.RAW_BTF),
-            section(18,ElfDataRegion.class,".BTF_ids",0x1c0e6e8,0xa7c,0xffffffc081bfe6e8L,DetectedFormat.ELF_DATA_REGION),
-            section(19,ElfDataRegion.class,".hyp.rodata",0x1c10000,0x6000,0xffffffc081c00000L,DetectedFormat.ELF_DATA_REGION),
-            section(20,ElfDataRegion.class,".got",0x1c16000,0x68,0xffffffc081c06000L,DetectedFormat.ELF_DATA_REGION),
-            section(21,ElfDataRegion.class,".rodata.hyp_events",0x1c16068,0x288,0xffffffc081c06068L,DetectedFormat.ELF_DATA_REGION),
-            section(23,ElfCodeRegion.class,".rodata.text",0x1c16800,0x5800,0xffffffc081c06800L,DetectedFormat.ELF_CODE_REGION),
-            section(24,ElfCodeRegion.class,".init.text",0x1c20000,0x61ad8,0xffffffc081c10000L,DetectedFormat.ELF_CODE_REGION),
-            section(25,ElfCodeRegion.class,".exit.text",0x1c81ad8,0x6de4,0xffffffc081c71ad8L,DetectedFormat.ELF_CODE_REGION),
-            section(26,ElfDataRegion.class,".altinstructions",0x1c888bc,0x56bc8,0xffffffc081c788bcL,DetectedFormat.ELF_DATA_REGION),
-            section(27,ElfDataRegion.class,".eh_frame",0x1cdf488,0x2ea600,0xffffffc081ccf488L,DetectedFormat.ELF_DATA_REGION),
-            section(28,ElfDataRegion.class,".init.data",0x1fd5000,0x1eee8,0xffffffc081fc5000L,DetectedFormat.ELF_DATA_REGION),
-            section(29,ElfDataRegion.class,".data..percpu",0x1ff4000,0x15828,0xffffffc081fe4000L,DetectedFormat.ELF_DATA_REGION),
-            section(30,ElfDataRegion.class,".hyp.data..percpu",0x200a000,0x4250,0xffffffc081ffa000L,DetectedFormat.ELF_DATA_REGION),
-            section(31,ElfDataRegion.class,".hyp.reloc",0x200e250,0x6d4,0xffffffc081ffe250L,DetectedFormat.ELF_DATA_REGION),
-            section(34,ElfDataRegion.class,".data",0x2020000,0x1d3f70,0xffffffc082010000L,DetectedFormat.ELF_DATA_REGION),
-            section(35,ElfDataRegion.class,"__bug_table",0x21f3f70,0x25c44,0xffffffc0821e3f70L,DetectedFormat.ELF_DATA_REGION),
-            section(36,ElfDataRegion.class,".hyp.data",0x2219bb8,0x1448,0xffffffc082209bb8L,DetectedFormat.ELF_DATA_REGION),
-            section(37,ElfDataRegion.class,".mmuoff.data.write",0x221b000,8,0xffffffc08220b000L,DetectedFormat.ELF_DATA_REGION),
-            section(38,ElfDataRegion.class,".mmuoff.data.read",0x221b800,8,0xffffffc08220b800L,DetectedFormat.ELF_DATA_REGION),
-            section(39,ElfDataRegion.class,".pecoff_edata_padding",0x221b808,0x1f8,0xffffffc08220b808L,DetectedFormat.ELF_DATA_REGION),
-            section(54,ElfSymbolTable.class,".symtab",0x977bbc8,0x90e400,0,DetectedFormat.ELF_SYMBOL_TABLE));
-    // Literal first eight bytes for every oracle view, captured from the pinned input independently.
-    private static final Map<Integer, String> GKI_FIRST_EIGHT = Map.ofEntries(
-            Map.entry(1,"4d5a40fa192c7014"), Map.entry(2,"226a57f33f2303d5"),
-            Map.entry(3,"696e697463616c6c"), Map.entry(5,"8680ffff00020000"),
-            Map.entry(7,"588f04ff0ea60400"), Map.entry(8,"50c0c1ffdff80100"),
-            Map.entry(9,"4f4b360c7a10c1c7"), Map.entry(10,"6f8c1d23036f4bd9"),
-            Map.entry(11,"5f5f747261636570"), Map.entry(13,"09000481c0ffffff"),
-            Map.entry(14,"1a155681c0ffffff"), Map.entry(15,"183e9bfe183e9bfe"),
-            Map.entry(17,"9feb010018000000"), Map.entry(18,"b527000002000000"),
-            Map.entry(19,"ffffffffffffffff"), Map.entry(20,"34526681c0ffffff"),
-            Map.entry(21,"6879705f656e7465"), Map.entry(23,"0000000000000000"),
-            Map.entry(24,"ee931d42283000d0"), Map.entry(25,"0c6740a53f2303d5"),
-            Map.entry(26,"98bd39fe28c839fe"), Map.entry(27,"1000000000000000"),
-            Map.entry(28,"0000000000000000"), Map.entry(29,"00080180c0ffffff"),
-            Map.entry(30,"0000000000000000"), Map.entry(31,"f036c0fffc36c0ff"),
-            Map.entry(34,"0000000000000000"), Map.entry(35,"00c8a2ff33393eff"),
-            Map.entry(36,"0000000000000000"), Map.entry(37,"0000000000000000"),
-            Map.entry(38,"ffffffffffffffff"), Map.entry(39,"0000000000000000"),
-            Map.entry(54,"0000000000000000"));
 
-    @Test void elfFactoryAndPermittedResourceTypesAreClosed() {
-        ArtifactSource source = () -> { throw new AssertionError("must not open"); };
+    private static int sectionIndex(KernelResource resource) {
+        if (resource instanceof BtfTable value) return value.sectionIndex().orElseThrow();
+        if (resource instanceof ElfSymbolTable value) return value.sectionIndex();
+        if (resource instanceof ElfCodeRegion value) return value.sectionIndex();
+        return ((ElfDataRegion) resource).sectionIndex();
+    }
+
+    private static ArtifactSource fileSource(Path path, java.util.concurrent.atomic.AtomicInteger opens,
+                                             java.util.concurrent.atomic.AtomicInteger closes) {
+        return () -> {
+            opens.incrementAndGet();
+            FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
+            long length = channel.size();
+            return new ArtifactSource.ReadLease() {
+                public long size() {
+                    return length;
+                }
+
+                public ByteChunk readFully(long offset, int count) throws IOException {
+                    if (offset < 0 || count < 1 || offset > length - count) throw new IOException("range");
+                    ByteBuffer buffer = ByteBuffer.allocate(count);
+                    while (buffer.hasRemaining()) {
+                        int read = channel.read(buffer, offset + buffer.position());
+                        if (read < 0) throw new IOException("short file");
+                    }
+                    buffer.flip();
+                    return ByteChunk.copyOf(buffer.asReadOnlyBuffer());
+                }
+
+                public void close() throws IOException {
+                    try {
+                        channel.close();
+                    } finally {
+                        closes.incrementAndGet();
+                    }
+                }
+            };
+        };
+    }
+
+    private static byte[] readFile(Path path, long offset, int count) throws IOException {
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+            ByteBuffer buffer = ByteBuffer.allocate(count);
+            while (buffer.hasRemaining()) channel.read(buffer, offset + buffer.position());
+            return buffer.array();
+        }
+    }
+
+    private static byte[] bytes(ByteChunk chunk) {
+        ByteBuffer buffer = chunk.asReadOnlyBuffer();
+        byte[] result = new byte[buffer.remaining()];
+        buffer.get(result);
+        return result;
+    }
+
+    @Test
+    void elfFactoryAndPermittedResourceTypesAreClosed() {
+        ArtifactSource source = () -> {
+            throw new AssertionError("must not open");
+        };
         KernelSource selected = KernelSource.elfVmlinux(source);
         assertEquals(SourceKind.ELF_VMLINUX, selected.kind());
         assertSame(source, selected.source());
         assertTrue(selected.btfTarget().isEmpty());
         assertTrue(selected.addressSpace().isEmpty());
-        assertArrayEquals(new Class<?>[] { Arm64Image.class, BtfTable.class, SymbolText.class,
-                ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class },
+        assertArrayEquals(new Class<?>[]{Arm64Image.class, BtfTable.class, SymbolText.class,
+                        ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class},
                 KernelResource.class.getPermittedSubclasses());
         assertEquals(0, ElfSymbolTable.class.getConstructors().length);
         assertEquals(0, ElfCodeRegion.class.getConstructors().length);
         assertEquals(0, ElfDataRegion.class.getConstructors().length);
     }
 
-    @Test void internalSymbolCompanionIsAbsentFromPublishedJavadocs() throws Exception {
+    @Test
+    void internalSymbolCompanionIsAbsentFromPublishedJavadocs() throws Exception {
         String artifact = System.getProperty("kse.main.javadoc.jar");
         assertNotNull(artifact);
         try (java.util.jar.JarFile archive = new java.util.jar.JarFile(artifact)) {
@@ -128,7 +165,8 @@ final class KernelResourcesElfVmlinuxTest {
         }
     }
 
-    @Test void realGkiPreparesAllThirtyThreeViewsAgainstReadelfOracle() throws Exception {
+    @Test
+    void realGkiPreparesAllThirtyThreeViewsAgainstReadelfOracle() throws Exception {
         Path defaultInputDirectory = Files.isDirectory(Path.of("build/test-input"))
                 ? Path.of("build/test-input") : Path.of("../build/test-input");
         Path directory = Path.of(System.getProperty("kse.test.input.dir", defaultInputDirectory.toString()))
@@ -138,7 +176,8 @@ final class KernelResourcesElfVmlinuxTest {
         long actualSize = Files.size(path);
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try (var input = Files.newInputStream(path)) {
-            byte[] block = new byte[1 << 20]; int count;
+            byte[] block = new byte[1 << 20];
+            int count;
             while ((count = input.read(block)) >= 0) if (count > 0) digest.update(block, 0, count);
         }
         String actualSha = HexFormat.of().formatHex(digest.digest());
@@ -172,11 +211,11 @@ final class KernelResourcesElfVmlinuxTest {
                     28, 29, 30, 31, 34, 35, 36, 37, 38, 39), resources.stream()
                     .filter(ElfDataRegion.class::isInstance).map(r -> ((ElfDataRegion) r).sectionIndex()).toList());
             Map<Integer, long[]> fixed = Map.of(
-                    2, new long[] { 0x020000L, 0x102c000L, 0xffffffc080010000L },
-                    3, new long[] { 0x1050000L, 0x5cffd4L, 0xffffffc081040000L },
-                    17, new long[] { 23_548_552L, 5_870_685L, 0 },
-                    34, new long[] { 0x2020000L, 0x1d3f70L, 0xffffffc082010000L },
-                    54, new long[] { 0x977bbc8L, 0x90e400L, 0 });
+                    2, new long[]{0x020000L, 0x102c000L, 0xffffffc080010000L},
+                    3, new long[]{0x1050000L, 0x5cffd4L, 0xffffffc081040000L},
+                    17, new long[]{23_548_552L, 5_870_685L, 0},
+                    34, new long[]{0x2020000L, 0x1d3f70L, 0xffffffc082010000L},
+                    54, new long[]{0x977bbc8L, 0x90e400L, 0});
             assertEquals(List.of(2, 3, 17, 34, 54), fixed.keySet().stream().sorted().toList());
             assertEquals(GKI_SECTIONS.stream().map(SectionOracle::index).toList(), resources.stream()
                     .map(KernelResourcesElfVmlinuxTest::sectionIndex).toList());
@@ -215,40 +254,48 @@ final class KernelResourcesElfVmlinuxTest {
                 assertEquals(UInt64.fromBits(0), exact.outputOffset());
                 assertEquals(UInt64.fromBits(expected.size()), exact.length());
                 if (resource.size() >= 16) {
-                    long[] starts = { 0, resource.size() / 2 - 8, resource.size() - 16 };
-                    for (long start : starts) assertArrayEquals(readFile(path, expected.offset() + start, 16),
-                            bytes(resource.readFully(start, 16)), "independent window for section " + expected.index());
+                    long[] starts = {0, resource.size() / 2 - 8, resource.size() - 16};
+                    for (long start : starts)
+                        assertArrayEquals(readFile(path, expected.offset() + start, 16),
+                                bytes(resource.readFully(start, 16)), "independent window for section " + expected.index());
                 }
             }
             for (KernelResource resource : resources) {
                 assertSame(source, resource.origin().root());
                 assertEquals(SourceKind.ELF_VMLINUX, resource.origin().sourceKind());
-                int index; long offset; long size; long address = 0;
+                int index;
+                long offset;
+                long size;
+                long address = 0;
                 if (resource instanceof BtfTable btf) {
                     index = btf.sectionIndex().orElseThrow();
                     assertEquals(BtfTarget.AARCH64_LE, btf.target());
                     assertEquals(Endianness.LITTLE, btf.endianness());
                 } else if (resource instanceof ElfSymbolTable symbols) {
-                    index = symbols.sectionIndex(); assertEquals(183, symbols.elfMachine());
+                    index = symbols.sectionIndex();
+                    assertEquals(183, symbols.elfMachine());
                     assertEquals(AddressSpace.STATIC_VIRTUAL, symbols.addressSpace());
                     assertEquals(".symtab", symbols.sectionName());
                 } else if (resource instanceof ElfCodeRegion code) {
-                    index = code.sectionIndex(); address = code.sectionVirtualAddress().toBits();
+                    index = code.sectionIndex();
+                    address = code.sectionVirtualAddress().toBits();
                     assertEquals(183, code.elfMachine());
                 } else {
                     ElfDataRegion data = assertInstanceOf(ElfDataRegion.class, resource);
-                    index = data.sectionIndex(); address = data.sectionVirtualAddress().toBits();
+                    index = data.sectionIndex();
+                    address = data.sectionVirtualAddress().toBits();
                     assertEquals(183, data.elfMachine());
                 }
                 long[] expected = fixed.get(index);
                 if (expected != null) {
-                    offset = expected[0]; size = expected[1];
+                    offset = expected[0];
+                    size = expected[1];
                     assertEquals(offset, resource.origin().sourceOffset().toBits(), "section " + index + " offset");
                     assertEquals(size, resource.origin().sourceLength().toBits(), "section " + index + " size");
                     if (expected[2] != 0) assertEquals(expected[2], address, "section " + index + " address");
                 }
                 long viewSize = resource.size();
-                long[] windows = { 0, Math.max(0, viewSize / 2 - 11), Math.max(0, viewSize - 16) };
+                long[] windows = {0, Math.max(0, viewSize / 2 - 11), Math.max(0, viewSize - 16)};
                 for (long relative : windows) {
                     if (viewSize < 16) continue;
                     long rootOffset = resource.origin().sourceOffset().toBits() + relative;
@@ -261,47 +308,15 @@ final class KernelResourcesElfVmlinuxTest {
                 assertEquals(resource.origin().sourceOffset(), step.inputOffset());
                 assertEquals(resource.origin().sourceLength(), step.inputLength());
             }
-        } finally { owner.close(); }
+        } finally {
+            owner.close();
+        }
         assertEquals(1, opens.get());
         assertEquals(1, closes.get());
     }
 
-    private static int sectionIndex(KernelResource resource) {
-        if (resource instanceof BtfTable value) return value.sectionIndex().orElseThrow();
-        if (resource instanceof ElfSymbolTable value) return value.sectionIndex();
-        if (resource instanceof ElfCodeRegion value) return value.sectionIndex();
-        return ((ElfDataRegion) resource).sectionIndex();
-    }
-
-    private static ArtifactSource fileSource(Path path, java.util.concurrent.atomic.AtomicInteger opens,
-            java.util.concurrent.atomic.AtomicInteger closes) {
-        return () -> {
-            opens.incrementAndGet();
-            FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
-            long length = channel.size();
-            return new ArtifactSource.ReadLease() {
-                public long size() { return length; }
-                public ByteChunk readFully(long offset, int count) throws IOException {
-                    if (offset < 0 || count < 1 || offset > length - count) throw new IOException("range");
-                    ByteBuffer buffer = ByteBuffer.allocate(count);
-                    while (buffer.hasRemaining()) {
-                        int read = channel.read(buffer, offset + buffer.position());
-                        if (read < 0) throw new IOException("short file");
-                    }
-                    buffer.flip(); return ByteChunk.copyOf(buffer.asReadOnlyBuffer());
-                }
-                public void close() throws IOException { try { channel.close(); } finally { closes.incrementAndGet(); } }
-            };
-        };
-    }
-    private static byte[] readFile(Path path, long offset, int count) throws IOException {
-        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
-            ByteBuffer buffer = ByteBuffer.allocate(count);
-            while (buffer.hasRemaining()) channel.read(buffer, offset + buffer.position());
-            return buffer.array();
-        }
-    }
-    private static byte[] bytes(ByteChunk chunk) {
-        ByteBuffer buffer = chunk.asReadOnlyBuffer(); byte[] result = new byte[buffer.remaining()]; buffer.get(result); return result;
+    private record SectionOracle(int index, Class<? extends KernelResource> type, String name,
+                                 long offset, long size, long address, DetectedFormat outputFormat,
+                                 ArtifactConversionOperation operation) {
     }
 }

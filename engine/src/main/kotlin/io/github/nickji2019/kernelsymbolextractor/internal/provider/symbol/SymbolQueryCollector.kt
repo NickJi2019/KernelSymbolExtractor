@@ -3,11 +3,13 @@ package io.github.nickji2019.kernelsymbolextractor.internal.provider.symbol
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
 import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolNeighborDirection
-import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.*
+import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.SymbolEntry
 
 /** Keeps requested exact names and nearest address groups during one source pass. */
-internal class SymbolQueryCollector(private val probes: List<ProbeSpec>,
-    private val sourceSpace: AddressSpace, textAnchor: Long?) {
+internal class SymbolQueryCollector(
+    private val probes: List<ProbeSpec>,
+    private val sourceSpace: AddressSpace, textAnchor: Long?
+) {
     private var textAnchor: Long? = textAnchor
     private val exact = probes.filterIsInstance<ProbeSpec.SymbolAddress>()
         .map { it.symbolName() }.toSet()
@@ -20,7 +22,8 @@ internal class SymbolQueryCollector(private val probes: List<ProbeSpec>,
         if (entry.name in exact) {
             named += entry
         } else if (entry.name == "_text" && !retainedTextAnchor &&
-            !entry.absolute && entry.address != 0L && entry.address == textAnchor) {
+            !entry.absolute && entry.address != 0L && entry.address == textAnchor
+        ) {
             named += entry
             retainedTextAnchor = true
         }
@@ -33,7 +36,9 @@ internal class SymbolQueryCollector(private val probes: List<ProbeSpec>,
         for (group in nearest.values) for (entry in group.entries) if (entry !in this) add(entry)
     }
 
-    fun setTextAnchor(anchor: Long) { textAnchor = anchor }
+    fun setTextAnchor(anchor: Long) {
+        textAnchor = anchor
+    }
 
     private class Nearest(private val probe: ProbeSpec.SymbolNeighbor) {
         var address: Long? = null
@@ -44,18 +49,21 @@ internal class SymbolQueryCollector(private val probes: List<ProbeSpec>,
             val candidate = when {
                 probe.space() == sourceSpace -> entry.address
                 probe.space() == AddressSpace.TEXT_RELATIVE && textAnchor != null &&
-                    java.lang.Long.compareUnsigned(entry.address, textAnchor) >= 0 ->
+                        java.lang.Long.compareUnsigned(entry.address, textAnchor) >= 0 ->
                     entry.address.toULong().minus(textAnchor.toULong()).toLong()
+
                 else -> return
             }
             val comparison = java.lang.Long.compareUnsigned(candidate, probe.target().toBits())
             if (probe.direction() == SymbolNeighborDirection.BEFORE && comparison >= 0 ||
-                probe.direction() == SymbolNeighborDirection.AFTER && comparison <= 0) return
+                probe.direction() == SymbolNeighborDirection.AFTER && comparison <= 0
+            ) return
             val best = address
             if (best == null || probe.direction() == SymbolNeighborDirection.BEFORE &&
                 java.lang.Long.compareUnsigned(candidate, best) > 0 ||
                 probe.direction() == SymbolNeighborDirection.AFTER &&
-                java.lang.Long.compareUnsigned(candidate, best) < 0) {
+                java.lang.Long.compareUnsigned(candidate, best) < 0
+            ) {
                 address = candidate
                 entries.clear()
             }

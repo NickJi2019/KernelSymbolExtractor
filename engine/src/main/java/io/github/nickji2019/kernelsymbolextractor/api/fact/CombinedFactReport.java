@@ -5,16 +5,13 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
+
+import java.util.*;
 import java.util.stream.Collectors;
 
-/** The immutable report produced by merge and append operations. */
+/**
+ * The immutable report produced by merge and append operations.
+ */
 public final class CombinedFactReport implements FactReport {
     private final AnalysisRequest request;
     private final ExtractorBuildIdentity producer;
@@ -23,8 +20,8 @@ public final class CombinedFactReport implements FactReport {
     private final List<SourceAttempt> sources;
 
     CombinedFactReport(AnalysisRequest request, ExtractorBuildIdentity producer,
-            Map<FactQuery<?>, FactResult<? extends FactValue>> facts,
-            List<ProviderAttempt> attempts, List<SourceAttempt> sources) {
+                       Map<FactQuery<?>, FactResult<? extends FactValue>> facts,
+                       List<ProviderAttempt> attempts, List<SourceAttempt> sources) {
         this.request = ModelSupport.require(request, "request");
         this.producer = ModelSupport.require(producer, "producer");
         this.facts = Collections.unmodifiableMap(new LinkedHashMap<>(facts));
@@ -40,7 +37,7 @@ public final class CombinedFactReport implements FactReport {
     }
 
     public static CombinedFactReport merge(AnalysisRequest request, ExtractorBuildIdentity producer,
-            List<? extends FactReport> reports) {
+                                           List<? extends FactReport> reports) {
         ModelSupport.require(request, "request");
         ModelSupport.require(producer, "producer");
         List<FactReport> checked = ModelSupport.copyList(reports, "reports");
@@ -79,7 +76,10 @@ public final class CombinedFactReport implements FactReport {
         for (FactReport report : reports) {
             FactResult<?> result = report.result(castQuery(query));
             supportingInputs.add(result);
-            if (!applies(result)) { attempts.addAll(result.attempts()); continue; }
+            if (!applies(result)) {
+                attempts.addAll(result.attempts());
+                continue;
+            }
             anyApplicable = true;
             participating.add(result);
             complete &= result.complete();
@@ -138,16 +138,16 @@ public final class CombinedFactReport implements FactReport {
     }
 
     private static FactState finalState(List<FactResult<? extends FactValue>> results,
-            List<ValueCandidate<FactValue>> candidates, List<RecoveredCandidate<?>> recovered,
-            LinkedHashSet<StableCode> diagnostics) {
+                                        List<ValueCandidate<FactValue>> candidates, List<RecoveredCandidate<?>> recovered,
+                                        LinkedHashSet<StableCode> diagnostics) {
         if (hasInvalidDiagnostics(results) || results.stream().anyMatch(result -> result.state() == FactState.INVALID))
             return FactState.INVALID;
         if (results.stream().anyMatch(result -> result.state() == FactState.FAILED)) return FactState.FAILED;
         if (results.stream().anyMatch(result -> result.state() == FactState.PARTIAL)
                 && results.stream().flatMap(result -> result.candidates().stream())
-                        .flatMap(candidate -> candidate.evidence().stream())
-                        .noneMatch(evidence -> evidence instanceof CandidateEvidence
-                                && evidence.source().state() == SourceState.READY)) return FactState.PARTIAL;
+                .flatMap(candidate -> candidate.evidence().stream())
+                .noneMatch(evidence -> evidence instanceof CandidateEvidence
+                        && evidence.source().state() == SourceState.READY)) return FactState.PARTIAL;
         if (candidates.size() > 1 || results.stream().anyMatch(result ->
                 result.state() == FactState.CONFLICT && result.candidates().isEmpty())) return FactState.CONFLICT;
         if (candidates.size() == 1) return FactState.VALUE;
@@ -170,7 +170,7 @@ public final class CombinedFactReport implements FactReport {
         return result.attempts().stream().anyMatch(attempt -> attempt.state() != FactAttempt.State.NO_INPUT
                 && attempt.state() != FactAttempt.State.SKIPPED
                 && (!(attempt instanceof FactAttempt.FromSource from)
-                    || from.source().state() != SourceState.BTF_ABSENT && from.source().state() != SourceState.SYMBOL_ABSENT));
+                || from.source().state() != SourceState.BTF_ABSENT && from.source().state() != SourceState.SYMBOL_ABSENT));
     }
 
     private static List<SupportingFact<?>> mergeSupports(List<FactResult<? extends FactValue>> results) {
@@ -186,10 +186,11 @@ public final class CombinedFactReport implements FactReport {
             LinkedHashMap<FactQuery<?>, List<FactResult<? extends FactValue>>> children = supportGroups(node.inputs);
             for (Map.Entry<FactQuery<?>, List<FactResult<? extends FactValue>>> entry : children.entrySet())
                 node.children.add(group(entry.getKey(), entry.getValue(), nodes, order));
-            for (GroupNode child : node.children) if (!child.expanded) {
-                child.expanded = true;
-                pending.addLast(child);
-            }
+            for (GroupNode child : node.children)
+                if (!child.expanded) {
+                    child.expanded = true;
+                    pending.addLast(child);
+                }
         }
         for (int index = order.size() - 1; index >= 0; index--) {
             GroupNode node = order.get(index);
@@ -213,7 +214,7 @@ public final class CombinedFactReport implements FactReport {
     }
 
     private static GroupNode group(FactQuery<?> query, List<FactResult<? extends FactValue>> inputs,
-            Map<GroupKey, GroupNode> nodes, List<GroupNode> order) {
+                                   Map<GroupKey, GroupNode> nodes, List<GroupNode> order) {
         GroupKey key = new GroupKey(query, inputs);
         GroupNode existing = nodes.get(key);
         if (existing != null) return existing;
@@ -225,7 +226,7 @@ public final class CombinedFactReport implements FactReport {
 
     @SuppressWarnings("unchecked")
     private static SupportingFact<?> mergeSupportNode(FactQuery<?> query,
-            List<FactResult<? extends FactValue>> results, List<SupportingFact<?>> supports) {
+                                                      List<FactResult<? extends FactValue>> results, List<SupportingFact<?>> supports) {
         FactQuery<FactValue> typedQuery = (FactQuery<FactValue>) query;
         LinkedHashMap<FactValue, List<FactEvidence>> grouped = new LinkedHashMap<>();
         List<FactAttempt> attempts = new ArrayList<>();
@@ -254,39 +255,6 @@ public final class CombinedFactReport implements FactReport {
         return new SupportingFact<>(typedQuery, result);
     }
 
-    private static final class GroupNode {
-        final FactQuery<?> query;
-        final List<FactResult<? extends FactValue>> inputs;
-        final List<GroupNode> children = new ArrayList<>();
-        SupportingFact<?> merged;
-        boolean expanded;
-        GroupNode(FactQuery<?> query, List<FactResult<? extends FactValue>> inputs) {
-            this.query = query;
-            this.inputs = inputs;
-        }
-    }
-
-    private static final class GroupKey {
-        final FactQuery<?> query;
-        final List<FactResult<? extends FactValue>> inputs;
-        final int hash;
-        GroupKey(FactQuery<?> query, List<FactResult<? extends FactValue>> inputs) {
-            this.query = query;
-            this.inputs = inputs;
-            int value = query.hashCode();
-            for (FactResult<?> input : inputs) value = 31 * value + System.identityHashCode(input);
-            this.hash = value;
-        }
-        @Override public int hashCode() { return hash; }
-        @Override public boolean equals(Object other) {
-            if (!(other instanceof GroupKey that) || !query.equals(that.query)
-                    || inputs.size() != that.inputs.size()) return false;
-            for (int index = 0; index < inputs.size(); index++)
-                if (inputs.get(index) != that.inputs.get(index)) return false;
-            return true;
-        }
-    }
-
     private static boolean containsIdentity(List<ProviderAttempt> attempts, ProviderAttempt target) {
         for (ProviderAttempt attempt : attempts) if (attempt == target) return true;
         return false;
@@ -297,18 +265,76 @@ public final class CombinedFactReport implements FactReport {
         return (FactQuery<T>) query;
     }
 
-    @Override public AnalysisRequest request() { return request; }
-    @Override public ExtractorBuildIdentity producer() { return producer; }
-    @Override public List<ProviderAttempt> attempts() { return attempts; }
-    @Override public List<SourceAttempt> sources() { return sources; }
-    @Override public <T extends FactValue> FactResult<T> result(FactQuery<T> query) {
+    private static void invalid(String field) {
+        throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, field);
+    }
+
+    @Override
+    public AnalysisRequest request() {
+        return request;
+    }
+
+    @Override
+    public ExtractorBuildIdentity producer() {
+        return producer;
+    }
+
+    @Override
+    public List<ProviderAttempt> attempts() {
+        return attempts;
+    }
+
+    @Override
+    public List<SourceAttempt> sources() {
+        return sources;
+    }
+
+    @Override
+    public <T extends FactValue> FactResult<T> result(FactQuery<T> query) {
         ModelSupport.require(query, "query");
         if (!request.queries().contains(query)) invalid("query");
         @SuppressWarnings("unchecked") FactResult<T> result = (FactResult<T>) facts.get(query);
         return result;
     }
 
-    private static void invalid(String field) {
-        throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, field);
+    private static final class GroupNode {
+        final FactQuery<?> query;
+        final List<FactResult<? extends FactValue>> inputs;
+        final List<GroupNode> children = new ArrayList<>();
+        SupportingFact<?> merged;
+        boolean expanded;
+
+        GroupNode(FactQuery<?> query, List<FactResult<? extends FactValue>> inputs) {
+            this.query = query;
+            this.inputs = inputs;
+        }
+    }
+
+    private static final class GroupKey {
+        final FactQuery<?> query;
+        final List<FactResult<? extends FactValue>> inputs;
+        final int hash;
+
+        GroupKey(FactQuery<?> query, List<FactResult<? extends FactValue>> inputs) {
+            this.query = query;
+            this.inputs = inputs;
+            int value = query.hashCode();
+            for (FactResult<?> input : inputs) value = 31 * value + System.identityHashCode(input);
+            this.hash = value;
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (!(other instanceof GroupKey that) || !query.equals(that.query)
+                    || inputs.size() != that.inputs.size()) return false;
+            for (int index = 0; index < inputs.size(); index++)
+                if (inputs.get(index) != that.inputs.get(index)) return false;
+            return true;
+        }
     }
 }

@@ -9,7 +9,7 @@ import io.github.nickji2019.kernelsymbolextractor.internal.session.InputFailed
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import io.github.nickji2019.kernelsymbolextractor.internal.session.SourceReader
 import java.nio.ByteBuffer
-import java.util.Arrays
+import java.util.*
 import java.util.zip.CRC32
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
@@ -32,10 +32,13 @@ internal class OwnedImageReader(
     override fun readFully(offset: Long, length: Int): ByteChunk {
         checkpoint.check()
         if (length !in 1..ByteChunk.MAX_BYTES || offset < 0 || offset > size ||
-            length.toLong() > size - offset)
+            length.toLong() > size - offset
+        )
             throw InputFailed(StableCode("input.invalid_range"))
-        return ByteChunk.copyOf(ByteBuffer.wrap(image.bytes, offset.toInt(), length)
-            .asReadOnlyBuffer())
+        return ByteChunk.copyOf(
+            ByteBuffer.wrap(image.bytes, offset.toInt(), length)
+                .asReadOnlyBuffer()
+        )
     }
 }
 
@@ -50,18 +53,24 @@ internal object CompressedKernelDecoder {
     private const val LEGACY_LZ4_MAGIC = 0x184c2102L
     private const val MODERN_LZ4_MAGIC = 0x184d2204L
 
-    fun decode(source: SourceReader, offset: Long, length: Long, format: DetectedFormat,
-        checkpoint: OperationCheckpoint, maxImageBytes: Int = MAX_IMAGE_BYTES): DecodedKernelImage {
+    fun decode(
+        source: SourceReader, offset: Long, length: Long, format: DetectedFormat,
+        checkpoint: OperationCheckpoint, maxImageBytes: Int = MAX_IMAGE_BYTES
+    ): DecodedKernelImage {
         require(maxImageBytes in 0..MAX_IMAGE_BYTES)
         val output = GrowingImage(maxImageBytes)
-        val info = decodeTo(source, offset, length, format, checkpoint,
-            maxImageBytes.toLong(), output::append)
+        val info = decodeTo(
+            source, offset, length, format, checkpoint,
+            maxImageBytes.toLong(), output::append
+        )
         return output.finish(info.consumed)
     }
 
-    fun decodeTo(source: SourceReader, offset: Long, length: Long, format: DetectedFormat,
+    fun decodeTo(
+        source: SourceReader, offset: Long, length: Long, format: DetectedFormat,
         checkpoint: OperationCheckpoint, maxImageBytes: Long,
-        output: ImageOutput, streaming: Boolean = false): DecodedKernelInfo {
+        output: ImageOutput, streaming: Boolean = false
+    ): DecodedKernelInfo {
         var size = 0L
         val checked = ImageOutput { bytes, at, count ->
             if (count < 0 || size > maxImageBytes - count)
@@ -78,8 +87,10 @@ internal object CompressedKernelDecoder {
         return DecodedKernelInfo(size, consumed)
     }
 
-    private fun decodeGzip(cursor: Cursor, checkpoint: OperationCheckpoint,
-        output: ImageOutput, streaming: Boolean, size: () -> Long): Long {
+    private fun decodeGzip(
+        cursor: Cursor, checkpoint: OperationCheckpoint,
+        output: ImageOutput, streaming: Boolean, size: () -> Long
+    ): Long {
         val headerCrc = CRC32()
         var headerCount = 0L
         fun headerByte(): Int {
@@ -90,6 +101,7 @@ internal object CompressedKernelDecoder {
             headerCount++
             return byte
         }
+
         val header = IntArray(10) { headerByte() }
         if (header[0] != 0x1f || header[1] != 0x8b)
             problem(SourceState.SOURCE_CORRUPT, "input.compressed_corrupt")
@@ -103,10 +115,12 @@ internal object CompressedKernelDecoder {
             repeat(extraLength) { headerByte() }
         }
         if (flags and 0x08 != 0) {
-            while (headerByte() != 0) { }
+            while (headerByte() != 0) {
+            }
         }
         if (flags and 0x10 != 0) {
-            while (headerByte() != 0) { }
+            while (headerByte() != 0) {
+            }
         }
         if (flags and 0x02 != 0) {
             if (!streaming && headerCount > MAX_HEADER_BYTES.toLong() - 2)
@@ -138,7 +152,8 @@ internal object CompressedKernelDecoder {
                     output.append(outputChunk, 0, count)
                     dataCrc.update(outputChunk, 0, count)
                 } else if (inflater.needsDictionary() ||
-                    (!inflater.finished() && !inflater.needsInput())) {
+                    (!inflater.finished() && !inflater.needsInput())
+                ) {
                     problem(SourceState.SOURCE_CORRUPT, "input.compressed_corrupt")
                 }
             }
@@ -149,15 +164,18 @@ internal object CompressedKernelDecoder {
         val expectedCrc = cursor.readU32Le()
         val expectedSize = cursor.readU32Le()
         if (expectedCrc != dataCrc.value || expectedSize !=
-            (if (streaming) size() and 0xffff_ffffL else size()))
+            (if (streaming) size() and 0xffff_ffffL else size())
+        )
             problem(SourceState.SOURCE_CORRUPT, "input.compressed_corrupt")
         val consumed = cursor.position
         verifyPadding(cursor, DetectedFormat.GZIP, streaming)
         return consumed
     }
 
-    private fun decodeLegacyLz4(cursor: Cursor, checkpoint: OperationCheckpoint,
-        output: ImageOutput, streaming: Boolean): Long {
+    private fun decodeLegacyLz4(
+        cursor: Cursor, checkpoint: OperationCheckpoint,
+        output: ImageOutput, streaming: Boolean
+    ): Long {
         if (cursor.readU32Le() != LEGACY_LZ4_MAGIC)
             problem(SourceState.SOURCE_CORRUPT, "input.compressed_corrupt")
         var previousWasShort = false
@@ -214,8 +232,10 @@ internal object CompressedKernelDecoder {
         while (source < input.size) {
             checkpoint.check()
             val token = input[source++].toInt() and 0xff
-            val literalLength = expanded(token ushr 4, token ushr 4 == 15,
-                MAX_LZ4_BLOCK - destination)
+            val literalLength = expanded(
+                token ushr 4, token ushr 4 == 15,
+                MAX_LZ4_BLOCK - destination
+            )
             if (literalLength > input.size - source)
                 problem(SourceState.SOURCE_CORRUPT, "input.compressed_corrupt")
             input.copyInto(output, destination, source, source + literalLength)
@@ -225,10 +245,12 @@ internal object CompressedKernelDecoder {
             if (input.size - source < 2)
                 problem(SourceState.SOURCE_CORRUPT, "input.compressed_corrupt")
             val offset = (input[source].toInt() and 0xff) or
-                ((input[source + 1].toInt() and 0xff) shl 8)
+                    ((input[source + 1].toInt() and 0xff) shl 8)
             source += 2
-            val matchLength = expanded((token and 15) + 4, token and 15 == 15,
-                MAX_LZ4_BLOCK - destination)
+            val matchLength = expanded(
+                (token and 15) + 4, token and 15 == 15,
+                MAX_LZ4_BLOCK - destination
+            )
             if (offset > destination)
                 problem(SourceState.SOURCE_CORRUPT, "input.compressed_corrupt")
             if (offset == 0) {
@@ -250,13 +272,15 @@ internal object CompressedKernelDecoder {
             val byte = cursor.readByte()
             if (byte != 0) {
                 if (zeros == 0L && format == DetectedFormat.GZIP && byte == 0x1f &&
-                    cursor.remaining > 0L && cursor.readByte() == 0x8b)
+                    cursor.remaining > 0L && cursor.readByte() == 0x8b
+                )
                     problem(SourceState.FORMAT_UNSUPPORTED, "input.compression_unsupported")
                 if (zeros == 0L && format == DetectedFormat.LZ4_LEGACY &&
-                    (byte == 0x02 || byte == 0x04) && cursor.remaining >= 3) {
+                    (byte == 0x02 || byte == 0x04) && cursor.remaining >= 3
+                ) {
                     val magic = byte.toLong() or (cursor.readByte().toLong() shl 8) or
-                        (cursor.readByte().toLong() shl 16) or
-                        (cursor.readByte().toLong() shl 24)
+                            (cursor.readByte().toLong() shl 16) or
+                            (cursor.readByte().toLong() shl 24)
                     if (magic == LEGACY_LZ4_MAGIC || magic == MODERN_LZ4_MAGIC)
                         problem(SourceState.FORMAT_UNSUPPORTED, "input.compression_unsupported")
                 }
@@ -292,8 +316,10 @@ internal object CompressedKernelDecoder {
         fun finish(consumed: Long) = DecodedKernelImage(bytes, size, consumed)
     }
 
-    private class Cursor(private val source: SourceReader, private val offset: Long,
-        private val length: Long, private val checkpoint: OperationCheckpoint) {
+    private class Cursor(
+        private val source: SourceReader, private val offset: Long,
+        private val length: Long, private val checkpoint: OperationCheckpoint
+    ) {
         private val chunk = ByteArray(65_536)
         private var index = 0
         private var buffered = 0
@@ -319,29 +345,34 @@ internal object CompressedKernelDecoder {
             if (index == buffered) fill()
             return buffered - index
         }
+
         fun buffer(): ByteArray = chunk
         fun bufferOffset(): Int = index
         fun advance(count: Int) {
             index += count
             position += count
         }
+
         fun rewind(count: Int) {
             if (count < 0 || count > index)
                 problem(SourceState.SOURCE_CORRUPT, "input.compressed_corrupt")
             index -= count
             position -= count
         }
+
         fun readByte(): Int {
             checkpoint.check()
             if (index == buffered) fill()
             position++
             return chunk[index++].toInt() and 0xff
         }
+
         fun readU32Le(): Long {
             var value = 0L
             for (index in 0..3) value = value or (readByte().toLong() shl (index * 8))
             return value
         }
+
         fun readInto(destination: ByteArray) {
             if (destination.size.toLong() > remaining)
                 problem(SourceState.SOURCE_CORRUPT, "input.compressed_corrupt")

@@ -1,7 +1,6 @@
 package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
 
-
 public enum ArtifactConversionOperation {
     BOOT_KERNEL_SLICE,
     IMAGE_BTF_SLICE,

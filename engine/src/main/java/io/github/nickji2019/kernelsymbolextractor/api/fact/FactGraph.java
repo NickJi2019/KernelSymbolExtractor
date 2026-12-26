@@ -4,17 +4,16 @@ import io.github.nickji2019.kernelsymbolextractor.api.CheckedInterval;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
-import java.util.List;
-import java.util.Set;
+
+import java.util.*;
 import java.util.stream.Collectors;
 
-/** Identity-preserving closure of every object reference reachable from fact results. */
+/**
+ * Identity-preserving closure of every object reference reachable from fact results.
+ */
 final class FactGraph {
-    private FactGraph() {}
+    private FactGraph() {
+    }
 
     static void validateQueryResult(FactQuery<?> query, FactResult<?> result) {
         for (RecoveredCandidate<?> recovered : result.recoveredCandidates()) {
@@ -36,8 +35,8 @@ final class FactGraph {
                 for (FactEvidence evidence : candidate.evidence())
                     if (evidence.providerKind() == ProviderKind.PHYSICAL_LAYOUT
                             && (!(evidence instanceof CandidateEvidence ordinary)
-                                || !ordinary.method().equals(EvidenceMethod.forQuery(
-                                    ProviderKind.PHYSICAL_LAYOUT, query)))) invalid("evidence");
+                            || !ordinary.method().equals(EvidenceMethod.forQuery(
+                            ProviderKind.PHYSICAL_LAYOUT, query)))) invalid("evidence");
             } else if (query instanceof FactQuery.KernelPhysicalLoad
                     || query instanceof FactQuery.KernelPhysicalOffset) {
                 for (FactEvidence evidence : candidate.evidence())
@@ -62,7 +61,7 @@ final class FactGraph {
     }
 
     static Ledger close(Iterable<? extends FactResult<?>> roots,
-            Iterable<ProviderAttempt> initialAttempts, Iterable<SourceAttempt> initialSources) {
+                        Iterable<ProviderAttempt> initialAttempts, Iterable<SourceAttempt> initialSources) {
         ArrayList<ProviderAttempt> attempts = new ArrayList<>();
         ArrayList<SourceAttempt> sources = new ArrayList<>();
         Set<ProviderAttempt> knownAttempts = identitySet();
@@ -130,8 +129,8 @@ final class FactGraph {
     }
 
     static void validateProviderGraph(java.util.Map<FactQuery<?>,
-            FactResult<? extends FactValue>> facts, ProviderKind owner, ProviderAttempt ownerAttempt,
-            List<SourceAttempt> primarySources) {
+                                              FactResult<? extends FactValue>> facts, ProviderKind owner, ProviderAttempt ownerAttempt,
+                                      List<SourceAttempt> primarySources) {
         ArrayDeque<Node> pending = new ArrayDeque<>();
         for (java.util.Map.Entry<FactQuery<?>, FactResult<? extends FactValue>> entry : facts.entrySet())
             pending.push(new Node(entry.getKey(), entry.getValue(), true));
@@ -145,19 +144,19 @@ final class FactGraph {
                 SourceAttempt source = recovered.evidence().source();
                 boolean sourceOwned = node.top
                         ? owner == ProviderKind.BTF && source.providerAttempt() == ownerAttempt
-                                && containsIdentity(primarySources, source)
+                        && containsIdentity(primarySources, source)
                         : source.providerAttempt().kind() == ProviderKind.BTF
-                                && hasNodeProviderAttempt(node.result, source.providerAttempt());
+                        && hasNodeProviderAttempt(node.result, source.providerAttempt());
                 if (!sourceOwned) invalid("recoveredCandidates");
             }
             for (FactAttempt attempt : node.result.attempts()) {
                 if (!attempt.query().equals(node.query)
                         || node.top && (attempt instanceof FactAttempt.FromProvider fromProvider
-                                && fromProvider.provider() != ownerAttempt
-                                || attempt instanceof FactAttempt.FromSource fromSource
-                                        && (fromSource.source().providerAttempt() != ownerAttempt
-                                                || fromSource.viewProvenance().stream().anyMatch(path ->
-                                                        !allSourcesOwnedBy(path, ownerAttempt)))))
+                        && fromProvider.provider() != ownerAttempt
+                        || attempt instanceof FactAttempt.FromSource fromSource
+                        && (fromSource.source().providerAttempt() != ownerAttempt
+                        || fromSource.viewProvenance().stream().anyMatch(path ->
+                        !allSourcesOwnedBy(path, ownerAttempt)))))
                     invalid("attempts");
             }
             for (ValueCandidate<?> candidate : node.result.candidates())
@@ -169,28 +168,28 @@ final class FactGraph {
                             && source.providerAttempt().kind() == ProviderKind.BTF
                             && hasRecoveryMatch(node.result, node.query, candidate, recovery)
                             && (!node.top || owner == ProviderKind.BTF
-                                && source.providerAttempt() == ownerAttempt
-                                && containsIdentity(primarySources, source));
+                            && source.providerAttempt() == ownerAttempt
+                            && containsIdentity(primarySources, source));
                     if ((!recoveredSource && source.state() != SourceState.READY)
                             || !source.scope().equals(node.query.scope())
                             || evidence instanceof CandidateEvidence ordinary
-                                    && ordinary.factKind() != node.query.factKind()
+                            && ordinary.factKind() != node.query.factKind()
                             || evidence instanceof RecoveryEvidence recovered
-                                    && (!recovered.source().scope().equals(node.query.scope())
-                                        || recovered.source().state() != SourceState.PARTIAL
-                                        || recovered.status() != RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE
-                                        || !hasRecoveryMatch(node.result, node.query, candidate, recovered)
-                                        || node.top && (owner != ProviderKind.BTF
-                                            || recovered.source().providerAttempt() != ownerAttempt
-                                            || !containsIdentity(primarySources, source)))
+                            && (!recovered.source().scope().equals(node.query.scope())
+                            || recovered.source().state() != SourceState.PARTIAL
+                            || recovered.status() != RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE
+                            || !hasRecoveryMatch(node.result, node.query, candidate, recovered)
+                            || node.top && (owner != ProviderKind.BTF
+                            || recovered.source().providerAttempt() != ownerAttempt
+                            || !containsIdentity(primarySources, source)))
                             || !(evidence instanceof CandidateEvidence)
-                                    && !(evidence instanceof RecoveryEvidence)
+                            && !(evidence instanceof RecoveryEvidence)
                             || !evidence.method().supports(node.query())
                             || evidence.providerKind() != source.providerAttempt().kind()
                             || node.top && (evidence.providerKind() != owner
-                                    || source.providerAttempt() != ownerAttempt)
+                            || source.providerAttempt() != ownerAttempt)
                             || !ProviderFactReport.supportsMatch(node.query(), evidence.supports(), source,
-                                    node.result.supportingFacts())) invalid("evidence");
+                            node.result.supportingFacts())) invalid("evidence");
                 }
             for (SupportingFact<?> support : node.result.supportingFacts())
                 pending.push(new Node(support.query(), support.result(), false));
@@ -198,7 +197,7 @@ final class FactGraph {
     }
 
     private static boolean hasRecoveryMatch(FactResult<?> result, FactQuery<?> query,
-            ValueCandidate<?> candidate, RecoveryEvidence evidence) {
+                                            ValueCandidate<?> candidate, RecoveryEvidence evidence) {
         int recoveryCount = 0;
         for (RecoveredCandidate<?> recovered : result.recoveredCandidates())
             if (recovered.query().equals(query) && recovered.value().equals(candidate.value())
@@ -281,34 +280,15 @@ final class FactGraph {
                 if (path.root().providerAttempt() != owner || path.source().providerAttempt() != owner)
                     return false;
             } else for (ViewProvenance.Contribution item :
-                    ((ViewProvenance.CompositeView) view).contributions()) pending.push(item.inputProvenance());
+                    ((ViewProvenance.CompositeView) view).contributions())
+                pending.push(item.inputProvenance());
         }
         return true;
     }
 
-    private record Node(FactQuery<?> query, FactResult<?> result, boolean top) {}
-
-    private static final class ValidationKey {
-        final FactQuery<?> query;
-        final FactResult<?> result;
-        final boolean top;
-        ValidationKey(FactQuery<?> query, FactResult<?> result, boolean top) {
-            this.query = query;
-            this.result = result;
-            this.top = top;
-        }
-        @Override public int hashCode() {
-            return 31 * (31 * query.hashCode() + System.identityHashCode(result)) + Boolean.hashCode(top);
-        }
-        @Override public boolean equals(Object other) {
-            return other instanceof ValidationKey that && query.equals(that.query)
-                    && result == that.result && top == that.top;
-        }
-    }
-
     private static void addView(ViewProvenance root, List<ProviderAttempt> attempts,
-            List<SourceAttempt> sources, Set<ProviderAttempt> knownAttempts,
-            Set<SourceAttempt> knownSources, Set<ViewProvenance> visited) {
+                                List<SourceAttempt> sources, Set<ProviderAttempt> knownAttempts,
+                                Set<SourceAttempt> knownSources, Set<ViewProvenance> visited) {
         ArrayDeque<ViewProvenance> pending = new ArrayDeque<>();
         pending.push(root);
         while (!pending.isEmpty()) {
@@ -329,14 +309,14 @@ final class FactGraph {
     }
 
     private static void addSource(SourceAttempt source, List<ProviderAttempt> attempts,
-            List<SourceAttempt> sources, Set<ProviderAttempt> knownAttempts,
-            Set<SourceAttempt> knownSources) {
+                                  List<SourceAttempt> sources, Set<ProviderAttempt> knownAttempts,
+                                  Set<SourceAttempt> knownSources) {
         if (knownSources.add(source)) sources.add(source);
         add(source.providerAttempt(), attempts, knownAttempts);
     }
 
     private static void add(ProviderAttempt attempt, List<ProviderAttempt> attempts,
-            Set<ProviderAttempt> knownAttempts) {
+                            Set<ProviderAttempt> knownAttempts) {
         if (knownAttempts.add(attempt)) attempts.add(attempt);
     }
 
@@ -344,5 +324,22 @@ final class FactGraph {
         return Collections.newSetFromMap(new IdentityHashMap<>());
     }
 
-    record Ledger(List<ProviderAttempt> attempts, List<SourceAttempt> sources) {}
+    private record Node(FactQuery<?> query, FactResult<?> result, boolean top) {
+    }
+
+    private record ValidationKey(FactQuery<?> query, FactResult<?> result, boolean top) {
+        @Override
+        public int hashCode() {
+            return 31 * (31 * query.hashCode() + System.identityHashCode(result)) + Boolean.hashCode(top);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof ValidationKey that && query.equals(that.query)
+                    && result == that.result && top == that.top;
+        }
+    }
+
+    record Ledger(List<ProviderAttempt> attempts, List<SourceAttempt> sources) {
+    }
 }

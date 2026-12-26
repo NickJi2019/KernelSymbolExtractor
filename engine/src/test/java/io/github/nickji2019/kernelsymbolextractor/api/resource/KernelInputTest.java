@@ -4,12 +4,16 @@ import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class KernelInputTest {
-    private final ArtifactSource source = () -> { throw new AssertionError("not opened"); };
+    private final ArtifactSource source = () -> {
+        throw new AssertionError("not opened");
+    };
 
-    @Test void factoriesRetainCallerSourceIdentityAndDeclaredSemantics() {
+    @Test
+    void factoriesRetainCallerSourceIdentityAndDeclaredSemantics() {
         var target = BtfTarget.AARCH64_LE;
         var offset = UInt64.fromBits(0x1234);
         assertSame(source, KernelInput.androidBoot(source, target, offset).source());
@@ -25,7 +29,8 @@ final class KernelInputTest {
         assertSame(source, KernelInput.procKallsyms(source).source());
     }
 
-    @Test void requiredArgumentsAndKallsymsSpaceAreValidated() {
+    @Test
+    void requiredArgumentsAndKallsymsSpaceAreValidated() {
         assertThrows(ModelConstructionException.class, () -> KernelInput.systemMap(null));
         assertThrows(ModelConstructionException.class, () ->
                 KernelInput.androidBoot(source, BtfTarget.AARCH64_LE, null));

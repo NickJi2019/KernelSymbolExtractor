@@ -47,13 +47,13 @@ The guides explain [Java lookup](docs/tutorials/first-symbol.md),
 Run the relevant checks from the repository root. Reinstall any changed
 artifacts before running the standalone examples.
 
-| Change | Check |
-| --- | --- |
-| Engine implementation or API | `./gradlew :engine:test` |
-| Public Java documentation | `./gradlew :engine:javadoc` |
-| Android facade | `./gradlew :android:assembleRelease` |
-| Java tutorial | `./gradlew -q -p samples/first-symbol/java run` |
-| Android tutorial | `./gradlew -p samples/first-symbol/android lintDebug assembleDebug` |
+| Change                       | Check                                                               |
+|------------------------------|---------------------------------------------------------------------|
+| Engine implementation or API | `./gradlew :engine:test`                                            |
+| Public Java documentation    | `./gradlew :engine:javadoc`                                         |
+| Android facade               | `./gradlew :android:assembleRelease`                                |
+| Java tutorial                | `./gradlew -q -p samples/first-symbol/java run`                     |
+| Android tutorial             | `./gradlew -p samples/first-symbol/android lintDebug assembleDebug` |
 
 Both example builds compile [ImageQueries.java](samples/first-symbol/common/example/ImageQueries.java).
 The launchers run only First Symbol. Use a matching input to exercise the

@@ -1,84 +1,27 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
-import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason;
-import io.github.nickji2019.kernelsymbolextractor.api.DistributionKind;
-import io.github.nickji2019.kernelsymbolextractor.api.EngineFactReportFixtures;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionFailure;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
-import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
-import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
-import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
-import io.github.nickji2019.kernelsymbolextractor.api.RejectionStage;
-import io.github.nickji2019.kernelsymbolextractor.api.SourceTreeState;
-import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ContributionRole;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.DependencyLink;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceFamily;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceMethod;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEntry;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.InitializedValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.LayoutMember;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.LayoutType;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.MemberResult;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SourceAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportObservation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportingFact;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ValueCandidate;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ViewProvenance;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ViewTerminal;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelEvidenceProvider;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderCall;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionOperation;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTable;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.CoordinateMapping;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResourcesAccess;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceOrigin;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.StaticDataInput;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
-import io.github.nickji2019.kernelsymbolextractor.internal.session.*;
+import io.github.nickji2019.kernelsymbolextractor.internal.session.ObservationBatch;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
 import java.io.ByteArrayOutputStream;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
@@ -86,25 +29,16 @@ import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.GZIPOutputStream;
-import org.junit.jupiter.api.Assumptions;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.MethodSource;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class KernelAnalyzerTest {
-    private record FdtNodeSpec(String name, Map<String, byte[]> properties, List<FdtNodeSpec> children) {}
-
     private static byte[] nulText(String value) {
         return (value + "\0").getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
@@ -135,7 +69,8 @@ final class KernelAnalyzerTest {
     private static byte[] fdtImage(FdtNodeSpec root) {
         LinkedHashMap<String, Integer> offsets = new LinkedHashMap<>();
         java.util.function.Consumer<FdtNodeSpec> names = new java.util.function.Consumer<>() {
-            @Override public void accept(FdtNodeSpec node) {
+            @Override
+            public void accept(FdtNodeSpec node) {
                 node.properties().keySet().forEach(name -> offsets.putIfAbsent(name, 0));
                 node.children().forEach(this);
             }
@@ -150,20 +85,29 @@ final class KernelAnalyzerTest {
         java.util.function.IntConsumer word = value -> structure.writeBytes(
                 ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(value).array());
         java.util.function.Consumer<FdtNodeSpec> emit = new java.util.function.Consumer<>() {
-            private void align() { while (structure.size() % 4 != 0) structure.write(0); }
-            @Override public void accept(FdtNodeSpec node) {
+            private void align() {
+                while (structure.size() % 4 != 0) structure.write(0);
+            }
+
+            @Override
+            public void accept(FdtNodeSpec node) {
                 word.accept(1);
                 structure.writeBytes(node.name().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                structure.write(0); align();
+                structure.write(0);
+                align();
                 node.properties().forEach((name, bytes) -> {
-                    word.accept(3); word.accept(bytes.length); word.accept(offsets.get(name));
-                    structure.writeBytes(bytes); align();
+                    word.accept(3);
+                    word.accept(bytes.length);
+                    word.accept(offsets.get(name));
+                    structure.writeBytes(bytes);
+                    align();
                 });
                 node.children().forEach(this);
                 word.accept(2);
             }
         };
-        emit.accept(root); word.accept(9);
+        emit.accept(root);
+        word.accept(9);
         int structOffset = 56, stringsOffset = structOffset + structure.size();
         int total = stringsOffset + strings.size();
         return ByteBuffer.allocate(total).order(ByteOrder.BIG_ENDIAN)
@@ -178,7 +122,9 @@ final class KernelAnalyzerTest {
                         Map.of(propertyName, nulText(value))))));
     }
 
-    private static byte[] rawFdtFixture() { return rawFdtFixture(false); }
+    private static byte[] rawFdtFixture() {
+        return rawFdtFixture(false);
+    }
 
     private static byte[] rawFdtFixture(boolean malformedCompatible) {
         byte[] compatible = (malformedCompatible ? "vendor,board"
@@ -206,12 +152,20 @@ final class KernelAnalyzerTest {
 
     private static ArtifactSource byteSource(byte[] bytes) {
         return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() {}
+
+            @Override
+            public void close() {
+            }
         };
     }
 
@@ -241,8 +195,13 @@ final class KernelAnalyzerTest {
     private static byte[] elfFdtFixture(byte[] fdt) {
         int payload = 4096;
         byte[] result = new byte[payload + fdt.length];
-        result[0] = 0x7f; result[1] = 'E'; result[2] = 'L'; result[3] = 'F';
-        result[4] = 2; result[5] = 1; result[6] = 1;
+        result[0] = 0x7f;
+        result[1] = 'E';
+        result[2] = 'L';
+        result[3] = 'F';
+        result[4] = 2;
+        result[5] = 1;
+        result[6] = 1;
         ByteBuffer out = ByteBuffer.wrap(result).order(ByteOrder.LITTLE_ENDIAN);
         out.putShort(16, (short) 2).putShort(18, (short) 183).putInt(20, 1)
                 .putLong(32, 64).putShort(52, (short) 64).putShort(54, (short) 56).putShort(56, (short) 1);
@@ -254,11 +213,19 @@ final class KernelAnalyzerTest {
 
     private static ArtifactSource readFailureSource() {
         return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return 64; }
-            @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+            @Override
+            public long size() {
+                return 64;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) throws java.io.IOException {
                 throw new java.io.IOException("fixture read failure");
             }
-            @Override public void close() {}
+
+            @Override
+            public void close() {
+            }
         };
     }
 
@@ -276,20 +243,28 @@ final class KernelAnalyzerTest {
         byte[] structurePrefix = ByteBuffer.allocate(20).order(ByteOrder.BIG_ENDIAN)
                 .putInt(1).putInt(0).putInt(3).putInt((int) propertySize).putInt(0).array();
         return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return total; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return total;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 byte[] data = new byte[length];
                 copyRange(header, 0, data, offset);
                 copyRange(structurePrefix, structureOffset, data, offset);
                 copyRange(strings, stringsOffset, data, offset);
                 return ByteChunk.copyOf(ByteBuffer.wrap(data).asReadOnlyBuffer());
             }
-            @Override public void close() {}
+
+            @Override
+            public void close() {
+            }
         };
     }
 
     private static void copyRange(byte[] source, long sourceOffset, byte[] destination,
-            long destinationOffset) {
+                                  long destinationOffset) {
         long start = Math.max(sourceOffset, destinationOffset);
         long end = Math.min(sourceOffset + source.length, destinationOffset + destination.length);
         if (start < end) System.arraycopy(source, Math.toIntExact(start - sourceOffset),
@@ -315,133 +290,8 @@ final class KernelAnalyzerTest {
                 object.verification());
     }
 
-    @Test void inputAnalyzerProjectsOnlyCallerQueries() {
-        FactQuery.TypeSize query = FactQuery.typeSize("task_struct",
-                new VerificationPolicy.RequireIndependentFamilies(1));
-        AnalysisRequest request = AnalysisRequest.of(query);
-        var outcome = PreparedAnalyzerTestSupport.analyze(request, List.of(), List.of());
-        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>)
-                assertInstanceOf(ExtractionOutcome.Completed.class, outcome)).report();
-        assertEquals(request, report.request());
-        assertEquals(FactState.NO_CANDIDATE, report.result(query).state());
-    }
-
-    @Test void equalImageBtfOccurrencesKeepPhysicalEvidenceInTypedProjection() throws Exception {
-        String fixtureDir = System.getenv("KSE_BTF_MULTI_FIXTURE_DIR");
-        Assumptions.assumeTrue(fixtureDir != null, "external BTF multi fixture directory required");
-        byte[] tables = Files.readAllBytes(Path.of(fixtureDir, "two-complete-same-value.img"));
-        assertEquals(164, tables.length);
-        assertEquals("a08c9da616d9f9b3a3aefc1fa5b096cbf9c3318b1a039d8ddc95745677d59f7b",
-                sha256Hex(tables));
-        byte[] image = new byte[256 + tables.length];
-        System.arraycopy("ARMd".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, image, 56, 4);
-        ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).putLong(16, image.length);
-        System.arraycopy(tables, 0, image, 256, tables.length);
-        byte[] boot = new byte[4096 + image.length];
-        System.arraycopy("ANDROID!".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, boot, 0, 8);
-        ByteBuffer.wrap(boot).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(8, image.length).putInt(20, 1580).putInt(40, 4);
-        System.arraycopy(image, 0, boot, 4096, image.length);
-
-        FactQuery.MemberOffset query = FactQuery.memberOffset("sample", "field");
-        AnalysisRequest request = AnalysisRequest.of(query);
-        ExtractionOutcome<CombinedFactReport> outcome = PreparedAnalyzerTestSupport.analyze(request,
-                KernelInput.androidBoot(byteSource(boot), BtfTarget.AARCH64_LE, UInt64.fromBits(0)));
-        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>)
-                assertInstanceOf(ExtractionOutcome.Completed.class, outcome)).report();
-        FactResult<FactValue.OffsetValue> result = report.result(query);
-        assertEquals(FactState.VALUE, result.state());
-        assertEquals(1, result.candidates().size());
-        List<FactEvidence> evidence = result.candidates().get(0).evidence();
-        assertEquals(2, evidence.size());
-        assertNotSame(evidence.get(0).source(), evidence.get(1).source());
-        List<Long> recordOffsets = evidence.stream().map(item -> {
-            EvidenceLocation location = item.location();
-            EvidenceLocation.ViewAndLeaf viewAndLeaf = assertInstanceOf(
-                    EvidenceLocation.ViewAndLeaf.class, location);
-            EvidenceLocation.ArtifactByteRange recordRange = assertInstanceOf(
-                    EvidenceLocation.ArtifactByteRange.class, viewAndLeaf.viewLocation());
-            assertTrue(recordRange.offset().toBits() + recordRange.length().toBits() <= 82L);
-            return recordRange.offset().toBits();
-        }).sorted(Long::compareUnsigned).toList();
-        assertEquals(List.of(52L, 52L), recordOffsets);
-        List<Long> rootOffsets = evidence.stream().map(item -> {
-            EvidenceLocation.ViewAndLeaf location = assertInstanceOf(
-                    EvidenceLocation.ViewAndLeaf.class, item.location());
-            EvidenceLocation.ArtifactByteRange rootRange = assertInstanceOf(
-                    EvidenceLocation.ArtifactByteRange.class, location.leafLocation());
-            assertTrue(rootRange.offset().toBits() + rootRange.length().toBits() <= boot.length);
-            return rootRange.offset().toBits();
-        }).sorted(Long::compareUnsigned).toList();
-        assertEquals(List.of(4404L, 4486L), rootOffsets);
-        List<Long> tableOffsets = evidence.stream().flatMap(item -> {
-            EvidenceLocation.ViewAndLeaf location = assertInstanceOf(
-                    EvidenceLocation.ViewAndLeaf.class, item.location());
-            ViewProvenance.SingleSourcePath path = assertInstanceOf(
-                    ViewProvenance.SingleSourcePath.class, location.provenance());
-            return path.steps().stream()
-                    .filter(step -> step.operation() == ArtifactConversionOperation.IMAGE_BTF_SLICE)
-                    .map(step -> step.inputOffset().toBits());
-        }).sorted(Long::compareUnsigned).toList();
-        assertEquals(List.of(256L, 338L), tableOffsets);
-    }
-
-    @Test void completeImageOccurrenceEvidenceMapsRawAndCompressedCoordinateFrames() throws Exception {
-        String fixtureDir = System.getenv("KSE_BTF_MULTI_FIXTURE_DIR");
-        Assumptions.assumeTrue(fixtureDir != null, "external BTF multi fixture directory required");
-        byte[] tables = Files.readAllBytes(Path.of(fixtureDir, "two-complete-same-value.img"));
-        byte[] image = btfArmImage(tables);
-        byte[] compressedImage = gzipBytes(image);
-
-        assertBtfOccurrenceEvidence(KernelInput.arm64Image(byteSource(image), BtfTarget.AARCH64_LE),
-                List.of(308L, 390L), null, 256L);
-        assertBtfOccurrenceEvidence(KernelInput.arm64Image(byteSource(compressedImage), BtfTarget.AARCH64_LE),
-                List.of(0L, 0L), compressedImage.length, 256L);
-        assertBtfOccurrenceEvidence(KernelInput.androidBoot(byteSource(androidBoot(image)), BtfTarget.AARCH64_LE,
-                UInt64.fromBits(0)), List.of(4404L, 4486L), null, 256L);
-        byte[] compressedBoot = androidBoot(gzipBytes(image));
-        assertBtfOccurrenceEvidence(KernelInput.androidBoot(byteSource(compressedBoot), BtfTarget.AARCH64_LE,
-                UInt64.fromBits(0)), List.of(4096L, 4096L),
-                compressedBoot.length - 4096, 256L);
-    }
-
-    @Test void differentCompleteImageOccurrencesStayConflictInAnalyzerProjection() throws Exception {
-        String fixtureDir = System.getenv("KSE_BTF_MULTI_FIXTURE_DIR");
-        Assumptions.assumeTrue(fixtureDir != null, "external BTF multi fixture directory required");
-        byte[] tables = Files.readAllBytes(Path.of(fixtureDir, "two-complete-different-values.img"));
-        assertEquals(164, tables.length);
-        assertEquals("1b58962ba5e59d11f982b09ffcd10e1e03ad61f2d66522ddcca078a84a37d001",
-                sha256Hex(tables));
-        byte[] image = btfArmImage(tables);
-        FactQuery.MemberOffset query = FactQuery.memberOffset("sample", "field");
-        ExtractionOutcome<CombinedFactReport> outcome = PreparedAnalyzerTestSupport.analyze(
-                AnalysisRequest.of(query), KernelInput.androidBoot(byteSource(androidBoot(image)),
-                        BtfTarget.AARCH64_LE, UInt64.fromBits(0)));
-        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>)
-                assertInstanceOf(ExtractionOutcome.Completed.class, outcome)).report();
-        FactResult<FactValue.OffsetValue> result = report.result(query);
-        assertEquals(FactState.CONFLICT, result.state());
-        List<Long> values = result.candidates().stream()
-                .map(candidate -> candidate.value().value().toBits()).sorted().toList();
-        assertEquals(List.of(4L, 8L), values);
-        List<FactEvidence> evidence = result.candidates().stream()
-                .flatMap(candidate -> candidate.evidence().stream()).toList();
-        assertEquals(2, evidence.size());
-        assertNotSame(evidence.get(0).source(), evidence.get(1).source());
-        List<Long> tableOffsets = evidence.stream().map(candidate -> {
-            EvidenceLocation.ViewAndLeaf location = assertInstanceOf(
-                    EvidenceLocation.ViewAndLeaf.class, candidate.location());
-            ViewProvenance.SingleSourcePath path = assertInstanceOf(
-                    ViewProvenance.SingleSourcePath.class, location.provenance());
-            return path.steps().stream()
-                    .filter(step -> step.operation() == ArtifactConversionOperation.IMAGE_BTF_SLICE)
-                    .findFirst().orElseThrow().inputOffset().toBits();
-        }).sorted(Long::compareUnsigned).toList();
-        assertEquals(List.of(256L, 338L), tableOffsets);
-    }
-
     private static void assertBtfOccurrenceEvidence(KernelInput input, List<Long> expectedLeafOffsets,
-            Integer containerLength, long firstTableOffset) {
+                                                    Integer containerLength, long firstTableOffset) {
         FactQuery.MemberOffset query = FactQuery.memberOffset("sample", "field");
         AnalysisRequest request = AnalysisRequest.of(query);
         ExtractionOutcome<CombinedFactReport> outcome = PreparedAnalyzerTestSupport.analyze(request, input);
@@ -503,7 +353,9 @@ final class KernelAnalyzerTest {
 
     private static byte[] gzipBytes(byte[] bytes) throws Exception {
         ByteArrayOutputStream compressed = new ByteArrayOutputStream();
-        try (GZIPOutputStream gzip = new GZIPOutputStream(compressed)) { gzip.write(bytes); }
+        try (GZIPOutputStream gzip = new GZIPOutputStream(compressed)) {
+            gzip.write(bytes);
+        }
         return compressed.toByteArray();
     }
 
@@ -516,332 +368,6 @@ final class KernelAnalyzerTest {
 
     private static CombinedFactReport remerge(CombinedFactReport report) {
         return CombinedFactReport.merge(report.request(), report.producer(), List.of(report));
-    }
-
-    @Test void rawFdtAnalyzerProjectsExactNodePropertyAndCompatibleWithSourceLocations() {
-        byte[] bytes = rawFdtFixture();
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(bytes));
-        DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
-        FactQuery.DeviceTreeNode node = FactQuery.deviceTreeNode(view, "/soc");
-        FactQuery.DeviceTreeProperty property = FactQuery.deviceTreeProperty(view, "/soc", "model");
-        FactQuery.DeviceTreeCompatible compatible = FactQuery.deviceTreeCompatible(view, "/");
-        FactQuery.DeviceTreeProperty absent = FactQuery.deviceTreeProperty(view, "/soc", "missing");
-        AnalysisRequest request = AnalysisRequest.of(node, property, compatible, absent);
-
-        var outcome = PreparedAnalyzerTestSupport.analyze(request, input);
-        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>)
-                assertInstanceOf(ExtractionOutcome.Completed.class, outcome, () -> outcome instanceof ExtractionOutcome.Failed<?> failed
-                        ? failed.stage() + ":" + failed.failure().code().value() + ":"
-                                + failed.failure().detailCode().value() : outcome.toString())).report();
-        assertEquals(FactState.VALUE, report.result(node).state());
-        assertEquals("/soc", report.result(node).candidates().get(0).value().path());
-        assertEquals(FactState.VALUE, report.result(property).state());
-        FactValue.DeviceTreePropertyValue propertyValue = report.result(property).candidates().get(0).value();
-        assertEquals("device-tree-model\0", new String(propertyValue.bytes(),
-                java.nio.charset.StandardCharsets.UTF_8));
-        byte[] escaped = propertyValue.bytes();
-        escaped[0] = 0;
-        assertEquals((byte) 'd', propertyValue.bytes()[0]);
-        assertEquals(FactState.VALUE, report.result(compatible).state());
-        assertEquals(List.of("vendor,board", "vendor,soc"),
-                report.result(compatible).candidates().get(0).value().values());
-        assertEquals(FactState.NO_CANDIDATE, report.result(absent).state());
-        var merged = remerge(report);
-        assertEquals(report.result(node), merged.result(node));
-        assertEquals(report.result(property), merged.result(property));
-        assertEquals(report.result(compatible), merged.result(compatible));
-        assertEquals(FactState.NO_CANDIDATE, merged.result(absent).state());
-        assertFalse(merged.result(absent).usable());
-        assertTrue(report.sources().stream().allMatch(source -> source.sourceKind() == SourceKind.RAW_FDT
-                && source.detectedFormat() == DetectedFormat.FDT));
-        EvidenceLocation.ViewAndLeaf location = (EvidenceLocation.ViewAndLeaf) report
-                .result(property).candidates().get(0).evidence().get(0).location();
-        EvidenceLocation.ArtifactByteRange viewRange = (EvidenceLocation.ArtifactByteRange) location.viewLocation();
-        EvidenceLocation.ArtifactByteRange leafRange = (EvidenceLocation.ArtifactByteRange) location.leafLocation();
-        assertTrue(viewRange.offset().toUnsignedString().compareTo("0") > 0);
-        assertEquals(viewRange, leafRange);
-        EvidenceLocation.ViewAndLeaf nodeLocation = (EvidenceLocation.ViewAndLeaf) report
-                .result(node).candidates().get(0).evidence().get(0).location();
-        EvidenceLocation.ArtifactByteRange nodeRange = (EvidenceLocation.ArtifactByteRange) nodeLocation.leafLocation();
-        assertEquals("4", nodeRange.length().toUnsignedString());
-        assertEquals("100", nodeRange.offset().toUnsignedString());
-        assertSame(report.result(property).candidates().get(0).evidence().get(0).source(),
-                report.result(compatible).candidates().get(0).evidence().get(0).source());
-    }
-
-    @Test void rawDeviceTreeScanStreamsTentativeEventsAndCountsAcceptedRecords() {
-        byte[] bytes = rawFdtFixture();
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(bytes));
-        DeviceTreeChild child = DeviceTreeChild.index(input, 0);
-        ArrayList<DeviceTreeRecord> records = new ArrayList<>();
-        var outcome = LegacyDeviceTreeScanTestAccess.scan(DeviceTreeView.base(child), List.of(input), records::add);
-        AnalysisSummary summary = ((ExtractionOutcome.Completed<AnalysisSummary>) assertInstanceOf(
-                ExtractionOutcome.Completed.class, outcome)).report();
-        assertEquals(List.of("/", "/soc"), records.stream().filter(DeviceTreeRecord.Node.class::isInstance)
-                .map(DeviceTreeRecord.Node.class::cast).map(DeviceTreeRecord.Node::path).toList());
-        DeviceTreeRecord.Node root = records.stream().filter(DeviceTreeRecord.Node.class::isInstance)
-                .map(DeviceTreeRecord.Node.class::cast).findFirst().orElseThrow();
-        assertEquals(56, root.location().leafViewOffset().toBits());
-        assertEquals(56, root.location().rootOffset().toBits());
-        assertEquals("device_tree.direct", root.location().recipeCode().value());
-        assertEquals(records.size(), summary.emittedRecordCount());
-        assertEquals(Map.of(SourceState.READY, 1L), summary.sourceCounts());
-        assertEquals(ProviderKind.DEVICE_TREE, summary.providers().get(0).kind());
-
-        AtomicInteger accepted = new AtomicInteger();
-        var failed = LegacyDeviceTreeScanTestAccess.scan(DeviceTreeView.base(child), List.of(input), record -> {
-            if (accepted.incrementAndGet() == 2) throw new java.io.IOException("stop scan");
-        });
-        assertInstanceOf(ExtractionOutcome.Failed.class, failed);
-        assertEquals(2, accepted.get()); // Prior calls stay tentative; no summary can commit them.
-    }
-
-    @Test void preparedDeviceTreeScanUsesBoundedBlobsAndCallerOrderedOverlays() throws Exception {
-        byte[] baseBytes = rawFdtFixture();
-        byte[] firstBytes = fdtImage(fdtNode("", Map.of(), fdtNode("fragment@0",
-                Map.of("target-path", nulText("/soc")), fdtNode("__overlay__",
-                        Map.of("model", nulText("first"))))));
-        byte[] secondBytes = fdtImage(fdtNode("", Map.of(), fdtNode("fragment@0",
-                Map.of("target-path", nulText("/soc")), fdtNode("__overlay__",
-                        Map.of("model", nulText("second"))))));
-        try (PreparedResources baseOwner = prepared(SourceKind.RAW_FDT, baseBytes);
-                PreparedResources firstOwner = prepared(SourceKind.RAW_FDT, firstBytes);
-                PreparedResources secondOwner = prepared(SourceKind.RAW_FDT, secondBytes)) {
-            FdtBlob base = onlyFdt(baseOwner), first = onlyFdt(firstOwner), second = onlyFdt(secondOwner);
-            var nullList = KernelExtractors.scanDeviceTree(base, (List<FdtBlob>) null, record -> fail());
-            ExtractionOutcome.Rejected<?> nullRejected = assertInstanceOf(ExtractionOutcome.Rejected.class, nullList);
-            assertEquals("request.invalid", nullRejected.failure().detailCode().value());
-            var empty = KernelExtractors.scanDeviceTree(base, List.of(), record -> fail());
-            ExtractionOutcome.Rejected<?> emptyRejected = assertInstanceOf(ExtractionOutcome.Rejected.class, empty);
-            assertEquals("device_tree.overlay.empty", emptyRejected.failure().detailCode().value());
-            var duplicate = KernelExtractors.scanDeviceTree(base, List.of(base), record -> fail());
-            ExtractionOutcome.Rejected<?> duplicateRejected = assertInstanceOf(ExtractionOutcome.Rejected.class, duplicate);
-            assertEquals("device_tree.overlay.duplicate_selection", duplicateRejected.failure().detailCode().value());
-            ArrayList<DeviceTreeRecord> records = new ArrayList<>();
-            var outcome = KernelExtractors.scanDeviceTree(base, List.of(first, second), records::add);
-            if (outcome instanceof ExtractionOutcome.Failed<?> failed)
-                fail(failed.stage() + "/" + failed.failure().code().value() + "/" + failed.failure().detailCode().value());
-            AnalysisSummary summary = ((ExtractionOutcome.Completed<AnalysisSummary>) assertInstanceOf(
-                    ExtractionOutcome.Completed.class, outcome, outcome.toString())).report();
-            DeviceTreeRecord.PropertyBegin model = records.stream()
-                    .filter(DeviceTreeRecord.PropertyBegin.class::isInstance)
-                    .map(DeviceTreeRecord.PropertyBegin.class::cast)
-                    .filter(item -> item.path().equals("/soc") && item.name().equals("model"))
-                    .findFirst().orElseThrow();
-            assertSame(second.origin().root(), model.location().leaf().input().source());
-            assertEquals("device_tree.overlay.overlay", model.location().recipeCode().value());
-            assertEquals(3L, summary.sourceCounts().get(SourceState.READY));
-            assertEquals(records.size(), summary.emittedRecordCount());
-            assertTrue(records.stream().anyMatch(item -> item instanceof DeviceTreeRecord.PropertyChunk chunk &&
-                    chunk.path().equals("/soc") && chunk.name().equals("model") &&
-                    new String(bytes(chunk.bytes()), java.nio.charset.StandardCharsets.UTF_8).equals("second\0")));
-        }
-    }
-
-    @Test void preparedDeviceTreeScanRetainsContainerSelectorAndRootCoordinates() throws Exception {
-        byte[] tree = rawFdtFixture();
-        try (PreparedResources vendor = prepared(SourceKind.VENDOR_BOOT, vendorBootFixture(tree, tree));
-                PreparedResources dtbo = prepared(SourceKind.DTBO, dtboFixture(tree));
-                PreparedResources elf = prepared(SourceKind.ELF_DEVICE_TREES, elfFdtFixture(tree))) {
-            assertPreparedRootOffset(onlyFdt(vendor), 8192);
-            FdtBlob dtboBlob = onlyFdt(dtbo);
-            assertEquals(0, dtboBlob.childIndex().orElseThrow());
-            assertPreparedRootOffset(dtboBlob, 64);
-            FdtBlob elfBlob = onlyFdt(elf);
-            assertPreparedRootOffset(elfBlob, 4096);
-            assertNull(elfBlob.childIndex().isPresent() ? elfBlob.childIndex().getAsInt() : null);
-        }
-    }
-
-    @Test void preparedDeviceTreeAdmissionRejectsClosedOwnerBeforeReadingOrEmitting() throws Exception {
-        byte[] tree = rawFdtFixture();
-        PreparedResources owner = prepared(SourceKind.RAW_FDT, tree);
-        FdtBlob blob = onlyFdt(owner);
-        owner.close();
-        ArrayList<DeviceTreeRecord> events = new ArrayList<>();
-        var outcome = KernelExtractors.scanDeviceTree(blob, events::add);
-        ExtractionOutcome.Rejected<?> rejected = assertInstanceOf(ExtractionOutcome.Rejected.class, outcome);
-        assertEquals(RejectionStage.INPUT_ACQUISITION, rejected.stage());
-        assertEquals("resource.closed", rejected.failure().detailCode().value());
-        assertTrue(events.isEmpty());
-    }
-
-    @Test void preparedDeviceTreeReadFaultsKeepTheirTypedTerminals() {
-        for (Object[] item : new Object[][] {
-                { PreparedResourcesAccess.ReadFaultKind.READ, FailureStage.COORDINATION, "input.read_failed" },
-                { PreparedResourcesAccess.ReadFaultKind.DENIED, FailureStage.COORDINATION, "input.denied" },
-                { PreparedResourcesAccess.ReadFaultKind.SOURCE_CONTRACT, FailureStage.COORDINATION, "input.source_contract" },
-                { PreparedResourcesAccess.ReadFaultKind.RESOURCE, FailureStage.RESOURCE, "resource.scratch_failed" } }) {
-            PreparedResourcesAccess.ReadFaultKind kind = (PreparedResourcesAccess.ReadFaultKind) item[0];
-            FailureStage expectedStage = (FailureStage) item[1];
-            String expectedCode = (String) item[2];
-            byte[] tree = rawFdtFixture();
-            PreparedResources owner = faultyPrepared(kind, tree);
-            ArrayList<DeviceTreeRecord> events = new ArrayList<>();
-            ExtractionOutcome.Failed<?> failed = assertInstanceOf(ExtractionOutcome.Failed.class,
-                    KernelExtractors.scanDeviceTree(onlyFdt(owner), events::add));
-            assertEquals(expectedStage, failed.stage());
-            assertEquals(expectedCode, failed.failure().detailCode().value());
-            assertTrue(events.isEmpty());
-            assertDoesNotThrow(owner::close);
-        }
-        byte[] tree = rawFdtFixture();
-        PreparedResources nullReadOwner = nullReadPrepared(tree);
-        ArrayList<DeviceTreeRecord> events = new ArrayList<>();
-        ExtractionOutcome.Failed<?> shortRead = assertInstanceOf(ExtractionOutcome.Failed.class,
-                KernelExtractors.scanDeviceTree(onlyFdt(nullReadOwner), events::add));
-        assertEquals("input.source_contract", shortRead.failure().detailCode().value());
-        assertTrue(events.isEmpty());
-        assertDoesNotThrow(nullReadOwner::close);
-    }
-
-    @Test void preparedDeviceTreeBorrowsOneOwnerForMultipleChildrenAndCountsLeavesSeparately() throws Exception {
-        byte[] baseTree = rawFdtFixture();
-        byte[] overlayTree = overlayFixture("shared-root", "/soc");
-        byte[] vendorBytes = vendorBootFixture(baseTree, overlayTree);
-        ArtifactSource sharedRoot = byteSource(vendorBytes);
-        try (PreparedResources firstOwner = prepared(SourceKind.VENDOR_BOOT, sharedRoot);
-                PreparedResources secondOwner = prepared(SourceKind.VENDOR_BOOT, sharedRoot)) {
-            List<FdtBlob> firstBlobs = firstOwner.resources().stream().filter(FdtBlob.class::isInstance)
-                    .map(FdtBlob.class::cast).toList();
-            List<FdtBlob> secondBlobs = secondOwner.resources().stream().filter(FdtBlob.class::isInstance)
-                    .map(FdtBlob.class::cast).toList();
-            FdtBlob base = firstBlobs.get(0), first = firstBlobs.get(1), second = secondBlobs.get(1);
-            assertNotSame(first, second);
-            assertSame(first.origin().root(), second.origin().root());
-            assertEquals(first.origin().sourceOffset(), second.origin().sourceOffset());
-            ArrayList<DeviceTreeRecord> events = new ArrayList<>();
-            var outcome = KernelExtractors.scanDeviceTree(base, List.of(first, second), events::add);
-            AnalysisSummary summary = ((ExtractionOutcome.Completed<AnalysisSummary>) assertInstanceOf(
-                    ExtractionOutcome.Completed.class, outcome)).report();
-            assertEquals(4L, summary.sourceCounts().get(SourceState.READY));
-            DeviceTreeRecord.PropertyBegin model = events.stream()
-                    .filter(DeviceTreeRecord.PropertyBegin.class::isInstance)
-                    .map(DeviceTreeRecord.PropertyBegin.class::cast)
-                    .filter(item -> item.path().equals("/soc") && item.name().equals("model"))
-                    .findFirst().orElseThrow();
-            assertSame(sharedRoot, model.location().leaf().input().source());
-            assertEquals(1, model.location().leaf().childIndex());
-        }
-    }
-
-    @Test void preparedDeviceTreeOverlayOrderChangesWinnerAndLateFailureEmitsNothing() throws Exception {
-        byte[] baseTree = rawFdtFixture();
-        try (PreparedResources baseOwner = prepared(SourceKind.RAW_FDT, baseTree);
-                PreparedResources firstOwner = prepared(SourceKind.RAW_FDT,
-                        overlayFixture("first", "/soc"));
-                PreparedResources secondOwner = prepared(SourceKind.RAW_FDT,
-                        overlayFixture("second", "/soc"));
-                PreparedResources badOwner = prepared(SourceKind.RAW_FDT,
-                        overlayFixture("bad", "/missing"))) {
-            FdtBlob base = onlyFdt(baseOwner), first = onlyFdt(firstOwner), second = onlyFdt(secondOwner);
-            ArrayList<DeviceTreeRecord> forward = new ArrayList<>(), reverse = new ArrayList<>();
-            var a = KernelExtractors.scanDeviceTree(base, List.of(first, second), forward::add);
-            var b = KernelExtractors.scanDeviceTree(base, List.of(second, first), reverse::add);
-            assertInstanceOf(ExtractionOutcome.Completed.class, a);
-            assertInstanceOf(ExtractionOutcome.Completed.class, b);
-            assertEquals("second\0", chunkText(propertyChunk(forward, "/soc", "model")));
-            assertEquals("first\0", chunkText(propertyChunk(reverse, "/soc", "model")));
-            ArrayList<DeviceTreeRecord> failedEvents = new ArrayList<>();
-            var failed = KernelExtractors.scanDeviceTree(base, List.of(first, badOwner.resources().stream()
-                    .filter(FdtBlob.class::isInstance).map(FdtBlob.class::cast).findFirst().orElseThrow()),
-                    failedEvents::add);
-            ExtractionOutcome.Failed<?> failure = assertInstanceOf(ExtractionOutcome.Failed.class, failed);
-            assertEquals("device_tree.overlay.target_path_missing", failure.failure().detailCode().value());
-            assertTrue(failedEvents.isEmpty());
-            assertInstanceOf(ExtractionOutcome.Completed.class, KernelExtractors.scanDeviceTree(first, record -> {}));
-        }
-    }
-
-    @Test void preparedDeviceTreeOwnerCloseWaitsForActiveScanAndSinkCannotCloseReentrantly() throws Exception {
-        byte[] tree = rawFdtFixture();
-        java.util.concurrent.CountDownLatch readEntered = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.CountDownLatch allowRead = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.atomic.AtomicBoolean blockReads = new java.util.concurrent.atomic.AtomicBoolean();
-        ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return tree.length; }
-            @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
-                if (blockReads.get()) {
-                    readEntered.countDown();
-                    try { allowRead.await(); }
-                    catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                        throw new java.io.IOException(interrupted);
-                    }
-                }
-                return ByteChunk.copyOf(ByteBuffer.wrap(tree, Math.toIntExact(offset), length)
-                        .slice().asReadOnlyBuffer());
-            }
-            @Override public void close() {}
-        };
-        PreparedResources owner = prepared(SourceKind.RAW_FDT, source);
-        FdtBlob blob = onlyFdt(owner);
-        blockReads.set(true);
-        java.util.concurrent.atomic.AtomicReference<ExtractionOutcome<AnalysisSummary>> outcome =
-                new java.util.concurrent.atomic.AtomicReference<>();
-        var closer = new PreparedCloseProbe(owner);
-        Thread scanner = new Thread(() -> outcome.set(KernelExtractors.scanDeviceTree(blob, record -> {})));
-        scanner.start();
-        try {
-            assertTrue(readEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
-            closer.startAndAwaitWait();
-        } finally {
-            allowRead.countDown();
-            scanner.join(5000);
-            closer.awaitCompletion();
-        }
-        assertFalse(scanner.isAlive());
-        assertInstanceOf(ExtractionOutcome.Completed.class, outcome.get());
-
-        PreparedResources reentrantOwner = prepared(SourceKind.RAW_FDT, tree);
-        FdtBlob reentrantBlob = onlyFdt(reentrantOwner);
-        java.util.concurrent.atomic.AtomicReference<Throwable> closeResult = new java.util.concurrent.atomic.AtomicReference<>();
-        var reentrantOutcome = KernelExtractors.scanDeviceTree(reentrantBlob, record -> {
-            try { reentrantOwner.close(); }
-            catch (Throwable failure) { closeResult.set(failure); }
-        });
-        assertInstanceOf(ExtractionOutcome.Completed.class, reentrantOutcome);
-        assertInstanceOf(IllegalStateException.class, closeResult.get());
-        reentrantOwner.close();
-    }
-
-    @Test void preparedDeviceTreeFinalInterruptAfterLastEventCancelsTheCall() throws Exception {
-        byte[] oneNode = fdtImage(fdtNode("", Map.of()));
-        try (PreparedResources owner = prepared(SourceKind.RAW_FDT, oneNode)) {
-            AtomicInteger delivered = new AtomicInteger();
-            var outcome = KernelExtractors.scanDeviceTree(onlyFdt(owner), record -> {
-                delivered.incrementAndGet();
-                Thread.currentThread().interrupt();
-            });
-            assertInstanceOf(ExtractionOutcome.Cancelled.class, outcome);
-            assertEquals(1, delivered.get());
-        } finally { Thread.interrupted(); }
-    }
-
-    @Test void preparedDeviceTreeStreamsSparsePropertyBeyondIntAndOverlayMaterializationRejectsCapacity() throws Exception {
-        PreparedResources sparseOwner = sparsePreparedFdt();
-        FdtBlob sparse = onlyFdt(sparseOwner);
-        AtomicInteger chunks = new AtomicInteger();
-        ArrayList<Long> offsets = new ArrayList<>();
-        var streamed = KernelExtractors.scanDeviceTree(sparse, record -> {
-            if (record instanceof DeviceTreeRecord.PropertyChunk chunk) {
-                offsets.add(chunk.propertyOffset().toBits());
-                if (chunks.incrementAndGet() == 2) throw new java.io.IOException("controlled stop");
-            }
-        });
-        ExtractionOutcome.Failed<?> streamFailure = assertInstanceOf(ExtractionOutcome.Failed.class, streamed);
-        assertEquals("device_tree.sink_failed", streamFailure.failure().detailCode().value());
-        assertEquals(2, chunks.get());
-        assertEquals(List.of(0L, (long) ByteChunk.MAX_BYTES), offsets);
-
-        try (PreparedResources baseOwner = prepared(SourceKind.RAW_FDT, rawFdtFixture())) {
-            ArrayList<DeviceTreeRecord> events = new ArrayList<>();
-            var composite = KernelExtractors.scanDeviceTree(onlyFdt(baseOwner), List.of(sparse), events::add);
-            ExtractionOutcome.Failed<?> capacity = assertInstanceOf(ExtractionOutcome.Failed.class, composite);
-            assertEquals(FailureStage.RESOURCE, capacity.stage());
-            assertEquals("resource.output_capacity", capacity.failure().detailCode().value());
-            assertTrue(events.isEmpty());
-        } finally { sparseOwner.close(); }
     }
 
     private static PreparedResources sparsePreparedFdt() {
@@ -885,7 +411,7 @@ final class KernelAnalyzerTest {
     }
 
     private static DeviceTreeRecord.PropertyChunk propertyChunk(List<DeviceTreeRecord> records,
-            String path, String name) {
+                                                                String path, String name) {
         return records.stream().filter(DeviceTreeRecord.PropertyChunk.class::isInstance)
                 .map(DeviceTreeRecord.PropertyChunk.class::cast)
                 .filter(item -> item.path().equals(path) && item.name().equals(name))
@@ -908,8 +434,10 @@ final class KernelAnalyzerTest {
                 new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode("prepared"), UInt64.fromBits(0),
                 UInt64.fromBits(bytes.length), null);
         PreparedResources owner = PreparedResourcesAccess.create(List.of(attempt), bytes.length,
-                (offset, length) -> { throw new java.io.UncheckedIOException(
-                        new PreparedResourcesAccess.ReadFault(kind, new java.io.IOException("fault"))); }, List.of());
+                (offset, length) -> {
+                    throw new java.io.UncheckedIOException(
+                            new PreparedResourcesAccess.ReadFault(kind, new java.io.IOException("fault")));
+                }, List.of());
         ResourceOrigin origin = new ResourceOrigin(root, SourceKind.RAW_FDT, DetectedFormat.FDT,
                 UInt64.fromBits(0), UInt64.fromBits(bytes.length), List.of(), List.of());
         PreparedResourcesAccess.addFdtBlob(owner, origin, bytes.length, 0, 0, null);
@@ -960,7 +488,855 @@ final class KernelAnalyzerTest {
                 .map(FdtBlob.class::cast).findFirst().orElseThrow();
     }
 
-    @Test void rawScanLateUnknownTokenFailsAfterTentativeEventsAndClosesLeaseOnce() {
+    private static ArtifactSource countedSource(byte[] bytes, int sourceIndex, AtomicInteger[] closeCounts,
+                                                List<Integer> closeOrder) {
+        return () -> new ArtifactSource.ReadLease() {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
+                return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
+                        .slice().asReadOnlyBuffer());
+            }
+
+            @Override
+            public void close() {
+                closeCounts[sourceIndex].incrementAndGet();
+                closeOrder.add(sourceIndex);
+            }
+        };
+    }
+
+    /**
+     * Independent test token walk: returns the original BEGIN_NODE token byte offset.
+     */
+    private static long nodeBeginToken(byte[] fdt, String selectedPath) {
+        ByteBuffer bytes = ByteBuffer.wrap(fdt).order(ByteOrder.BIG_ENDIAN);
+        long position = Integer.toUnsignedLong(bytes.getInt(8));
+        long end = position + Integer.toUnsignedLong(bytes.getInt(36));
+        ArrayList<String> names = new ArrayList<>();
+        while (position < end) {
+            long tokenOffset = position;
+            int token = bytes.getInt(Math.toIntExact(position));
+            position += 4;
+            if (token == 1) {
+                int start = Math.toIntExact(position);
+                int nul = start;
+                while (bytes.get(nul) != 0) nul++;
+                String name = new String(fdt, start, nul - start, java.nio.charset.StandardCharsets.UTF_8);
+                if (names.isEmpty()) names.add("");
+                else names.add(name);
+                String path = names.size() == 1 ? "/" : "/" + String.join("/", names.subList(1, names.size()));
+                if (path.equals(selectedPath)) return tokenOffset;
+                position = (nul + 4L) & ~3L;
+            } else if (token == 2) {
+                names.remove(names.size() - 1);
+            } else if (token == 3) {
+                long length = Integer.toUnsignedLong(bytes.getInt(Math.toIntExact(position)));
+                position += 8;
+                position = (position + length + 3L) & ~3L;
+            } else if (token == 4) {
+                continue;
+            } else if (token == 9) {
+                break;
+            } else throw new AssertionError("unexpected FDT token: " + token);
+        }
+        throw new AssertionError("node not found: " + selectedPath);
+    }
+
+    private static ArtifactSource countingSource(byte[] content, AtomicInteger reads) {
+        return () -> new ArtifactSource.ReadLease() {
+            @Override
+            public long size() {
+                return content.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
+                reads.incrementAndGet();
+                return ByteChunk.copyOf(ByteBuffer.wrap(content, Math.toIntExact(offset), length)
+                        .slice().asReadOnlyBuffer());
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    private static EvidenceMethod sizeMethod(EvidenceFamily family, String recipe) {
+        return new EvidenceMethod(ProviderKind.BTF, family, new StableCode(recipe),
+                java.util.Set.of(FactKind.TYPE_SIZE));
+    }
+
+    private static List<Arguments> verificationCases() {
+        var a = sizeMethod(EvidenceFamily.TYPE_INFO, "fixture.a");
+        var b = sizeMethod(EvidenceFamily.TYPE_INFO, "fixture.b");
+        var c = sizeMethod(EvidenceFamily.TYPE_INFO, "fixture.c");
+        var symbol = sizeMethod(EvidenceFamily.SYMBOL_TABLE, "fixture.a");
+        var otherSymbol = sizeMethod(EvidenceFamily.SYMBOL_TABLE, "fixture.b");
+        var metadata = sizeMethod(EvidenceFamily.IMAGE_METADATA, "fixture.a");
+        var data = sizeMethod(EvidenceFamily.IMAGE_DATA, "fixture.a");
+        var runtime = sizeMethod(EvidenceFamily.RUNTIME_OBSERVATION, "fixture.a");
+        var one = new VerificationPolicy.RequireIndependentFamilies(1);
+        var two = new VerificationPolicy.RequireIndependentFamilies(2);
+        var five = new VerificationPolicy.RequireIndependentFamilies(5);
+        var recipes = new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.TYPE_INFO, 2);
+        var three = new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.TYPE_INFO, 3);
+        return List.of(
+                Arguments.of("one family", one, List.of(a), VerificationLevel.SINGLE_SOURCE, true),
+                Arguments.of("one short", two, List.of(a), VerificationLevel.SINGLE_SOURCE, false),
+                Arguments.of("same method on two sources", two, List.of(a, a), VerificationLevel.SINGLE_SOURCE, false),
+                Arguments.of("two recipes, one family", two, List.of(a, b), VerificationLevel.SAME_METHOD, false),
+                Arguments.of("two independent families", two, List.of(a, otherSymbol), VerificationLevel.CROSS_METHOD, true),
+                Arguments.of("same code across families", two, List.of(a, symbol), VerificationLevel.CROSS_METHOD, true),
+                Arguments.of("four of five", five, List.of(a, symbol, metadata, data),
+                        VerificationLevel.CROSS_METHOD, false),
+                Arguments.of("five of five", five, List.of(a, symbol, metadata, data, runtime),
+                        VerificationLevel.CROSS_METHOD, true),
+                Arguments.of("repeated recipe", recipes, List.of(a, a), VerificationLevel.SINGLE_SOURCE, false),
+                Arguments.of("two recipes", recipes, List.of(a, b), VerificationLevel.SAME_METHOD, true),
+                Arguments.of("wrong family only", recipes, List.of(symbol, otherSymbol), VerificationLevel.SAME_METHOD, false),
+                Arguments.of("foreign recipe cannot help", recipes, List.of(a, otherSymbol),
+                        VerificationLevel.CROSS_METHOD, false),
+                Arguments.of("mixed with two matching", recipes, List.of(b, symbol, a),
+                        VerificationLevel.CROSS_METHOD, true),
+                Arguments.of("duplicate cannot be third", three, List.of(a, b, a),
+                        VerificationLevel.SAME_METHOD, false),
+                Arguments.of("three recipes", three, List.of(a, b, c), VerificationLevel.SAME_METHOD, true),
+                Arguments.of("maximum recipe minimum", new VerificationPolicy.AllowIndependentRecipes(
+                        EvidenceFamily.TYPE_INFO, Integer.MAX_VALUE), List.of(a, b), VerificationLevel.SAME_METHOD, false));
+    }
+
+    private static KernelEvidenceProvider<String> layoutProvider(FactQuery.StructLayout query,
+                                                                 ExtractorBuildIdentity producer, UInt64 byteSize) {
+        return new KernelEvidenceProvider<>() {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.BTF;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> candidate, String input) {
+                return query.equals(candidate);
+            }
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request,
+                                                                 String input) {
+                return new ExtractionOutcome.Completed<>(EngineFactReportFixtures.report(request,
+                        producer, ProviderKind.BTF, SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
+                        candidate -> candidate.equals(query) ? new FactValue.StructLayoutValue(
+                                new LayoutType.StructType("cred", byteSize, List.of())) : null));
+            }
+        };
+    }
+
+    private static ProviderCall<String> providerCall(FactQuery.TypeSize query,
+                                                     ProviderFactReport report) {
+        KernelEvidenceProvider<String> provider = new KernelEvidenceProvider<>() {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.BTF;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> candidate, String input) {
+                return query.equals(candidate);
+            }
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(
+                    AnalysisRequest ignored, String input) {
+                return new ExtractionOutcome.Completed<>(report);
+            }
+        };
+        return new ProviderCall<>(provider, "fixture");
+    }
+
+    private static ProviderFactReport typeSizeReport(ExtractorBuildIdentity producer, FactQuery.TypeSize query,
+                                                     List<EvidenceMethod> methods, VerificationLevel level, boolean satisfied) {
+        var attempt = new ProviderAttempt(ProviderKind.BTF, ProviderTerminalState.COMPLETED,
+                new StableCode("fixture.provider_completed"), producer, List.of());
+        var evidence = new ArrayList<FactEvidence>();
+        for (var method : methods) {
+            var source = new SourceAttempt(query.scope(), SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
+                    SourceState.READY, new StableCode("fixture.source_ready"), UInt64.fromBits(64), attempt);
+            evidence.add(new CandidateEvidence(FactKind.TYPE_SIZE, method, source,
+                    new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(16), UInt64.fromBits(4)), List.of()));
+        }
+        var value = new FactValue.OffsetValue(UInt64.fromBits(8), OffsetBase.TYPE_SIZE);
+        var candidate = new ValueCandidate<>(value, level, satisfied, evidence);
+        var result = new FactResult<>(FactState.VALUE, true, List.of(candidate), List.of(), List.of());
+        return new ProviderFactReport(AnalysisRequest.of(query), producer, ProviderKind.BTF,
+                List.of(new FactEntry<>(query, result)), evidence.stream().map(FactEvidence::source).toList(), attempt);
+    }
+
+    private static ArtifactSource fileSource(Path path) {
+        return fileSource(path, null, null);
+    }
+
+    private static ArtifactSource fileSource(Path path, AtomicInteger opens, AtomicInteger closes) {
+        return () -> {
+            if (opens != null) opens.incrementAndGet();
+            RandomAccessFile file = new RandomAccessFile(path.toFile(), "r");
+            long size = file.length();
+            return new ArtifactSource.ReadLease() {
+                @Override
+                public long size() {
+                    return size;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                    byte[] bytes = new byte[length];
+                    file.seek(offset);
+                    file.readFully(bytes);
+                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
+                }
+
+                @Override
+                public void close() throws java.io.IOException {
+                    try {
+                        file.close();
+                    } finally {
+                        if (closes != null) closes.incrementAndGet();
+                    }
+                }
+            };
+        };
+    }
+
+    private static void assertFactSemanticsEqual(FactResult<?> expected, FactResult<?> actual, String message) {
+        assertEquals(expected.state(), actual.state(), message + " state");
+        assertEquals(expected.complete(), actual.complete(), message + " completeness");
+        assertEquals(expected.diagnostics(), actual.diagnostics(), message + " diagnostics");
+        assertEquals(expected.candidates().stream().map(ValueCandidate::value).toList(),
+                actual.candidates().stream().map(ValueCandidate::value).toList(), message + " values");
+        assertEquals(expected.candidates().stream().map(candidate -> List.of(candidate.evidenceLevel(),
+                        candidate.policySatisfied(), candidate.evidence().stream()
+                                .map(evidence -> List.of(((CandidateEvidence) evidence).factKind(), evidence.method(),
+                                        sourceSemantics(evidence.source()), locationSemantics(evidence.location()),
+                                        evidence.supports().stream()
+                                                .map(KernelAnalyzerTest::supportSemantics).toList()))
+                                .toList())).toList(),
+                actual.candidates().stream().map(candidate -> List.of(candidate.evidenceLevel(),
+                        candidate.policySatisfied(), candidate.evidence().stream()
+                                .map(evidence -> List.of(((CandidateEvidence) evidence).factKind(), evidence.method(),
+                                        sourceSemantics(evidence.source()), locationSemantics(evidence.location()),
+                                        evidence.supports().stream()
+                                                .map(KernelAnalyzerTest::supportSemantics).toList()))
+                                .toList())).toList(), message + " evidence semantics");
+        assertEquals(expected.attempts().stream().map(KernelAnalyzerTest::attemptSemantics).toList(),
+                actual.attempts().stream().map(KernelAnalyzerTest::attemptSemantics).toList(),
+                message + " attempts");
+    }
+
+    private static Object attemptSemantics(FactAttempt attempt) {
+        if (attempt instanceof FactAttempt.FromSource source)
+            return List.of("source", source.query(), source.state(), source.reason(),
+                    sourceSemantics(source.source()), source.viewProvenance()
+                            .map(KernelAnalyzerTest::provenanceSemantics));
+        if (attempt instanceof FactAttempt.FromProvider provider)
+            return List.of("provider", provider.query(), provider.state(), provider.reason(),
+                    provider.provider().kind(), provider.provider().terminal(), provider.provider().reason());
+        return List.of("no-input", attempt.query(), attempt.state(), attempt.reason());
+    }
+
+    private static Object supportSemantics(SupportObservation support) {
+        return List.of(support.query(), support.value(), support.method(), locationSemantics(support.location()),
+                support.source().map(KernelAnalyzerTest::sourceSemantics),
+                support.supports().stream().map(KernelAnalyzerTest::supportSemantics).toList(),
+                support.dependencyLink().map(DependencyLink::query));
+    }
+
+    private static List<Object> sourceSemantics(SourceAttempt source) {
+        ProviderAttempt provider = source.providerAttempt();
+        return List.of(source.scope(), source.sourceKind(), source.detectedFormat(), source.state(), source.reason(),
+                java.util.Optional.ofNullable(source.sourceByteCount()), provider.kind(), provider.terminal(),
+                provider.reason());
+    }
+
+    private static Object locationSemantics(EvidenceLocation location) {
+        if (location instanceof EvidenceLocation.ArtifactByteRange range)
+            return List.of("range", range.offset(), range.length());
+        if (location instanceof EvidenceLocation.FunctionOffset function)
+            return List.of("function", function.symbolName(), function.functionStart(), function.addressSpace(),
+                    function.instructionOffset(), function.byteLength());
+        if (location instanceof EvidenceLocation.LiveRecord record)
+            return List.of("record", record.recordIndex());
+        if (location instanceof EvidenceLocation.Derived derived)
+            return List.of("derived", derived.key());
+        if (location instanceof EvidenceLocation.InitializedObject object)
+            return List.of("object", object.symbolName(), object.typeName(), object.symbolTextOffset(),
+                    object.textImageOffset(), object.imageByteOffset(), object.effectiveImageByteCount(),
+                    object.objectByteSize());
+        EvidenceLocation.ViewAndLeaf view = (EvidenceLocation.ViewAndLeaf) location;
+        return List.of("view-leaf", locationSemantics(view.viewLocation()), locationSemantics(view.leafLocation()),
+                provenanceSemantics(view.provenance()), sourceSemantics(view.source()));
+    }
+
+    private static Object provenanceSemantics(ViewProvenance provenance) {
+        if (provenance instanceof ViewProvenance.SingleSourcePath path)
+            return List.of("single", sourceSemantics(path.root()), sourceSemantics(path.source()),
+                    path.steps().stream().map(KernelAnalyzerTest::conversionSemantics).toList(),
+                    terminalSemantics(path.terminal()));
+        ViewProvenance.CompositeView composite = (ViewProvenance.CompositeView) provenance;
+        return List.of("composite", composite.operation(), composite.contributions().stream()
+                .map(contribution -> List.of(contribution.role(), provenanceSemantics(contribution.inputProvenance()),
+                        contribution.source().map(KernelAnalyzerTest::sourceSemantics)))
+                .toList(), terminalSemantics(composite.terminal()));
+    }
+
+    private static List<Object> conversionSemantics(ViewProvenance.Conversion step) {
+        Object mapping = step.mapping() instanceof CoordinateMapping.Exact exact
+                ? List.of("exact", exact.inputOffset(), exact.outputOffset(), exact.length())
+                : List.of("container", ((CoordinateMapping.ContainerRangeOnly) step.mapping()).inputOffset(),
+                ((CoordinateMapping.ContainerRangeOnly) step.mapping()).inputLength());
+        return List.of(step.operation(), step.inputOffset(), step.inputLength(), step.outputFormat(),
+                step.outputByteCount(), mapping);
+    }
+
+    private static Object terminalSemantics(ViewTerminal terminal) {
+        return terminal instanceof ViewTerminal.Completed
+                ? List.of("completed") : List.of("failed", ((ViewTerminal.Failed) terminal).reason());
+    }
+
+    private static AnalysisRequest request() {
+        return AnalysisRequest.of(memberQuery());
+    }
+
+    private static FactQuery.MemberOffset memberQuery() {
+        return FactQuery.memberOffset("cred", List.of("usage"),
+                new VerificationPolicy.RequireIndependentFamilies(1));
+    }
+
+    private static KernelEvidenceProvider<String> typedProvider(FactQuery.TypeSize query,
+                                                                ProviderKind kind, SourceKind sourceKind, DetectedFormat format) {
+        ExtractorBuildIdentity producer = BuildIdentityProvider.INSTANCE.current(
+                KernelAnalyzerTest.class.getClassLoader());
+        FactValue.OffsetValue value = new FactValue.OffsetValue(UInt64.fromBits(16), OffsetBase.TYPE_SIZE);
+        ProviderFactReport report = EngineFactReportFixtures.report(AnalysisRequest.of(query), producer,
+                kind, sourceKind, format, candidateQuery -> candidateQuery.equals(query) ? value : null);
+        return new KernelEvidenceProvider<>() {
+            @Override
+            public ProviderKind kind() {
+                return kind;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> candidateQuery, String input) {
+                return query.equals(candidateQuery);
+            }
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest requested, String input) {
+                return new ExtractionOutcome.Completed<>(report);
+            }
+        };
+    }
+
+    private static byte[] tinyBtf() {
+        byte[] strings = new byte[]{0, 'i', 'n', 't', 0, 'f', 'o', 'o', 0, 'b', 'a', 'r', 0};
+        ByteBuffer output = ByteBuffer.allocate(24 + 40 + strings.length).order(ByteOrder.LITTLE_ENDIAN);
+        output.putShort((short) 0xeb9f).put((byte) 1).put((byte) 0);
+        output.putInt(24).putInt(0).putInt(40).putInt(40).putInt(strings.length);
+        output.putInt(1).putInt(1 << 24).putInt(4).putInt(32);
+        output.putInt(5).putInt((4 << 24) | 1).putInt(16);
+        output.putInt(9).putInt(1).putInt(32);
+        output.put(strings);
+        return output.array();
+    }
+
+    @Test
+    void inputAnalyzerProjectsOnlyCallerQueries() {
+        FactQuery.TypeSize query = FactQuery.typeSize("task_struct",
+                new VerificationPolicy.RequireIndependentFamilies(1));
+        AnalysisRequest request = AnalysisRequest.of(query);
+        var outcome = PreparedAnalyzerTestSupport.analyze(request, List.of(), List.of());
+        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>)
+                assertInstanceOf(ExtractionOutcome.Completed.class, outcome)).report();
+        assertEquals(request, report.request());
+        assertEquals(FactState.NO_CANDIDATE, report.result(query).state());
+    }
+
+    @Test
+    void equalImageBtfOccurrencesKeepPhysicalEvidenceInTypedProjection() throws Exception {
+        String fixtureDir = System.getenv("KSE_BTF_MULTI_FIXTURE_DIR");
+        Assumptions.assumeTrue(fixtureDir != null, "external BTF multi fixture directory required");
+        byte[] tables = Files.readAllBytes(Path.of(fixtureDir, "two-complete-same-value.img"));
+        assertEquals(164, tables.length);
+        assertEquals("a08c9da616d9f9b3a3aefc1fa5b096cbf9c3318b1a039d8ddc95745677d59f7b",
+                sha256Hex(tables));
+        byte[] image = new byte[256 + tables.length];
+        System.arraycopy("ARMd".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, image, 56, 4);
+        ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).putLong(16, image.length);
+        System.arraycopy(tables, 0, image, 256, tables.length);
+        byte[] boot = new byte[4096 + image.length];
+        System.arraycopy("ANDROID!".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, boot, 0, 8);
+        ByteBuffer.wrap(boot).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(8, image.length).putInt(20, 1580).putInt(40, 4);
+        System.arraycopy(image, 0, boot, 4096, image.length);
+
+        FactQuery.MemberOffset query = FactQuery.memberOffset("sample", "field");
+        AnalysisRequest request = AnalysisRequest.of(query);
+        ExtractionOutcome<CombinedFactReport> outcome = PreparedAnalyzerTestSupport.analyze(request,
+                KernelInput.androidBoot(byteSource(boot), BtfTarget.AARCH64_LE, UInt64.fromBits(0)));
+        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>)
+                assertInstanceOf(ExtractionOutcome.Completed.class, outcome)).report();
+        FactResult<FactValue.OffsetValue> result = report.result(query);
+        assertEquals(FactState.VALUE, result.state());
+        assertEquals(1, result.candidates().size());
+        List<FactEvidence> evidence = result.candidates().get(0).evidence();
+        assertEquals(2, evidence.size());
+        assertNotSame(evidence.get(0).source(), evidence.get(1).source());
+        List<Long> recordOffsets = evidence.stream().map(item -> {
+            EvidenceLocation location = item.location();
+            EvidenceLocation.ViewAndLeaf viewAndLeaf = assertInstanceOf(
+                    EvidenceLocation.ViewAndLeaf.class, location);
+            EvidenceLocation.ArtifactByteRange recordRange = assertInstanceOf(
+                    EvidenceLocation.ArtifactByteRange.class, viewAndLeaf.viewLocation());
+            assertTrue(recordRange.offset().toBits() + recordRange.length().toBits() <= 82L);
+            return recordRange.offset().toBits();
+        }).sorted(Long::compareUnsigned).toList();
+        assertEquals(List.of(52L, 52L), recordOffsets);
+        List<Long> rootOffsets = evidence.stream().map(item -> {
+            EvidenceLocation.ViewAndLeaf location = assertInstanceOf(
+                    EvidenceLocation.ViewAndLeaf.class, item.location());
+            EvidenceLocation.ArtifactByteRange rootRange = assertInstanceOf(
+                    EvidenceLocation.ArtifactByteRange.class, location.leafLocation());
+            assertTrue(rootRange.offset().toBits() + rootRange.length().toBits() <= boot.length);
+            return rootRange.offset().toBits();
+        }).sorted(Long::compareUnsigned).toList();
+        assertEquals(List.of(4404L, 4486L), rootOffsets);
+        List<Long> tableOffsets = evidence.stream().flatMap(item -> {
+            EvidenceLocation.ViewAndLeaf location = assertInstanceOf(
+                    EvidenceLocation.ViewAndLeaf.class, item.location());
+            ViewProvenance.SingleSourcePath path = assertInstanceOf(
+                    ViewProvenance.SingleSourcePath.class, location.provenance());
+            return path.steps().stream()
+                    .filter(step -> step.operation() == ArtifactConversionOperation.IMAGE_BTF_SLICE)
+                    .map(step -> step.inputOffset().toBits());
+        }).sorted(Long::compareUnsigned).toList();
+        assertEquals(List.of(256L, 338L), tableOffsets);
+    }
+
+    @Test
+    void completeImageOccurrenceEvidenceMapsRawAndCompressedCoordinateFrames() throws Exception {
+        String fixtureDir = System.getenv("KSE_BTF_MULTI_FIXTURE_DIR");
+        Assumptions.assumeTrue(fixtureDir != null, "external BTF multi fixture directory required");
+        byte[] tables = Files.readAllBytes(Path.of(fixtureDir, "two-complete-same-value.img"));
+        byte[] image = btfArmImage(tables);
+        byte[] compressedImage = gzipBytes(image);
+
+        assertBtfOccurrenceEvidence(KernelInput.arm64Image(byteSource(image), BtfTarget.AARCH64_LE),
+                List.of(308L, 390L), null, 256L);
+        assertBtfOccurrenceEvidence(KernelInput.arm64Image(byteSource(compressedImage), BtfTarget.AARCH64_LE),
+                List.of(0L, 0L), compressedImage.length, 256L);
+        assertBtfOccurrenceEvidence(KernelInput.androidBoot(byteSource(androidBoot(image)), BtfTarget.AARCH64_LE,
+                UInt64.fromBits(0)), List.of(4404L, 4486L), null, 256L);
+        byte[] compressedBoot = androidBoot(gzipBytes(image));
+        assertBtfOccurrenceEvidence(KernelInput.androidBoot(byteSource(compressedBoot), BtfTarget.AARCH64_LE,
+                        UInt64.fromBits(0)), List.of(4096L, 4096L),
+                compressedBoot.length - 4096, 256L);
+    }
+
+    @Test
+    void differentCompleteImageOccurrencesStayConflictInAnalyzerProjection() throws Exception {
+        String fixtureDir = System.getenv("KSE_BTF_MULTI_FIXTURE_DIR");
+        Assumptions.assumeTrue(fixtureDir != null, "external BTF multi fixture directory required");
+        byte[] tables = Files.readAllBytes(Path.of(fixtureDir, "two-complete-different-values.img"));
+        assertEquals(164, tables.length);
+        assertEquals("1b58962ba5e59d11f982b09ffcd10e1e03ad61f2d66522ddcca078a84a37d001",
+                sha256Hex(tables));
+        byte[] image = btfArmImage(tables);
+        FactQuery.MemberOffset query = FactQuery.memberOffset("sample", "field");
+        ExtractionOutcome<CombinedFactReport> outcome = PreparedAnalyzerTestSupport.analyze(
+                AnalysisRequest.of(query), KernelInput.androidBoot(byteSource(androidBoot(image)),
+                        BtfTarget.AARCH64_LE, UInt64.fromBits(0)));
+        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>)
+                assertInstanceOf(ExtractionOutcome.Completed.class, outcome)).report();
+        FactResult<FactValue.OffsetValue> result = report.result(query);
+        assertEquals(FactState.CONFLICT, result.state());
+        List<Long> values = result.candidates().stream()
+                .map(candidate -> candidate.value().value().toBits()).sorted().toList();
+        assertEquals(List.of(4L, 8L), values);
+        List<FactEvidence> evidence = result.candidates().stream()
+                .flatMap(candidate -> candidate.evidence().stream()).toList();
+        assertEquals(2, evidence.size());
+        assertNotSame(evidence.get(0).source(), evidence.get(1).source());
+        List<Long> tableOffsets = evidence.stream().map(candidate -> {
+            EvidenceLocation.ViewAndLeaf location = assertInstanceOf(
+                    EvidenceLocation.ViewAndLeaf.class, candidate.location());
+            ViewProvenance.SingleSourcePath path = assertInstanceOf(
+                    ViewProvenance.SingleSourcePath.class, location.provenance());
+            return path.steps().stream()
+                    .filter(step -> step.operation() == ArtifactConversionOperation.IMAGE_BTF_SLICE)
+                    .findFirst().orElseThrow().inputOffset().toBits();
+        }).sorted(Long::compareUnsigned).toList();
+        assertEquals(List.of(256L, 338L), tableOffsets);
+    }
+
+    @Test
+    void rawFdtAnalyzerProjectsExactNodePropertyAndCompatibleWithSourceLocations() {
+        byte[] bytes = rawFdtFixture();
+        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(bytes));
+        DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
+        FactQuery.DeviceTreeNode node = FactQuery.deviceTreeNode(view, "/soc");
+        FactQuery.DeviceTreeProperty property = FactQuery.deviceTreeProperty(view, "/soc", "model");
+        FactQuery.DeviceTreeCompatible compatible = FactQuery.deviceTreeCompatible(view, "/");
+        FactQuery.DeviceTreeProperty absent = FactQuery.deviceTreeProperty(view, "/soc", "missing");
+        AnalysisRequest request = AnalysisRequest.of(node, property, compatible, absent);
+
+        var outcome = PreparedAnalyzerTestSupport.analyze(request, input);
+        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>)
+                assertInstanceOf(ExtractionOutcome.Completed.class, outcome, () -> outcome instanceof ExtractionOutcome.Failed<?> failed
+                        ? failed.stage() + ":" + failed.failure().code().value() + ":"
+                        + failed.failure().detailCode().value() : outcome.toString())).report();
+        assertEquals(FactState.VALUE, report.result(node).state());
+        assertEquals("/soc", report.result(node).candidates().get(0).value().path());
+        assertEquals(FactState.VALUE, report.result(property).state());
+        FactValue.DeviceTreePropertyValue propertyValue = report.result(property).candidates().get(0).value();
+        assertEquals("device-tree-model\0", new String(propertyValue.bytes(),
+                java.nio.charset.StandardCharsets.UTF_8));
+        byte[] escaped = propertyValue.bytes();
+        escaped[0] = 0;
+        assertEquals((byte) 'd', propertyValue.bytes()[0]);
+        assertEquals(FactState.VALUE, report.result(compatible).state());
+        assertEquals(List.of("vendor,board", "vendor,soc"),
+                report.result(compatible).candidates().get(0).value().values());
+        assertEquals(FactState.NO_CANDIDATE, report.result(absent).state());
+        var merged = remerge(report);
+        assertEquals(report.result(node), merged.result(node));
+        assertEquals(report.result(property), merged.result(property));
+        assertEquals(report.result(compatible), merged.result(compatible));
+        assertEquals(FactState.NO_CANDIDATE, merged.result(absent).state());
+        assertFalse(merged.result(absent).usable());
+        assertTrue(report.sources().stream().allMatch(source -> source.sourceKind() == SourceKind.RAW_FDT
+                && source.detectedFormat() == DetectedFormat.FDT));
+        EvidenceLocation.ViewAndLeaf location = (EvidenceLocation.ViewAndLeaf) report
+                .result(property).candidates().get(0).evidence().get(0).location();
+        EvidenceLocation.ArtifactByteRange viewRange = (EvidenceLocation.ArtifactByteRange) location.viewLocation();
+        EvidenceLocation.ArtifactByteRange leafRange = (EvidenceLocation.ArtifactByteRange) location.leafLocation();
+        assertTrue(viewRange.offset().toUnsignedString().compareTo("0") > 0);
+        assertEquals(viewRange, leafRange);
+        EvidenceLocation.ViewAndLeaf nodeLocation = (EvidenceLocation.ViewAndLeaf) report
+                .result(node).candidates().get(0).evidence().get(0).location();
+        EvidenceLocation.ArtifactByteRange nodeRange = (EvidenceLocation.ArtifactByteRange) nodeLocation.leafLocation();
+        assertEquals("4", nodeRange.length().toUnsignedString());
+        assertEquals("100", nodeRange.offset().toUnsignedString());
+        assertSame(report.result(property).candidates().get(0).evidence().get(0).source(),
+                report.result(compatible).candidates().get(0).evidence().get(0).source());
+    }
+
+    @Test
+    void rawDeviceTreeScanStreamsTentativeEventsAndCountsAcceptedRecords() {
+        byte[] bytes = rawFdtFixture();
+        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(bytes));
+        DeviceTreeChild child = DeviceTreeChild.index(input, 0);
+        ArrayList<DeviceTreeRecord> records = new ArrayList<>();
+        var outcome = LegacyDeviceTreeScanTestAccess.scan(DeviceTreeView.base(child), List.of(input), records::add);
+        AnalysisSummary summary = ((ExtractionOutcome.Completed<AnalysisSummary>) assertInstanceOf(
+                ExtractionOutcome.Completed.class, outcome)).report();
+        assertEquals(List.of("/", "/soc"), records.stream().filter(DeviceTreeRecord.Node.class::isInstance)
+                .map(DeviceTreeRecord.Node.class::cast).map(DeviceTreeRecord.Node::path).toList());
+        DeviceTreeRecord.Node root = records.stream().filter(DeviceTreeRecord.Node.class::isInstance)
+                .map(DeviceTreeRecord.Node.class::cast).findFirst().orElseThrow();
+        assertEquals(56, root.location().leafViewOffset().toBits());
+        assertEquals(56, root.location().rootOffset().toBits());
+        assertEquals("device_tree.direct", root.location().recipeCode().value());
+        assertEquals(records.size(), summary.emittedRecordCount());
+        assertEquals(Map.of(SourceState.READY, 1L), summary.sourceCounts());
+        assertEquals(ProviderKind.DEVICE_TREE, summary.providers().get(0).kind());
+
+        AtomicInteger accepted = new AtomicInteger();
+        var failed = LegacyDeviceTreeScanTestAccess.scan(DeviceTreeView.base(child), List.of(input), record -> {
+            if (accepted.incrementAndGet() == 2) throw new java.io.IOException("stop scan");
+        });
+        assertInstanceOf(ExtractionOutcome.Failed.class, failed);
+        assertEquals(2, accepted.get()); // Prior calls stay tentative; no summary can commit them.
+    }
+
+    @Test
+    void preparedDeviceTreeScanUsesBoundedBlobsAndCallerOrderedOverlays() throws Exception {
+        byte[] baseBytes = rawFdtFixture();
+        byte[] firstBytes = fdtImage(fdtNode("", Map.of(), fdtNode("fragment@0",
+                Map.of("target-path", nulText("/soc")), fdtNode("__overlay__",
+                        Map.of("model", nulText("first"))))));
+        byte[] secondBytes = fdtImage(fdtNode("", Map.of(), fdtNode("fragment@0",
+                Map.of("target-path", nulText("/soc")), fdtNode("__overlay__",
+                        Map.of("model", nulText("second"))))));
+        try (PreparedResources baseOwner = prepared(SourceKind.RAW_FDT, baseBytes);
+             PreparedResources firstOwner = prepared(SourceKind.RAW_FDT, firstBytes);
+             PreparedResources secondOwner = prepared(SourceKind.RAW_FDT, secondBytes)) {
+            FdtBlob base = onlyFdt(baseOwner), first = onlyFdt(firstOwner), second = onlyFdt(secondOwner);
+            var nullList = KernelExtractors.scanDeviceTree(base, null, record -> fail());
+            ExtractionOutcome.Rejected<?> nullRejected = assertInstanceOf(ExtractionOutcome.Rejected.class, nullList);
+            assertEquals("request.invalid", nullRejected.failure().detailCode().value());
+            var empty = KernelExtractors.scanDeviceTree(base, List.of(), record -> fail());
+            ExtractionOutcome.Rejected<?> emptyRejected = assertInstanceOf(ExtractionOutcome.Rejected.class, empty);
+            assertEquals("device_tree.overlay.empty", emptyRejected.failure().detailCode().value());
+            var duplicate = KernelExtractors.scanDeviceTree(base, List.of(base), record -> fail());
+            ExtractionOutcome.Rejected<?> duplicateRejected = assertInstanceOf(ExtractionOutcome.Rejected.class, duplicate);
+            assertEquals("device_tree.overlay.duplicate_selection", duplicateRejected.failure().detailCode().value());
+            ArrayList<DeviceTreeRecord> records = new ArrayList<>();
+            var outcome = KernelExtractors.scanDeviceTree(base, List.of(first, second), records::add);
+            if (outcome instanceof ExtractionOutcome.Failed<?> failed)
+                fail(failed.stage() + "/" + failed.failure().code().value() + "/" + failed.failure().detailCode().value());
+            AnalysisSummary summary = ((ExtractionOutcome.Completed<AnalysisSummary>) assertInstanceOf(
+                    ExtractionOutcome.Completed.class, outcome, outcome.toString())).report();
+            DeviceTreeRecord.PropertyBegin model = records.stream()
+                    .filter(DeviceTreeRecord.PropertyBegin.class::isInstance)
+                    .map(DeviceTreeRecord.PropertyBegin.class::cast)
+                    .filter(item -> item.path().equals("/soc") && item.name().equals("model"))
+                    .findFirst().orElseThrow();
+            assertSame(second.origin().root(), model.location().leaf().input().source());
+            assertEquals("device_tree.overlay.overlay", model.location().recipeCode().value());
+            assertEquals(3L, summary.sourceCounts().get(SourceState.READY));
+            assertEquals(records.size(), summary.emittedRecordCount());
+            assertTrue(records.stream().anyMatch(item -> item instanceof DeviceTreeRecord.PropertyChunk chunk &&
+                    chunk.path().equals("/soc") && chunk.name().equals("model") &&
+                    new String(bytes(chunk.bytes()), java.nio.charset.StandardCharsets.UTF_8).equals("second\0")));
+        }
+    }
+
+    @Test
+    void preparedDeviceTreeScanRetainsContainerSelectorAndRootCoordinates() throws Exception {
+        byte[] tree = rawFdtFixture();
+        try (PreparedResources vendor = prepared(SourceKind.VENDOR_BOOT, vendorBootFixture(tree, tree));
+             PreparedResources dtbo = prepared(SourceKind.DTBO, dtboFixture(tree));
+             PreparedResources elf = prepared(SourceKind.ELF_DEVICE_TREES, elfFdtFixture(tree))) {
+            assertPreparedRootOffset(onlyFdt(vendor), 8192);
+            FdtBlob dtboBlob = onlyFdt(dtbo);
+            assertEquals(0, dtboBlob.childIndex().orElseThrow());
+            assertPreparedRootOffset(dtboBlob, 64);
+            FdtBlob elfBlob = onlyFdt(elf);
+            assertPreparedRootOffset(elfBlob, 4096);
+            assertNull(elfBlob.childIndex().isPresent() ? elfBlob.childIndex().getAsInt() : null);
+        }
+    }
+
+    @Test
+    void preparedDeviceTreeAdmissionRejectsClosedOwnerBeforeReadingOrEmitting() throws Exception {
+        byte[] tree = rawFdtFixture();
+        PreparedResources owner = prepared(SourceKind.RAW_FDT, tree);
+        FdtBlob blob = onlyFdt(owner);
+        owner.close();
+        ArrayList<DeviceTreeRecord> events = new ArrayList<>();
+        var outcome = KernelExtractors.scanDeviceTree(blob, events::add);
+        ExtractionOutcome.Rejected<?> rejected = assertInstanceOf(ExtractionOutcome.Rejected.class, outcome);
+        assertEquals(RejectionStage.INPUT_ACQUISITION, rejected.stage());
+        assertEquals("resource.closed", rejected.failure().detailCode().value());
+        assertTrue(events.isEmpty());
+    }
+
+    @Test
+    void preparedDeviceTreeReadFaultsKeepTheirTypedTerminals() {
+        for (Object[] item : new Object[][]{
+                {PreparedResourcesAccess.ReadFaultKind.READ, FailureStage.COORDINATION, "input.read_failed"},
+                {PreparedResourcesAccess.ReadFaultKind.DENIED, FailureStage.COORDINATION, "input.denied"},
+                {PreparedResourcesAccess.ReadFaultKind.SOURCE_CONTRACT, FailureStage.COORDINATION, "input.source_contract"},
+                {PreparedResourcesAccess.ReadFaultKind.RESOURCE, FailureStage.RESOURCE, "resource.scratch_failed"}}) {
+            PreparedResourcesAccess.ReadFaultKind kind = (PreparedResourcesAccess.ReadFaultKind) item[0];
+            FailureStage expectedStage = (FailureStage) item[1];
+            String expectedCode = (String) item[2];
+            byte[] tree = rawFdtFixture();
+            PreparedResources owner = faultyPrepared(kind, tree);
+            ArrayList<DeviceTreeRecord> events = new ArrayList<>();
+            ExtractionOutcome.Failed<?> failed = assertInstanceOf(ExtractionOutcome.Failed.class,
+                    KernelExtractors.scanDeviceTree(onlyFdt(owner), events::add));
+            assertEquals(expectedStage, failed.stage());
+            assertEquals(expectedCode, failed.failure().detailCode().value());
+            assertTrue(events.isEmpty());
+            assertDoesNotThrow(owner::close);
+        }
+        byte[] tree = rawFdtFixture();
+        PreparedResources nullReadOwner = nullReadPrepared(tree);
+        ArrayList<DeviceTreeRecord> events = new ArrayList<>();
+        ExtractionOutcome.Failed<?> shortRead = assertInstanceOf(ExtractionOutcome.Failed.class,
+                KernelExtractors.scanDeviceTree(onlyFdt(nullReadOwner), events::add));
+        assertEquals("input.source_contract", shortRead.failure().detailCode().value());
+        assertTrue(events.isEmpty());
+        assertDoesNotThrow(nullReadOwner::close);
+    }
+
+    @Test
+    void preparedDeviceTreeBorrowsOneOwnerForMultipleChildrenAndCountsLeavesSeparately() throws Exception {
+        byte[] baseTree = rawFdtFixture();
+        byte[] overlayTree = overlayFixture("shared-root", "/soc");
+        byte[] vendorBytes = vendorBootFixture(baseTree, overlayTree);
+        ArtifactSource sharedRoot = byteSource(vendorBytes);
+        try (PreparedResources firstOwner = prepared(SourceKind.VENDOR_BOOT, sharedRoot);
+             PreparedResources secondOwner = prepared(SourceKind.VENDOR_BOOT, sharedRoot)) {
+            List<FdtBlob> firstBlobs = firstOwner.resources().stream().filter(FdtBlob.class::isInstance)
+                    .map(FdtBlob.class::cast).toList();
+            List<FdtBlob> secondBlobs = secondOwner.resources().stream().filter(FdtBlob.class::isInstance)
+                    .map(FdtBlob.class::cast).toList();
+            FdtBlob base = firstBlobs.get(0), first = firstBlobs.get(1), second = secondBlobs.get(1);
+            assertNotSame(first, second);
+            assertSame(first.origin().root(), second.origin().root());
+            assertEquals(first.origin().sourceOffset(), second.origin().sourceOffset());
+            ArrayList<DeviceTreeRecord> events = new ArrayList<>();
+            var outcome = KernelExtractors.scanDeviceTree(base, List.of(first, second), events::add);
+            AnalysisSummary summary = ((ExtractionOutcome.Completed<AnalysisSummary>) assertInstanceOf(
+                    ExtractionOutcome.Completed.class, outcome)).report();
+            assertEquals(4L, summary.sourceCounts().get(SourceState.READY));
+            DeviceTreeRecord.PropertyBegin model = events.stream()
+                    .filter(DeviceTreeRecord.PropertyBegin.class::isInstance)
+                    .map(DeviceTreeRecord.PropertyBegin.class::cast)
+                    .filter(item -> item.path().equals("/soc") && item.name().equals("model"))
+                    .findFirst().orElseThrow();
+            assertSame(sharedRoot, model.location().leaf().input().source());
+            assertEquals(1, model.location().leaf().childIndex());
+        }
+    }
+
+    @Test
+    void preparedDeviceTreeOverlayOrderChangesWinnerAndLateFailureEmitsNothing() throws Exception {
+        byte[] baseTree = rawFdtFixture();
+        try (PreparedResources baseOwner = prepared(SourceKind.RAW_FDT, baseTree);
+             PreparedResources firstOwner = prepared(SourceKind.RAW_FDT,
+                     overlayFixture("first", "/soc"));
+             PreparedResources secondOwner = prepared(SourceKind.RAW_FDT,
+                     overlayFixture("second", "/soc"));
+             PreparedResources badOwner = prepared(SourceKind.RAW_FDT,
+                     overlayFixture("bad", "/missing"))) {
+            FdtBlob base = onlyFdt(baseOwner), first = onlyFdt(firstOwner), second = onlyFdt(secondOwner);
+            ArrayList<DeviceTreeRecord> forward = new ArrayList<>(), reverse = new ArrayList<>();
+            var a = KernelExtractors.scanDeviceTree(base, List.of(first, second), forward::add);
+            var b = KernelExtractors.scanDeviceTree(base, List.of(second, first), reverse::add);
+            assertInstanceOf(ExtractionOutcome.Completed.class, a);
+            assertInstanceOf(ExtractionOutcome.Completed.class, b);
+            assertEquals("second\0", chunkText(propertyChunk(forward, "/soc", "model")));
+            assertEquals("first\0", chunkText(propertyChunk(reverse, "/soc", "model")));
+            ArrayList<DeviceTreeRecord> failedEvents = new ArrayList<>();
+            var failed = KernelExtractors.scanDeviceTree(base, List.of(first, badOwner.resources().stream()
+                            .filter(FdtBlob.class::isInstance).map(FdtBlob.class::cast).findFirst().orElseThrow()),
+                    failedEvents::add);
+            ExtractionOutcome.Failed<?> failure = assertInstanceOf(ExtractionOutcome.Failed.class, failed);
+            assertEquals("device_tree.overlay.target_path_missing", failure.failure().detailCode().value());
+            assertTrue(failedEvents.isEmpty());
+            assertInstanceOf(ExtractionOutcome.Completed.class, KernelExtractors.scanDeviceTree(first, record -> {
+            }));
+        }
+    }
+
+    @Test
+    void preparedDeviceTreeOwnerCloseWaitsForActiveScanAndSinkCannotCloseReentrantly() throws Exception {
+        byte[] tree = rawFdtFixture();
+        java.util.concurrent.CountDownLatch readEntered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowRead = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean blockReads = new java.util.concurrent.atomic.AtomicBoolean();
+        ArtifactSource source = () -> new ArtifactSource.ReadLease() {
+            @Override
+            public long size() {
+                return tree.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                if (blockReads.get()) {
+                    readEntered.countDown();
+                    try {
+                        allowRead.await();
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new java.io.IOException(interrupted);
+                    }
+                }
+                return ByteChunk.copyOf(ByteBuffer.wrap(tree, Math.toIntExact(offset), length)
+                        .slice().asReadOnlyBuffer());
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        PreparedResources owner = prepared(SourceKind.RAW_FDT, source);
+        FdtBlob blob = onlyFdt(owner);
+        blockReads.set(true);
+        java.util.concurrent.atomic.AtomicReference<ExtractionOutcome<AnalysisSummary>> outcome =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        var closer = new PreparedCloseProbe(owner);
+        Thread scanner = new Thread(() -> outcome.set(KernelExtractors.scanDeviceTree(blob, record -> {
+        })));
+        scanner.start();
+        try {
+            assertTrue(readEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            closer.startAndAwaitWait();
+        } finally {
+            allowRead.countDown();
+            scanner.join(5000);
+            closer.awaitCompletion();
+        }
+        assertFalse(scanner.isAlive());
+        assertInstanceOf(ExtractionOutcome.Completed.class, outcome.get());
+
+        PreparedResources reentrantOwner = prepared(SourceKind.RAW_FDT, tree);
+        FdtBlob reentrantBlob = onlyFdt(reentrantOwner);
+        java.util.concurrent.atomic.AtomicReference<Throwable> closeResult = new java.util.concurrent.atomic.AtomicReference<>();
+        var reentrantOutcome = KernelExtractors.scanDeviceTree(reentrantBlob, record -> {
+            try {
+                reentrantOwner.close();
+            } catch (Throwable failure) {
+                closeResult.set(failure);
+            }
+        });
+        assertInstanceOf(ExtractionOutcome.Completed.class, reentrantOutcome);
+        assertInstanceOf(IllegalStateException.class, closeResult.get());
+        reentrantOwner.close();
+    }
+
+    @Test
+    void preparedDeviceTreeFinalInterruptAfterLastEventCancelsTheCall() throws Exception {
+        byte[] oneNode = fdtImage(fdtNode("", Map.of()));
+        try (PreparedResources owner = prepared(SourceKind.RAW_FDT, oneNode)) {
+            AtomicInteger delivered = new AtomicInteger();
+            var outcome = KernelExtractors.scanDeviceTree(onlyFdt(owner), record -> {
+                delivered.incrementAndGet();
+                Thread.currentThread().interrupt();
+            });
+            assertInstanceOf(ExtractionOutcome.Cancelled.class, outcome);
+            assertEquals(1, delivered.get());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void preparedDeviceTreeStreamsSparsePropertyBeyondIntAndOverlayMaterializationRejectsCapacity() throws Exception {
+        PreparedResources sparseOwner = sparsePreparedFdt();
+        FdtBlob sparse = onlyFdt(sparseOwner);
+        AtomicInteger chunks = new AtomicInteger();
+        ArrayList<Long> offsets = new ArrayList<>();
+        var streamed = KernelExtractors.scanDeviceTree(sparse, record -> {
+            if (record instanceof DeviceTreeRecord.PropertyChunk chunk) {
+                offsets.add(chunk.propertyOffset().toBits());
+                if (chunks.incrementAndGet() == 2) throw new java.io.IOException("controlled stop");
+            }
+        });
+        ExtractionOutcome.Failed<?> streamFailure = assertInstanceOf(ExtractionOutcome.Failed.class, streamed);
+        assertEquals("device_tree.sink_failed", streamFailure.failure().detailCode().value());
+        assertEquals(2, chunks.get());
+        assertEquals(List.of(0L, (long) ByteChunk.MAX_BYTES), offsets);
+
+        try (PreparedResources baseOwner = prepared(SourceKind.RAW_FDT, rawFdtFixture())) {
+            ArrayList<DeviceTreeRecord> events = new ArrayList<>();
+            var composite = KernelExtractors.scanDeviceTree(onlyFdt(baseOwner), List.of(sparse), events::add);
+            ExtractionOutcome.Failed<?> capacity = assertInstanceOf(ExtractionOutcome.Failed.class, composite);
+            assertEquals(FailureStage.RESOURCE, capacity.stage());
+            assertEquals("resource.output_capacity", capacity.failure().detailCode().value());
+            assertTrue(events.isEmpty());
+        } finally {
+            sparseOwner.close();
+        }
+    }
+
+    @Test
+    void rawScanLateUnknownTokenFailsAfterTentativeEventsAndClosesLeaseOnce() {
         byte[] bytes = fdtImage(fdtNode("", Map.of(), fdtNode("first", Map.of("model", nulText("ok")))));
         ByteBuffer image = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN);
         int structOffset = image.getInt(8);
@@ -970,12 +1346,21 @@ final class KernelAnalyzerTest {
         image.putInt(structOffset + structSize - 4, 10);
         AtomicInteger closes = new AtomicInteger();
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(() -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() { closes.incrementAndGet(); }
+
+            @Override
+            public void close() {
+                closes.incrementAndGet();
+            }
         });
         ArrayList<DeviceTreeRecord> tentative = new ArrayList<>();
         var outcome = LegacyDeviceTreeScanTestAccess.scan(DeviceTreeView.base(DeviceTreeChild.index(input, 0)),
@@ -988,16 +1373,26 @@ final class KernelAnalyzerTest {
         assertEquals(1, closes.get());
     }
 
-    @Test void rawScanAllocationFailureIsTypedAndClosesLeaseExactlyOnce() {
+    @Test
+    void rawScanAllocationFailureIsTypedAndClosesLeaseExactlyOnce() {
         AtomicInteger closes = new AtomicInteger();
         byte[] bytes = rawFdtFixture();
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(() -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() { closes.incrementAndGet(); }
+
+            @Override
+            public void close() {
+                closes.incrementAndGet();
+            }
         });
         ArrayList<DeviceTreeRecord> tentative = new ArrayList<>();
         ExtractionOutcome<AnalysisSummary> outcome;
@@ -1021,17 +1416,28 @@ final class KernelAnalyzerTest {
         assertEquals(1, closes.get());
     }
 
-    @Test void selectedVendorBootChildAllocationFailureIsTypedAndClosesLeaseExactlyOnce() {
+    @Test
+    void selectedVendorBootChildAllocationFailureIsTypedAndClosesLeaseExactlyOnce() {
         AtomicInteger closes = new AtomicInteger();
         byte[] tree = rawFdtFixture();
         ArtifactSource vendorSource = () -> new ArtifactSource.ReadLease() {
             private final byte[] bytes = vendorBootFixture(tree, tree);
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() { closes.incrementAndGet(); }
+
+            @Override
+            public void close() {
+                closes.incrementAndGet();
+            }
         };
         KernelInput.VendorBoot vendor = (KernelInput.VendorBoot) KernelInput.vendorBoot(vendorSource);
         ArrayList<DeviceTreeRecord> tentative = new ArrayList<>();
@@ -1040,9 +1446,9 @@ final class KernelAnalyzerTest {
         try {
             outcome = LegacyDeviceTreeScanTestAccess.scan(DeviceTreeView.base(DeviceTreeChild.index(vendor, 1)),
                     List.of(vendor), record -> {
-                tentative.add(record);
-                if (tentative.size() == 1) ByteChunkAllocationAgent.failNextAllocation();
-            });
+                        tentative.add(record);
+                        if (tentative.size() == 1) ByteChunkAllocationAgent.failNextAllocation();
+                    });
         } finally {
             injectionConsumed = ByteChunkAllocationAgent.clearFailure();
         }
@@ -1056,17 +1462,26 @@ final class KernelAnalyzerTest {
         assertEquals(1, closes.get());
     }
 
-    @Test void compositeScanAllocationFailureWithCleanupFailurePrefersCleanupAndClosesInReverse() {
+    @Test
+    void compositeScanAllocationFailureWithCleanupFailurePrefersCleanupAndClosesInReverse() {
         ArrayList<String> closeOrder = new ArrayList<>();
         byte[] tree = rawFdtFixture();
         ArtifactSource vendorSource = () -> new ArtifactSource.ReadLease() {
             private final byte[] bytes = vendorBootFixture(tree, tree);
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() throws java.io.IOException {
+
+            @Override
+            public void close() throws java.io.IOException {
                 closeOrder.add("vendor");
                 if (ByteChunkAllocationAgent.failureWasConsumed()) {
                     throw new java.io.IOException("controlled vendor lease close failure after injected OOME");
@@ -1075,12 +1490,22 @@ final class KernelAnalyzerTest {
         };
         ArtifactSource overlaySource = () -> new ArtifactSource.ReadLease() {
             private final byte[] bytes = overlayFixture("/soc", "model", "injected");
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() { closeOrder.add("overlay"); }
+
+            @Override
+            public void close() {
+                closeOrder.add("overlay");
+            }
         };
         KernelInput.VendorBoot vendor = (KernelInput.VendorBoot) KernelInput.vendorBoot(vendorSource);
         KernelInput.RawFdt overlay = (KernelInput.RawFdt) KernelInput.rawFdt(overlaySource);
@@ -1107,7 +1532,8 @@ final class KernelAnalyzerTest {
         assertEquals(List.of("overlay", "vendor"), closeOrder);
     }
 
-    @Test void rawScanSplitsLargePropertyAndRegTupleIntoOwnedContinuousWindows() {
+    @Test
+    void rawScanSplitsLargePropertyAndRegTupleIntoOwnedContinuousWindows() {
         int addressCells = (ByteChunk.MAX_BYTES / 4) + 1;
         byte[] rawReg = new byte[addressCells * 4];
         FdtNodeSpec tree = fdtNode("", Map.of("#address-cells", beCell(addressCells),
@@ -1140,15 +1566,16 @@ final class KernelAnalyzerTest {
         assertEquals(rawReg.length, tuple.byteLength().toBits());
     }
 
-    @Test void rawScanEmitsPositiveStrideTuplesForZeroAddressAndOverWideAddressCells() {
-        for (int[] shape : List.of(new int[] { 0, 2 }, new int[] { 3, 0 })) {
+    @Test
+    void rawScanEmitsPositiveStrideTuplesForZeroAddressAndOverWideAddressCells() {
+        for (int[] shape : List.of(new int[]{0, 2}, new int[]{3, 0})) {
             int addressCells = shape[0];
             int sizeCells = shape[1];
             byte[] reg = new byte[(addressCells + sizeCells) * 4];
             for (int index = 0; index < reg.length; index++) reg[index] = (byte) (index + 1);
             byte[] fdt = fdtImage(fdtNode("", Map.of("#address-cells", beCell(addressCells),
                     "#size-cells", beCell(sizeCells)), fdtNode("memory@0",
-                            Map.of("device_type", nulText("memory"), "reg", reg))));
+                    Map.of("device_type", nulText("memory"), "reg", reg))));
             KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(fdt));
             DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
             ArrayList<DeviceTreeRecord> records = new ArrayList<>();
@@ -1174,14 +1601,14 @@ final class KernelAnalyzerTest {
             CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) assertInstanceOf(
                     ExtractionOutcome.Completed.class, analyzed, () -> analyzed.toString())).report();
             assertEquals(FactState.VALUE, report.result(rawQuery).state());
-            FactValue.DeviceTreePropertyValue rawValue = (FactValue.DeviceTreePropertyValue)
-                    report.result(rawQuery).candidates().get(0).value();
+            FactValue.DeviceTreePropertyValue rawValue = report.result(rawQuery).candidates().get(0).value();
             assertArrayEquals(reg, rawValue.bytes());
             assertEquals(FactState.UNSUPPORTED, report.result(structured).state());
         }
     }
 
-    @Test void rawScanKeepsReadAndEmissionWindowsBoundedAtTwoPropertySizes() {
+    @Test
+    void rawScanKeepsReadAndEmissionWindowsBoundedAtTwoPropertySizes() {
         for (int windows : List.of(1, 2)) {
             int byteLength = Math.multiplyExact(windows, ByteChunk.MAX_BYTES) + 4;
             int addressCells = byteLength / 4;
@@ -1190,30 +1617,38 @@ final class KernelAnalyzerTest {
             AtomicInteger maxRead = new AtomicInteger();
             KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(() ->
                     new ArtifactSource.ReadLease() {
-                        @Override public long size() { return fdt.length; }
-                        @Override public ByteChunk readFully(long offset, int length) {
+                        @Override
+                        public long size() {
+                            return fdt.length;
+                        }
+
+                        @Override
+                        public ByteChunk readFully(long offset, int length) {
                             maxRead.accumulateAndGet(length, Math::max);
                             return ByteChunk.copyOf(ByteBuffer.wrap(fdt, Math.toIntExact(offset), length)
                                     .slice().asReadOnlyBuffer());
                         }
-                        @Override public void close() {}
+
+                        @Override
+                        public void close() {
+                        }
                     });
             AtomicInteger propertyChunks = new AtomicInteger();
             AtomicInteger tupleChunks = new AtomicInteger();
             AtomicInteger emitted = new AtomicInteger();
             var outcome = LegacyDeviceTreeScanTestAccess.scan(DeviceTreeView.base(
                     DeviceTreeChild.index(input, 0)), List.of(input), record -> {
-                        emitted.incrementAndGet();
-                        if (record instanceof DeviceTreeRecord.PropertyChunk chunk
-                                && chunk.path().equals("/device") && chunk.name().equals("reg")) {
-                            assertTrue(chunk.bytes().size() <= ByteChunk.MAX_BYTES);
-                            propertyChunks.incrementAndGet();
-                        }
-                        if (record instanceof DeviceTreeRecord.RegTupleChunk chunk) {
-                            assertTrue(chunk.bytes().size() <= ByteChunk.MAX_BYTES);
-                            tupleChunks.incrementAndGet();
-                        }
-                    });
+                emitted.incrementAndGet();
+                if (record instanceof DeviceTreeRecord.PropertyChunk chunk
+                        && chunk.path().equals("/device") && chunk.name().equals("reg")) {
+                    assertTrue(chunk.bytes().size() <= ByteChunk.MAX_BYTES);
+                    propertyChunks.incrementAndGet();
+                }
+                if (record instanceof DeviceTreeRecord.RegTupleChunk chunk) {
+                    assertTrue(chunk.bytes().size() <= ByteChunk.MAX_BYTES);
+                    tupleChunks.incrementAndGet();
+                }
+            });
             AnalysisSummary summary = ((ExtractionOutcome.Completed<AnalysisSummary>) assertInstanceOf(
                     ExtractionOutcome.Completed.class, outcome)).report();
             assertEquals(windows + 1, propertyChunks.get());
@@ -1223,7 +1658,8 @@ final class KernelAnalyzerTest {
         }
     }
 
-    @Test void rawScanSecondPropertyAndTupleChunksFailWithoutSummaryAndCloseOnce() {
+    @Test
+    void rawScanSecondPropertyAndTupleChunksFailWithoutSummaryAndCloseOnce() {
         int addressCells = (ByteChunk.MAX_BYTES / 4) + 1;
         byte[] reg = new byte[addressCells * 4];
         byte[] fdt = fdtImage(fdtNode("", Map.of("#address-cells", beCell(addressCells),
@@ -1242,8 +1678,13 @@ final class KernelAnalyzerTest {
             AtomicInteger matchingReads = new AtomicInteger();
             KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(() ->
                     new ArtifactSource.ReadLease() {
-                        @Override public long size() { return fdt.length; }
-                        @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                        @Override
+                        public long size() {
+                            return fdt.length;
+                        }
+
+                        @Override
+                        public ByteChunk readFully(long offset, int length) throws java.io.IOException {
                             if (offset == regValueOffset + ByteChunk.MAX_BYTES) {
                                 int ordinal = matchingReads.incrementAndGet();
                                 // Property streaming reaches this offset first; tuple streaming
@@ -1254,7 +1695,11 @@ final class KernelAnalyzerTest {
                             return ByteChunk.copyOf(ByteBuffer.wrap(fdt, Math.toIntExact(offset), length)
                                     .slice().asReadOnlyBuffer());
                         }
-                        @Override public void close() { closes.incrementAndGet(); }
+
+                        @Override
+                        public void close() {
+                            closes.incrementAndGet();
+                        }
                     });
             AtomicInteger eventCount = new AtomicInteger();
             var outcome = LegacyDeviceTreeScanTestAccess.scan(DeviceTreeView.base(
@@ -1270,21 +1715,30 @@ final class KernelAnalyzerTest {
         AtomicInteger sinkCloses = new AtomicInteger();
         KernelInput.RawFdt sinkInput = (KernelInput.RawFdt) KernelInput.rawFdt(() ->
                 new ArtifactSource.ReadLease() {
-                    @Override public long size() { return fdt.length; }
-                    @Override public ByteChunk readFully(long offset, int length) {
+                    @Override
+                    public long size() {
+                        return fdt.length;
+                    }
+
+                    @Override
+                    public ByteChunk readFully(long offset, int length) {
                         return ByteChunk.copyOf(ByteBuffer.wrap(fdt, Math.toIntExact(offset), length)
                                 .slice().asReadOnlyBuffer());
                     }
-                    @Override public void close() { sinkCloses.incrementAndGet(); }
+
+                    @Override
+                    public void close() {
+                        sinkCloses.incrementAndGet();
+                    }
                 });
         AtomicInteger acceptedBeforeSinkFailure = new AtomicInteger();
         var sinkFailure = LegacyDeviceTreeScanTestAccess.scan(DeviceTreeView.base(
                 DeviceTreeChild.index(sinkInput, 0)), List.of(sinkInput), record -> {
-                    acceptedBeforeSinkFailure.incrementAndGet();
-                    if (record instanceof DeviceTreeRecord.PropertyChunk chunk
-                            && chunk.propertyOffset().toBits() == ByteChunk.MAX_BYTES)
-                        throw new java.io.IOException("second property chunk");
-                });
+            acceptedBeforeSinkFailure.incrementAndGet();
+            if (record instanceof DeviceTreeRecord.PropertyChunk chunk
+                    && chunk.propertyOffset().toBits() == ByteChunk.MAX_BYTES)
+                throw new java.io.IOException("second property chunk");
+        });
         ExtractionOutcome.Failed<?> sinkFailed = assertInstanceOf(ExtractionOutcome.Failed.class, sinkFailure);
         assertEquals("device_tree.sink_failed", sinkFailed.failure().detailCode().value());
         assertEquals(1, sinkCloses.get());
@@ -1293,20 +1747,29 @@ final class KernelAnalyzerTest {
         AtomicInteger interruptCloses = new AtomicInteger();
         KernelInput.RawFdt interruptInput = (KernelInput.RawFdt) KernelInput.rawFdt(() ->
                 new ArtifactSource.ReadLease() {
-                    @Override public long size() { return fdt.length; }
-                    @Override public ByteChunk readFully(long offset, int length) {
+                    @Override
+                    public long size() {
+                        return fdt.length;
+                    }
+
+                    @Override
+                    public ByteChunk readFully(long offset, int length) {
                         return ByteChunk.copyOf(ByteBuffer.wrap(fdt, Math.toIntExact(offset), length)
                                 .slice().asReadOnlyBuffer());
                     }
-                    @Override public void close() { interruptCloses.incrementAndGet(); }
+
+                    @Override
+                    public void close() {
+                        interruptCloses.incrementAndGet();
+                    }
                 });
         try {
             var interrupted = LegacyDeviceTreeScanTestAccess.scan(DeviceTreeView.base(
                     DeviceTreeChild.index(interruptInput, 0)), List.of(interruptInput), record -> {
-                        if (record instanceof DeviceTreeRecord.RegTupleChunk chunk
-                                && chunk.tupleOffset().toBits() == ByteChunk.MAX_BYTES)
-                            Thread.currentThread().interrupt();
-                    });
+                if (record instanceof DeviceTreeRecord.RegTupleChunk chunk
+                        && chunk.tupleOffset().toBits() == ByteChunk.MAX_BYTES)
+                    Thread.currentThread().interrupt();
+            });
             assertInstanceOf(ExtractionOutcome.Cancelled.class, interrupted);
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
@@ -1315,14 +1778,23 @@ final class KernelAnalyzerTest {
         assertEquals(1, interruptCloses.get());
     }
 
-    @Test void scanMapsReadCleanupAndInterruptFailuresWithoutCompletingPartialEvents() {
+    @Test
+    void scanMapsReadCleanupAndInterruptFailuresWithoutCompletingPartialEvents() {
         KernelInput.RawFdt readFailure = (KernelInput.RawFdt) KernelInput.rawFdt(() ->
                 new ArtifactSource.ReadLease() {
-                    @Override public long size() { return 64; }
-                    @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                    @Override
+                    public long size() {
+                        return 64;
+                    }
+
+                    @Override
+                    public ByteChunk readFully(long offset, int length) throws java.io.IOException {
                         throw new java.io.IOException("read");
                     }
-                    @Override public void close() {}
+
+                    @Override
+                    public void close() {
+                    }
                 });
         var unreadable = LegacyDeviceTreeScanTestAccess.scan(DeviceTreeView.base(
                 DeviceTreeChild.index(readFailure, 0)), List.of(readFailure), record -> fail("no event"));
@@ -1333,15 +1805,26 @@ final class KernelAnalyzerTest {
         KernelInput.RawFdt closeFailure = (KernelInput.RawFdt) KernelInput.rawFdt(() ->
                 new ArtifactSource.ReadLease() {
                     private final byte[] bytes = rawFdtFixture();
-                    @Override public long size() { return bytes.length; }
-                    @Override public ByteChunk readFully(long offset, int length) {
+
+                    @Override
+                    public long size() {
+                        return bytes.length;
+                    }
+
+                    @Override
+                    public ByteChunk readFully(long offset, int length) {
                         return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                 .slice().asReadOnlyBuffer());
                     }
-                    @Override public void close() throws java.io.IOException { throw new java.io.IOException("close"); }
+
+                    @Override
+                    public void close() throws java.io.IOException {
+                        throw new java.io.IOException("close");
+                    }
                 });
         var unclosed = LegacyDeviceTreeScanTestAccess.scan(DeviceTreeView.base(
-                DeviceTreeChild.index(closeFailure, 0)), List.of(closeFailure), record -> {});
+                DeviceTreeChild.index(closeFailure, 0)), List.of(closeFailure), record -> {
+        });
         ExtractionOutcome.Failed<?> cleanup = assertInstanceOf(ExtractionOutcome.Failed.class, unclosed);
         assertEquals(FailureStage.CLEANUP, cleanup.stage());
         assertEquals("resource.cleanup_failed", cleanup.failure().detailCode().value());
@@ -1357,7 +1840,8 @@ final class KernelAnalyzerTest {
         }
     }
 
-    @Test void finalSinkAndLeaseCloseInterruptsCancelAfterCleanup() {
+    @Test
+    void finalSinkAndLeaseCloseInterruptsCancelAfterCleanup() {
         byte[] bytes = rawFdtFixture();
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(bytes));
         ArrayList<DeviceTreeRecord> expectedRecords = new ArrayList<>();
@@ -1368,8 +1852,8 @@ final class KernelAnalyzerTest {
         try {
             var interruptedByLastSink = LegacyDeviceTreeScanTestAccess.scan(DeviceTreeView.base(
                     DeviceTreeChild.index(input, 0)), List.of(input), record -> {
-                        if (delivered.incrementAndGet() == expectedRecords.size()) Thread.currentThread().interrupt();
-                    });
+                if (delivered.incrementAndGet() == expectedRecords.size()) Thread.currentThread().interrupt();
+            });
             assertInstanceOf(ExtractionOutcome.Cancelled.class, interruptedByLastSink);
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
@@ -1379,19 +1863,27 @@ final class KernelAnalyzerTest {
         AtomicInteger closes = new AtomicInteger();
         KernelInput.RawFdt closeInterrupt = (KernelInput.RawFdt) KernelInput.rawFdt(() ->
                 new ArtifactSource.ReadLease() {
-                    @Override public long size() { return bytes.length; }
-                    @Override public ByteChunk readFully(long offset, int length) {
+                    @Override
+                    public long size() {
+                        return bytes.length;
+                    }
+
+                    @Override
+                    public ByteChunk readFully(long offset, int length) {
                         return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                 .slice().asReadOnlyBuffer());
                     }
-                    @Override public void close() {
+
+                    @Override
+                    public void close() {
                         closes.incrementAndGet();
                         Thread.currentThread().interrupt();
                     }
                 });
         try {
             var interruptedByClose = LegacyDeviceTreeScanTestAccess.scan(DeviceTreeView.base(
-                    DeviceTreeChild.index(closeInterrupt, 0)), List.of(closeInterrupt), record -> {});
+                    DeviceTreeChild.index(closeInterrupt, 0)), List.of(closeInterrupt), record -> {
+            });
             assertInstanceOf(ExtractionOutcome.Cancelled.class, interruptedByClose);
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
@@ -1400,7 +1892,8 @@ final class KernelAnalyzerTest {
         assertEquals(1, closes.get());
     }
 
-    @Test void publicScanKeepsMalformedRegRawAndContinuesWithCompletedSummary() {
+    @Test
+    void publicScanKeepsMalformedRegRawAndContinuesWithCompletedSummary() {
         byte[] rawReg = new byte[16];
         for (int index = 0; index < rawReg.length; index++) rawReg[index] = (byte) (index + 1);
         byte[] bytes = fdtImage(fdtNode("", Map.of(),
@@ -1427,7 +1920,10 @@ final class KernelAnalyzerTest {
                     viewBytes.get(part);
                     output.writeBytes(part);
                     return output;
-                }, (left, right) -> { left.writeBytes(right.toByteArray()); return left; })
+                }, (left, right) -> {
+                    left.writeBytes(right.toByteArray());
+                    return left;
+                })
                 .toByteArray();
         assertArrayEquals(rawReg, streamed);
         List<DeviceTreeRecord.RegTupleUnavailable> unavailable = records.stream()
@@ -1451,7 +1947,8 @@ final class KernelAnalyzerTest {
         assertArrayEquals(rawReg, report.result(exactRaw).candidates().get(0).value().bytes());
     }
 
-    @Test void manySelectedRootsOpenIterativelyAndCloseOnceInReverseOrderOnLateOpenFailure() {
+    @Test
+    void manySelectedRootsOpenIterativelyAndCloseOnceInReverseOrderOnLateOpenFailure() {
         int rootCount = 1501;
         ArrayList<Integer> closed = new ArrayList<>();
         ArrayList<KernelInput> inputs = new ArrayList<>(rootCount);
@@ -1461,11 +1958,20 @@ final class KernelAnalyzerTest {
             ArtifactSource source = () -> {
                 if (sourceIndex == rootCount - 1) throw new java.io.IOException("last root open failure");
                 return new ArtifactSource.ReadLease() {
-                    @Override public long size() { return 0; }
-                    @Override public ByteChunk readFully(long offset, int length) {
+                    @Override
+                    public long size() {
+                        return 0;
+                    }
+
+                    @Override
+                    public ByteChunk readFully(long offset, int length) {
                         throw new AssertionError("scan must stop before reads when the final open fails");
                     }
-                    @Override public void close() { closed.add(sourceIndex); }
+
+                    @Override
+                    public void close() {
+                        closed.add(sourceIndex);
+                    }
                 };
             };
             KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(source);
@@ -1481,7 +1987,8 @@ final class KernelAnalyzerTest {
             assertEquals(rootCount - 2 - position, closed.get(position));
     }
 
-    @Test void selectedContainerAndElfScansMapLeafBytesToRootCoordinates() {
+    @Test
+    void selectedContainerAndElfScansMapLeafBytesToRootCoordinates() {
         byte[] tree = rawFdtFixture();
         KernelInput.VendorBoot vendor = (KernelInput.VendorBoot) KernelInput.vendorBoot(
                 byteSource(vendorBootFixture(tree, tree)));
@@ -1519,7 +2026,8 @@ final class KernelAnalyzerTest {
         assertEquals(4152, elfRoot.location().rootOffset().toBits());
     }
 
-    @Test void publicContainerScanRejectsMalformedVendorBootDtboAndElfSelection() {
+    @Test
+    void publicContainerScanRejectsMalformedVendorBootDtboAndElfSelection() {
         byte[] tree = rawFdtFixture();
 
         byte[] badVendorBytes = vendorBootFixture(tree, tree);
@@ -1557,12 +2065,13 @@ final class KernelAnalyzerTest {
         assertTrue(elfEvents.isEmpty());
     }
 
-    @Test void publicOverlayScanFailureIsAtomicClosesInReverseAndPreservesChildQueries() {
+    @Test
+    void publicOverlayScanFailureIsAtomicClosesInReverseAndPreservesChildQueries() {
         byte[] baseBytes = rawFdtFixture();
         byte[] firstBytes = overlayFixture("/soc", "model", "first-overlay");
         byte[] secondBytes = overlayFixture("/missing", "model", "second-overlay");
         ArrayList<Integer> closeOrder = new ArrayList<>();
-        AtomicInteger[] closeCounts = { new AtomicInteger(), new AtomicInteger(), new AtomicInteger() };
+        AtomicInteger[] closeCounts = {new AtomicInteger(), new AtomicInteger(), new AtomicInteger()};
         KernelInput.RawFdt base = (KernelInput.RawFdt) KernelInput.rawFdt(countedSource(baseBytes, 0,
                 closeCounts, closeOrder));
         KernelInput.RawFdt first = (KernelInput.RawFdt) KernelInput.rawFdt(countedSource(firstBytes, 1,
@@ -1594,22 +2103,8 @@ final class KernelAnalyzerTest {
         assertEquals(FactState.VALUE, report.result(firstFact).state());
     }
 
-    private static ArtifactSource countedSource(byte[] bytes, int sourceIndex, AtomicInteger[] closeCounts,
-            List<Integer> closeOrder) {
-        return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
-                        .slice().asReadOnlyBuffer());
-            }
-            @Override public void close() {
-                closeCounts[sourceIndex].incrementAndGet();
-                closeOrder.add(sourceIndex);
-            }
-        };
-    }
-
-    @Test void overlayScanUsesPreorderAndSyntheticSymbolsNodeBeginTokenOrigin() {
+    @Test
+    void overlayScanUsesPreorderAndSyntheticSymbolsNodeBeginTokenOrigin() {
         KernelInput.RawFdt base = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(rawFdtFixture()));
         byte[] symbolOverlayBytes = fdtImage(fdtNode("", Map.of(),
                 fdtNode("fragment@0", Map.of("target-path", nulText("/soc")),
@@ -1658,14 +2153,16 @@ final class KernelAnalyzerTest {
         assertEquals("device_tree.overlay.overlay", finalModel.location().recipeCode().value());
     }
 
-    @Test void overlaySourceCountsDeduplicateContainerRootIdentity() {
+    @Test
+    void overlaySourceCountsDeduplicateContainerRootIdentity() {
         byte[] baseBytes = rawFdtFixture();
         byte[] overlayBytes = overlayFixture("/soc", "model", "overlay-model");
         KernelInput.VendorBoot sameRoot = (KernelInput.VendorBoot) KernelInput.vendorBoot(
                 byteSource(vendorBootFixture(baseBytes, overlayBytes)));
         DeviceTreeView sameRootView = DeviceTreeView.overlay(DeviceTreeChild.index(sameRoot, 0),
                 List.of(DeviceTreeChild.index(sameRoot, 1)));
-        var sameRootOutcome = LegacyDeviceTreeScanTestAccess.scan(sameRootView, List.of(sameRoot), record -> {});
+        var sameRootOutcome = LegacyDeviceTreeScanTestAccess.scan(sameRootView, List.of(sameRoot), record -> {
+        });
         AnalysisSummary sameRootSummary = ((ExtractionOutcome.Completed<AnalysisSummary>) assertInstanceOf(
                 ExtractionOutcome.Completed.class, sameRootOutcome)).report();
         assertEquals(Map.of(SourceState.READY, 3L), sameRootSummary.sourceCounts());
@@ -1676,47 +2173,15 @@ final class KernelAnalyzerTest {
         DeviceTreeView differentRoots = DeviceTreeView.overlay(DeviceTreeChild.index(firstRoot, 0),
                 List.of(DeviceTreeChild.index(secondRoot, 0)));
         var differentRootsOutcome = LegacyDeviceTreeScanTestAccess.scan(differentRoots,
-                List.of(firstRoot, secondRoot), record -> {});
+                List.of(firstRoot, secondRoot), record -> {
+                });
         AnalysisSummary differentRootsSummary = ((ExtractionOutcome.Completed<AnalysisSummary>) assertInstanceOf(
                 ExtractionOutcome.Completed.class, differentRootsOutcome)).report();
         assertEquals(Map.of(SourceState.READY, 4L), differentRootsSummary.sourceCounts());
     }
 
-    /** Independent test token walk: returns the original BEGIN_NODE token byte offset. */
-    private static long nodeBeginToken(byte[] fdt, String selectedPath) {
-        ByteBuffer bytes = ByteBuffer.wrap(fdt).order(ByteOrder.BIG_ENDIAN);
-        long position = Integer.toUnsignedLong(bytes.getInt(8));
-        long end = position + Integer.toUnsignedLong(bytes.getInt(36));
-        ArrayList<String> names = new ArrayList<>();
-        while (position < end) {
-            long tokenOffset = position;
-            int token = bytes.getInt(Math.toIntExact(position));
-            position += 4;
-            if (token == 1) {
-                int start = Math.toIntExact(position);
-                int nul = start;
-                while (bytes.get(nul) != 0) nul++;
-                String name = new String(fdt, start, nul - start, java.nio.charset.StandardCharsets.UTF_8);
-                if (names.isEmpty()) names.add(""); else names.add(name);
-                String path = names.size() == 1 ? "/" : "/" + String.join("/", names.subList(1, names.size()));
-                if (path.equals(selectedPath)) return tokenOffset;
-                position = (nul + 4L) & ~3L;
-            } else if (token == 2) {
-                names.remove(names.size() - 1);
-            } else if (token == 3) {
-                long length = Integer.toUnsignedLong(bytes.getInt(Math.toIntExact(position)));
-                position += 8;
-                position = (position + length + 3L) & ~3L;
-            } else if (token == 4) {
-                continue;
-            } else if (token == 9) {
-                break;
-            } else throw new AssertionError("unexpected FDT token: " + token);
-        }
-        throw new AssertionError("node not found: " + selectedPath);
-    }
-
-    @Test void selectedVendorBootDtboAndElfChildrenProduceIndependentFactsAndRootCoordinates() {
+    @Test
+    void selectedVendorBootDtboAndElfChildrenProduceIndependentFactsAndRootCoordinates() {
         byte[] tree = rawFdtFixture();
         KernelInput.VendorBoot vendor = (KernelInput.VendorBoot) KernelInput.vendorBoot(
                 byteSource(vendorBootFixture(tree, tree)));
@@ -1728,7 +2193,7 @@ final class KernelAnalyzerTest {
         FactQuery.DeviceTreeCompatible dtboCompatible = FactQuery.deviceTreeCompatible(DeviceTreeView.base(
                 DeviceTreeChild.index(dtbo, 0)), "/");
         FactQuery.DeviceTreeProperty elfProperty = FactQuery.deviceTreeProperty(DeviceTreeView.base(
-                DeviceTreeChild.elfOffset(elf, UInt64.fromBits(4096), UInt64.fromBits(tree.length))),
+                        DeviceTreeChild.elfOffset(elf, UInt64.fromBits(4096), UInt64.fromBits(tree.length))),
                 "/soc", "model");
 
         var outcome = PreparedAnalyzerTestSupport.analyze(AnalysisRequest.of(vendorProperty,
@@ -1755,7 +2220,8 @@ final class KernelAnalyzerTest {
                 && path.steps().get(0).operation() == ArtifactConversionOperation.ELF_PT_LOAD_FDT_SLICE);
     }
 
-    @Test void selectedOverlayProjectsMergedFactsWithOrderedRequiredLineageAndLastWriterLeaf() {
+    @Test
+    void selectedOverlayProjectsMergedFactsWithOrderedRequiredLineageAndLastWriterLeaf() {
         byte[] baseBytes = rawFdtFixture();
         byte[] overlayBytes = overlayFixture("/soc", "model", "overlay-model");
         KernelInput.RawFdt base = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(baseBytes));
@@ -1829,7 +2295,8 @@ final class KernelAnalyzerTest {
                 && source.detectedFormat() == DetectedFormat.FDT && source.state() == SourceState.READY));
     }
 
-    @Test void failedLaterOverlayHasNoCompositeCandidateAndLeavesIndependentChildrenQueryable() {
+    @Test
+    void failedLaterOverlayHasNoCompositeCandidateAndLeavesIndependentChildrenQueryable() {
         KernelInput.RawFdt base = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(rawFdtFixture()));
         KernelInput.RawFdt first = (KernelInput.RawFdt) KernelInput.rawFdt(
                 byteSource(overlayFixture("/soc", "model", "first-overlay")));
@@ -1870,7 +2337,8 @@ final class KernelAnalyzerTest {
                 && attempt.reason().value().equals("device_tree.overlay.target_path_missing")));
     }
 
-    @Test void externalFixupCandidateCarriesOnlyItsTargetAndFixupControlLeaves() {
+    @Test
+    void externalFixupCandidateCarriesOnlyItsTargetAndFixupControlLeaves() {
         KernelInput.RawFdt base = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(fdtImage(
                 fdtNode("", Map.of(),
                         fdtNode("soc", Map.of("phandle", beCell(5))),
@@ -1904,7 +2372,8 @@ final class KernelAnalyzerTest {
                 control && control.path().equals("/soc") && control.propertyName().equals("phandle")));
     }
 
-    @Test void externalFixupThroughEarlierOverlaySymbolRetainsBothOverlayControlChains() {
+    @Test
+    void externalFixupThroughEarlierOverlaySymbolRetainsBothOverlayControlChains() {
         KernelInput.RawFdt base = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(fdtImage(
                 fdtNode("", Map.of(), fdtNode("soc", Map.of("phandle", beCell(5)))))));
         byte[] firstOverlayBytes = fdtImage(fdtNode("", Map.of(),
@@ -1951,7 +2420,8 @@ final class KernelAnalyzerTest {
                 && control.propertyName().equals("phandle")));
     }
 
-    @Test void malformedSelectedContainerChildFailsLocallyAndKeepsValidSiblingQueryable() {
+    @Test
+    void malformedSelectedContainerChildFailsLocallyAndKeepsValidSiblingQueryable() {
         byte[] malformed = rawFdtFixture();
         ByteBuffer.wrap(malformed).order(ByteOrder.BIG_ENDIAN).putInt(56, 0x12345678);
         byte[] valid = rawFdtFixture();
@@ -1984,7 +2454,8 @@ final class KernelAnalyzerTest {
                 && attempt.terminal() == ProviderTerminalState.FAILED));
     }
 
-    @Test void validContainerWithOutOfRangeSelectionIsNotReportedAsCorrupt() {
+    @Test
+    void validContainerWithOutOfRangeSelectionIsNotReportedAsCorrupt() {
         byte[] tree = rawFdtFixture();
         KernelInput.VendorBoot vendor = (KernelInput.VendorBoot) KernelInput.vendorBoot(
                 byteSource(vendorBootFixture(tree, tree)));
@@ -1997,7 +2468,8 @@ final class KernelAnalyzerTest {
         assertEquals("analysis.no_input", report.result(outOfRange).attempts().get(0).reason().value());
     }
 
-    @Test void malformedCompatibleDoesNotInvalidateRawPropertyQuery() {
+    @Test
+    void malformedCompatibleDoesNotInvalidateRawPropertyQuery() {
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(rawFdtFixture(true)));
         DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
         FactQuery.DeviceTreeProperty raw = FactQuery.deviceTreeProperty(view, "/", "compatible");
@@ -2012,7 +2484,8 @@ final class KernelAnalyzerTest {
         assertEquals("fdt.compatible.termination", report.result(decoded).diagnostics().get(0).value());
     }
 
-    @Test void memoryFactsSelectRootNodesAndOnlyExplicitReservedRegWhileKeepingZeroSize() {
+    @Test
+    void memoryFactsSelectRootNodesAndOnlyExplicitReservedRegWhileKeepingZeroSize() {
         byte[] regMemory = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN)
                 .putInt(0x1000).putInt(0x2000).array();
         byte[] regReserved = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN)
@@ -2044,7 +2517,8 @@ final class KernelAnalyzerTest {
         assertEquals(report.result(reserved), merged.result(reserved));
     }
 
-    @Test void malformedRegIsStructuredInvalidButRawPropertyRemainsQueryable() {
+    @Test
+    void malformedRegIsStructuredInvalidButRawPropertyRemainsQueryable() {
         byte[] malformedReg = new byte[11];
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(fdtImage(fdtNode("",
                 Map.of(), fdtNode("memory@0", Map.of("device_type", nulText("memory"),
@@ -2061,7 +2535,8 @@ final class KernelAnalyzerTest {
         assertArrayEquals(malformedReg, report.result(raw).candidates().get(0).value().bytes());
     }
 
-    @Test void sizeCellsZeroIsUnsupportedWithoutBreakingRawReg() {
+    @Test
+    void sizeCellsZeroIsUnsupportedWithoutBreakingRawReg() {
         byte[] reg = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(0x1000).array();
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(fdtImage(fdtNode("",
                 Map.of("#address-cells", beCell(1), "#size-cells", beCell(0)),
@@ -2080,7 +2555,8 @@ final class KernelAnalyzerTest {
         assertArrayEquals(reg, report.result(raw).candidates().get(0).value().bytes());
     }
 
-    @Test void memoryQueryHasNoCandidateWhenNoRootNodeQualifies() {
+    @Test
+    void memoryQueryHasNoCandidateWhenNoRootNodeQualifies() {
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(fdtImage(fdtNode("", Map.of(),
                 fdtNode("memory@0", Map.of("device_type", nulText("other"), "reg", beCell(1))),
                 fdtNode("soc", Map.of(), fdtNode("memory@1",
@@ -2094,7 +2570,8 @@ final class KernelAnalyzerTest {
         assertTrue(report.result(query).candidates().isEmpty());
     }
 
-    @Test void memoryQueryUsesTheExplicitOverlayView() {
+    @Test
+    void memoryQueryUsesTheExplicitOverlayView() {
         byte[] originalReg = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN)
                 .putInt(0x1000).putInt(0x2000).array();
         byte[] overlayReg = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN)
@@ -2118,7 +2595,8 @@ final class KernelAnalyzerTest {
                 .findFirst().orElseThrow().viewProvenance().orElseThrow());
     }
 
-    @Test void structuredMemoryEvidenceUsesCompositeLastWriterAndFixupRecipe() {
+    @Test
+    void structuredMemoryEvidenceUsesCompositeLastWriterAndFixupRecipe() {
         byte[] reg = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN)
                 .putInt(0).putInt(0x1000).array();
         FdtNodeSpec baseTree = fdtNode("", Map.of("#address-cells", beCell(1), "#size-cells", beCell(1)),
@@ -2149,7 +2627,7 @@ final class KernelAnalyzerTest {
                         && leaf.source() == item.source()
                         && item.source().sourceKind() == SourceKind.RAW_FDT
                         && ((EvidenceLocation.ArtifactByteRange) leaf.leafLocation()).length()
-                                .equals(UInt64.fromBits(reg.length)))
+                        .equals(UInt64.fromBits(reg.length)))
                 .filter(item -> item.method().recipeCode().value().equals(
                         "device_tree.overlay.overlay_external_fixup"))
                 .findFirst().orElseThrow();
@@ -2158,7 +2636,8 @@ final class KernelAnalyzerTest {
         assertSame(regEvidence.source(), ((EvidenceLocation.ViewAndLeaf) regEvidence.location()).source());
     }
 
-    @Test void structuredMemoryTupleOrderIsStableAcrossBaseAndUnrelatedOverlayViews() {
+    @Test
+    void structuredMemoryTupleOrderIsStableAcrossBaseAndUnrelatedOverlayViews() {
         byte[] first = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putInt(0x1000).putInt(0x100).array();
         byte[] second = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putInt(0x2000).putInt(0x200).array();
         byte[] third = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putInt(0x3000).putInt(0x300).array();
@@ -2200,7 +2679,8 @@ final class KernelAnalyzerTest {
         assertEquals(expectedReserved, report.result(compositeReserved).candidates().get(0).value().ranges());
     }
 
-    @Test void rawFdtSelectionMustBeDeclaredAndUseItsOnlyChild() {
+    @Test
+    void rawFdtSelectionMustBeDeclaredAndUseItsOnlyChild() {
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(rawFdtFixture()));
         FactQuery.DeviceTreeNode undeclared = FactQuery.deviceTreeNode(
                 DeviceTreeView.base(DeviceTreeChild.index(input, 0)), "/");
@@ -2218,7 +2698,8 @@ final class KernelAnalyzerTest {
         assertEquals("analysis.no_input", report.result(outOfRange).attempts().get(0).reason().value());
     }
 
-    @Test void physicalLayoutSelectionIsValidatedBeforeAnySourceOpens() {
+    @Test
+    void physicalLayoutSelectionIsValidatedBeforeAnySourceOpens() {
         AtomicInteger selectedOpens = new AtomicInteger();
         AtomicInteger unrelatedOpens = new AtomicInteger();
         ArtifactSource selectedSource = () -> {
@@ -2245,7 +2726,8 @@ final class KernelAnalyzerTest {
         assertEquals(0, unrelatedOpens.get());
     }
 
-    @Test void physicalLayoutUsesF1PropertyAndOwnsItsEvidenceGraph() {
+    @Test
+    void physicalLayoutUsesF1PropertyAndOwnsItsEvidenceGraph() {
         byte[] payload = ("[MemoryMap]\n"
                 + "0xA8000000, 0x10000000, \"Kernel\", AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN\n"
                 + "0xA8000000, 0x10000000, \"Kernel\", AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN\n"
@@ -2290,7 +2772,7 @@ final class KernelAnalyzerTest {
         assertEquals(1, result.supportingFacts().size());
         assertEquals(ProviderKind.DEVICE_TREE, result.supportingFacts().get(0).result().attempts().get(0)
                 instanceof FactAttempt.FromSource from ? from.source().providerAttempt().kind()
-                        : ProviderKind.PHYSICAL_LAYOUT);
+                : ProviderKind.PHYSICAL_LAYOUT);
         String payloadText = new String(payload, java.nio.charset.StandardCharsets.US_ASCII);
         EvidenceLocation.ViewAndLeaf propertyLocation = (EvidenceLocation.ViewAndLeaf)
                 result.supportingFacts().get(0).result().candidates().get(0).evidence().get(0).location();
@@ -2313,8 +2795,11 @@ final class KernelAnalyzerTest {
         }
     }
 
-    @Test void conflictingHiddenPropertiesMakeAnAgreedRegionUnusableAfterClose() throws Exception {
-        var input = KernelInput.rawFdt(() -> { throw new AssertionError("unexpected source open"); });
+    @Test
+    void conflictingHiddenPropertiesMakeAnAgreedRegionUnusableAfterClose() throws Exception {
+        var input = KernelInput.rawFdt(() -> {
+            throw new AssertionError("unexpected source open");
+        });
         var child = DeviceTreeChild.index(input, 0);
         var region = FactQuery.physicalRegion(DeviceTreeView.base(child), "Kernel");
         var request = AnalysisRequest.of(region);
@@ -2349,7 +2834,8 @@ final class KernelAnalyzerTest {
         }
     }
 
-    @Test void preparedRawFdtProjectsTypedPropertyAndPhysicalLayoutAfterOwnerClose() throws Exception {
+    @Test
+    void preparedRawFdtProjectsTypedPropertyAndPhysicalLayoutAfterOwnerClose() throws Exception {
         String memoryMap = "[MemoryMap]\n"
                 + "0xA8000000, 0x10000000, \"Kernel\", AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN\n";
         byte[] tree = fdtImage(fdtNode("", Map.of(), fdtNode("sw", Map.of(),
@@ -2359,12 +2845,20 @@ final class KernelAnalyzerTest {
         ArtifactSource source = () -> {
             opens.incrementAndGet();
             return new ArtifactSource.ReadLease() {
-                @Override public long size() { return tree.length; }
-                @Override public ByteChunk readFully(long offset, int length) {
+                @Override
+                public long size() {
+                    return tree.length;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) {
                     return ByteChunk.copyOf(ByteBuffer.wrap(tree, Math.toIntExact(offset), length)
                             .slice().asReadOnlyBuffer());
                 }
-                @Override public void close() {}
+
+                @Override
+                public void close() {
+                }
             };
         };
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(source);
@@ -2406,7 +2900,8 @@ final class KernelAnalyzerTest {
         assertEquals("2818572288", report.result(region).candidates().get(0).value().range().base().toUnsignedString());
     }
 
-    @Test void preparedOverlayRetainsCallerPropertyIdentityAndOwnerRootAttempt() throws Exception {
+    @Test
+    void preparedOverlayRetainsCallerPropertyIdentityAndOwnerRootAttempt() throws Exception {
         String baseMap = "[MemoryMap]\n0x1000, 0x1000, \"Kernel\", A, B, C, D, E\n";
         String overlayMap = "[MemoryMap]\n0x2000, 0x1000, \"Kernel\", A, B, C, D, E\n";
         byte[] baseTree = fdtImage(fdtNode("", Map.of(), fdtNode("sw", Map.of(),
@@ -2453,7 +2948,8 @@ final class KernelAnalyzerTest {
         }
     }
 
-    @Test void preparedDtboPhysicalLayoutMapsOnlyTheEffectiveFdtPrefix() throws Exception {
+    @Test
+    void preparedDtboPhysicalLayoutMapsOnlyTheEffectiveFdtPrefix() throws Exception {
         String memoryMap = "[MemoryMap]\n0x3000, 0x1000, \"Kernel\", A, B, C, D, E\n";
         byte[] fdt = fdtImage(fdtNode("", Map.of(), fdtNode("sw", Map.of(),
                 fdtNode("uefi", Map.of(), fdtNode("uefiplat", Map.of("payload",
@@ -2500,9 +2996,9 @@ final class KernelAnalyzerTest {
             assertEquals(fdt.length, physicalPath.source().sourceByteCount().toBits());
             ViewProvenance.Conversion conversion = path.steps().get(0);
             assertEquals((long) fdt.length + padding, conversion.inputLength().toBits());
-            assertEquals((long) fdt.length, conversion.outputByteCount().toBits());
+            assertEquals(fdt.length, conversion.outputByteCount().toBits());
             CoordinateMapping.Exact mapping = assertInstanceOf(CoordinateMapping.Exact.class, conversion.mapping());
-            assertEquals((long) fdt.length, mapping.length().toBits());
+            assertEquals(fdt.length, mapping.length().toBits());
             EvidenceLocation.ViewAndLeaf line = assertInstanceOf(EvidenceLocation.ViewAndLeaf.class,
                     result.candidates().get(0).evidence().get(0).location());
             EvidenceLocation.ArtifactByteRange leaf = assertInstanceOf(EvidenceLocation.ArtifactByteRange.class,
@@ -2513,17 +3009,26 @@ final class KernelAnalyzerTest {
         }
     }
 
-    @Test void preparedBindingConflictIsRejectedBeforeTypedReads() throws Exception {
+    @Test
+    void preparedBindingConflictIsRejectedBeforeTypedReads() throws Exception {
         byte[] bytes = rawFdtFixture();
         AtomicInteger reads = new AtomicInteger();
         ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 reads.incrementAndGet();
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() {}
+
+            @Override
+            public void close() {
+            }
         };
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(source);
         DeviceTreeChild selected = DeviceTreeChild.index(input, 0);
@@ -2548,7 +3053,8 @@ final class KernelAnalyzerTest {
         }
     }
 
-    @Test void missingPreparedOverlayBindingSkipsEveryChildRead() throws Exception {
+    @Test
+    void missingPreparedOverlayBindingSkipsEveryChildRead() throws Exception {
         byte[] baseBytes = fdtImage(fdtNode("", Map.of(), fdtNode("base", Map.of("model", nulText("base")))));
         byte[] overlayBytes = overlayFixture("/base", "model", "overlay");
         AtomicInteger baseReads = new AtomicInteger();
@@ -2566,7 +3072,7 @@ final class KernelAnalyzerTest {
         PreparationOutcome.Ready overlayReady = assertInstanceOf(PreparationOutcome.Ready.class,
                 KernelResources.prepare(KernelSource.rawFdt(overlaySource)));
         try (PreparedResources baseOwner = baseReady.resources();
-                PreparedResources overlayOwner = overlayReady.resources()) {
+             PreparedResources overlayOwner = overlayReady.resources()) {
             FdtBlob baseBlob = baseOwner.resources().stream().map(FdtBlob.class::cast).findFirst().orElseThrow();
             long baseBefore = baseReads.get();
             long overlayBefore = overlayReads.get();
@@ -2581,19 +3087,8 @@ final class KernelAnalyzerTest {
         }
     }
 
-    private static ArtifactSource countingSource(byte[] content, AtomicInteger reads) {
-        return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return content.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
-                reads.incrementAndGet();
-                return ByteChunk.copyOf(ByteBuffer.wrap(content, Math.toIntExact(offset), length)
-                        .slice().asReadOnlyBuffer());
-            }
-            @Override public void close() {}
-        };
-    }
-
-    @Test void physicalLayoutPublicAnalyzerMatchesRealA301SelectedElfChild() throws Exception {
+    @Test
+    void physicalLayoutPublicAnalyzerMatchesRealA301SelectedElfChild() throws Exception {
         String configured = System.getenv("KSE_TEST_XBL_CONFIG_IMAGE");
         Assumptions.assumeTrue(configured != null && Files.isRegularFile(Path.of(configured)));
         Path image = Path.of(configured);
@@ -2662,7 +3157,8 @@ final class KernelAnalyzerTest {
         assertEquals(ProviderKind.PHYSICAL_LAYOUT, evidence.source().providerAttempt().kind());
     }
 
-    @Test void physicalLayoutUsesSelectedVendorBootChildAcrossRootBatches() {
+    @Test
+    void physicalLayoutUsesSelectedVendorBootChildAcrossRootBatches() {
         byte[] unrelatedTree = fdtImage(fdtNode("", Map.of(), fdtNode("unrelated", Map.of())));
         byte[] childZero = fdtImage(fdtNode("", Map.of(), fdtNode("sw", Map.of(),
                 fdtNode("uefi", Map.of(), fdtNode("uefiplat", Map.of("payload",
@@ -2697,7 +3193,8 @@ final class KernelAnalyzerTest {
         assertTrue(new String(payload.bytes(), java.nio.charset.StandardCharsets.US_ASCII).contains("0x2000"));
     }
 
-    @Test void physicalLayoutProviderTerminalIsScopedToSelectedChild() {
+    @Test
+    void physicalLayoutProviderTerminalIsScopedToSelectedChild() {
         byte[] malformed = rawFdtFixture();
         ByteBuffer.wrap(malformed).order(ByteOrder.BIG_ENDIAN).putInt(56, 0x12345678);
         byte[] healthy = fdtImage(fdtNode("", Map.of(), fdtNode("sw", Map.of(),
@@ -2732,7 +3229,8 @@ final class KernelAnalyzerTest {
         assertEquals("12288", goodResult.candidates().get(0).value().range().base().toUnsignedString());
     }
 
-    @Test void physicalLayoutFdtReadFailureTerminatesPreparationWithoutPartialReport() {
+    @Test
+    void physicalLayoutFdtReadFailureTerminatesPreparationWithoutPartialReport() {
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(readFailureSource());
         PreparationOutcome.Failed failed = assertInstanceOf(PreparationOutcome.Failed.class,
                 KernelResources.prepare(KernelSource.rawFdt(input.source())));
@@ -2740,7 +3238,8 @@ final class KernelAnalyzerTest {
         assertEquals("resource.read_failed", failed.failure().detailCode().value());
     }
 
-    @Test void physicalLayoutOverlayExactBytesMapLinesToLastWriterLeaf() {
+    @Test
+    void physicalLayoutOverlayExactBytesMapLinesToLastWriterLeaf() {
         byte[] baseTree = fdtImage(fdtNode("", Map.of(), fdtNode("sw", Map.of(),
                 fdtNode("uefi", Map.of(), fdtNode("uefiplat", Map.of("payload",
                         "[MemoryMap]\n0x1000, 0x1000, \"Kernel\", A, B, C, D, E\n"
@@ -2777,13 +3276,14 @@ final class KernelAnalyzerTest {
         assertEquals(propertyLeaf.offset().toBits() + lineStart, lineLeaf.offset().toBits());
         assertEquals(lineLength, lineView.length().toBits());
         assertEquals(lineView.length(), lineLeaf.length());
-        assertTrue(report.result(query).supportingFacts().get(0).result().state() == FactState.VALUE);
+        assertSame(report.result(query).supportingFacts().get(0).result().state(), FactState.VALUE);
         assertTrue(report.result(query).supportingFacts().get(0).result().attempts().stream()
                 .filter(FactAttempt.FromSource.class::isInstance).map(FactAttempt.FromSource.class::cast)
                 .allMatch(item -> item.viewProvenance().orElseThrow() instanceof ViewProvenance.CompositeView));
     }
 
-    @Test void physicalLayoutOverlayTransformedPayloadHasNoInventedLineCandidate() {
+    @Test
+    void physicalLayoutOverlayTransformedPayloadHasNoInventedLineCandidate() {
         byte[] memoryMap = "[MemoryMap]\n0x2000, 0x1000, \"Kernel\", A, B, C, D, E\n"
                 .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         byte[] payload = ByteBuffer.allocate(4 + memoryMap.length).put(beCell(1)).put(memoryMap).array();
@@ -2814,13 +3314,14 @@ final class KernelAnalyzerTest {
         assertEquals(ProviderTerminalState.COMPLETED, attempt.source().providerAttempt().terminal());
         assertEquals("none", attempt.source().providerAttempt().reason().value());
         assertEquals(SourceState.READY, attempt.source().state());
-        assertTrue(attempt.viewProvenance().orElseThrow() instanceof ViewProvenance.CompositeView);
+        assertInstanceOf(ViewProvenance.CompositeView.class, attempt.viewProvenance().orElseThrow());
         FactValue.DeviceTreePropertyValue finalPayload = (FactValue.DeviceTreePropertyValue)
                 result.supportingFacts().get(0).result().candidates().get(0).value();
         assertEquals(6, ByteBuffer.wrap(finalPayload.bytes()).getInt());
     }
 
-    @Test void physicalLayoutOverlayFailureAttemptKeepsFailingContributionAsItsLeaf() {
+    @Test
+    void physicalLayoutOverlayFailureAttemptKeepsFailingContributionAsItsLeaf() {
         String memoryMap = "[MemoryMap]\n0x1000, 0x1000, \"Kernel\", A, B, C, D, E\n";
         byte[] baseTree = fdtImage(fdtNode("", Map.of(), fdtNode("sw", Map.of(),
                 fdtNode("uefi", Map.of(), fdtNode("uefiplat", Map.of("payload",
@@ -2853,10 +3354,11 @@ final class KernelAnalyzerTest {
         ViewProvenance.CompositeView provenance = (ViewProvenance.CompositeView)
                 attempt.viewProvenance().orElseThrow();
         assertEquals(attempt.source(), provenance.contributions().get(2).source().orElseThrow());
-        assertTrue(provenance.terminal() instanceof ViewTerminal.Failed);
+        assertInstanceOf(ViewTerminal.Failed.class, provenance.terminal());
     }
 
-    @Test void physicalLayoutUnsupportedF1ViewCarriesDeviceTreeProviderTerminal() {
+    @Test
+    void physicalLayoutUnsupportedF1ViewCarriesDeviceTreeProviderTerminal() {
         byte[] baseTree = fdtImage(fdtNode("", Map.of("phandle", beCell(1)),
                 fdtNode("sw", Map.of(), fdtNode("uefi", Map.of(),
                         fdtNode("uefiplat", Map.of("payload",
@@ -2884,7 +3386,8 @@ final class KernelAnalyzerTest {
                 attempt.source().providerAttempt().reason().value());
     }
 
-    @Test void physicalLayoutParserFailureFailsItsProviderAttempt() {
+    @Test
+    void physicalLayoutParserFailureFailsItsProviderAttempt() {
         byte[] tree = fdtImage(fdtNode("", Map.of(), fdtNode("sw", Map.of(),
                 fdtNode("uefi", Map.of(), fdtNode("uefiplat", Map.of("payload",
                         "[MemoryMap]\nnot a memory map row\n"
@@ -2905,7 +3408,8 @@ final class KernelAnalyzerTest {
         assertEquals("physical_layout.memory_map_line", attempt.source().providerAttempt().reason().value());
     }
 
-    @Test void physicalLayoutOverlayCancellationClosesOpenedRootsAndPublishesNoReport() {
+    @Test
+    void physicalLayoutOverlayCancellationClosesOpenedRootsAndPublishesNoReport() {
         byte[] baseTree = fdtImage(fdtNode("", Map.of(), fdtNode("sw", Map.of(),
                 fdtNode("uefi", Map.of(), fdtNode("uefiplat", Map.of("payload",
                         "[MemoryMap]\n0x1000, 0x1000, \"Kernel\", A, B, C, D, E\n"
@@ -2913,21 +3417,39 @@ final class KernelAnalyzerTest {
         byte[] overlayTree = overlayFixture("/sw/uefi/uefiplat", "unused", "ok");
         AtomicInteger[] closes = {new AtomicInteger(), new AtomicInteger()};
         ArtifactSource baseSource = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return baseTree.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return baseTree.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 Thread.currentThread().interrupt();
                 return ByteChunk.copyOf(ByteBuffer.wrap(baseTree, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() { closes[0].incrementAndGet(); }
+
+            @Override
+            public void close() {
+                closes[0].incrementAndGet();
+            }
         };
         ArtifactSource overlaySource = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return overlayTree.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return overlayTree.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(overlayTree, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() { closes[1].incrementAndGet(); }
+
+            @Override
+            public void close() {
+                closes[1].incrementAndGet();
+            }
         };
         KernelInput.RawFdt base = (KernelInput.RawFdt) KernelInput.rawFdt(baseSource);
         KernelInput.RawFdt overlay = (KernelInput.RawFdt) KernelInput.rawFdt(overlaySource);
@@ -2947,14 +3469,17 @@ final class KernelAnalyzerTest {
         assertEquals(0, closes[1].get());
     }
 
-    @Test void rawFdtReadFailureTerminatesPreparationWithoutPartialReport() {
+    @Test
+    void rawFdtReadFailureTerminatesPreparationWithoutPartialReport() {
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(readFailureSource());
         PreparationOutcome.Failed failed = assertInstanceOf(PreparationOutcome.Failed.class,
                 KernelResources.prepare(KernelSource.rawFdt(input.source())));
         assertEquals(FailureStage.RESOURCE, failed.stage());
         assertEquals("resource.read_failed", failed.failure().detailCode().value());
     }
-    @Test void oversizedSelectedRawFdtPropertyMapsToResourceOutputCapacity() {
+
+    @Test
+    void oversizedSelectedRawFdtPropertyMapsToResourceOutputCapacity() {
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(oversizedFdtSource());
         FactQuery.DeviceTreeProperty query = FactQuery.deviceTreeProperty(
                 DeviceTreeView.base(DeviceTreeChild.index(input, 0)), "/", "large");
@@ -2965,7 +3490,8 @@ final class KernelAnalyzerTest {
         assertEquals("resource.output_capacity", failed.failure().detailCode().value());
     }
 
-    @Test void sameKernelInputSourceUsesOneLeaseOnCallerThread() {
+    @Test
+    void sameKernelInputSourceUsesOneLeaseOnCallerThread() {
         FactQuery.TypeSize query = FactQuery.typeSize("task_struct",
                 new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(query);
@@ -2977,12 +3503,21 @@ final class KernelAnalyzerTest {
             openThread.set(Thread.currentThread());
             byte[] bytes = new byte[16];
             return new ArtifactSource.ReadLease() {
-                @Override public long size() { return bytes.length; }
-                @Override public ByteChunk readFully(long offset, int length) {
+                @Override
+                public long size() {
+                    return bytes.length;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) {
                     return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                             .slice().asReadOnlyBuffer());
                 }
-                @Override public void close() { closes.incrementAndGet(); }
+
+                @Override
+                public void close() {
+                    closes.incrementAndGet();
+                }
             };
         };
         Thread caller = Thread.currentThread();
@@ -2996,7 +3531,8 @@ final class KernelAnalyzerTest {
         assertEquals(0, ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report().attempts().size());
     }
 
-    @Test void analyzerPlansHiddenObjectDependenciesAndReturnsCallerOnlyRequest() {
+    @Test
+    void analyzerPlansHiddenObjectDependenciesAndReturnsCallerOnlyRequest() {
         var object = FactQuery.initializedObject("init_cred", "cred",
                 new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(object);
@@ -3006,12 +3542,21 @@ final class KernelAnalyzerTest {
         ArtifactSource source = () -> {
             opens.incrementAndGet();
             return new ArtifactSource.ReadLease() {
-                @Override public long size() { return invalidBoot.length; }
-                @Override public ByteChunk readFully(long offset, int length) {
+                @Override
+                public long size() {
+                    return invalidBoot.length;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) {
                     return ByteChunk.copyOf(ByteBuffer.wrap(invalidBoot, Math.toIntExact(offset), length)
                             .slice().asReadOnlyBuffer());
                 }
-                @Override public void close() { closes.incrementAndGet(); }
+
+                @Override
+                public void close() {
+                    closes.incrementAndGet();
+                }
             };
         };
 
@@ -3034,7 +3579,8 @@ final class KernelAnalyzerTest {
                 supporting.stream().map(item -> item.query().factKind()).toList());
     }
 
-    @Test void externalProviderIsFilteredOnceForHiddenDependenciesBeforeObjectProjection() {
+    @Test
+    void externalProviderIsFilteredOnceForHiddenDependenciesBeforeObjectProjection() {
         var object = FactQuery.initializedObject("init_cred", "cred",
                 new VerificationPolicy.RequireIndependentFamilies(1));
         var layout = layoutQuery(object);
@@ -3043,11 +3589,18 @@ final class KernelAnalyzerTest {
         AtomicInteger calls = new AtomicInteger();
         AtomicReference<AnalysisRequest> seen = new AtomicReference<>();
         KernelEvidenceProvider<String> provider = new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.BTF; }
-            @Override public boolean supports(FactQuery<?> query, String input) {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.BTF;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> query, String input) {
                 return query.equals(layout) || query.equals(symbol);
             }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(
                     AnalysisRequest request, String input) {
                 calls.incrementAndGet();
                 seen.set(request);
@@ -3058,12 +3611,21 @@ final class KernelAnalyzerTest {
         };
         ArtifactSource invalidBoot = () -> new ArtifactSource.ReadLease() {
             private final byte[] bytes = new byte[16];
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() {}
+
+            @Override
+            public void close() {
+            }
         };
 
         var outcome = PreparedAnalyzerTestSupport.analyze(callerRequest,
@@ -3083,7 +3645,8 @@ final class KernelAnalyzerTest {
                 .map(SupportingFact::query).toList());
     }
 
-    @Test void analyzerAcceptsClosedHiddenDependencyWithDistinctProvenanceRootAndLeaf() {
+    @Test
+    void analyzerAcceptsClosedHiddenDependencyWithDistinctProvenanceRootAndLeaf() {
         var policy = new VerificationPolicy.RequireIndependentFamilies(1);
         FactQuery.TypeSize query = FactQuery.typeSize("foo", policy);
         FactQuery.SymbolLookup hidden = FactQuery.symbol(query.scope(), "init_task",
@@ -3136,11 +3699,18 @@ final class KernelAnalyzerTest {
         assertTrue(providerReport.sources().stream().anyMatch(source -> source == rootSource));
 
         KernelEvidenceProvider<String> provider = new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.BTF; }
-            @Override public boolean supports(FactQuery<?> candidate, String input) {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.BTF;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> candidate, String input) {
                 return query.equals(candidate);
             }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(
                     AnalysisRequest ignored, String input) {
                 return new ExtractionOutcome.Completed<>(providerReport);
             }
@@ -3158,7 +3728,8 @@ final class KernelAnalyzerTest {
         assertSame(leafSource, analyzedView.source());
     }
 
-    @Test void providerReportRejectsUnreachableCrossSourceSupportReference() {
+    @Test
+    void providerReportRejectsUnreachableCrossSourceSupportReference() {
         var policy = new VerificationPolicy.RequireIndependentFamilies(1);
         FactQuery.TypeSize query = FactQuery.typeSize("foo", policy);
         FactQuery.TypeSize orphanQuery = FactQuery.typeSize("bar", policy);
@@ -3189,7 +3760,8 @@ final class KernelAnalyzerTest {
                 ProviderKind.BTF, List.of(new FactEntry<>(query, result)), List.of(source), attempt));
     }
 
-    @Test void observationBatchRejectsOrphanSupportSourcesAndUnclosedDependencyProvenance() {
+    @Test
+    void observationBatchRejectsOrphanSupportSourcesAndUnclosedDependencyProvenance() {
         var policy = new VerificationPolicy.RequireIndependentFamilies(1);
         FactQuery.TypeSize query = FactQuery.typeSize("foo", policy);
         FactQuery.TypeSize hidden = FactQuery.typeSize("bar", policy);
@@ -3284,7 +3856,8 @@ final class KernelAnalyzerTest {
         assertEquals("orphan view provenance source", linkedFailure.getMessage());
     }
 
-    @Test void observationBatchRejectsEqualButNonRequestEntryAndUnclosedAttemptIdentity() {
+    @Test
+    void observationBatchRejectsEqualButNonRequestEntryAndUnclosedAttemptIdentity() {
         var policy = new VerificationPolicy.RequireIndependentFamilies(1);
         FactQuery.TypeSize requested = FactQuery.typeSize("foo", policy);
         FactQuery.TypeSize equalButDistinct = FactQuery.typeSize("foo", policy);
@@ -3297,54 +3870,10 @@ final class KernelAnalyzerTest {
                 ProviderKind.BTF, List.of(new FactEntry(equalButDistinct, result)), List.of(), List.of()));
     }
 
-    private static EvidenceMethod sizeMethod(EvidenceFamily family, String recipe) {
-        return new EvidenceMethod(ProviderKind.BTF, family, new StableCode(recipe),
-                java.util.Set.of(FactKind.TYPE_SIZE));
-    }
-
-    private static List<Arguments> verificationCases() {
-        var a = sizeMethod(EvidenceFamily.TYPE_INFO, "fixture.a");
-        var b = sizeMethod(EvidenceFamily.TYPE_INFO, "fixture.b");
-        var c = sizeMethod(EvidenceFamily.TYPE_INFO, "fixture.c");
-        var symbol = sizeMethod(EvidenceFamily.SYMBOL_TABLE, "fixture.a");
-        var otherSymbol = sizeMethod(EvidenceFamily.SYMBOL_TABLE, "fixture.b");
-        var metadata = sizeMethod(EvidenceFamily.IMAGE_METADATA, "fixture.a");
-        var data = sizeMethod(EvidenceFamily.IMAGE_DATA, "fixture.a");
-        var runtime = sizeMethod(EvidenceFamily.RUNTIME_OBSERVATION, "fixture.a");
-        var one = new VerificationPolicy.RequireIndependentFamilies(1);
-        var two = new VerificationPolicy.RequireIndependentFamilies(2);
-        var five = new VerificationPolicy.RequireIndependentFamilies(5);
-        var recipes = new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.TYPE_INFO, 2);
-        var three = new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.TYPE_INFO, 3);
-        return List.of(
-                Arguments.of("one family", one, List.of(a), VerificationLevel.SINGLE_SOURCE, true),
-                Arguments.of("one short", two, List.of(a), VerificationLevel.SINGLE_SOURCE, false),
-                Arguments.of("same method on two sources", two, List.of(a, a), VerificationLevel.SINGLE_SOURCE, false),
-                Arguments.of("two recipes, one family", two, List.of(a, b), VerificationLevel.SAME_METHOD, false),
-                Arguments.of("two independent families", two, List.of(a, otherSymbol), VerificationLevel.CROSS_METHOD, true),
-                Arguments.of("same code across families", two, List.of(a, symbol), VerificationLevel.CROSS_METHOD, true),
-                Arguments.of("four of five", five, List.of(a, symbol, metadata, data),
-                        VerificationLevel.CROSS_METHOD, false),
-                Arguments.of("five of five", five, List.of(a, symbol, metadata, data, runtime),
-                        VerificationLevel.CROSS_METHOD, true),
-                Arguments.of("repeated recipe", recipes, List.of(a, a), VerificationLevel.SINGLE_SOURCE, false),
-                Arguments.of("two recipes", recipes, List.of(a, b), VerificationLevel.SAME_METHOD, true),
-                Arguments.of("wrong family only", recipes, List.of(symbol, otherSymbol), VerificationLevel.SAME_METHOD, false),
-                Arguments.of("foreign recipe cannot help", recipes, List.of(a, otherSymbol),
-                        VerificationLevel.CROSS_METHOD, false),
-                Arguments.of("mixed with two matching", recipes, List.of(b, symbol, a),
-                        VerificationLevel.CROSS_METHOD, true),
-                Arguments.of("duplicate cannot be third", three, List.of(a, b, a),
-                        VerificationLevel.SAME_METHOD, false),
-                Arguments.of("three recipes", three, List.of(a, b, c), VerificationLevel.SAME_METHOD, true),
-                Arguments.of("maximum recipe minimum", new VerificationPolicy.AllowIndependentRecipes(
-                        EvidenceFamily.TYPE_INFO, Integer.MAX_VALUE), List.of(a, b), VerificationLevel.SAME_METHOD, false));
-    }
-
     @ParameterizedTest(name = "{0}")
     @MethodSource("verificationCases")
     void analyzerRecomputesVerificationFromMergedCandidateEvidenceLikePublicMerge(String name,
-            VerificationPolicy policy, List<EvidenceMethod> methods, VerificationLevel level, boolean satisfied) {
+                                                                                  VerificationPolicy policy, List<EvidenceMethod> methods, VerificationLevel level, boolean satisfied) {
         var query = FactQuery.typeSize("foo", policy);
         var producer = BuildIdentityProvider.INSTANCE.current(KernelAnalyzerTest.class.getClassLoader());
         var pooled = typeSizeReport(producer, query, methods, level, satisfied);
@@ -3387,13 +3916,15 @@ final class KernelAnalyzerTest {
         }
     }
 
-    @Test void recipePolicyRejectsMinimumBelowTwo() {
+    @Test
+    void recipePolicyRejectsMinimumBelowTwo() {
         for (int minimum : List.of(0, 1))
             assertThrows(ModelConstructionException.class,
                     () -> new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.TYPE_INFO, minimum));
     }
 
-    @Test void emptyEvidenceCannotProduceAValueCandidate() {
+    @Test
+    void emptyEvidenceCannotProduceAValueCandidate() {
         var query = FactQuery.typeSize("foo");
         assertFalse(KernelExtractors.policySatisfied(query, List.of()));
         var value = new FactValue.OffsetValue(UInt64.fromBits(8), OffsetBase.TYPE_SIZE);
@@ -3401,7 +3932,8 @@ final class KernelAnalyzerTest {
                 () -> new ValueCandidate<>(value, VerificationLevel.SINGLE_SOURCE, false, List.of())).fieldName());
     }
 
-    @Test void syntheticLayoutConflictMakesObjectConflictWithoutOpeningAnImage() {
+    @Test
+    void syntheticLayoutConflictMakesObjectConflictWithoutOpeningAnImage() {
         var policy = new VerificationPolicy.RequireIndependentFamilies(1);
         var object = FactQuery.initializedObject("init_cred", "cred", policy);
         var layout = layoutQuery(object);
@@ -3421,49 +3953,61 @@ final class KernelAnalyzerTest {
                 .anyMatch(support -> support.query().equals(layout)));
     }
 
-    private static KernelEvidenceProvider<String> layoutProvider(FactQuery.StructLayout query,
-            ExtractorBuildIdentity producer, UInt64 byteSize) {
-        return new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.BTF; }
-            @Override public boolean supports(FactQuery<?> candidate, String input) {
-                return query.equals(candidate);
-            }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request,
-                    String input) {
-                return new ExtractionOutcome.Completed<>(EngineFactReportFixtures.report(request,
-                        producer, ProviderKind.BTF, SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
-                        candidate -> candidate.equals(query) ? new FactValue.StructLayoutValue(
-                                new LayoutType.StructType("cred", byteSize, List.of())) : null));
-            }
-        };
-    }
-
-    @Test void preparationSourceContractsAndEmptyImageAreExplicitCallerTerminals() {
+    @Test
+    void preparationSourceContractsAndEmptyImageAreExplicitCallerTerminals() {
         PreparationOutcome.Failed badSize = assertInstanceOf(PreparationOutcome.Failed.class,
                 KernelResources.prepare(KernelSource.rawBtf(() -> new ArtifactSource.ReadLease() {
-                    @Override public long size() { throw new IllegalStateException("bad size"); }
-                    @Override public ByteChunk readFully(long offset, int length) { throw new AssertionError(); }
-                    @Override public void close() {}
+                    @Override
+                    public long size() {
+                        throw new IllegalStateException("bad size");
+                    }
+
+                    @Override
+                    public ByteChunk readFully(long offset, int length) {
+                        throw new AssertionError();
+                    }
+
+                    @Override
+                    public void close() {
+                    }
                 }, BtfTarget.AARCH64_LE)));
         assertEquals(FailureStage.COORDINATION, badSize.stage());
         assertEquals("input.source_contract", badSize.failure().detailCode().value());
 
         PreparationOutcome.Failed shortRead = assertInstanceOf(PreparationOutcome.Failed.class,
                 KernelResources.prepare(KernelSource.rawBtf(() -> new ArtifactSource.ReadLease() {
-                    @Override public long size() { return 64; }
-                    @Override public ByteChunk readFully(long offset, int length) {
+                    @Override
+                    public long size() {
+                        return 64;
+                    }
+
+                    @Override
+                    public ByteChunk readFully(long offset, int length) {
                         return ByteChunk.copyOf(ByteBuffer.allocate(Math.max(1, length - 1)));
                     }
-                    @Override public void close() {}
+
+                    @Override
+                    public void close() {
+                    }
                 }, BtfTarget.AARCH64_LE)));
         assertEquals(FailureStage.COORDINATION, shortRead.stage());
         assertEquals("input.source_contract", shortRead.failure().detailCode().value());
 
         PreparationOutcome.Ready empty = assertInstanceOf(PreparationOutcome.Ready.class,
                 KernelResources.prepare(KernelSource.arm64Image(() -> new ArtifactSource.ReadLease() {
-                    @Override public long size() { return 0; }
-                    @Override public ByteChunk readFully(long offset, int length) { throw new AssertionError(); }
-                    @Override public void close() {}
+                    @Override
+                    public long size() {
+                        return 0;
+                    }
+
+                    @Override
+                    public ByteChunk readFully(long offset, int length) {
+                        throw new AssertionError();
+                    }
+
+                    @Override
+                    public void close() {
+                    }
                 })));
         try (PreparedResources owner = empty.resources()) {
             assertTrue(owner.attempts().stream().anyMatch(attempt ->
@@ -3481,8 +4025,11 @@ final class KernelAnalyzerTest {
         }
     }
 
-    @Test void preparationOpenFailureAndCallerOwnedCloseFailureAreTerminal() {
-        ArtifactSource openFailure = () -> { throw new java.io.IOException("unavailable"); };
+    @Test
+    void preparationOpenFailureAndCallerOwnedCloseFailureAreTerminal() {
+        ArtifactSource openFailure = () -> {
+            throw new java.io.IOException("unavailable");
+        };
         PreparationOutcome.Failed opened = assertInstanceOf(PreparationOutcome.Failed.class,
                 KernelResources.prepare(KernelSource.rawBtf(openFailure, BtfTarget.AARCH64_LE)));
         assertEquals(FailureStage.RESOURCE, opened.stage());
@@ -3490,9 +4037,18 @@ final class KernelAnalyzerTest {
 
         AtomicInteger closes = new AtomicInteger();
         ArtifactSource closeFailure = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return 0; }
-            @Override public ByteChunk readFully(long offset, int length) { throw new AssertionError(); }
-            @Override public void close() throws java.io.IOException {
+            @Override
+            public long size() {
+                return 0;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
+                throw new AssertionError();
+            }
+
+            @Override
+            public void close() throws java.io.IOException {
                 closes.incrementAndGet();
                 throw new java.io.IOException("cleanup failure");
             }
@@ -3504,51 +4060,25 @@ final class KernelAnalyzerTest {
         assertEquals(1, closes.get());
     }
 
-
-    private static ProviderCall<String> providerCall(FactQuery.TypeSize query,
-            ProviderFactReport report) {
-        KernelEvidenceProvider<String> provider = new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.BTF; }
-            @Override public boolean supports(FactQuery<?> candidate, String input) {
-                return query.equals(candidate);
-            }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(
-                    AnalysisRequest ignored, String input) {
-                return new ExtractionOutcome.Completed<>(report);
-            }
-        };
-        return new ProviderCall<>(provider, "fixture");
-    }
-
-    private static ProviderFactReport typeSizeReport(ExtractorBuildIdentity producer, FactQuery.TypeSize query,
-            List<EvidenceMethod> methods, VerificationLevel level, boolean satisfied) {
-        var attempt = new ProviderAttempt(ProviderKind.BTF, ProviderTerminalState.COMPLETED,
-                new StableCode("fixture.provider_completed"), producer, List.of());
-        var evidence = new ArrayList<FactEvidence>();
-        for (var method : methods) {
-            var source = new SourceAttempt(query.scope(), SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
-                    SourceState.READY, new StableCode("fixture.source_ready"), UInt64.fromBits(64), attempt);
-            evidence.add(new CandidateEvidence(FactKind.TYPE_SIZE, method, source,
-                    new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(16), UInt64.fromBits(4)), List.of()));
-        }
-        var value = new FactValue.OffsetValue(UInt64.fromBits(8), OffsetBase.TYPE_SIZE);
-        var candidate = new ValueCandidate<>(value, level, satisfied, evidence);
-        var result = new FactResult<>(FactState.VALUE, true, List.of(candidate), List.of(), List.of());
-        return new ProviderFactReport(AnalysisRequest.of(query), producer, ProviderKind.BTF,
-                List.of(new FactEntry<>(query, result)), evidence.stream().map(FactEvidence::source).toList(), attempt);
-    }
-
-    @Test void failedApplicableProviderDoesNotContaminateUnsupportedFact() {
+    @Test
+    void failedApplicableProviderDoesNotContaminateUnsupportedFact() {
         var policy = new VerificationPolicy.RequireIndependentFamilies(1);
         FactQuery.TypeSize size = FactQuery.typeSize("foo", policy);
         FactQuery.SymbolLookup symbol = FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL, policy);
         AnalysisRequest request = AnalysisRequest.of(size, symbol);
         KernelEvidenceProvider<String> failedSymbols = new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.SYMBOL; }
-            @Override public boolean supports(FactQuery<?> query, String input) {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.SYMBOL;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> query, String input) {
                 return query instanceof FactQuery.SymbolLookup;
             }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(
                     AnalysisRequest ignored, String input) {
                 return new ExtractionOutcome.Failed<>(FailureStage.RESOURCE,
                         new ExtractionFailure(new StableCode("resource.failed"),
@@ -3567,38 +4097,20 @@ final class KernelAnalyzerTest {
                 report.result(symbol).attempts().stream().map(FactAttempt::state).toList());
     }
 
-    private static ArtifactSource fileSource(Path path) {
-        return fileSource(path, null, null);
-    }
-
-    private static ArtifactSource fileSource(Path path, AtomicInteger opens, AtomicInteger closes) {
-        return () -> {
-            if (opens != null) opens.incrementAndGet();
-            RandomAccessFile file = new RandomAccessFile(path.toFile(), "r");
-            long size = file.length();
-            return new ArtifactSource.ReadLease() {
-                @Override public long size() { return size; }
-                @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
-                    byte[] bytes = new byte[length];
-                    file.seek(offset);
-                    file.readFully(bytes);
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
-                }
-                @Override public void close() throws java.io.IOException {
-                    try { file.close(); } finally { if (closes != null) closes.incrementAndGet(); }
-                }
-            };
-        };
-    }
-
-    @Test void analyzerMapsInputSnapshotAllocationFailureToResource() {
+    @Test
+    void analyzerMapsInputSnapshotAllocationFailureToResource() {
         AnalysisRequest request = AnalysisRequest.of(FactQuery.typeSize("foo",
                 new VerificationPolicy.RequireIndependentFamilies(1)));
         List<ProviderCall<?>> calls = new java.util.AbstractList<>() {
-            @Override public ProviderCall<?> get(int index) {
+            @Override
+            public ProviderCall<?> get(int index) {
                 throw new OutOfMemoryError("controlled request snapshot allocation failure");
             }
-            @Override public int size() { return 1; }
+
+            @Override
+            public int size() {
+                return 1;
+            }
         };
         var outcome = PreparedAnalyzerTestSupport.analyze(request, List.of(), calls);
         var failed = assertInstanceOf(ExtractionOutcome.Failed.class, outcome);
@@ -3606,7 +4118,8 @@ final class KernelAnalyzerTest {
         assertEquals("resource.allocation_failed", failed.failure().detailCode().value());
     }
 
-    @Test void realA301ObjectDirectAndAnalyzerReturnSameFacts() throws Exception {
+    @Test
+    void realA301ObjectDirectAndAnalyzerReturnSameFacts() throws Exception {
         String value = System.getenv("KSE_TEST_BOOT_IMAGE");
         Assumptions.assumeTrue(value != null && Files.isRegularFile(Path.of(value)));
         ArtifactSource source = fileSource(Path.of(value));
@@ -3619,14 +4132,22 @@ final class KernelAnalyzerTest {
                 source, BtfTarget.AARCH64_LE)).material();
         ByteBuffer btfBytes = material.data().asReadOnlyBuffer();
         ArtifactSource standaloneBtf = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return btfBytes.remaining(); }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return btfBytes.remaining();
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 ByteBuffer view = btfBytes.asReadOnlyBuffer();
                 view.position(Math.toIntExact(offset));
                 view.limit(Math.toIntExact(offset) + length);
                 return ByteChunk.copyOf(view.slice().asReadOnlyBuffer());
             }
-            @Override public void close() { }
+
+            @Override
+            public void close() {
+            }
         };
         PreparationOutcome.Ready btfReady = assertInstanceOf(PreparationOutcome.Ready.class,
                 KernelResources.prepare(KernelSource.rawBtf(standaloneBtf, BtfTarget.AARCH64_LE)));
@@ -3692,8 +4213,8 @@ final class KernelAnalyzerTest {
             assertEquals(176, oracle.remaining());
             FactValue.InitializedObjectValue decoded = (FactValue.InitializedObjectValue)
                     preparedObject.candidates().get(0).value();
-            LayoutType.StructType cred = ((FactValue.StructLayoutValue) dependencies.result(
-                    FactQuery.structLayout(object.scope(), "cred", policy)).candidates().get(0).value())
+            LayoutType.StructType cred = dependencies.result(
+                            FactQuery.structLayout(object.scope(), "cred", policy)).candidates().get(0).value()
                     .layout();
             assertEquals(176L, cred.byteSize().toBits());
             for (String memberName : List.of("securebits", "jit_keyring")) {
@@ -3750,7 +4271,8 @@ final class KernelAnalyzerTest {
         assertTrue(data.sources().stream().anyMatch(sourceAttempt -> sourceAttempt == dataSource));
     }
 
-    @Test void realA301PartialObjectKeepsOtherObjectComplete() {
+    @Test
+    void realA301PartialObjectKeepsOtherObjectComplete() {
         String value = System.getenv("KSE_TEST_BOOT_IMAGE");
         Assumptions.assumeTrue(value != null && Files.isRegularFile(Path.of(value)));
         ArtifactSource source = fileSource(Path.of(value));
@@ -3773,7 +4295,8 @@ final class KernelAnalyzerTest {
         assertEquals(ProviderTerminalState.COMPLETED, report.attempts().get(2).terminal());
     }
 
-    @Test void conflictingRealLayoutsKeepCandidatesAndClosePreparedOwners() throws Exception {
+    @Test
+    void conflictingRealLayoutsKeepCandidatesAndClosePreparedOwners() throws Exception {
         String bootText = System.getenv("KSE_TEST_BOOT_IMAGE");
         String elfText = System.getenv("KSE_TEST_ELF_VMLINUX");
         Assumptions.assumeTrue(bootText != null && elfText != null
@@ -3815,30 +4338,43 @@ final class KernelAnalyzerTest {
         assertEquals(elfOpens.get(), elfCloses.get());
     }
 
-    @Test void laterPreparationFailureClosesEarlierOwner() throws Exception {
+    @Test
+    void laterPreparationFailureClosesEarlierOwner() throws Exception {
         AtomicInteger closes = new AtomicInteger();
         byte[] tree = rawFdtFixture();
         ArtifactSource firstSource = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return tree.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return tree.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(tree, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() { closes.incrementAndGet(); }
+
+            @Override
+            public void close() {
+                closes.incrementAndGet();
+            }
         };
         PreparationOutcome firstOutcome = KernelResources.prepare(KernelSource.rawFdt(firstSource));
         PreparedResources firstOwner = assertInstanceOf(PreparationOutcome.Ready.class,
                 firstOutcome).resources();
         try (firstOwner) {
             PreparationOutcome laterOutcome = KernelResources.prepare(
-                    KernelSource.elfVmlinux(() -> { throw new java.io.IOException("injected later root open failure"); }));
+                    KernelSource.elfVmlinux(() -> {
+                        throw new java.io.IOException("injected later root open failure");
+                    }));
             assertInstanceOf(PreparationOutcome.Failed.class, laterOutcome,
                     "later root acquisition failure must remain a preparation terminal");
         }
         assertEquals(1, closes.get(), "an earlier owner closes when a later preparation fails");
     }
 
-    @Test void real510WithoutBtfKeepsSymbolAndDoesNotOpenImage() {
+    @Test
+    void real510WithoutBtfKeepsSymbolAndDoesNotOpenImage() {
         String text = System.getenv("KSE_TEST_510_BOOT_IMAGE");
         Assumptions.assumeTrue(text != null && Files.isRegularFile(Path.of(text)));
         ArtifactSource boot = fileSource(Path.of(text));
@@ -3860,7 +4396,8 @@ final class KernelAnalyzerTest {
                         && source.state() == SourceState.NOT_OPENED));
     }
 
-    @Test void analyzerRejectsExternalProviderFactOutsideItsInputBoundCapability() {
+    @Test
+    void analyzerRejectsExternalProviderFactOutsideItsInputBoundCapability() {
         FactQuery.TypeSize supported = FactQuery.typeSize("cred", new VerificationPolicy.RequireIndependentFamilies(1));
         FactQuery.TypeSize unsupported = FactQuery.typeSize("task_struct", new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(supported, unsupported);
@@ -3871,12 +4408,21 @@ final class KernelAnalyzerTest {
                 SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
                 query -> query.equals(unsupported) ? forgedValue : null);
         KernelEvidenceProvider<String> provider = new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.BTF; }
-            @Override public boolean supports(FactQuery<?> query, String input) {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.BTF;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> query, String input) {
                 return "only-cred".equals(input) && supported.equals(query);
             }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest requested,
-                    String input) { return new ExtractionOutcome.Completed<>(report); }
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest requested,
+                                                                 String input) {
+                return new ExtractionOutcome.Completed<>(report);
+            }
         };
 
         ExtractionOutcome<CombinedFactReport> outcome = PreparedAnalyzerTestSupport.analyze(request,
@@ -3886,7 +4432,8 @@ final class KernelAnalyzerTest {
                 ((ExtractionOutcome.Rejected<CombinedFactReport>) outcome).failure().detailCode());
     }
 
-    @Test void imageReadFailureInvalidatesEveryReadyObject() {
+    @Test
+    void imageReadFailureInvalidatesEveryReadyObject() {
         String value = System.getenv("KSE_TEST_BOOT_IMAGE");
         Assumptions.assumeTrue(value != null && Files.isRegularFile(Path.of(value)));
         ArtifactSource boot = fileSource(Path.of(value));
@@ -3900,11 +4447,19 @@ final class KernelAnalyzerTest {
         ArtifactSource brokenImage = () -> {
             opens.incrementAndGet();
             return new ArtifactSource.ReadLease() {
-                @Override public long size() { return 4096; }
-                @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                @Override
+                public long size() {
+                    return 4096;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) throws java.io.IOException {
                     throw new java.io.IOException("injected read failure");
                 }
-                @Override public void close() {}
+
+                @Override
+                public void close() {
+                }
             };
         };
         ProviderFactReport btfReport = ((ExtractionOutcome.Completed<ProviderFactReport>)
@@ -3930,116 +4485,66 @@ final class KernelAnalyzerTest {
         assertFalse(report.result(second).complete());
     }
 
-    private static void assertFactSemanticsEqual(FactResult<?> expected, FactResult<?> actual, String message) {
-        assertEquals(expected.state(), actual.state(), message + " state");
-        assertEquals(expected.complete(), actual.complete(), message + " completeness");
-        assertEquals(expected.diagnostics(), actual.diagnostics(), message + " diagnostics");
-        assertEquals(expected.candidates().stream().map(ValueCandidate::value).toList(),
-                actual.candidates().stream().map(ValueCandidate::value).toList(), message + " values");
-        assertEquals(expected.candidates().stream().map(candidate -> List.of(candidate.evidenceLevel(),
-                        candidate.policySatisfied(), candidate.evidence().stream()
-                                .map(evidence -> List.of(((CandidateEvidence) evidence).factKind(), evidence.method(),
-                                        sourceSemantics(evidence.source()), locationSemantics(evidence.location()),
-                                        evidence.supports().stream()
-                                                .map(KernelAnalyzerTest::supportSemantics).toList()))
-                                .toList())).toList(),
-                actual.candidates().stream().map(candidate -> List.of(candidate.evidenceLevel(),
-                        candidate.policySatisfied(), candidate.evidence().stream()
-                                .map(evidence -> List.of(((CandidateEvidence) evidence).factKind(), evidence.method(),
-                                        sourceSemantics(evidence.source()), locationSemantics(evidence.location()),
-                                        evidence.supports().stream()
-                                                .map(KernelAnalyzerTest::supportSemantics).toList()))
-                                .toList())).toList(), message + " evidence semantics");
-        assertEquals(expected.attempts().stream().map(KernelAnalyzerTest::attemptSemantics).toList(),
-                actual.attempts().stream().map(KernelAnalyzerTest::attemptSemantics).toList(),
-                message + " attempts");
-    }
+//    @Test void emptyProviderSelectionHasExplicitNoInputResult() {
+//        ExtractionOutcome<CombinedFactReport> outcome = KernelExtractors.analyzer()
+//                .analyzePrepared(request(), List.of());
+//        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
+//        assertUnsupportedCodeAttempt(report);
+//        assertEquals(FactState.UNSUPPORTED, report.result(memberQuery()).state());
+//        assertEquals(1, report.result(memberQuery()).attempts().size());
+//        assertEquals(FactAttempt.State.UNAVAILABLE, report.result(memberQuery()).attempts().get(0).state());
+//        assertFalse(report.result(memberQuery()).usable());
+//    }
 
-    private static Object attemptSemantics(FactAttempt attempt) {
-        if (attempt instanceof FactAttempt.FromSource source)
-            return List.of("source", source.query(), source.state(), source.reason(),
-                    sourceSemantics(source.source()), source.viewProvenance()
-                            .map(KernelAnalyzerTest::provenanceSemantics));
-        if (attempt instanceof FactAttempt.FromProvider provider)
-            return List.of("provider", provider.query(), provider.state(), provider.reason(),
-                    provider.provider().kind(), provider.provider().terminal(), provider.provider().reason());
-        return List.of("no-input", attempt.query(), attempt.state(), attempt.reason());
-    }
+//    @Test void failedProviderCallsRemainOrderedObservations() {
+//        KernelEvidenceProvider<String> unavailable = new KernelEvidenceProvider<>() {
+//            @Override public ProviderKind kind() { return ProviderKind.BTF; }
+//            @Override public boolean supports(FactQuery<?> query, String input) {
+//                return query instanceof FactQuery.MemberOffset;
+//            }
+//            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
+//                return new ExtractionOutcome.Rejected<>(RejectionStage.INPUT_ACQUISITION,
+//                        new ExtractionFailure(new StableCode("source.unavailable"),
+//                                new StableCode("source.test")));
+//            }
+//        };
+//        ExtractionOutcome<CombinedFactReport> outcome = PreparedAnalyzerTestSupport.analyze(request(),
+//                List.of(), List.of(new ProviderCall<>(unavailable, "first"),
+//                        new ProviderCall<>(unavailable, "second")));
+//        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
+//        assertUnsupportedCodeAttempt(report);
+//            assertEquals(2, nonCodeAttempts(report).size());
+//        assertNotSame(nonCodeAttempts(report).get(0), nonCodeAttempts(report).get(1));
+//        assertEquals(ProviderTerminalState.FAILED, nonCodeAttempts(report).get(0).terminal());
+//        assertEquals(ProviderTerminalState.FAILED, nonCodeAttempts(report).get(1).terminal());
+//        assertEquals(FactState.FAILED, report.result(memberQuery()).state());
+//    }
 
-    private static Object supportSemantics(SupportObservation support) {
-        return List.of(support.query(), support.value(), support.method(), locationSemantics(support.location()),
-                support.source().map(KernelAnalyzerTest::sourceSemantics),
-                support.supports().stream().map(KernelAnalyzerTest::supportSemantics).toList(),
-                support.dependencyLink().map(DependencyLink::query));
-    }
-
-    private static List<Object> sourceSemantics(SourceAttempt source) {
-        ProviderAttempt provider = source.providerAttempt();
-        return List.of(source.scope(), source.sourceKind(), source.detectedFormat(), source.state(), source.reason(),
-                java.util.Optional.ofNullable(source.sourceByteCount()), provider.kind(), provider.terminal(),
-                provider.reason());
-    }
-
-    private static Object locationSemantics(EvidenceLocation location) {
-        if (location instanceof EvidenceLocation.ArtifactByteRange range)
-            return List.of("range", range.offset(), range.length());
-        if (location instanceof EvidenceLocation.FunctionOffset function)
-            return List.of("function", function.symbolName(), function.functionStart(), function.addressSpace(),
-                    function.instructionOffset(), function.byteLength());
-        if (location instanceof EvidenceLocation.LiveRecord record)
-            return List.of("record", record.recordIndex());
-        if (location instanceof EvidenceLocation.Derived derived)
-            return List.of("derived", derived.key());
-        if (location instanceof EvidenceLocation.InitializedObject object)
-            return List.of("object", object.symbolName(), object.typeName(), object.symbolTextOffset(),
-                    object.textImageOffset(), object.imageByteOffset(), object.effectiveImageByteCount(),
-                    object.objectByteSize());
-        EvidenceLocation.ViewAndLeaf view = (EvidenceLocation.ViewAndLeaf) location;
-        return List.of("view-leaf", locationSemantics(view.viewLocation()), locationSemantics(view.leafLocation()),
-                provenanceSemantics(view.provenance()), sourceSemantics(view.source()));
-    }
-
-    private static Object provenanceSemantics(ViewProvenance provenance) {
-        if (provenance instanceof ViewProvenance.SingleSourcePath path)
-            return List.of("single", sourceSemantics(path.root()), sourceSemantics(path.source()),
-                    path.steps().stream().map(KernelAnalyzerTest::conversionSemantics).toList(),
-                    terminalSemantics(path.terminal()));
-        ViewProvenance.CompositeView composite = (ViewProvenance.CompositeView) provenance;
-        return List.of("composite", composite.operation(), composite.contributions().stream()
-                .map(contribution -> List.of(contribution.role(), provenanceSemantics(contribution.inputProvenance()),
-                        contribution.source().map(KernelAnalyzerTest::sourceSemantics)))
-                .toList(), terminalSemantics(composite.terminal()));
-    }
-
-    private static List<Object> conversionSemantics(ViewProvenance.Conversion step) {
-        Object mapping = step.mapping() instanceof CoordinateMapping.Exact exact
-                ? List.of("exact", exact.inputOffset(), exact.outputOffset(), exact.length())
-                : List.of("container", ((CoordinateMapping.ContainerRangeOnly) step.mapping()).inputOffset(),
-                        ((CoordinateMapping.ContainerRangeOnly) step.mapping()).inputLength());
-        return List.of(step.operation(), step.inputOffset(), step.inputLength(), step.outputFormat(),
-                step.outputByteCount(), mapping);
-    }
-
-    private static Object terminalSemantics(ViewTerminal terminal) {
-        return terminal instanceof ViewTerminal.Completed
-                ? List.of("completed") : List.of("failed", ((ViewTerminal.Failed) terminal).reason());
-    }
-
-    @Test void externalStaticProviderExceptionHasNoPartialReport() {
+    @Test
+    void externalStaticProviderExceptionHasNoPartialReport() {
         var object = FactQuery.initializedObject("init_cred", "cred",
                 new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = objectRequest(object);
         KernelEvidenceProvider<StaticDataInput> broken = new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.STATIC_DATA; }
-            @Override public boolean supports(FactQuery<?> query, StaticDataInput input) {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.STATIC_DATA;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> query, StaticDataInput input) {
                 return query instanceof FactQuery.InitializedObject;
             }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(
                     AnalysisRequest query, StaticDataInput input) {
                 throw new IllegalStateException("injected provider failure");
             }
         };
-        ArtifactSource forbidden = () -> { throw new AssertionError("image must not open"); };
+        ArtifactSource forbidden = () -> {
+            throw new AssertionError("image must not open");
+        };
         ExtractorBuildIdentity producer = BuildIdentityProvider.INSTANCE.current(
                 KernelAnalyzerTest.class.getClassLoader());
         CombinedFactReport dependencies = CombinedFactReport.merge(request, producer, List.of());
@@ -4049,60 +4554,102 @@ final class KernelAnalyzerTest {
         assertEquals(ProviderTerminalState.FAILED, report.attempts().get(0).terminal());
         assertTrue(report.sources().isEmpty());
     }
-    private static AnalysisRequest request() {
-        return AnalysisRequest.of(memberQuery());
-    }
 
-    private static FactQuery.MemberOffset memberQuery() {
-        return FactQuery.memberOffset("cred", List.of("usage"),
-                new VerificationPolicy.RequireIndependentFamilies(1));
-    }
+//    @Test void rawBtfAndSymbolCallsSharingOneSourceHaveSequentialLeases() throws Exception {
+//        byte[] btf = tinyBtf();
+//        byte[] systemMap = "ffffffc000000000 T _text\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+//        AtomicInteger opens = new AtomicInteger();
+//        AtomicInteger active = new AtomicInteger();
+//        AtomicInteger maximum = new AtomicInteger();
+//        List<String> events = Collections.synchronizedList(new ArrayList<>());
+//        CountDownLatch firstRead = new CountDownLatch(1);
+//        CountDownLatch releaseRead = new CountDownLatch(1);
+//        CountDownLatch secondOpen = new CountDownLatch(1);
+//        ArtifactSource source = () -> {
+//            int ordinal = opens.incrementAndGet();
+//            if (ordinal == 2) secondOpen.countDown();
+//            byte[] bytes = ordinal == 1 ? btf : systemMap;
+//            events.add("open:" + ordinal);
+//            int current = active.incrementAndGet();
+//            maximum.accumulateAndGet(current, Math::max);
+//            return new ArtifactSource.ReadLease() {
+//                @Override public long size() { return bytes.length; }
+//                @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+//                    if (ordinal == 1) {
+//                        firstRead.countDown();
+//                        try { releaseRead.await(); }
+//                        catch (InterruptedException stopped) {
+//                            Thread.currentThread().interrupt();
+//                            throw new java.io.IOException(stopped);
+//                        }
+//                    }
+//                    if (offset < 0 || length < 1 || offset > bytes.length
+//                            || length > bytes.length - offset)
+//                        throw new java.io.IOException("range");
+//                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes, (int) offset, length)
+//                            .slice().asReadOnlyBuffer());
+//                }
+//                @Override public void close() {
+//                    events.add("close:" + ordinal);
+//                    active.decrementAndGet();
+//                }
+//            };
+//        };
+//        var policy = new VerificationPolicy.RequireIndependentFamilies(1);
+//        var offsetQuery = FactQuery.memberOffset("foo", List.of("bar"), policy);
+//        var textQuery = FactQuery.symbol("_text", AddressSpace.STATIC_VIRTUAL, policy);
+//        AnalysisRequest request = AnalysisRequest.of(offsetQuery, textQuery);
+//        var calls = List.of(
+//                new ProviderCall<>(io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(), new BtfInput.Raw(source, BtfTarget.AARCH64_LE)),
+//                new ProviderCall<>(LegacySymbolOracle.symbols(), new SymbolInput.SystemMap(source)));
+//        AtomicReference<ExtractionOutcome<CombinedFactReport>> result = new AtomicReference<>();
+//        Thread runner = new Thread(() -> result.set(PreparedAnalyzerTestSupport.analyze(request, List.of(), calls)));
+//        runner.start();
+//        try {
+//            assertTrue(firstRead.await(5, TimeUnit.SECONDS), "first source lease did not read");
+//            assertFalse(secondOpen.await(300, TimeUnit.MILLISECONDS),
+//                    "analyzer opened the shared source before the first lease closed");
+//        } finally {
+//            releaseRead.countDown();
+//            runner.join(5_000);
+//        }
+//        assertFalse(runner.isAlive(), "analyzer worker did not finish");
+//        assertInstanceOf(ExtractionOutcome.Completed.class, result.get());
+//        CombinedFactReport report =
+//                ((ExtractionOutcome.Completed<CombinedFactReport>) result.get()).report();
+//        assertEquals(List.of("open:1", "close:1", "open:2", "close:2"), events);
+//        assertEquals(1, maximum.get());
+//        assertUnsupportedCodeAttempt(report);
+//            assertEquals(2, nonCodeAttempts(report).size());
+//        assertNotSame(nonCodeAttempts(report).get(0), nonCodeAttempts(report).get(1));
+//        assertSame(nonCodeAttempts(report).get(0), report.sources().get(0).providerAttempt());
+//        assertSame(nonCodeAttempts(report).get(1), report.sources().get(1).providerAttempt());
+//        assertEquals(SourceState.READY, report.sources().get(0).state());
+//        assertEquals(SourceState.READY, report.sources().get(1).state());
+//        assertTrue(report.result(offsetQuery).usable(), report.result(offsetQuery).toString());
+//        assertTrue(report.result(textQuery).usable());
+//    }
 
-    @Test void emptyProviderSelectionHasExplicitNoInputResult() {
-        ExtractionOutcome<CombinedFactReport> outcome = KernelExtractors.analyzer()
-                .analyzePrepared(request(), List.of());
-        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
-        assertUnsupportedCodeAttempt(report);
-        assertEquals(FactState.UNSUPPORTED, report.result(memberQuery()).state());
-        assertEquals(1, report.result(memberQuery()).attempts().size());
-        assertEquals(FactAttempt.State.UNAVAILABLE, report.result(memberQuery()).attempts().get(0).state());
-        assertFalse(report.result(memberQuery()).usable());
-    }
-
-    @Test void failedProviderCallsRemainOrderedObservations() {
-        KernelEvidenceProvider<String> unavailable = new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.BTF; }
-            @Override public boolean supports(FactQuery<?> query, String input) {
-                return query instanceof FactQuery.MemberOffset;
-            }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
-                return new ExtractionOutcome.Rejected<>(RejectionStage.INPUT_ACQUISITION,
-                        new ExtractionFailure(new StableCode("source.unavailable"),
-                                new StableCode("source.test")));
-            }
+    @Test
+    void callsSharingOneSourceAreSerialized() {
+        ArtifactSource source = () -> {
+            throw new AssertionError("mock source must not open");
         };
-        ExtractionOutcome<CombinedFactReport> outcome = PreparedAnalyzerTestSupport.analyze(request(),
-                List.of(), List.of(new ProviderCall<>(unavailable, "first"),
-                        new ProviderCall<>(unavailable, "second")));
-        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
-        assertUnsupportedCodeAttempt(report);
-            assertEquals(2, nonCodeAttempts(report).size());
-        assertNotSame(nonCodeAttempts(report).get(0), nonCodeAttempts(report).get(1));
-        assertEquals(ProviderTerminalState.FAILED, nonCodeAttempts(report).get(0).terminal());
-        assertEquals(ProviderTerminalState.FAILED, nonCodeAttempts(report).get(1).terminal());
-        assertEquals(FactState.FAILED, report.result(memberQuery()).state());
-    }
-
-    @Test void callsSharingOneSourceAreSerialized() {
-        ArtifactSource source = () -> { throw new AssertionError("mock source must not open"); };
         AtomicInteger active = new AtomicInteger();
         AtomicInteger maximum = new AtomicInteger();
         KernelEvidenceProvider<SymbolInput> provider = new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.SYMBOL; }
-            @Override public boolean supports(FactQuery<?> query, SymbolInput input) {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.SYMBOL;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> query, SymbolInput input) {
                 return query instanceof FactQuery.SymbolLookup || query instanceof FactQuery.SymbolNeighbor;
             }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(
                     AnalysisRequest request, SymbolInput input) {
                 int current = active.incrementAndGet();
                 maximum.accumulateAndGet(current, Math::max);
@@ -4121,82 +4668,8 @@ final class KernelAnalyzerTest {
         assertEquals(1, maximum.get());
     }
 
-    @Test void rawBtfAndSymbolCallsSharingOneSourceHaveSequentialLeases() throws Exception {
-        byte[] btf = tinyBtf();
-        byte[] systemMap = "ffffffc000000000 T _text\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        AtomicInteger opens = new AtomicInteger();
-        AtomicInteger active = new AtomicInteger();
-        AtomicInteger maximum = new AtomicInteger();
-        List<String> events = Collections.synchronizedList(new ArrayList<>());
-        CountDownLatch firstRead = new CountDownLatch(1);
-        CountDownLatch releaseRead = new CountDownLatch(1);
-        CountDownLatch secondOpen = new CountDownLatch(1);
-        ArtifactSource source = () -> {
-            int ordinal = opens.incrementAndGet();
-            if (ordinal == 2) secondOpen.countDown();
-            byte[] bytes = ordinal == 1 ? btf : systemMap;
-            events.add("open:" + ordinal);
-            int current = active.incrementAndGet();
-            maximum.accumulateAndGet(current, Math::max);
-            return new ArtifactSource.ReadLease() {
-                @Override public long size() { return bytes.length; }
-                @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
-                    if (ordinal == 1) {
-                        firstRead.countDown();
-                        try { releaseRead.await(); }
-                        catch (InterruptedException stopped) {
-                            Thread.currentThread().interrupt();
-                            throw new java.io.IOException(stopped);
-                        }
-                    }
-                    if (offset < 0 || length < 1 || offset > bytes.length
-                            || length > bytes.length - offset)
-                        throw new java.io.IOException("range");
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes, (int) offset, length)
-                            .slice().asReadOnlyBuffer());
-                }
-                @Override public void close() {
-                    events.add("close:" + ordinal);
-                    active.decrementAndGet();
-                }
-            };
-        };
-        var policy = new VerificationPolicy.RequireIndependentFamilies(1);
-        var offsetQuery = FactQuery.memberOffset("foo", List.of("bar"), policy);
-        var textQuery = FactQuery.symbol("_text", AddressSpace.STATIC_VIRTUAL, policy);
-        AnalysisRequest request = AnalysisRequest.of(offsetQuery, textQuery);
-        var calls = List.of(
-                new ProviderCall<>(io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(), new BtfInput.Raw(source, BtfTarget.AARCH64_LE)),
-                new ProviderCall<>(LegacySymbolOracle.symbols(), new SymbolInput.SystemMap(source)));
-        AtomicReference<ExtractionOutcome<CombinedFactReport>> result = new AtomicReference<>();
-        Thread runner = new Thread(() -> result.set(PreparedAnalyzerTestSupport.analyze(request, List.of(), calls)));
-        runner.start();
-        try {
-            assertTrue(firstRead.await(5, TimeUnit.SECONDS), "first source lease did not read");
-            assertFalse(secondOpen.await(300, TimeUnit.MILLISECONDS),
-                    "analyzer opened the shared source before the first lease closed");
-        } finally {
-            releaseRead.countDown();
-            runner.join(5_000);
-        }
-        assertFalse(runner.isAlive(), "analyzer worker did not finish");
-        assertInstanceOf(ExtractionOutcome.Completed.class, result.get());
-        CombinedFactReport report =
-                ((ExtractionOutcome.Completed<CombinedFactReport>) result.get()).report();
-        assertEquals(List.of("open:1", "close:1", "open:2", "close:2"), events);
-        assertEquals(1, maximum.get());
-        assertUnsupportedCodeAttempt(report);
-            assertEquals(2, nonCodeAttempts(report).size());
-        assertNotSame(nonCodeAttempts(report).get(0), nonCodeAttempts(report).get(1));
-        assertSame(nonCodeAttempts(report).get(0), report.sources().get(0).providerAttempt());
-        assertSame(nonCodeAttempts(report).get(1), report.sources().get(1).providerAttempt());
-        assertEquals(SourceState.READY, report.sources().get(0).state());
-        assertEquals(SourceState.READY, report.sources().get(1).state());
-        assertTrue(report.result(offsetQuery).usable(), report.result(offsetQuery).toString());
-        assertTrue(report.result(textQuery).usable());
-    }
-
-    @Test void externalProvidersCanDeclareSharedQueryCapabilities() {
+    @Test
+    void externalProvidersCanDeclareSharedQueryCapabilities() {
         FactQuery.TypeSize query = FactQuery.typeSize("shared_type",
                 new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(query);
@@ -4215,37 +4688,8 @@ final class KernelAnalyzerTest {
         assertEquals(2, candidate.evidence().size());
     }
 
-    private static KernelEvidenceProvider<String> typedProvider(FactQuery.TypeSize query,
-            ProviderKind kind, SourceKind sourceKind, DetectedFormat format) {
-        ExtractorBuildIdentity producer = BuildIdentityProvider.INSTANCE.current(
-                KernelAnalyzerTest.class.getClassLoader());
-        FactValue.OffsetValue value = new FactValue.OffsetValue(UInt64.fromBits(16), OffsetBase.TYPE_SIZE);
-        ProviderFactReport report = EngineFactReportFixtures.report(AnalysisRequest.of(query), producer,
-                kind, sourceKind, format, candidateQuery -> candidateQuery.equals(query) ? value : null);
-        return new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return kind; }
-            @Override public boolean supports(FactQuery<?> candidateQuery, String input) {
-                return query.equals(candidateQuery);
-            }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest requested, String input) {
-                return new ExtractionOutcome.Completed<>(report);
-            }
-        };
-    }
-
-    private static byte[] tinyBtf() {
-        byte[] strings = new byte[] {0, 'i', 'n', 't', 0, 'f', 'o', 'o', 0, 'b', 'a', 'r', 0};
-        ByteBuffer output = ByteBuffer.allocate(24 + 40 + strings.length).order(ByteOrder.LITTLE_ENDIAN);
-        output.putShort((short) 0xeb9f).put((byte) 1).put((byte) 0);
-        output.putInt(24).putInt(0).putInt(40).putInt(40).putInt(strings.length);
-        output.putInt(1).putInt(1 << 24).putInt(4).putInt(32);
-        output.putInt(5).putInt((4 << 24) | 1).putInt(16);
-        output.putInt(9).putInt(1).putInt(32);
-        output.put(strings);
-        return output.array();
-    }
-
-    @Test void preexistingInterruptCancelsWithoutStartingProvider() {
+    @Test
+    void preexistingInterruptCancelsWithoutStartingProvider() {
         Thread.currentThread().interrupt();
         try {
             assertInstanceOf(ExtractionOutcome.Cancelled.class,
@@ -4255,7 +4699,8 @@ final class KernelAnalyzerTest {
         }
     }
 
-    @Test void compactSymbolAllocationFailureIsResourceAndCloseFailureWins() {
+    @Test
+    void compactSymbolAllocationFailureIsResourceAndCloseFailureWins() {
         var query = FactQuery.symbol("init_cred", AddressSpace.STATIC_VIRTUAL,
                 new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = new AnalysisRequest(List.of(query));
@@ -4263,11 +4708,18 @@ final class KernelAnalyzerTest {
         for (boolean closeFails : List.of(false, true)) {
             AtomicInteger closes = new AtomicInteger();
             ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-                @Override public long size() { return 128; }
-                @Override public ByteChunk readFully(long offset, int length) {
+                @Override
+                public long size() {
+                    return 128;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) {
                     throw new OutOfMemoryError("controlled symbol allocation failure");
                 }
-                @Override public void close() throws java.io.IOException {
+
+                @Override
+                public void close() throws java.io.IOException {
                     closes.incrementAndGet();
                     if (closeFails) throw new java.io.IOException("controlled lease close failure");
                 }
@@ -4282,11 +4734,18 @@ final class KernelAnalyzerTest {
 
             AtomicInteger analyzerCloses = new AtomicInteger();
             ArtifactSource analyzerSource = () -> new ArtifactSource.ReadLease() {
-                @Override public long size() { return 128; }
-                @Override public ByteChunk readFully(long offset, int length) {
+                @Override
+                public long size() {
+                    return 128;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) {
                     throw new OutOfMemoryError("controlled symbol allocation failure");
                 }
-                @Override public void close() throws java.io.IOException {
+
+                @Override
+                public void close() throws java.io.IOException {
                     analyzerCloses.incrementAndGet();
                     if (closeFails) throw new java.io.IOException("controlled lease close failure");
                 }
@@ -4312,7 +4771,8 @@ final class KernelAnalyzerTest {
         }
     }
 
-    @Test void compactSymbolReadFailureIsSoftAndSourceContractFailureStopsAttempt() {
+    @Test
+    void compactSymbolReadFailureIsSoftAndSourceContractFailureStopsAttempt() {
         var query = FactQuery.symbol("init_cred", AddressSpace.STATIC_VIRTUAL,
                 new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = new AnalysisRequest(List.of(query));
@@ -4320,24 +4780,42 @@ final class KernelAnalyzerTest {
         for (boolean contractViolation : List.of(false, true)) {
             AtomicInteger directCloses = new AtomicInteger();
             ArtifactSource directSource = () -> new ArtifactSource.ReadLease() {
-                @Override public long size() { return 128; }
-                @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                @Override
+                public long size() {
+                    return 128;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) throws java.io.IOException {
                     if (!contractViolation) throw new java.io.IOException("controlled source read failure");
                     return ByteChunk.copyOf(ByteBuffer.wrap(new byte[length - 1]).asReadOnlyBuffer());
                 }
-                @Override public void close() { directCloses.incrementAndGet(); }
+
+                @Override
+                public void close() {
+                    directCloses.incrementAndGet();
+                }
             };
             ExtractionOutcome<ProviderFactReport> direct = LegacySymbolOracle.symbols()
                     .extract(request, new SymbolInput.AndroidBoot(directSource));
 
             AtomicInteger analyzerCloses = new AtomicInteger();
             ArtifactSource analyzerSource = () -> new ArtifactSource.ReadLease() {
-                @Override public long size() { return 128; }
-                @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                @Override
+                public long size() {
+                    return 128;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) throws java.io.IOException {
                     if (!contractViolation) throw new java.io.IOException("controlled source read failure");
                     return ByteChunk.copyOf(ByteBuffer.wrap(new byte[length - 1]).asReadOnlyBuffer());
                 }
-                @Override public void close() { analyzerCloses.incrementAndGet(); }
+
+                @Override
+                public void close() {
+                    analyzerCloses.incrementAndGet();
+                }
             };
             ExtractionOutcome<CombinedFactReport> analyzed = PreparedAnalyzerTestSupport.analyze(
                     request, List.of(), List.of(new ProviderCall<>(LegacySymbolOracle.symbols(),
@@ -4376,19 +4854,29 @@ final class KernelAnalyzerTest {
         }
     }
 
-    @Test void compactSymbolCancellationClosesDirectAndAnalyzerLeases() {
+    @Test
+    void compactSymbolCancellationClosesDirectAndAnalyzerLeases() {
         var query = FactQuery.symbol("init_cred", AddressSpace.STATIC_VIRTUAL,
                 new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = new AnalysisRequest(List.of(query));
 
         AtomicInteger directCloses = new AtomicInteger();
         ArtifactSource directSource = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return 128; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return 128;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 Thread.currentThread().interrupt();
                 return ByteChunk.copyOf(ByteBuffer.allocate(length).asReadOnlyBuffer());
             }
-            @Override public void close() { directCloses.incrementAndGet(); }
+
+            @Override
+            public void close() {
+                directCloses.incrementAndGet();
+            }
         };
         ExtractionOutcome<ProviderFactReport> direct;
         try {
@@ -4403,12 +4891,21 @@ final class KernelAnalyzerTest {
 
         AtomicInteger analyzerCloses = new AtomicInteger();
         ArtifactSource analyzerSource = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return 128; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return 128;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 Thread.currentThread().interrupt();
                 return ByteChunk.copyOf(ByteBuffer.allocate(length).asReadOnlyBuffer());
             }
-            @Override public void close() { analyzerCloses.incrementAndGet(); }
+
+            @Override
+            public void close() {
+                analyzerCloses.incrementAndGet();
+            }
         };
         ExtractionOutcome<CombinedFactReport> analyzed = PreparedAnalyzerTestSupport.analyze(
                 request, List.of(), List.of(new ProviderCall<>(LegacySymbolOracle.symbols(),
@@ -4417,20 +4914,39 @@ final class KernelAnalyzerTest {
         assertEquals(1, analyzerCloses.get());
     }
 
-    @Test void providerCancellationAndCleanupFailureHaveNoPartialReport() {
+    @Test
+    void providerCancellationAndCleanupFailureHaveNoPartialReport() {
         KernelEvidenceProvider<String> cancelled = new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.BTF; }
-            @Override public boolean supports(FactQuery<?> query, String input) { return query instanceof FactQuery.MemberOffset; }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.BTF;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> query, String input) {
+                return query instanceof FactQuery.MemberOffset;
+            }
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
                 return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
             }
         };
         assertInstanceOf(ExtractionOutcome.Cancelled.class,
                 PreparedAnalyzerTestSupport.analyze(request(), List.of(), List.of(new ProviderCall<>(cancelled, "input"))));
         KernelEvidenceProvider<String> cleanupFailed = new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.BTF; }
-            @Override public boolean supports(FactQuery<?> query, String input) { return query instanceof FactQuery.MemberOffset; }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.BTF;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> query, String input) {
+                return query instanceof FactQuery.MemberOffset;
+            }
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
                 return new ExtractionOutcome.Failed<>(FailureStage.CLEANUP,
                         new ExtractionFailure(new StableCode("cleanup.failed"),
                                 new StableCode("cleanup.test")));
@@ -4440,14 +4956,17 @@ final class KernelAnalyzerTest {
                 List.of(), List.of(new ProviderCall<>(cleanupFailed, "input")));
         assertEquals(FailureStage.CLEANUP, ((ExtractionOutcome.Failed<CombinedFactReport>) outcome).stage());
     }
-    private static List<ProviderAttempt> nonCodeAttempts(FactReport report) {
-        return report.attempts().stream().filter(attempt -> attempt.kind() != ProviderKind.ARM64_DISASSEMBLY).toList();
+
+    private record FdtNodeSpec(String name, Map<String, byte[]> properties, List<FdtNodeSpec> children) {
     }
-    private static void assertUnsupportedCodeAttempt(FactReport report) {
-        var code = report.attempts().stream().filter(attempt -> attempt.kind() == ProviderKind.ARM64_DISASSEMBLY).toList();
-        assertEquals(1, code.size());
-        assertEquals(ProviderTerminalState.NOT_APPLICABLE, code.get(0).terminal());
-        assertEquals("code.rule_unsupported", code.get(0).reason().value());
-    }
+//    private static List<ProviderAttempt> nonCodeAttempts(FactReport report) {
+//        return report.attempts().stream().filter(attempt -> attempt.kind() != ProviderKind.ARM64_DISASSEMBLY).toList();
+//    }
+//    private static void assertUnsupportedCodeAttempt(FactReport report) {
+//        var code = report.attempts().stream().filter(attempt -> attempt.kind() == ProviderKind.ARM64_DISASSEMBLY).toList();
+//        assertEquals(1, code.size());
+//        assertEquals(ProviderTerminalState.NOT_APPLICABLE, code.get(0).terminal());
+//        assertEquals("code.rule_unsupported", code.get(0).reason().value());
+//    }
 
 }

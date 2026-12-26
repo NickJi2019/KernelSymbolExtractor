@@ -3,11 +3,18 @@ package io.github.nickji2019.kernelsymbolextractor.api.resource;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import java.math.BigInteger;
 
-/** Proven relation between an output-view coordinate and its input source. */
+/**
+ * Proven relation between an output-view coordinate and its input source.
+ */
 public sealed interface CoordinateMapping permits CoordinateMapping.Exact,
         CoordinateMapping.ContainerRangeOnly {
+    private static BigInteger unsigned(UInt64 value) {
+        return new BigInteger(value.toUnsignedString());
+    }
+
     record Exact(UInt64 inputOffset, UInt64 outputOffset, UInt64 length) implements CoordinateMapping {
         public Exact {
             ModelSupport.require(inputOffset, "inputOffset");
@@ -19,6 +26,7 @@ public sealed interface CoordinateMapping permits CoordinateMapping.Exact,
                 throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "length");
         }
     }
+
     record ContainerRangeOnly(UInt64 inputOffset, UInt64 inputLength) implements CoordinateMapping {
         public ContainerRangeOnly {
             ModelSupport.require(inputOffset, "inputOffset");
@@ -28,6 +36,4 @@ public sealed interface CoordinateMapping permits CoordinateMapping.Exact,
                 throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "inputLength");
         }
     }
-
-    private static BigInteger unsigned(UInt64 value) { return new BigInteger(value.toUnsignedString()); }
 }

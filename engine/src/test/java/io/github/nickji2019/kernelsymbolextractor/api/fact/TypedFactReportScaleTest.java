@@ -7,13 +7,17 @@ import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import org.junit.jupiter.api.Test;
+
 import java.util.ArrayList;
 import java.util.List;
-import org.junit.jupiter.api.Test;
-import static org.junit.jupiter.api.Assertions.*;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 final class TypedFactReportScaleTest {
-    @Test void orderedTypedQueriesRemainIndependentlyAddressableAtMultipleSizes() {
+    @Test
+    void orderedTypedQueriesRemainIndependentlyAddressableAtMultipleSizes() {
         for (int count : List.of(16, 256)) {
             ProviderAttempt provider = ObjectReferenceFixtures.provider(ProviderKind.BTF,
                     ProviderTerminalState.COMPLETED);
@@ -35,7 +39,7 @@ final class TypedFactReportScaleTest {
                         VerificationLevel.SINGLE_SOURCE, true, List.of(evidence));
                 FactResult<FactValue.OffsetValue> result = new FactResult<>(FactState.VALUE, true,
                         List.of(candidate), List.of(new FactAttempt.FromSource(query, source,
-                                FactAttempt.State.CANDIDATE, new StableCode("fixture.candidate"))), List.of());
+                        FactAttempt.State.CANDIDATE, new StableCode("fixture.candidate"))), List.of());
                 firstResults.add(result);
                 entries.add(new FactEntry<>(query, result));
             }

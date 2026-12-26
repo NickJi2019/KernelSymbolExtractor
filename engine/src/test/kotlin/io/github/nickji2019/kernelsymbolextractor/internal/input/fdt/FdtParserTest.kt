@@ -4,12 +4,10 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree.FdtValues
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import org.junit.jupiter.api.Assertions.assertArrayEquals
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Test
 
 class FdtParserTest {
     private fun image(duplicate: Boolean = false): ByteArray {
@@ -38,7 +36,8 @@ class FdtParserTest {
         val reader = object : BoundedReader {
             override val size = bytes.size.toLong()
             override fun readFully(offset: Long, length: Int): ByteChunk = ByteChunk.copyOf(
-                ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
+                ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer()
+            )
         }
         return parse(reader, selected)
     }
@@ -46,8 +45,10 @@ class FdtParserTest {
     private fun parse(reader: BoundedReader, selected: Set<Pair<String, String>>? = null) =
         FdtParser(reader, OperationCheckpoint()).parse(selected)
 
-    private fun imageWithReg(addressCells: Long, sizeCells: Long, reg: ByteArray,
-        invalidAddressCells: Boolean = false): ByteArray {
+    private fun imageWithReg(
+        addressCells: Long, sizeCells: Long, reg: ByteArray,
+        invalidAddressCells: Boolean = false
+    ): ByteArray {
         val strings = "#address-cells\u0000#size-cells\u0000reg\u0000".toByteArray()
         val addressName = 0
         val sizeName = "#address-cells\u0000".toByteArray().size
@@ -87,25 +88,34 @@ class FdtParserTest {
         val tupleChunks = mutableListOf<Pair<Long, ByteArray>>()
         val tupleUnavailable = mutableListOf<Triple<String, String, Long>>()
 
-        override fun node(path: String, tokenOffset: Long) { nodePaths += path }
+        override fun node(path: String, tokenOffset: Long) {
+            nodePaths += path
+        }
+
         override fun propertyBegin(path: String, name: String, byteLength: Long, valueOffset: Long) {
             propertyBegins += Triple(path, name, byteLength)
             propertyValueOffsets[path to name] = valueOffset
         }
+
         override fun propertyChunk(path: String, name: String, propertyOffset: Long, bytes: ByteChunk) {
             propertyChunks += Triple(path, name, propertyOffset to ByteArray(bytes.size()).also {
                 bytes.asReadOnlyBuffer().get(it)
             })
         }
-        override fun regTupleBegin(path: String, tupleIndex: Long, addressCells: Long, sizeCells: Long,
-            byteLength: Long, tupleOffset: Long) {
+
+        override fun regTupleBegin(
+            path: String, tupleIndex: Long, addressCells: Long, sizeCells: Long,
+            byteLength: Long, tupleOffset: Long
+        ) {
             tupleBegins += Triple(tupleIndex, byteLength, tupleOffset)
         }
+
         override fun regTupleChunk(path: String, tupleIndex: Long, tupleOffset: Long, bytes: ByteChunk) {
             tupleChunks += tupleOffset to ByteArray(bytes.size()).also {
                 bytes.asReadOnlyBuffer().get(it)
             }
         }
+
         override fun regTupleUnavailable(path: String, reason: String, valueOffset: Long, byteLength: Long) {
             tupleUnavailable += Triple(path, reason, valueOffset)
         }
@@ -115,7 +125,8 @@ class FdtParserTest {
         val reader = object : BoundedReader {
             override val size = bytes.size.toLong()
             override fun readFully(offset: Long, length: Int): ByteChunk = ByteChunk.copyOf(
-                ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
+                ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer()
+            )
         }
         FdtParser(reader, OperationCheckpoint()).scan(visitor)
     }
@@ -128,8 +139,10 @@ class FdtParserTest {
         val structOffset = ByteBuffer.wrap(original).order(ByteOrder.BIG_ENDIAN).getInt(8)
         val result = ByteArray(original.size + tailBytes)
         original.copyInto(result, endIndex = oldStringsOffset)
-        original.copyInto(result, destinationOffset = oldStringsOffset + tailBytes,
-            startIndex = oldStringsOffset)
+        original.copyInto(
+            result, destinationOffset = oldStringsOffset + tailBytes,
+            startIndex = oldStringsOffset
+        )
         ByteBuffer.wrap(result).order(ByteOrder.BIG_ENDIAN)
             .putInt(4, result.size).putInt(12, oldStringsOffset + tailBytes)
             .putInt(36, oldStructSize + tailBytes).putInt(structOffset + oldStructSize - 4, 4)
@@ -181,17 +194,22 @@ class FdtParserTest {
                 return ByteChunk.copyOf(ByteBuffer.wrap(data).asReadOnlyBuffer())
             }
 
-            private fun copyOverlap(source: ByteArray, sourceOffset: Long,
-                destination: ByteArray, readOffset: Long, readLength: Int) {
+            private fun copyOverlap(
+                source: ByteArray, sourceOffset: Long,
+                destination: ByteArray, readOffset: Long, readLength: Int
+            ) {
                 val start = maxOf(sourceOffset, readOffset)
                 val end = minOf(sourceOffset + source.size, readOffset + readLength)
-                if (start < end) source.copyInto(destination, (start - readOffset).toInt(),
-                    (start - sourceOffset).toInt(), (end - sourceOffset).toInt())
+                if (start < end) source.copyInto(
+                    destination, (start - readOffset).toInt(),
+                    (start - sourceOffset).toInt(), (end - sourceOffset).toInt()
+                )
             }
         }
     }
 
-    @Test fun exactPropertyRetainsPathBytesAndOffset() {
+    @Test
+    fun exactPropertyRetainsPathBytesAndOffset() {
         val tree = parse(image())
         assertEquals(listOf("/", "/memory@0"), tree.nodePaths)
         assertEquals("/memory@0", tree.properties.single().path)
@@ -200,41 +218,54 @@ class FdtParserTest {
         assertEquals(92L, tree.properties.single().offset)
     }
 
-    @Test fun duplicatePropertyIsCorrupt() {
+    @Test
+    fun duplicatePropertyIsCorrupt() {
         val error = assertThrows(FdtParser.Malformed::class.java) { parse(image(duplicate = true)) }
         assertEquals("fdt.property", error.reason)
     }
 
-    @Test fun exactSelectionDoesNotMaterializeUnrequestedProperty() {
+    @Test
+    fun exactSelectionDoesNotMaterializeUnrequestedProperty() {
         val tree = parse(image(), setOf("/" to "compatible"))
         assertEquals(listOf("/", "/memory@0"), tree.nodePaths)
         assertEquals(emptyList<FdtParser.Property>(), tree.properties)
     }
 
-    @Test fun emptyRegWithUnsignedU32CellCountHasNoTuple() {
+    @Test
+    fun emptyRegWithUnsignedU32CellCountHasNoTuple() {
         val visitor = RecordingScanVisitor()
         scan(imageWithReg(0xffff_ffffL, 1, byteArrayOf()), visitor)
-        assertEquals(listOf(Triple("/device", "reg", 0L)),
+        assertEquals(
+            listOf(Triple("/device", "reg", 0L)),
             visitor.propertyBegins.filter { it.second == "reg" })
-        assertEquals(emptyList<Triple<String, String, Pair<Long, ByteArray>>>(),
+        assertEquals(
+            emptyList<Triple<String, String, Pair<Long, ByteArray>>>(),
             visitor.propertyChunks.filter { it.second == "reg" })
         assertEquals(emptyList<Triple<Long, Long, Long>>(), visitor.tupleBegins)
         assertEquals(emptyList<Pair<Long, ByteArray>>(), visitor.tupleChunks)
         assertEquals(emptyList<Triple<String, String, Long>>(), visitor.tupleUnavailable)
     }
 
-    @Test fun malformedRegKeepsRawBytesReportsOneUnavailableAndContinues() {
+    @Test
+    fun malformedRegKeepsRawBytesReportsOneUnavailableAndContinues() {
         val reg = byteArrayOf(1, 2, 3, 4)
         val visitor = RecordingScanVisitor()
         scan(imageWithReg(2, 1, reg), visitor)
         assertArrayEquals(reg, visitor.propertyChunks.single { it.second == "reg" }.third.second)
-        assertEquals(listOf(Triple("/device", "fdt.reg.tuple",
-            visitor.propertyValueOffsets.getValue("/device" to "reg"))), visitor.tupleUnavailable)
+        assertEquals(
+            listOf(
+                Triple(
+                    "/device", "fdt.reg.tuple",
+                    visitor.propertyValueOffsets.getValue("/device" to "reg")
+                )
+            ), visitor.tupleUnavailable
+        )
         assertEquals(emptyList<Triple<Long, Long, Long>>(), visitor.tupleBegins)
         assertEquals(listOf("/", "/device", "/later"), visitor.nodePaths)
     }
 
-    @Test fun zeroStrideRegIsLocalAndMalformedCellDeclarationIsLocal() {
+    @Test
+    fun zeroStrideRegIsLocalAndMalformedCellDeclarationIsLocal() {
         val zeroStride = RecordingScanVisitor()
         scan(imageWithReg(0, 0, byteArrayOf(7, 8, 9, 10)), zeroStride)
         assertEquals("fdt.reg.zero_stride", zeroStride.tupleUnavailable.single().second)
@@ -246,7 +277,8 @@ class FdtParserTest {
         assertEquals(listOf("/", "/device", "/later"), badCells.nodePaths)
     }
 
-    @Test fun emptyRegSkipsZeroStrideAndMalformedCellChecks() {
+    @Test
+    fun emptyRegSkipsZeroStrideAndMalformedCellChecks() {
         val zeroStride = RecordingScanVisitor()
         scan(imageWithReg(0, 0, byteArrayOf()), zeroStride)
         assertEquals(emptyList<Triple<String, String, Long>>(), zeroStride.tupleUnavailable)
@@ -256,29 +288,39 @@ class FdtParserTest {
         assertEquals(listOf("/", "/device", "/later"), badCells.nodePaths)
     }
 
-    @Test fun scanEmitsPropertyAndTupleChunksAtTheirExactOffsets() {
+    @Test
+    fun scanEmitsPropertyAndTupleChunksAtTheirExactOffsets() {
         val reg = byteArrayOf(0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3)
         val visitor = RecordingScanVisitor()
         scan(imageWithReg(1, 2, reg), visitor)
-        assertEquals(listOf(Triple("/device", "reg", reg.size.toLong())),
+        assertEquals(
+            listOf(Triple("/device", "reg", reg.size.toLong())),
             visitor.propertyBegins.filter { it.second == "reg" })
         val propertyChunk = visitor.propertyChunks.single { it.second == "reg" }.third
         assertEquals(0L, propertyChunk.first)
         assertArrayEquals(reg, propertyChunk.second)
-        assertEquals(listOf(Triple(0L, reg.size.toLong(),
-            visitor.propertyValueOffsets.getValue("/device" to "reg"))), visitor.tupleBegins)
+        assertEquals(
+            listOf(
+                Triple(
+                    0L, reg.size.toLong(),
+                    visitor.propertyValueOffsets.getValue("/device" to "reg")
+                )
+            ), visitor.tupleBegins
+        )
         assertEquals(listOf(0L), visitor.tupleChunks.map { it.first })
         assertArrayEquals(reg, visitor.tupleChunks.single().second)
     }
 
-    @Test fun overlappingStructureAndStringsAreCorrupt() {
+    @Test
+    fun overlappingStructureAndStringsAreCorrupt() {
         val bytes = image()
         ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN).putInt(12, 56)
         val error = assertThrows(FdtParser.Malformed::class.java) { parse(bytes) }
         assertEquals("fdt.header", error.reason)
     }
 
-    @Test fun structureAndStringsCannotOverlapFortyByteHeader() {
+    @Test
+    fun structureAndStringsCannotOverlapFortyByteHeader() {
         val bytes = image()
         ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN).putInt(8, 36)
         val error = assertThrows(FdtParser.Malformed::class.java) { parse(bytes) }
@@ -290,14 +332,16 @@ class FdtParserTest {
         }.reason)
     }
 
-    @Test fun missingReserveMapTerminatorIsCorrupt() {
+    @Test
+    fun missingReserveMapTerminatorIsCorrupt() {
         val bytes = image()
         ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN).putLong(40, 1).putLong(48, 2)
         val error = assertThrows(FdtParser.Malformed::class.java) { parse(bytes) }
         assertEquals("fdt.reserve", error.reason)
     }
 
-    @Test fun tokenReadCannotCrossDeclaredStructureEnd() {
+    @Test
+    fun tokenReadCannotCrossDeclaredStructureEnd() {
         val bytes = imageWithShortTokenTail(2)
         val structStart = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN).getInt(8).toLong()
         val structEnd = structStart + ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN).getInt(36)
@@ -306,29 +350,36 @@ class FdtParserTest {
             override fun readFully(offset: Long, length: Int): ByteChunk {
                 if (offset < structEnd && offset + length > structEnd)
                     throw AssertionError("read crossed structure block")
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes, offset.toInt(), length)
-                    .slice().asReadOnlyBuffer())
+                return ByteChunk.copyOf(
+                    ByteBuffer.wrap(bytes, offset.toInt(), length)
+                        .slice().asReadOnlyBuffer()
+                )
             }
         }
         val error = assertThrows(FdtParser.Malformed::class.java) { parse(reader) }
         assertEquals("fdt.token", error.reason)
     }
 
-    @Test fun propertyAfterChildIsCorrupt() {
+    @Test
+    fun propertyAfterChildIsCorrupt() {
         val error = assertThrows(FdtParser.Malformed::class.java) { parse(imageWithPropertyAfterChild()) }
         assertEquals("fdt.property.order", error.reason)
     }
 
-    @Test fun selectedPropertyBeyondByteArrayCapacityIsResourceFailure() {
+    @Test
+    fun selectedPropertyBeyondByteArrayCapacityIsResourceFailure() {
         val error = assertThrows(FdtParser.OutputCapacity::class.java) {
             parse(oversizedSelectedPropertyReader(), setOf("/" to "large"))
         }
         assertEquals("resource.output_capacity", error.reason)
     }
 
-    @Test fun compatibleRequiresNonemptyTerminatedUtf8Items() {
-        assertEquals(listOf("vendor,board", "vendor,soc"),
-            FdtValues.compatible("vendor,board\u0000vendor,soc\u0000".toByteArray()))
+    @Test
+    fun compatibleRequiresNonemptyTerminatedUtf8Items() {
+        assertEquals(
+            listOf("vendor,board", "vendor,soc"),
+            FdtValues.compatible("vendor,board\u0000vendor,soc\u0000".toByteArray())
+        )
         assertEquals("fdt.compatible.termination", assertThrows(FdtParser.Malformed::class.java) {
             FdtValues.compatible("vendor,board".toByteArray())
         }.reason)
@@ -340,80 +391,121 @@ class FdtParserTest {
         }.reason)
     }
 
-    @Test fun regUsesDirectParentAndDoesNotInheritGrandparentCells() {
-        val tree = FdtParser.Tree(listOf(
-            FdtParser.Property("/", "#address-cells", byteArrayOf(0, 0, 0, 1), 0),
-            FdtParser.Property("/bus/device", "reg", byteArrayOf(
-                0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3), 0)),
-            listOf(FdtParser.Node("/", 0), FdtParser.Node("/bus", 0), FdtParser.Node("/bus/device", 0)), 0)
+    @Test
+    fun regUsesDirectParentAndDoesNotInheritGrandparentCells() {
+        val tree = FdtParser.Tree(
+            listOf(
+                FdtParser.Property("/", "#address-cells", byteArrayOf(0, 0, 0, 1), 0),
+                FdtParser.Property(
+                    "/bus/device", "reg", byteArrayOf(
+                        0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3
+                    ), 0
+                )
+            ),
+            listOf(FdtParser.Node("/", 0), FdtParser.Node("/bus", 0), FdtParser.Node("/bus/device", 0)), 0
+        )
         assertEquals(listOf(FdtValues.Range(0x100000002L, 3)), FdtValues.ranges(tree, "/bus/device"))
     }
 
-    @Test fun cellDefaultsAndTupleOrderArePreserved() {
-        val tree = FdtParser.Tree(listOf(FdtParser.Property("/memory", "reg", byteArrayOf(
-            0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2,
-            0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 4), 0)),
-            listOf(FdtParser.Node("/", 0), FdtParser.Node("/memory", 0)), 0)
-        assertEquals(listOf(FdtValues.Range(1, 2), FdtValues.Range(3, 4)),
-            FdtValues.ranges(tree, "/memory"))
+    @Test
+    fun cellDefaultsAndTupleOrderArePreserved() {
+        val tree = FdtParser.Tree(
+            listOf(
+                FdtParser.Property(
+                    "/memory", "reg", byteArrayOf(
+                        0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2,
+                        0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 4
+                    ), 0
+                )
+            ),
+            listOf(FdtParser.Node("/", 0), FdtParser.Node("/memory", 0)), 0
+        )
+        assertEquals(
+            listOf(FdtValues.Range(1, 2), FdtValues.Range(3, 4)),
+            FdtValues.ranges(tree, "/memory")
+        )
     }
 
-    @Test fun oversizedCellWidthIsUnsupportedWhileBadTupleAndOverflowAreInvalid() {
-        val tooWide = FdtParser.Tree(listOf(
-            FdtParser.Property("/", "#address-cells", byteArrayOf(0, 0, 0, 3), 0),
-            FdtParser.Property("/memory", "reg", ByteArray(20), 0)),
-            listOf(FdtParser.Node("/", 0), FdtParser.Node("/memory", 0)), 0)
+    @Test
+    fun oversizedCellWidthIsUnsupportedWhileBadTupleAndOverflowAreInvalid() {
+        val tooWide = FdtParser.Tree(
+            listOf(
+                FdtParser.Property("/", "#address-cells", byteArrayOf(0, 0, 0, 3), 0),
+                FdtParser.Property("/memory", "reg", ByteArray(20), 0)
+            ),
+            listOf(FdtParser.Node("/", 0), FdtParser.Node("/memory", 0)), 0
+        )
         assertEquals("fdt.cells.unrepresentable", assertThrows(FdtValues.Unrepresentable::class.java) {
             FdtValues.ranges(tooWide, "/memory")
         }.reason)
-        val wideSize = FdtParser.Tree(listOf(
-            FdtParser.Property("/", "#size-cells", byteArrayOf(0, 0, 0, 3), 0),
-            FdtParser.Property("/memory", "reg", ByteArray(16), 0)),
-            listOf(FdtParser.Node("/", 0), FdtParser.Node("/memory", 0)), 0)
+        val wideSize = FdtParser.Tree(
+            listOf(
+                FdtParser.Property("/", "#size-cells", byteArrayOf(0, 0, 0, 3), 0),
+                FdtParser.Property("/memory", "reg", ByteArray(16), 0)
+            ),
+            listOf(FdtParser.Node("/", 0), FdtParser.Node("/memory", 0)), 0
+        )
         assertEquals("fdt.cells.unrepresentable", assertThrows(FdtValues.Unrepresentable::class.java) {
             FdtValues.ranges(wideSize, "/memory")
         }.reason)
-        val badTuple = FdtParser.Tree(listOf(FdtParser.Property("/memory", "reg", ByteArray(11), 0)),
-            listOf(FdtParser.Node("/", 0), FdtParser.Node("/memory", 0)), 0)
+        val badTuple = FdtParser.Tree(
+            listOf(FdtParser.Property("/memory", "reg", ByteArray(11), 0)),
+            listOf(FdtParser.Node("/", 0), FdtParser.Node("/memory", 0)), 0
+        )
         assertEquals("fdt.reg.tuple", assertThrows(FdtParser.Malformed::class.java) {
             FdtValues.ranges(badTuple, "/memory")
         }.reason)
-        val overflow = FdtParser.Tree(listOf(
-            FdtParser.Property("/", "#address-cells", byteArrayOf(0, 0, 0, 2), 0),
-            FdtParser.Property("/memory", "reg", byteArrayOf(
-                -1, -1, -1, -1, -1, -1, -1, -1, 0, 0, 0, 1), 0)),
-            listOf(FdtParser.Node("/", 0), FdtParser.Node("/memory", 0)), 0)
+        val overflow = FdtParser.Tree(
+            listOf(
+                FdtParser.Property("/", "#address-cells", byteArrayOf(0, 0, 0, 2), 0),
+                FdtParser.Property(
+                    "/memory", "reg", byteArrayOf(
+                        -1, -1, -1, -1, -1, -1, -1, -1, 0, 0, 0, 1
+                    ), 0
+                )
+            ),
+            listOf(FdtParser.Node("/", 0), FdtParser.Node("/memory", 0)), 0
+        )
         assertEquals("fdt.reg.overflow", assertThrows(FdtParser.Malformed::class.java) {
             FdtValues.ranges(overflow, "/memory")
         }.reason)
     }
 
-    @Test fun memoryAndReservedSelectorsRequireTheSpecifiedNodeShapeAndStaticReg() {
-        val tree = FdtParser.Tree(listOf(
-            FdtParser.Property("/memory@0", "device_type", "memory\u0000".toByteArray(), 0),
-            FdtParser.Property("/memory@0", "reg", ByteArray(12), 0),
-            FdtParser.Property("/memory-no-unit", "device_type", "memory\u0000".toByteArray(), 0),
-            FdtParser.Property("/memory-no-unit", "reg", ByteArray(12), 0),
-            FdtParser.Property("/memory@bad", "device_type", "other\u0000".toByteArray(), 0),
-            FdtParser.Property("/memory@bad", "reg", ByteArray(12), 0),
-            FdtParser.Property("/soc/memory@nested", "device_type", "memory\u0000".toByteArray(), 0),
-            FdtParser.Property("/soc/memory@nested", "reg", ByteArray(12), 0),
-            FdtParser.Property("/reserved-memory/static@0", "reg", ByteArray(12), 0),
-            FdtParser.Property("/reserved-memory/dynamic@0", "size", ByteArray(4), 0)),
-            listOf(FdtParser.Node("/", 0), FdtParser.Node("/memory@0", 0),
+    @Test
+    fun memoryAndReservedSelectorsRequireTheSpecifiedNodeShapeAndStaticReg() {
+        val tree = FdtParser.Tree(
+            listOf(
+                FdtParser.Property("/memory@0", "device_type", "memory\u0000".toByteArray(), 0),
+                FdtParser.Property("/memory@0", "reg", ByteArray(12), 0),
+                FdtParser.Property("/memory-no-unit", "device_type", "memory\u0000".toByteArray(), 0),
+                FdtParser.Property("/memory-no-unit", "reg", ByteArray(12), 0),
+                FdtParser.Property("/memory@bad", "device_type", "other\u0000".toByteArray(), 0),
+                FdtParser.Property("/memory@bad", "reg", ByteArray(12), 0),
+                FdtParser.Property("/soc/memory@nested", "device_type", "memory\u0000".toByteArray(), 0),
+                FdtParser.Property("/soc/memory@nested", "reg", ByteArray(12), 0),
+                FdtParser.Property("/reserved-memory/static@0", "reg", ByteArray(12), 0),
+                FdtParser.Property("/reserved-memory/dynamic@0", "size", ByteArray(4), 0)
+            ),
+            listOf(
+                FdtParser.Node("/", 0), FdtParser.Node("/memory@0", 0),
                 FdtParser.Node("/memory-no-unit", 0), FdtParser.Node("/memory@bad", 0),
                 FdtParser.Node("/soc", 0), FdtParser.Node("/soc/memory@nested", 0),
                 FdtParser.Node("/reserved-memory", 0), FdtParser.Node("/reserved-memory/static@0", 0),
-                FdtParser.Node("/reserved-memory/dynamic@0", 0)), 0)
+                FdtParser.Node("/reserved-memory/dynamic@0", 0)
+            ), 0
+        )
         assertEquals(listOf("/memory@0"), FdtValues.memoryNodes(tree).map { it.path })
-        assertEquals(listOf("/reserved-memory/static@0"),
+        assertEquals(
+            listOf("/reserved-memory/static@0"),
             FdtValues.reservedMemoryNodes(tree).map { it.path })
     }
 
     private data class ReadRange(val offset: Long, val length: Int)
 
-    private fun tracedFdt(reserveOffset: Int = 40, terminateNodeName: Boolean = true,
-            terminatePropertyName: Boolean = true): Pair<BoundedReader, MutableList<ReadRange>> {
+    private fun tracedFdt(
+        reserveOffset: Int = 40, terminateNodeName: Boolean = true,
+        terminatePropertyName: Boolean = true
+    ): Pair<BoundedReader, MutableList<ReadRange>> {
         val structure = ByteBuffer.allocate(32).order(ByteOrder.BIG_ENDIAN)
         structure.putInt(1).put(if (terminateNodeName) 0 else 0x41)
         while (structure.position() % 4 != 0) structure.put(0)
@@ -435,13 +527,16 @@ class FdtParserTest {
             override val size: Long = raw.size.toLong()
             override fun readFully(offset: Long, length: Int): ByteChunk {
                 reads += ReadRange(offset, length)
-                return ByteChunk.copyOf(ByteBuffer.wrap(raw, offset.toInt(), length)
-                    .slice().asReadOnlyBuffer())
+                return ByteChunk.copyOf(
+                    ByteBuffer.wrap(raw, offset.toInt(), length)
+                        .slice().asReadOnlyBuffer()
+                )
             }
         } to reads
     }
 
-    @Test fun preparationValidatorSkipsPropertyValuesAndBoundsEachNameBlock() {
+    @Test
+    fun preparationValidatorSkipsPropertyValuesAndBoundsEachNameBlock() {
         val (reader, reads) = tracedFdt()
         assertEquals(true, FdtStructureValidator.isValid(reader, OperationCheckpoint()))
         val propertyStart = 76L
@@ -457,8 +552,10 @@ class FdtParserTest {
             override val size: Long = nodeBytes.size.toLong()
             override fun readFully(offset: Long, length: Int): ByteChunk {
                 nodeReads += ReadRange(offset, length)
-                return ByteChunk.copyOf(ByteBuffer.wrap(nodeBytes, offset.toInt(), length)
-                    .slice().asReadOnlyBuffer())
+                return ByteChunk.copyOf(
+                    ByteBuffer.wrap(nodeBytes, offset.toInt(), length)
+                        .slice().asReadOnlyBuffer()
+                )
             }
         }
         assertEquals(false, FdtStructureValidator.isValid(badNode, OperationCheckpoint()))
@@ -470,13 +567,15 @@ class FdtParserTest {
         assertEquals(false, propertyReads.any { it.offset < stringsEnd && stringsEnd < it.offset + it.length })
     }
 
-    @Test fun preparationValidatorRejectsReserveRecordOverlapBeforeReadingIt() {
+    @Test
+    fun preparationValidatorRejectsReserveRecordOverlapBeforeReadingIt() {
         val (reader, reads) = tracedFdt(reserveOffset = 56)
         assertEquals(false, FdtStructureValidator.isValid(reader, OperationCheckpoint()))
         assertEquals(false, reads.any { it.offset < 72 && 56 < it.offset + it.length })
     }
 
-    @Test fun reserveOverlapPreReadGuardIsPreparationOnlyAndLegacyRetainsReadFault() {
+    @Test
+    fun reserveOverlapPreReadGuardIsPreparationOnlyAndLegacyRetainsReadFault() {
         val raw = tracedFdt(reserveOffset = 56).first
         val prepReads = mutableListOf<ReadRange>()
         val preparationReader = object : BoundedReader {
@@ -503,7 +602,8 @@ class FdtParserTest {
         assertEquals(true, legacyReads.any { it.offset <= 56 && 56 < it.offset + it.length })
     }
 
-    @Test fun preparationAcceptsSparsePropertyBeyondIntCapacityWithoutReadingValue() {
+    @Test
+    fun preparationAcceptsSparsePropertyBeyondIntCapacityWithoutReadingValue() {
         val sparse = oversizedSelectedPropertyReader()
         val valueOffset = 56L + 8L + 12L
         val valueEnd = valueOffset + 0x80000000L
@@ -523,11 +623,15 @@ class FdtParserTest {
         assertEquals("resource.output_capacity", legacyError.reason)
     }
 
-    @Test fun sizeCellsZeroDoesNotCreateAPhysicalRange() {
-        val tree = FdtParser.Tree(listOf(
-            FdtParser.Property("/", "#size-cells", byteArrayOf(0, 0, 0, 0), 0),
-            FdtParser.Property("/memory", "reg", byteArrayOf(0, 0, 0, 1, 0, 0, 0, 2), 0)),
-            listOf(FdtParser.Node("/", 0), FdtParser.Node("/memory", 0)), 0)
+    @Test
+    fun sizeCellsZeroDoesNotCreateAPhysicalRange() {
+        val tree = FdtParser.Tree(
+            listOf(
+                FdtParser.Property("/", "#size-cells", byteArrayOf(0, 0, 0, 0), 0),
+                FdtParser.Property("/memory", "reg", byteArrayOf(0, 0, 0, 1, 0, 0, 0, 2), 0)
+            ),
+            listOf(FdtParser.Node("/", 0), FdtParser.Node("/memory", 0)), 0
+        )
         val error = assertThrows(FdtValues.Unrepresentable::class.java) {
             FdtValues.ranges(tree, "/memory")
         }

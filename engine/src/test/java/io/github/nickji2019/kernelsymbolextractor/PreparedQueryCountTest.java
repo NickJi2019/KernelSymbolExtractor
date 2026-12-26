@@ -4,39 +4,26 @@ import com.sun.jdi.VirtualMachine;
 import com.sun.jdi.event.MethodEntryEvent;
 import com.sun.jdi.event.VMDisconnectEvent;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
-import io.github.nickji2019.kernelsymbolextractor.internal.session.*;
+import org.junit.jupiter.api.Test;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.Test;
-import static org.junit.jupiter.api.Assertions.*;
 
-/** Count method entries on synthetic data only. Each interval ends at a child marker. */
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+/**
+ * Count method entries on synthetic data only. Each interval ends at a child marker.
+ */
 final class PreparedQueryCountTest {
     private static final String ROOT = PreparedQueryCountTest.class.getPackageName() + ".";
     private static final String INDEX = ROOT + "internal.provider.btf.BtfIndex";
     private static final String GRAPH = ROOT + "internal.session.FactDependencyGraph";
-
-    @Test void countWorkPerPreparedInvocation() throws Exception {
-        var counts = ObservedJvm.run(Workload.class, PreparedQueryCountTest::observe);
-        System.out.println("phase parse match evidence projection " + counts);
-        assertEquals(List.of(
-                "prepared 0 0 0 0", "analyzed 1 1 1 1",
-                "prepared 0 0 0 0", "analyzed 1 2 2 2",
-                "prepared 0 0 0 0", "analyzed 1 2 2 2",
-                "prepared 0 0 0 0", "analyzed 1 2 2 2",
-                "prepared 0 0 0 0", "analyzed 1 2 1 2",
-                "prepared 0 0 0 0", "analyzed 1 1 1 1", "analyzed 1 1 1 1"), counts);
-    }
 
     private static List<String> observe(VirtualMachine vm) throws InterruptedException {
         for (var type : List.of(Workload.class.getName(), INDEX, INDEX + "$Companion",
@@ -72,9 +59,25 @@ final class PreparedQueryCountTest {
         }
     }
 
+    @Test
+    void countWorkPerPreparedInvocation() throws Exception {
+        var counts = ObservedJvm.run(Workload.class, PreparedQueryCountTest::observe);
+        System.out.println("phase parse match evidence projection " + counts);
+        assertEquals(List.of(
+                "prepared 0 0 0 0", "analyzed 1 1 1 1",
+                "prepared 0 0 0 0", "analyzed 1 2 2 2",
+                "prepared 0 0 0 0", "analyzed 1 2 2 2",
+                "prepared 0 0 0 0", "analyzed 1 2 2 2",
+                "prepared 0 0 0 0", "analyzed 1 2 1 2",
+                "prepared 0 0 0 0", "analyzed 1 1 1 1", "analyzed 1 1 1 1"), counts);
+    }
+
     public static final class Workload {
-        private static void prepared() {}
-        private static void analyzed() {}
+        private static void prepared() {
+        }
+
+        private static void analyzed() {
+        }
 
         public static void main(String[] args) throws Exception {
             var one = FactQuery.typeSize("foo");

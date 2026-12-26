@@ -2,9 +2,12 @@ package io.github.nickji2019.kernelsymbolextractor.android;
 
 import java.nio.ByteBuffer;
 
-/** Compiled against Java 17 so these call sites use the same descriptors as the JVM engine. */
+/**
+ * Compiled against Java 17 so these call sites use the same descriptors as the JVM engine.
+ */
 final class JvmPlatformCalls {
-    private JvmPlatformCalls() {}
+    private JvmPlatformCalls() {
+    }
 
     static ByteBuffer flip(ByteBuffer buffer) {
         return buffer.flip();

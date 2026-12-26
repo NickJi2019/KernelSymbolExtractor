@@ -4,7 +4,9 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 
-/** A non-empty half-open physical address range with a representable exclusive end. */
+/**
+ * A non-empty half-open physical address range with a representable exclusive end.
+ */
 public record PhysicalRange(UInt64 base, UInt64 size) {
     public PhysicalRange {
         ModelSupport.require(base, "base");

@@ -2,15 +2,16 @@ package io.github.nickji2019.kernelsymbolextractor.api.fact;
 
 import io.github.nickji2019.kernelsymbolextractor.api.ObjectReferenceFixtures;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import org.junit.jupiter.api.Test;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
-import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class DependencyLinkScaleTest {
@@ -27,46 +28,6 @@ final class DependencyLinkScaleTest {
         return new EvidenceMethod(ProviderKind.BTF, EvidenceFamily.TYPE_INFO,
                 new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode("btf.enum_value"),
                 java.util.Set.of(FactKind.ENUM_VALUE));
-    }
-
-    @Test void deepDependencyLinksUseIterativeValueEqualityAndHashing() {
-        DependencyLink left = chain(1_025);
-        DependencyLink right = chain(1_025);
-
-        assertEquals(left, right);
-        assertEquals(left.hashCode(), right.hashCode());
-        assertTrue(new HashSet<>(List.of(left)).contains(right));
-        assertNotEquals(left, null);
-        assertNotEquals(left, chain(1_024));
-    }
-
-    @Test void supportEqualityDistinguishesEmptySupportAndDependencyLink() {
-        FactQuery.EnumValue query = query("enumx", "value");
-        FactValue.SignedValue value = new FactValue.SignedValue(7);
-        SupportObservation leaf = new SupportObservation(query, value, method(), LOCATION, SOURCE, List.of());
-        SupportObservation empty = new SupportObservation(query, value, method(), LOCATION, SOURCE,
-                List.of(), Optional.empty());
-        SupportObservation withChild = new SupportObservation(query, value, method(), LOCATION, SOURCE,
-                List.of(leaf), Optional.empty());
-        DependencyLink link = chain(1);
-        SupportObservation withLink = new SupportObservation(query, value, method(), LOCATION, SOURCE,
-                List.of(), Optional.of(link));
-
-        assertEquals(empty, new SupportObservation(query, value, method(), LOCATION, SOURCE,
-                List.of(), Optional.empty()));
-        assertNotEquals(empty, withChild);
-        assertNotEquals(empty, withLink);
-    }
-
-    @Test void supportGraphListComparisonUsesListSemanticsAcrossImplementations() {
-        SupportObservation support = new SupportObservation(query("enumx", "value"),
-                new FactValue.SignedValue(7), method(), LOCATION, SOURCE, List.of());
-        List<SupportObservation> mutable = new ArrayList<>(List.of(support));
-        List<SupportObservation> immutable = List.of(support);
-
-        assertTrue(SupportStructure.graphEquals(mutable, immutable));
-        assertFalse(SupportStructure.graphEquals(null, immutable));
-        assertFalse(SupportStructure.graphEquals(mutable, List.of()));
     }
 
     private static DependencyLink chain(int depth) {
@@ -90,5 +51,48 @@ final class DependencyLinkScaleTest {
                 ProviderTerminalState.COMPLETED);
         return ObjectReferenceFixtures.source(provider, FactScope.kernelImage(), SourceState.READY,
                 SourceKind.RAW_BTF, DetectedFormat.RAW_BTF);
+    }
+
+    @Test
+    void deepDependencyLinksUseIterativeValueEqualityAndHashing() {
+        DependencyLink left = chain(1_025);
+        DependencyLink right = chain(1_025);
+
+        assertEquals(left, right);
+        assertEquals(left.hashCode(), right.hashCode());
+        assertTrue(new HashSet<>(List.of(left)).contains(right));
+        assertNotEquals(left, null);
+        assertNotEquals(left, chain(1_024));
+    }
+
+    @Test
+    void supportEqualityDistinguishesEmptySupportAndDependencyLink() {
+        FactQuery.EnumValue query = query("enumx", "value");
+        FactValue.SignedValue value = new FactValue.SignedValue(7);
+        SupportObservation leaf = new SupportObservation(query, value, method(), LOCATION, SOURCE, List.of());
+        SupportObservation empty = new SupportObservation(query, value, method(), LOCATION, SOURCE,
+                List.of(), Optional.empty());
+        SupportObservation withChild = new SupportObservation(query, value, method(), LOCATION, SOURCE,
+                List.of(leaf), Optional.empty());
+        DependencyLink link = chain(1);
+        SupportObservation withLink = new SupportObservation(query, value, method(), LOCATION, SOURCE,
+                List.of(), Optional.of(link));
+
+        assertEquals(empty, new SupportObservation(query, value, method(), LOCATION, SOURCE,
+                List.of(), Optional.empty()));
+        assertNotEquals(empty, withChild);
+        assertNotEquals(empty, withLink);
+    }
+
+    @Test
+    void supportGraphListComparisonUsesListSemanticsAcrossImplementations() {
+        SupportObservation support = new SupportObservation(query("enumx", "value"),
+                new FactValue.SignedValue(7), method(), LOCATION, SOURCE, List.of());
+        List<SupportObservation> mutable = new ArrayList<>(List.of(support));
+        List<SupportObservation> immutable = List.of(support);
+
+        assertTrue(SupportStructure.graphEquals(mutable, immutable));
+        assertFalse(SupportStructure.graphEquals(null, immutable));
+        assertFalse(SupportStructure.graphEquals(mutable, List.of()));
     }
 }

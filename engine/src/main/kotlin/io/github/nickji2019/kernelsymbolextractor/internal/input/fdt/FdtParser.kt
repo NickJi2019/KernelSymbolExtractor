@@ -5,7 +5,6 @@ import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 
@@ -16,7 +15,7 @@ internal class FdtParser(
     private val exactStringReads: Boolean = false,
 ) {
     constructor(source: BoundedReader, checkpoint: OperationCheckpoint) :
-        this(source, checkpoint, false)
+            this(source, checkpoint, false)
 
     internal data class Property(val path: String, val name: String, val bytes: ByteArray, val offset: Long)
     internal data class Node(val path: String, val offset: Long)
@@ -34,8 +33,11 @@ internal class FdtParser(
         fun node(path: String, tokenOffset: Long)
         fun propertyBegin(path: String, name: String, byteLength: Long, valueOffset: Long)
         fun propertyChunk(path: String, name: String, propertyOffset: Long, bytes: ByteChunk)
-        fun regTupleBegin(path: String, tupleIndex: Long, addressCells: Long, sizeCells: Long,
-            byteLength: Long, tupleOffset: Long)
+        fun regTupleBegin(
+            path: String, tupleIndex: Long, addressCells: Long, sizeCells: Long,
+            byteLength: Long, tupleOffset: Long
+        )
+
         fun regTupleChunk(path: String, tupleIndex: Long, tupleOffset: Long, bytes: ByteChunk)
         fun regTupleUnavailable(path: String, reason: String, valueOffset: Long, byteLength: Long)
     }
@@ -61,15 +63,17 @@ internal class FdtParser(
         val lastCompatible = word(24)
         val stringsSize = word(32)
         val structSize = word(36)
-        FdtHeaderGeometry.validate(source.size, total, struct, structSize, strings, stringsSize,
-            reserve, version, lastCompatible, "fdt.header")?.let { throw Malformed(it) }
+        FdtHeaderGeometry.validate(
+            source.size, total, struct, structSize, strings, stringsSize,
+            reserve, version, lastCompatible, "fdt.header"
+        )?.let { throw Malformed(it) }
         var reserveEnd = reserve
         var reserveTerminated = false
         while (reserveEnd <= total - 16) {
             checkpoint.check()
             val recordEnd = reserveEnd + 16
             if (exactStringReads && (overlaps(reserveEnd, recordEnd, struct, struct + structSize) ||
-                overlaps(reserveEnd, recordEnd, strings, strings + stringsSize))
+                        overlaps(reserveEnd, recordEnd, strings, strings + stringsSize))
             )
                 throw Malformed("fdt.reserve")
             val address = word(reserveEnd) or word(reserveEnd + 4)
@@ -82,7 +86,8 @@ internal class FdtParser(
         }
         if (!reserveTerminated || !exactStringReads &&
             (overlaps(reserve, reserveEnd, struct, struct + structSize) ||
-                overlaps(reserve, reserveEnd, strings, strings + stringsSize)))
+                    overlaps(reserve, reserveEnd, strings, strings + stringsSize))
+        )
             throw Malformed("fdt.reserve")
         val structEnd = struct + structSize
         val stringsEnd = strings + stringsSize
@@ -106,19 +111,24 @@ internal class FdtParser(
                     } else {
                         val parent = stack.last()
                         if (name.isEmpty() || name == "." || name == ".." || '/' in name ||
-                            !parent.children.add(name)) throw Malformed("fdt.node")
+                            !parent.children.add(name)
+                        ) throw Malformed("fdt.node")
                         parent.childrenStarted = true
-                        ScanFrame(if (!visitor.tracksPaths()) "" else
-                            if (parent.path == "/") "/$name" else parent.path + "/" + name)
+                        ScanFrame(
+                            if (!visitor.tracksPaths()) "" else
+                                if (parent.path == "/") "/$name" else parent.path + "/" + name
+                        )
                     }
                     stack.add(frame)
                     visitor.node(frame.path, tokenOffset)
                     pos = align4(next)
                 }
+
                 2L -> {
                     if (stack.isEmpty()) throw Malformed("fdt.node")
                     stack.removeAt(stack.lastIndex)
                 }
+
                 3L -> {
                     if (stack.isEmpty() || pos > structEnd - 8) throw Malformed("fdt.property")
                     val current = stack.last()
@@ -136,14 +146,16 @@ internal class FdtParser(
                     var filled = 0L
                     var cellPrefix = ByteArray(0)
                     val cellRelevant = visitor.scansRegTuples() &&
-                        (name == "#address-cells" || name == "#size-cells")
+                            (name == "#address-cells" || name == "#size-cells")
                     while (filled < byteLength) {
                         checkpoint.check()
                         val count = minOf(ByteChunk.MAX_BYTES.toLong(), byteLength - filled).toInt()
                         if (streamValue || cellRelevant && filled == 0L) {
                             val window = source.readFully(pos + filled, count)
-                            if (streamValue) visitor.propertyChunk(current.path, name, filled,
-                                ByteChunk.copyOf(window.asReadOnlyBuffer()))
+                            if (streamValue) visitor.propertyChunk(
+                                current.path, name, filled,
+                                ByteChunk.copyOf(window.asReadOnlyBuffer())
+                            )
                             if (cellRelevant && filled == 0L) {
                                 val view = window.asReadOnlyBuffer()
                                 val wanted = minOf(4, view.remaining())
@@ -154,7 +166,7 @@ internal class FdtParser(
                     }
                     if (cellRelevant) {
                         val value = if (byteLength != 4L || cellPrefix.size != 4) null
-                            else ByteBuffer.wrap(cellPrefix).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xffff_ffffL
+                        else ByteBuffer.wrap(cellPrefix).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xffff_ffffL
                         if (name == "#address-cells") current.addressCells = value
                         else current.sizeCells = value
                     }
@@ -164,9 +176,9 @@ internal class FdtParser(
                         if (byteLength > 0L) {
                             val parent = stack.getOrNull(stack.lastIndex - 1)
                             val malformedAddress = parent?.properties?.contains("#address-cells") == true &&
-                                parent.addressCells == null
+                                    parent.addressCells == null
                             val malformedSize = parent?.properties?.contains("#size-cells") == true &&
-                                parent.sizeCells == null
+                                    parent.sizeCells == null
                             val addressCells = if (parent == null) 2L else parent.addressCells ?: 2L
                             val sizeCells = if (parent == null) 1L else parent.sizeCells ?: 1L
                             val unavailable = when {
@@ -177,22 +189,28 @@ internal class FdtParser(
                             val strideCells = if (unavailable == null) Math.addExact(addressCells, sizeCells) else 0L
                             val stride = if (unavailable == null) Math.multiplyExact(strideCells, 4L) else 0L
                             val reason = unavailable ?: if (byteLength % stride != 0L) "fdt.reg.tuple" else null
-                            if (reason != null) visitor.regTupleUnavailable(current.path, reason,
-                                valueOffset, byteLength)
+                            if (reason != null) visitor.regTupleUnavailable(
+                                current.path, reason,
+                                valueOffset, byteLength
+                            )
                             else {
                                 val tuples = byteLength / stride
                                 var tupleIndex = 0L
                                 while (tupleIndex < tuples) {
                                     checkpoint.check()
                                     val tupleStart = checkedAdd(valueOffset, checkedMultiply(tupleIndex, stride))
-                                    visitor.regTupleBegin(current.path, tupleIndex, addressCells,
-                                        sizeCells, stride, tupleStart)
+                                    visitor.regTupleBegin(
+                                        current.path, tupleIndex, addressCells,
+                                        sizeCells, stride, tupleStart
+                                    )
                                     var tupleFilled = 0L
                                     while (tupleFilled < stride) {
                                         checkpoint.check()
                                         val count = minOf(ByteChunk.MAX_BYTES.toLong(), stride - tupleFilled).toInt()
-                                        val window = ByteChunk.copyOf(source.readFully(tupleStart + tupleFilled, count)
-                                            .asReadOnlyBuffer())
+                                        val window = ByteChunk.copyOf(
+                                            source.readFully(tupleStart + tupleFilled, count)
+                                                .asReadOnlyBuffer()
+                                        )
                                         visitor.regTupleChunk(current.path, tupleIndex, tupleFilled, window)
                                         tupleFilled += count
                                     }
@@ -204,11 +222,13 @@ internal class FdtParser(
                     }
                     pos = align4(checkedAdd(pos, byteLength))
                 }
+
                 4L -> Unit
                 9L -> {
                     if (stack.isNotEmpty() || pos != structEnd || !rootSeen) throw Malformed("fdt.end")
                     finished = true
                 }
+
                 else -> throw Malformed("fdt.token")
             }
             if (finished) break
@@ -219,11 +239,15 @@ internal class FdtParser(
 
     private fun checkedAdd(left: Long, right: Long): Long = try {
         Math.addExact(left, right)
-    } catch (_: ArithmeticException) { throw Malformed("fdt.range") }
+    } catch (_: ArithmeticException) {
+        throw Malformed("fdt.range")
+    }
 
     private fun checkedMultiply(left: Long, right: Long): Long = try {
         Math.multiplyExact(left, right)
-    } catch (_: ArithmeticException) { throw OutputCapacity("resource.output_capacity") }
+    } catch (_: ArithmeticException) {
+        throw OutputCapacity("resource.output_capacity")
+    }
 
     private fun word(offset: Long): Long {
         val bytes = read(offset, 4)
@@ -233,7 +257,8 @@ internal class FdtParser(
     private fun read(offset: Long, length: Int): ByteArray {
         checkpoint.check()
         if (length < 1 || length > ByteChunk.MAX_BYTES || offset < 0 || offset > source.size ||
-            length.toLong() > source.size - offset) throw Malformed("fdt.range")
+            length.toLong() > source.size - offset
+        ) throw Malformed("fdt.range")
         val view = source.readFully(offset, length).asReadOnlyBuffer()
         return ByteArray(length).also(view::get)
     }
@@ -317,14 +342,20 @@ internal class FdtParser(
                 view.get(data, propertyOffset.toInt(), view.remaining())
             }
 
-            override fun regTupleBegin(path: String, tupleIndex: Long, addressCells: Long,
-                sizeCells: Long, byteLength: Long, tupleOffset: Long) = Unit
+            override fun regTupleBegin(
+                path: String, tupleIndex: Long, addressCells: Long,
+                sizeCells: Long, byteLength: Long, tupleOffset: Long
+            ) = Unit
 
-            override fun regTupleChunk(path: String, tupleIndex: Long, tupleOffset: Long,
-                bytes: ByteChunk) = Unit
+            override fun regTupleChunk(
+                path: String, tupleIndex: Long, tupleOffset: Long,
+                bytes: ByteChunk
+            ) = Unit
 
-            override fun regTupleUnavailable(path: String, reason: String, valueOffset: Long,
-                byteLength: Long) = Unit
+            override fun regTupleUnavailable(
+                path: String, reason: String, valueOffset: Long,
+                byteLength: Long
+            ) = Unit
         })
         return Tree(properties, nodes, total)
     }

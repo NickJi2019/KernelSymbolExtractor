@@ -1,33 +1,18 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree
 
-import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionFailure
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome
-import io.github.nickji2019.kernelsymbolextractor.api.FailureStage
-import io.github.nickji2019.kernelsymbolextractor.api.RejectionStage
-import io.github.nickji2019.kernelsymbolextractor.api.UInt64
-import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild
-import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeLocation
-import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecord
-import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordSink
-import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView
+import io.github.nickji2019.kernelsymbolextractor.api.*
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.*
 import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind
 import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
 import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary
 import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderSummary
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
-import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResourcesAccess
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchResourceFailed
 import io.github.nickji2019.kernelsymbolextractor.internal.input.fdt.*
 import io.github.nickji2019.kernelsymbolextractor.internal.session.*
-import java.util.IdentityHashMap
+import java.util.*
 
 /** One caller-thread FDT scan. All records remain tentative until Completed is returned. */
 internal object DeviceTreeScanCoordinator {
@@ -37,9 +22,11 @@ internal object DeviceTreeScanCoordinator {
     private data class Root(val source: ArtifactSource, val children: MutableList<Selected>)
 
     /** Scans already selected, bounded FDT resources without reopening or rediscovering their roots. */
-    fun scanPrepared(base: FdtBlob?, overlays: List<FdtBlob>?, withOverlays: Boolean,
-        sink: DeviceTreeRecordSink?):
-        ExtractionOutcome<AnalysisSummary> {
+    fun scanPrepared(
+        base: FdtBlob?, overlays: List<FdtBlob>?, withOverlays: Boolean,
+        sink: DeviceTreeRecordSink?
+    ):
+            ExtractionOutcome<AnalysisSummary> {
         if (base == null || sink == null) return rejected("request.invalid")
         if (withOverlays && overlays == null) return rejected("request.invalid")
         if (!withOverlays && overlays != null) return rejected("request.invalid")
@@ -55,32 +42,48 @@ internal object DeviceTreeScanCoordinator {
             for (blob in snapshot) if (seen.put(blob, true) != null)
                 return rejected("device_tree.overlay.duplicate_selection")
             selectedBlobs = snapshot
-        } catch (_: Exception) { return rejected("request.invalid") }
+        } catch (_: Exception) {
+            return rejected("request.invalid")
+        }
         if (Thread.currentThread().isInterrupted)
             return ExtractionOutcome.Cancelled(CancellationReason.CALLER_REQUEST)
 
-        val selected = try { selectedBlobs.map(::preparedSelection) }
-            catch (_: Exception) { return rejected("request.invalid") }
+        val selected = try {
+            selectedBlobs.map(::preparedSelection)
+        } catch (_: Exception) {
+            return rejected("request.invalid")
+        }
         val checkpoint = OperationCheckpoint()
         var borrow: PreparedResourcesAccess.CallBorrow? = null
         try {
-            borrow = try { PreparedResourcesAccess.borrow(selectedBlobs) }
-                catch (_: IllegalStateException) {
-                    return ExtractionOutcome.Rejected(RejectionStage.INPUT_ACQUISITION,
-                        ExtractionFailure(StableCode("input.invalid"), StableCode("resource.closed")))
-                } catch (_: Exception) { return rejected("request.invalid") }
+            borrow = try {
+                PreparedResourcesAccess.borrow(selectedBlobs)
+            } catch (_: IllegalStateException) {
+                return ExtractionOutcome.Rejected(
+                    RejectionStage.INPUT_ACQUISITION,
+                    ExtractionFailure(StableCode("input.invalid"), StableCode("resource.closed"))
+                )
+            } catch (_: Exception) {
+                return rejected("request.invalid")
+            }
             checkpoint.check()
             val readers = IdentityHashMap<FdtBlob, SourceReader>()
             for (item in selected) readers[item.blob] = SourceReader.fromPrepared(borrow, item.blob, checkpoint)
             var emitted = 0L
             fun emit(record: DeviceTreeRecord) {
                 checkpoint.check()
-                try { sink.accept(record) }
-                catch (stopped: InterruptedException) {
+                try {
+                    sink.accept(record)
+                } catch (stopped: InterruptedException) {
                     Thread.currentThread().interrupt(); throw SinkFailure(stopped)
-                } catch (failure: Exception) { throw SinkFailure(failure) }
-                emitted = try { Math.addExact(emitted, 1L) }
-                    catch (_: ArithmeticException) { throw FdtParser.OutputCapacity("resource.output_capacity") }
+                } catch (failure: Exception) {
+                    throw SinkFailure(failure)
+                }
+                emitted = try {
+                    Math.addExact(emitted, 1L)
+                } catch (_: ArithmeticException) {
+                    throw FdtParser.OutputCapacity("resource.output_capacity")
+                }
             }
             if (!withOverlays) {
                 val item = selected.single()
@@ -88,8 +91,10 @@ internal object DeviceTreeScanCoordinator {
             } else {
                 val materials = selected.map { item ->
                     checkpoint.check()
-                    OverlayComposer.Input(item.child, item.span,
-                        FdtParser(readers[item.blob]!!, checkpoint).parse())
+                    OverlayComposer.Input(
+                        item.child, item.span,
+                        FdtParser(readers[item.blob]!!, checkpoint).parse()
+                    )
                 }
                 OverlayComposer(checkpoint).applyAndScan(materials.first(), materials.drop(1), ::emit)
             }
@@ -100,18 +105,34 @@ internal object DeviceTreeScanCoordinator {
                 if (item.blob.origin().sourceKind() != SourceKind.RAW_FDT)
                     identities[item.blob.origin().root()] = true
             }
-            return ExtractionOutcome.Completed(AnalysisSummary(BuildIdentityProvider.current(),
-                listOf(ProviderSummary(ProviderKind.DEVICE_TREE, ProviderTerminalState.COMPLETED,
-                    StableCode("provider.completed"))), mapOf(SourceState.READY to identities.size.toLong()),
-                emitted, false))
+            return ExtractionOutcome.Completed(
+                AnalysisSummary(
+                    BuildIdentityProvider.current(),
+                    listOf(
+                        ProviderSummary(
+                            ProviderKind.DEVICE_TREE, ProviderTerminalState.COMPLETED,
+                            StableCode("provider.completed")
+                        )
+                    ), mapOf(SourceState.READY to identities.size.toLong()),
+                    emitted, false
+                )
+            )
         } catch (stop: OperationStop) {
             return ExtractionOutcome.Cancelled(stop.reason)
         } catch (fault: PreparedResourcesAccess.ReadFault) {
             return when (fault.kind()) {
                 PreparedResourcesAccess.ReadFaultKind.DENIED -> failed(FailureStage.COORDINATION, "input.denied")
                 PreparedResourcesAccess.ReadFaultKind.READ -> failed(FailureStage.COORDINATION, "input.read_failed")
-                PreparedResourcesAccess.ReadFaultKind.SOURCE_CONTRACT -> failed(FailureStage.COORDINATION, "input.source_contract")
-                PreparedResourcesAccess.ReadFaultKind.RESOURCE -> failed(FailureStage.RESOURCE, "resource.scratch_failed")
+                PreparedResourcesAccess.ReadFaultKind.SOURCE_CONTRACT -> failed(
+                    FailureStage.COORDINATION,
+                    "input.source_contract"
+                )
+
+                PreparedResourcesAccess.ReadFaultKind.RESOURCE -> failed(
+                    FailureStage.RESOURCE,
+                    "resource.scratch_failed"
+                )
+
                 PreparedResourcesAccess.ReadFaultKind.CANCELLED -> ExtractionOutcome.Cancelled(CancellationReason.CALLER_REQUEST)
             }
         } catch (failed: InputFailed) {
@@ -136,7 +157,9 @@ internal object DeviceTreeScanCoordinator {
         } catch (_: Exception) {
             return if (Thread.currentThread().isInterrupted) ExtractionOutcome.Cancelled(CancellationReason.CALLER_REQUEST)
             else failed(FailureStage.COORDINATION, "device_tree.scan_failed")
-        } finally { borrow?.close() }
+        } finally {
+            borrow?.close()
+        }
     }
 
     private data class PreparedSelected(val blob: FdtBlob, val child: DeviceTreeChild, val span: FdtSpan)
@@ -157,15 +180,20 @@ internal object DeviceTreeScanCoordinator {
             else -> throw IllegalArgumentException("not an FDT resource")
         }
         val child = if (origin.sourceKind() == SourceKind.ELF_DEVICE_TREES)
-            DeviceTreeChild.elfOffset(input, UInt64.fromBits(PreparedResourcesAccess.fdtBlobRootOffset(blob)),
-                UInt64.fromBits(blob.size()))
+            DeviceTreeChild.elfOffset(
+                input, UInt64.fromBits(PreparedResourcesAccess.fdtBlobRootOffset(blob)),
+                UInt64.fromBits(blob.size())
+            )
         else DeviceTreeChild.index(input, index!!)
-        return PreparedSelected(blob, child, FdtSpan(
-            PreparedResourcesAccess.fdtBlobRootOffset(blob), blob.size(), index ?: 0))
+        return PreparedSelected(
+            blob, child, FdtSpan(
+                PreparedResourcesAccess.fdtBlobRootOffset(blob), blob.size(), index ?: 0
+            )
+        )
     }
 
     fun scan(view: DeviceTreeView?, inputs: List<KernelInput>?, sink: DeviceTreeRecordSink?):
-        ExtractionOutcome<AnalysisSummary> {
+            ExtractionOutcome<AnalysisSummary> {
         if (view == null || inputs == null || sink == null) return rejected("request.invalid")
         if (Thread.currentThread().isInterrupted)
             return ExtractionOutcome.Cancelled(CancellationReason.CALLER_REQUEST)
@@ -209,20 +237,34 @@ internal object DeviceTreeScanCoordinator {
                 } catch (failure: Exception) {
                     throw SinkFailure(failure)
                 }
-                emitted = try { Math.addExact(emitted, 1L) }
-                    catch (_: ArithmeticException) { throw FdtParser.OutputCapacity("resource.output_capacity") }
+                emitted = try {
+                    Math.addExact(emitted, 1L)
+                } catch (_: ArithmeticException) {
+                    throw FdtParser.OutputCapacity("resource.output_capacity")
+                }
             }
 
             SourceReader.useAll(roots.map { it.source }, checkpoint) { opened ->
                 for (index in roots.indices) readers[roots[index].source] = opened[index]
-                try { scanSelected(view, selected, readers, checkpoint, ::emit) }
-                finally { readers.clear() }
+                try {
+                    scanSelected(view, selected, readers, checkpoint, ::emit)
+                } finally {
+                    readers.clear()
+                }
             }
             checkpoint.check()
             val sourceCounts = sourceCounts(selected)
-            ExtractionOutcome.Completed(AnalysisSummary(BuildIdentityProvider.current(),
-                listOf(ProviderSummary(ProviderKind.DEVICE_TREE, ProviderTerminalState.COMPLETED,
-                    StableCode("provider.completed"))), sourceCounts, emitted, false))
+            ExtractionOutcome.Completed(
+                AnalysisSummary(
+                    BuildIdentityProvider.current(),
+                    listOf(
+                        ProviderSummary(
+                            ProviderKind.DEVICE_TREE, ProviderTerminalState.COMPLETED,
+                            StableCode("provider.completed")
+                        )
+                    ), sourceCounts, emitted, false
+                )
+            )
         } catch (stop: OperationStop) {
             ExtractionOutcome.Cancelled(stop.reason)
         } catch (cleanup: InputCleanupFailed) {
@@ -255,9 +297,11 @@ internal object DeviceTreeScanCoordinator {
         }
     }
 
-    private fun scanSelected(view: DeviceTreeView, selected: List<Selected>,
+    private fun scanSelected(
+        view: DeviceTreeView, selected: List<Selected>,
         readers: IdentityHashMap<ArtifactSource, BoundedReader>, checkpoint: OperationCheckpoint,
-        emit: (DeviceTreeRecord) -> Unit) {
+        emit: (DeviceTreeRecord) -> Unit
+    ) {
         val spans = IdentityHashMap<KernelInput, List<FdtSpan>>()
         val selectedSpans = IdentityHashMap<DeviceTreeChild, FdtSpan>()
         for (item in selected) {
@@ -296,44 +340,79 @@ internal object DeviceTreeScanCoordinator {
         composer.applyAndScan(materials.first(), materials.drop(1), emit)
     }
 
-    private fun visitor(child: DeviceTreeChild, span: FdtSpan,
-        emit: (DeviceTreeRecord) -> Unit): FdtParser.ScanVisitor = object : FdtParser.ScanVisitor {
-        private fun location(offset: Long, length: Long) = DeviceTreeLocation(child,
+    private fun visitor(
+        child: DeviceTreeChild, span: FdtSpan,
+        emit: (DeviceTreeRecord) -> Unit
+    ): FdtParser.ScanVisitor = object : FdtParser.ScanVisitor {
+        private fun location(offset: Long, length: Long) = DeviceTreeLocation(
+            child,
             UInt64.fromBits(offset), UInt64.fromBits(Math.addExact(span.offset, offset)),
-            UInt64.fromBits(length), StableCode("device_tree.direct"))
+            UInt64.fromBits(length), StableCode("device_tree.direct")
+        )
 
         override fun node(path: String, tokenOffset: Long) =
             emit(DeviceTreeRecord.Node(path, location(tokenOffset, 4)))
 
         override fun propertyBegin(path: String, name: String, byteLength: Long, valueOffset: Long) =
-            emit(DeviceTreeRecord.PropertyBegin(path, name, UInt64.fromBits(byteLength),
-                location(valueOffset, byteLength)))
+            emit(
+                DeviceTreeRecord.PropertyBegin(
+                    path, name, UInt64.fromBits(byteLength),
+                    location(valueOffset, byteLength)
+                )
+            )
 
-        override fun propertyChunk(path: String, name: String, propertyOffset: Long,
-            bytes: ByteChunk) = emit(DeviceTreeRecord.PropertyChunk(path, name,
-                UInt64.fromBits(propertyOffset), bytes))
+        override fun propertyChunk(
+            path: String, name: String, propertyOffset: Long,
+            bytes: ByteChunk
+        ) = emit(
+            DeviceTreeRecord.PropertyChunk(
+                path, name,
+                UInt64.fromBits(propertyOffset), bytes
+            )
+        )
 
-        override fun regTupleBegin(path: String, tupleIndex: Long, addressCells: Long, sizeCells: Long,
-            byteLength: Long, tupleOffset: Long) = emit(DeviceTreeRecord.RegTupleBegin(path,
+        override fun regTupleBegin(
+            path: String, tupleIndex: Long, addressCells: Long, sizeCells: Long,
+            byteLength: Long, tupleOffset: Long
+        ) = emit(
+            DeviceTreeRecord.RegTupleBegin(
+                path,
                 UInt64.fromBits(tupleIndex), addressCells, sizeCells,
-                UInt64.fromBits(byteLength), location(tupleOffset, byteLength)))
+                UInt64.fromBits(byteLength), location(tupleOffset, byteLength)
+            )
+        )
 
-        override fun regTupleChunk(path: String, tupleIndex: Long, tupleOffset: Long,
-            bytes: ByteChunk) = emit(DeviceTreeRecord.RegTupleChunk(path, UInt64.fromBits(tupleIndex),
-                UInt64.fromBits(tupleOffset), bytes))
+        override fun regTupleChunk(
+            path: String, tupleIndex: Long, tupleOffset: Long,
+            bytes: ByteChunk
+        ) = emit(
+            DeviceTreeRecord.RegTupleChunk(
+                path, UInt64.fromBits(tupleIndex),
+                UInt64.fromBits(tupleOffset), bytes
+            )
+        )
 
-        override fun regTupleUnavailable(path: String, reason: String, valueOffset: Long,
-            byteLength: Long) = emit(DeviceTreeRecord.RegTupleUnavailable(path, StableCode(reason),
-                location(valueOffset, byteLength)))
+        override fun regTupleUnavailable(
+            path: String, reason: String, valueOffset: Long,
+            byteLength: Long
+        ) = emit(
+            DeviceTreeRecord.RegTupleUnavailable(
+                path, StableCode(reason),
+                location(valueOffset, byteLength)
+            )
+        )
     }
 
-    private fun discover(input: KernelInput, reader: BoundedReader,
-        checkpoint: OperationCheckpoint): List<FdtSpan> = when (input) {
+    private fun discover(
+        input: KernelInput, reader: BoundedReader,
+        checkpoint: OperationCheckpoint
+    ): List<FdtSpan> = when (input) {
         is KernelInput.RawFdt -> listOf(FdtSpan(0, reader.size, 0))
         is KernelInput.VendorBoot -> VendorBootParser(reader, checkpoint).parse().children
         is KernelInput.Dtbo -> DtboTableParser(reader, checkpoint).parse().entries.map {
             FdtSpan(it.offset, it.size, it.ordinal)
         }
+
         is KernelInput.ElfWithDeviceTrees -> ElfFdtLocator(reader, checkpoint).locate().children
         else -> throw ContainerMalformed("device_tree.input_kind_unsupported")
     }
@@ -343,8 +422,8 @@ internal object DeviceTreeScanCoordinator {
     else span.ordinal == child.childIndex()
 
     private fun supported(input: KernelInput): Boolean = input is KernelInput.RawFdt ||
-        input is KernelInput.VendorBoot || input is KernelInput.Dtbo ||
-        input is KernelInput.ElfWithDeviceTrees
+            input is KernelInput.VendorBoot || input is KernelInput.Dtbo ||
+            input is KernelInput.ElfWithDeviceTrees
 
     private fun selectedChildren(view: DeviceTreeView): List<Selected> {
         val children = when (view) {
@@ -356,7 +435,7 @@ internal object DeviceTreeScanCoordinator {
 
     private fun sameChildSelection(left: DeviceTreeChild, right: DeviceTreeChild): Boolean =
         left.input() === right.input() && left.childIndex() == right.childIndex() &&
-            left.elfOffset() == right.elfOffset() && left.elfTotalSize() == right.elfTotalSize()
+                left.elfOffset() == right.elfOffset() && left.elfTotalSize() == right.elfTotalSize()
 
     private fun sourceCounts(selected: List<Selected>): Map<SourceState, Long> {
         val identities = IdentityHashMap<Any, Boolean>()
@@ -370,8 +449,10 @@ internal object DeviceTreeScanCoordinator {
 
     private fun rejected(detail: String) = ExtractionOutcome.Rejected<AnalysisSummary>(
         RejectionStage.REQUEST_VALIDATION,
-        ExtractionFailure(StableCode("request.invalid"), StableCode(detail)))
+        ExtractionFailure(StableCode("request.invalid"), StableCode(detail))
+    )
 
     private fun failed(stage: FailureStage, detail: String) = ExtractionOutcome.Failed<AnalysisSummary>(
-        stage, ExtractionFailure(StableCode("scan.failed"), StableCode(detail)))
+        stage, ExtractionFailure(StableCode("scan.failed"), StableCode(detail))
+    )
 }

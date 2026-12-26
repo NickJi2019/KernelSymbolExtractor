@@ -36,37 +36,80 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolFilter;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
+
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPOutputStream;
+
 import org.junit.Test;
+
 import static org.junit.Assert.*;
 
 public final class AndroidConsumerSmokeTest {
-    @Test public void stagedDeviceTreeScanUsesBlockingAndroidFacade() {
+    private static byte[] tinyElf() {
+        byte[] btf = tinyBtf();
+        byte[] names = new byte[]{0, '.', 's', 'h', 's', 't', 'r', 't', 'a', 'b', 0,
+                '.', 'B', 'T', 'F', 0};
+        ByteBuffer elf = ByteBuffer.allocate(512 + btf.length).order(ByteOrder.LITTLE_ENDIAN);
+        elf.put(0, (byte) 0x7f).put(1, (byte) 'E').put(2, (byte) 'L').put(3, (byte) 'F');
+        elf.put(4, (byte) 2).put(5, (byte) 1).put(6, (byte) 1);
+        elf.putShort(16, (short) 3).putShort(18, (short) 183).putInt(20, 1)
+                .putLong(40, 64).putShort(52, (short) 64).putShort(58, (short) 64)
+                .putShort(60, (short) 3).putShort(62, (short) 1);
+        elf.putInt(128, 1).putInt(132, 3).putLong(152, 256).putLong(160, names.length);
+        elf.putInt(192, 11).putInt(196, 1).putLong(216, 512).putLong(224, btf.length);
+        elf.position(256);
+        elf.put(names);
+        elf.position(512);
+        elf.put(btf);
+        return elf.array();
+    }
+
+    private static byte[] tinyBtf() {
+        ByteBuffer types = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN);
+        types.putInt(1).putInt(1 << 24).putInt(4).putInt(0);
+        types.putInt(5).putInt((4 << 24) | 1).putInt(16);
+        types.putInt(9).putInt(1).putInt(32);
+        byte[] strings = new byte[]{0, 'i', 'n', 't', 0, 'f', 'o', 'o', 0, 'b', 'a', 'r', 0};
+        ByteBuffer header = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
+        header.putShort((short) 0xeb9f).put((byte) 1).put((byte) 0)
+                .putInt(24).putInt(0).putInt(types.capacity())
+                .putInt(types.capacity()).putInt(strings.length);
+        ByteBuffer blob = ByteBuffer.allocate(24 + types.capacity() + strings.length);
+        blob.put(header.array()).put(types.array()).put(strings);
+        return blob.array();
+    }
+
+    @Test
+    public void stagedDeviceTreeScanUsesBlockingAndroidFacade() {
         AndroidConsumerSmoke.verifyDeviceTreeScanContract();
     }
 
-    @Test public void stagedResourcePreparationUsesAndroidConsumerApi() {
+    @Test
+    public void stagedResourcePreparationUsesAndroidConsumerApi() {
         AndroidConsumerSmoke.verifyKernelResourcePreparationContract();
     }
 
-    @Test public void stagedMetadataAvailabilityDistinguishesMissingInputsAfterClose() {
+    @Test
+    public void stagedMetadataAvailabilityDistinguishesMissingInputsAfterClose() {
         AndroidConsumerSmoke.verifyMetadataAvailability();
     }
 
-    @Test public void stagedPhysicalLayoutUsesBlockingAndroidFacade() {
+    @Test
+    public void stagedPhysicalLayoutUsesBlockingAndroidFacade() {
         AndroidConsumerSmoke.verifyPhysicalLayoutContract();
     }
 
-    @Test public void stagedPreparedStaticDataFacadeIsLinked() {
+    @Test
+    public void stagedPreparedStaticDataFacadeIsLinked() {
         AndroidConsumerSmoke.verifyPreparedStaticDataFacade();
     }
 
-    @Test public void stagedAnalyzerFacadeIsLinked() {
+    @Test
+    public void stagedAnalyzerFacadeIsLinked() {
         var object = FactQuery.initializedObject("init_cred", "cred",
                 new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(object);
@@ -75,13 +118,21 @@ public final class AndroidConsumerSmokeTest {
         ArtifactSource source = () -> {
             opens.incrementAndGet();
             return new ArtifactSource.ReadLease() {
-                @Override public long size() { return invalidBoot.length; }
-                @Override public ByteChunk readFully(long offset, int length) {
+                @Override
+                public long size() {
+                    return invalidBoot.length;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) {
                     return ByteChunk.copyOf(ByteBuffer.wrap(java.util.Arrays.copyOfRange(
-                            invalidBoot, Math.toIntExact(offset), Math.toIntExact(offset) + length))
+                                    invalidBoot, Math.toIntExact(offset), Math.toIntExact(offset) + length))
                             .asReadOnlyBuffer());
                 }
-                @Override public void close() { }
+
+                @Override
+                public void close() {
+                }
             };
         };
         PreparationOutcome outcome = KernelResources.prepare(KernelSource.androidBoot(source));
@@ -103,7 +154,8 @@ public final class AndroidConsumerSmokeTest {
         assertEquals(1, opens.get());
     }
 
-    @Test public void stagedNewFactFacadeUsesSharedAnalyzer() {
+    @Test
+    public void stagedNewFactFacadeUsesSharedAnalyzer() {
         FactQuery.MemberOffset query = FactQuery.memberOffset("cred", List.of("usage"),
                 new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(query);
@@ -121,16 +173,25 @@ public final class AndroidConsumerSmokeTest {
         assertEquals("analysis.no_input", attempt.reason().value());
     }
 
-    @Test public void stagedSymbolScanUsesMainArtifact() throws Exception {
+    @Test
+    public void stagedSymbolScanUsesMainArtifact() throws Exception {
         byte[] bytes = "1000 T _text\n1200 D init_task\n".getBytes(
                 java.nio.charset.StandardCharsets.US_ASCII);
         ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(java.util.Arrays.copyOfRange(
                         bytes, (int) offset, (int) offset + length)).asReadOnlyBuffer());
             }
-            @Override public void close() { }
+
+            @Override
+            public void close() {
+            }
         };
         java.util.ArrayList<KernelRecord> records = new java.util.ArrayList<>();
         PreparationOutcome prepared = KernelResources.prepare(KernelSource.systemMap(source));
@@ -144,21 +205,32 @@ public final class AndroidConsumerSmokeTest {
         }
     }
 
-    @Test public void stagedCompressedImagePreparationFeedsSymbolScan() throws Exception {
+    @Test
+    public void stagedCompressedImagePreparationFeedsSymbolScan() throws Exception {
         byte[] image = new byte[128];
         System.arraycopy("ARMd".getBytes(java.nio.charset.StandardCharsets.US_ASCII),
                 0, image, 56, 4);
         ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).putLong(16, 128);
         ByteArrayOutputStream output = new ByteArrayOutputStream();
-        try (GZIPOutputStream gzip = new GZIPOutputStream(output)) { gzip.write(image); }
+        try (GZIPOutputStream gzip = new GZIPOutputStream(output)) {
+            gzip.write(image);
+        }
         byte[] encoded = output.toByteArray();
         ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return encoded.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return encoded.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(java.util.Arrays.copyOfRange(
                         encoded, (int) offset, (int) offset + length)).asReadOnlyBuffer());
             }
-            @Override public void close() { }
+
+            @Override
+            public void close() {
+            }
         };
         java.nio.file.Path temp = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"));
         long before;
@@ -171,7 +243,8 @@ public final class AndroidConsumerSmokeTest {
             KernelResource resource = owner.resources().stream().filter(Arm64Image.class::isInstance)
                     .findFirst().orElseThrow();
             ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scanSymbols(resource,
-                    new SymbolSelection.ExactName("missing", SymbolFilter.any()), record -> { });
+                    new SymbolSelection.ExactName("missing", SymbolFilter.any()), record -> {
+                    });
             assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
         }
         try (var files = java.nio.file.Files.list(temp)) {
@@ -180,20 +253,30 @@ public final class AndroidConsumerSmokeTest {
         }
     }
 
-    @Test public void stagedFacadeConvertsExtractsAndMergesJavaObjects() throws Exception {
+    @Test
+    public void stagedFacadeConvertsExtractsAndMergesJavaObjects() throws Exception {
         byte[] bytes = tinyBtf();
         AtomicInteger opens = new AtomicInteger();
         AtomicInteger closes = new AtomicInteger();
         ArtifactSource source = () -> {
             opens.incrementAndGet();
             return new ArtifactSource.ReadLease() {
-                @Override public long size() { return bytes.length; }
-                @Override public ByteChunk readFully(long offset, int length) {
+                @Override
+                public long size() {
+                    return bytes.length;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) {
                     return ByteChunk.copyOf(ByteBuffer.wrap(
-                            java.util.Arrays.copyOfRange(bytes, (int) offset, (int) offset + length))
+                                    java.util.Arrays.copyOfRange(bytes, (int) offset, (int) offset + length))
                             .asReadOnlyBuffer());
                 }
-                @Override public void close() { closes.incrementAndGet(); }
+
+                @Override
+                public void close() {
+                    closes.incrementAndGet();
+                }
             };
         };
         FactQuery.MemberOffset query = FactQuery.memberOffset("foo", List.of("bar"),
@@ -220,17 +303,27 @@ public final class AndroidConsumerSmokeTest {
         assertEquals(1, report.attempts().size());
     }
 
-    @Test public void stagedFacadeConvertsElfVmlinux() {
+    @Test
+    public void stagedFacadeConvertsElfVmlinux() {
         byte[] bytes = tinyElf();
         AtomicInteger closes = new AtomicInteger();
         ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(
-                        java.util.Arrays.copyOfRange(bytes, (int) offset, (int) offset + length))
+                                java.util.Arrays.copyOfRange(bytes, (int) offset, (int) offset + length))
                         .asReadOnlyBuffer());
             }
-            @Override public void close() { closes.incrementAndGet(); }
+
+            @Override
+            public void close() {
+                closes.incrementAndGet();
+            }
         };
         BtfConversionOutcome converted = AndroidBtfConversions.fromVmlinux(source, BtfTarget.AARCH64_LE);
         assertTrue(converted instanceof BtfConversionOutcome.Completed);
@@ -241,7 +334,8 @@ public final class AndroidConsumerSmokeTest {
         assertEquals(1, closes.get());
     }
 
-    @Test public void stagedFacadeConvertsGzipImage() throws Exception {
+    @Test
+    public void stagedFacadeConvertsGzipImage() throws Exception {
         byte[] btf = tinyBtf();
         byte[] image = new byte[128 + btf.length];
         System.arraycopy("ARMd".getBytes(java.nio.charset.StandardCharsets.US_ASCII),
@@ -254,12 +348,21 @@ public final class AndroidConsumerSmokeTest {
         byte[] bytes = compressed.toByteArray();
         AtomicInteger closes = new AtomicInteger();
         ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(java.util.Arrays.copyOfRange(
                         bytes, (int) offset, (int) offset + length)).asReadOnlyBuffer());
             }
-            @Override public void close() { closes.incrementAndGet(); }
+
+            @Override
+            public void close() {
+                closes.incrementAndGet();
+            }
         };
         BtfConversionOutcome converted = AndroidBtfConversions.fromArm64Image(source, BtfTarget.AARCH64_LE);
         assertTrue(converted instanceof BtfConversionOutcome.Completed);
@@ -275,17 +378,27 @@ public final class AndroidConsumerSmokeTest {
         assertEquals(1, closes.get());
     }
 
-    @Test public void stagedSymbolProviderAndBtfProviderMergeFacts() throws Exception {
+    @Test
+    public void stagedSymbolProviderAndBtfProviderMergeFacts() throws Exception {
         byte[] text = "0000000000001000 T _text\n0000000000001200 D init_task\n"
                 .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         AtomicInteger closes = new AtomicInteger();
         ArtifactSource textSource = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return text.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return text.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(java.util.Arrays.copyOfRange(
                         text, (int) offset, (int) offset + length)).asReadOnlyBuffer());
             }
-            @Override public void close() { closes.incrementAndGet(); }
+
+            @Override
+            public void close() {
+                closes.incrementAndGet();
+            }
         };
         FactQuery.MemberOffset btfQuery = FactQuery.memberOffset("foo", List.of("bar"),
                 new VerificationPolicy.RequireIndependentFamilies(1));
@@ -293,13 +406,21 @@ public final class AndroidConsumerSmokeTest {
                 new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(btfQuery, symbolQuery);
         ArtifactSource btfSource = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return tinyBtf().length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return tinyBtf().length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 byte[] data = tinyBtf();
                 return ByteChunk.copyOf(ByteBuffer.wrap(java.util.Arrays.copyOfRange(
                         data, (int) offset, (int) offset + length)).asReadOnlyBuffer());
             }
-            @Override public void close() { }
+
+            @Override
+            public void close() {
+            }
         };
         PreparationOutcome btfPreparation = KernelResources.prepare(
                 KernelSource.rawBtf(btfSource, BtfTarget.AARCH64_LE));
@@ -320,39 +441,5 @@ public final class AndroidConsumerSmokeTest {
                 merged.result(symbolQuery).candidates().get(0).value().value());
         assertSame(merged.attempts().get(0), merged.sources().get(0).providerAttempt());
         assertEquals(1, closes.get());
-    }
-
-    private static byte[] tinyElf() {
-        byte[] btf = tinyBtf();
-        byte[] names = new byte[] {0, '.', 's', 'h', 's', 't', 'r', 't', 'a', 'b', 0,
-                '.', 'B', 'T', 'F', 0};
-        ByteBuffer elf = ByteBuffer.allocate(512 + btf.length).order(ByteOrder.LITTLE_ENDIAN);
-        elf.put(0, (byte) 0x7f).put(1, (byte) 'E').put(2, (byte) 'L').put(3, (byte) 'F');
-        elf.put(4, (byte) 2).put(5, (byte) 1).put(6, (byte) 1);
-        elf.putShort(16, (short) 3).putShort(18, (short) 183).putInt(20, 1)
-                .putLong(40, 64).putShort(52, (short) 64).putShort(58, (short) 64)
-                .putShort(60, (short) 3).putShort(62, (short) 1);
-        elf.putInt(128, 1).putInt(132, 3).putLong(152, 256).putLong(160, names.length);
-        elf.putInt(192, 11).putInt(196, 1).putLong(216, 512).putLong(224, btf.length);
-        elf.position(256);
-        elf.put(names);
-        elf.position(512);
-        elf.put(btf);
-        return elf.array();
-    }
-
-    private static byte[] tinyBtf() {
-        ByteBuffer types = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN);
-        types.putInt(1).putInt(1 << 24).putInt(4).putInt(0);
-        types.putInt(5).putInt((4 << 24) | 1).putInt(16);
-        types.putInt(9).putInt(1).putInt(32);
-        byte[] strings = new byte[] { 0, 'i', 'n', 't', 0, 'f', 'o', 'o', 0, 'b', 'a', 'r', 0 };
-        ByteBuffer header = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
-        header.putShort((short) 0xeb9f).put((byte) 1).put((byte) 0)
-                .putInt(24).putInt(0).putInt(types.capacity())
-                .putInt(types.capacity()).putInt(strings.length);
-        ByteBuffer blob = ByteBuffer.allocate(24 + types.capacity() + strings.length);
-        blob.put(header.array()).put(types.array()).put(strings);
-        return blob.array();
     }
 }

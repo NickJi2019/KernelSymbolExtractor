@@ -58,7 +58,6 @@ void showSymbol(java.util.concurrent.Executor worker, android.widget.TextView vi
             String answer = FirstSymbol.lookup(source, "example_start");
             view.post(() -> view.setText(answer));
         } catch (io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionCancelledException cancelled) {
-            return;
         } catch (io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionException error) {
             view.post(() -> view.setText("Symbol analysis failed"));
         } catch (java.io.IOException error) {

@@ -1,47 +1,31 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEntry;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactScope;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SourceAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportObservation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportingFact;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ValueCandidate;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ViewProvenance;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import org.junit.jupiter.api.Test;
+
 import java.lang.reflect.RecordComponent;
 import java.util.List;
 import java.util.Set;
-import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class ObjectReferenceApiContractTest {
     private static final String API = "io.github.nickji2019.kernelsymbolextractor.api.";
 
-    @Test void identityNodesUseReferenceIdentityAndShareExactEdges() {
+    @Test
+    void identityNodesUseReferenceIdentityAndShareExactEdges() {
         ProviderAttempt firstProvider = ObjectReferenceFixtures.provider(
                 ProviderKind.BTF, ProviderTerminalState.COMPLETED);
         ProviderAttempt equalLookingProvider = ObjectReferenceFixtures.provider(
                 ProviderKind.BTF, ProviderTerminalState.COMPLETED);
         assertNotSame(firstProvider, equalLookingProvider);
         assertNotEquals(firstProvider, equalLookingProvider);
-        assertFalse(firstProvider.equals(equalLookingProvider));
+        assertNotEquals(firstProvider, equalLookingProvider);
 
         SourceAttempt firstSource = ObjectReferenceFixtures.source(firstProvider, FactScope.kernelImage(),
                 SourceState.READY, SourceKind.RAW_BTF, DetectedFormat.RAW_BTF);
@@ -63,7 +47,8 @@ final class ObjectReferenceApiContractTest {
                 FactAttempt.State.CANDIDATE, new StableCode("fixture.candidate")));
     }
 
-    @Test void noInputHasNoProviderOrSourceReference() {
+    @Test
+    void noInputHasNoProviderOrSourceReference() {
         FactAttempt.NoInput noInput = new FactAttempt.NoInput(ObjectReferenceFixtures.QUERY,
                 new StableCode("analysis.no_input"));
         assertEquals(FactAttempt.State.NO_INPUT, noInput.state());
@@ -76,7 +61,8 @@ final class ObjectReferenceApiContractTest {
                         || method.getReturnType() == SourceAttempt.class));
     }
 
-    @Test void mergeAndRepeatedAppendPreserveCallerNodeReferencesWithoutRebasing() {
+    @Test
+    void mergeAndRepeatedAppendPreserveCallerNodeReferencesWithoutRebasing() {
         FactQuery.TypeSize query = ObjectReferenceFixtures.QUERY;
         ProviderFactReport first = ObjectReferenceFixtures.valueReport(query, 24, ProviderKind.BTF,
                 SourceKind.RAW_BTF, DetectedFormat.RAW_BTF);
@@ -110,7 +96,8 @@ final class ObjectReferenceApiContractTest {
         assertSame(secondSource, appendedAgain.result(query).candidates().get(0).evidence().get(3).source());
     }
 
-    @Test void hiddenFailureKeepsCandidateAndConflictEvidenceInFinalReport() {
+    @Test
+    void hiddenFailureKeepsCandidateAndConflictEvidenceInFinalReport() {
         FactQuery.TypeSize query = ObjectReferenceFixtures.QUERY;
         ProviderFactReport value = ObjectReferenceFixtures.valueReport(query, 24, ProviderKind.BTF,
                 SourceKind.RAW_BTF, DetectedFormat.RAW_BTF);
@@ -134,7 +121,8 @@ final class ObjectReferenceApiContractTest {
         assertSame(different.sources().get(0), failedConflict.candidates().get(1).evidence().get(0).source());
     }
 
-    @Test void finalReportReachableTypesHaveNoReportOrdinalsAndDeletedTypesStayAbsent() {
+    @Test
+    void finalReportReachableTypesHaveNoReportOrdinalsAndDeletedTypesStayAbsent() {
         Set<Class<?>> reportRoots = Set.of(FactReport.class, ProviderFactReport.class, CombinedFactReport.class,
                 FactEntry.class, FactResult.class, ValueCandidate.class, CandidateEvidence.class,
                 FactAttempt.class, ProviderAttempt.class, SourceAttempt.class, ViewProvenance.class,

@@ -1,20 +1,20 @@
 package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
 import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValueType;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.ExtractionRequestSet;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.FactRequirement;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 
-/** Temporary conversion into the current provider request during migration. */
+/**
+ * Temporary conversion into the current provider request during migration.
+ */
 public final class AnalysisRequestAdapter {
-    private AnalysisRequestAdapter() {}
+    private AnalysisRequestAdapter() {
+    }
 
     public static ExtractionRequestSet toLegacy(AnalysisRequest request) {
         return convert(request, false, null);
@@ -29,7 +29,7 @@ public final class AnalysisRequestAdapter {
     }
 
     private static ExtractionRequestSet convert(AnalysisRequest request, boolean interruptibly,
-            Runnable checkpoint) {
+                                                Runnable checkpoint) {
         if (request == null) return null;
         checkInterrupted(interruptibly);
         ArrayList<FactRequirement> facts = new ArrayList<>();
@@ -77,7 +77,9 @@ public final class AnalysisRequestAdapter {
         return converted;
     }
 
-    /** Ephemeral bridge key. It is scoped to this conversion and never exposed in the target report. */
+    /**
+     * Ephemeral bridge key. It is scoped to this conversion and never exposed in the target report.
+     */
     public static String legacyHandle(int queryIndex) {
         if (queryIndex < 0) throw new IllegalArgumentException("queryIndex");
         return "kse.internal.query." + queryIndex;

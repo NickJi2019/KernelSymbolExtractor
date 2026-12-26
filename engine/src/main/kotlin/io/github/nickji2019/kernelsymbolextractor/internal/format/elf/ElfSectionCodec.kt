@@ -7,17 +7,21 @@ import java.nio.ByteOrder
 internal object ElfSectionCodec {
     internal const val SECTION_BYTES = 64
 
-    internal data class Section(val name: Long, val type: Long, val flags: Long,
+    internal data class Section(
+        val name: Long, val type: Long, val flags: Long,
         val address: Long, val offset: Long, val size: Long, val link: Long,
-        val info: Long, val alignment: Long, val entrySize: Long)
+        val info: Long, val alignment: Long, val entrySize: Long
+    )
 
     internal fun section(table: ByteBuffer, index: Int, order: ByteOrder): Section {
         val offset = index * SECTION_BYTES
         val view = table.duplicate().order(order)
-        return Section(unsignedInt(view, offset), unsignedInt(view, offset + 4),
+        return Section(
+            unsignedInt(view, offset), unsignedInt(view, offset + 4),
             view.getLong(offset + 8), view.getLong(offset + 16), view.getLong(offset + 24),
             view.getLong(offset + 32), unsignedInt(view, offset + 40),
-            unsignedInt(view, offset + 44), view.getLong(offset + 48), view.getLong(offset + 56))
+            unsignedInt(view, offset + 44), view.getLong(offset + 48), view.getLong(offset + 56)
+        )
     }
 
     internal fun unsignedByte(buffer: ByteBuffer, index: Int): Int = buffer.get(index).toInt() and 0xff

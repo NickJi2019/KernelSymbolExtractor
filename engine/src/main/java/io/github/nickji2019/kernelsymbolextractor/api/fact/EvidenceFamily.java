@@ -1,7 +1,6 @@
 package io.github.nickji2019.kernelsymbolextractor.api.fact;
 
 
-
 public enum EvidenceFamily {
     TYPE_INFO,
     SYMBOL_TABLE,

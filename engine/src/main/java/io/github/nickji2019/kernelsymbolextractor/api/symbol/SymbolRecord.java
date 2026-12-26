@@ -5,13 +5,16 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import java.util.Optional;
 
-/** One source record, retaining only metadata that its format can prove. */
+/**
+ * One source record, retaining only metadata that its format can prove.
+ */
 public record SymbolRecord(String name, UInt64 address, AddressSpace addressSpace,
-        SymbolCategory category, Optional<String> rawType, Optional<String> binding,
-        Optional<String> section, Optional<UInt64> size, EvidenceLocation location,
-        Optional<Integer> elfType, Optional<Integer> elfSectionIndex) {
+                           SymbolCategory category, Optional<String> rawType, Optional<String> binding,
+                           Optional<String> section, Optional<UInt64> size, EvidenceLocation location,
+                           Optional<Integer> elfType, Optional<Integer> elfSectionIndex) {
     public SymbolRecord {
         ModelSupport.requireSymbolText(name, "name");
         ModelSupport.require(address, "address");

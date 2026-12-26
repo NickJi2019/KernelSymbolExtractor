@@ -17,14 +17,17 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
  * call does not supply a completed report.
  */
 public final class AndroidKernelExtractors {
-    private AndroidKernelExtractors() {}
+    private AndroidKernelExtractors() {
+    }
 
     /**
      * Creates an analyzer for the caller's prepared resources.
      *
      * @return a new instance of the shared blocking analyzer
      */
-    public static KernelAnalyzer analyzer() { return KernelExtractors.analyzer(); }
+    public static KernelAnalyzer analyzer() {
+        return KernelExtractors.analyzer();
+    }
 
     /**
      * Scans a single prepared device tree without applying overlays.
@@ -41,13 +44,13 @@ public final class AndroidKernelExtractors {
      * Scans the view produced by applying the overlays to the base in list order.
      * For a base alone, use {@link #scanDeviceTree(FdtBlob, DeviceTreeRecordSink)}.
      *
-     * @param base prepared base device tree
+     * @param base     prepared base device tree
      * @param overlays nonempty list of prepared overlays in application order
-     * @param sink synchronous recipient of records for the resulting view
+     * @param sink     synchronous recipient of records for the resulting view
      * @return the terminal outcome, with a summary on completion
      */
     public static ExtractionOutcome<AnalysisSummary> scanDeviceTree(FdtBlob base,
-            java.util.List<FdtBlob> overlays, DeviceTreeRecordSink sink) {
+                                                                    java.util.List<FdtBlob> overlays, DeviceTreeRecordSink sink) {
         return KernelExtractors.scanDeviceTree(base, overlays, sink);
     }
 

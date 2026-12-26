@@ -3,28 +3,14 @@ package io.github.nickji2019.kernelsymbolextractor;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceFamily;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceMethod;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.LayoutMember;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.LayoutShape;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.btf.LayoutTokenStore;
+import org.junit.jupiter.api.Test;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -33,7 +19,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class LayoutRecordProtocolTest {
@@ -47,7 +33,8 @@ final class LayoutRecordProtocolTest {
     private static final AnalysisRequest REQUEST = AnalysisRequest.of(QUERY);
 
     private static RecordProtocolSink sink() throws Exception {
-        RecordProtocolSink sink = new RecordProtocolSink(REQUEST, record -> {}, true);
+        RecordProtocolSink sink = new RecordProtocolSink(REQUEST, record -> {
+        }, true);
         sink.accept(new KernelRecord.ProviderBegin(0, ProviderKind.BTF));
         sink.accept(new KernelRecord.SourceBegin(SOURCE, SourceKind.RAW_BTF));
         return sink;
@@ -84,7 +71,16 @@ final class LayoutRecordProtocolTest {
         sink.accept(end);
     }
 
-    @Test void comparesFullLayoutAndRejectsForgedConflictOrWinner() throws Exception {
+    private static Set<String> scratchDirs() throws IOException {
+        try (var paths = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
+            return paths.map(path -> path.getFileName().toString())
+                    .filter(name -> name.startsWith("kse-layout-"))
+                    .collect(java.util.stream.Collectors.toSet());
+        }
+    }
+
+    @Test
+    void comparesFullLayoutAndRejectsForgedConflictOrWinner() throws Exception {
         try (RecordProtocolSink equal = sink()) {
             tree(equal, 0, 1);
             tree(equal, 1, 1);
@@ -111,7 +107,8 @@ final class LayoutRecordProtocolTest {
         }
     }
 
-    @Test void rejectsMissingChildAndIncompleteCandidate() throws Exception {
+    @Test
+    void rejectsMissingChildAndIncompleteCandidate() throws Exception {
         try (RecordProtocolSink missingChild = sink()) {
             begin(missingChild, 0);
             missingChild.accept(new KernelRecord.LayoutTypeBegin(ref(0),
@@ -129,7 +126,8 @@ final class LayoutRecordProtocolTest {
         }
     }
 
-    @Test void abortRequiresFailureAndCannotBecomeValue() throws Exception {
+    @Test
+    void abortRequiresFailureAndCannotBecomeValue() throws Exception {
         try (RecordProtocolSink aborted = sink()) {
             begin(aborted, 0);
             aborted.accept(new KernelRecord.LayoutTypeBegin(ref(0),
@@ -156,11 +154,16 @@ final class LayoutRecordProtocolTest {
         }
     }
 
-    @Test void independentValidatorClassifiesScratchWriteAndDeleteFailures() throws Exception {
-        RecordProtocolSink write = new RecordProtocolSink(REQUEST, record -> {},
+    @Test
+    void independentValidatorClassifiesScratchWriteAndDeleteFailures() throws Exception {
+        RecordProtocolSink write = new RecordProtocolSink(REQUEST, record -> {
+        },
                 SourceKind.RAW_BTF, new LayoutTokenStore.Faults() {
-                    @Override public void beforeWrite() throws IOException { throw new IOException("write"); }
-                });
+            @Override
+            public void beforeWrite() throws IOException {
+                throw new IOException("write");
+            }
+        });
         write.accept(new KernelRecord.ProviderBegin(0, ProviderKind.BTF));
         write.accept(new KernelRecord.SourceBegin(SOURCE, SourceKind.RAW_BTF));
         begin(write, 0);
@@ -171,10 +174,14 @@ final class LayoutRecordProtocolTest {
         assertSame(writeFailure, write.layoutProblem());
         write.close();
 
-        RecordProtocolSink deletion = new RecordProtocolSink(REQUEST, record -> {},
+        RecordProtocolSink deletion = new RecordProtocolSink(REQUEST, record -> {
+        },
                 SourceKind.RAW_BTF, new LayoutTokenStore.Faults() {
-                    @Override public void beforeDelete() throws IOException { throw new IOException("delete"); }
-                });
+            @Override
+            public void beforeDelete() throws IOException {
+                throw new IOException("delete");
+            }
+        });
         deletion.accept(new KernelRecord.ProviderBegin(0, ProviderKind.BTF));
         deletion.accept(new KernelRecord.SourceBegin(SOURCE, SourceKind.RAW_BTF));
         begin(deletion, 0);
@@ -185,9 +192,10 @@ final class LayoutRecordProtocolTest {
         assertTrue(assertThrows(LayoutTokenStore.Problem.class, deletion::close).cleanup());
     }
 
-    @Test void sourceProviderAndValidatorCleanupAllRunAndReturnCleanup() throws Exception {
+    @Test
+    void sourceProviderAndValidatorCleanupAllRunAndReturnCleanup() throws Exception {
         Set<String> before = scratchDirs();
-        byte[] strings = new byte[] {0, 'i', 'n', 't', 0, 'f', 'o', 'o', 0, 'b', 'a', 'r', 0};
+        byte[] strings = new byte[]{0, 'i', 'n', 't', 0, 'f', 'o', 'o', 0, 'b', 'a', 'r', 0};
         ByteBuffer buffer = ByteBuffer.allocate(24 + 40 + strings.length).order(ByteOrder.LITTLE_ENDIAN);
         buffer.putShort((short) 0xeb9f).put((byte) 1).put((byte) 0)
                 .putInt(24).putInt(0).putInt(40).putInt(40).putInt(strings.length);
@@ -198,12 +206,19 @@ final class LayoutRecordProtocolTest {
         byte[] bytes = buffer.array();
         AtomicInteger sourceCloses = new AtomicInteger();
         ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, (int) offset, length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() throws IOException {
+
+            @Override
+            public void close() throws IOException {
                 sourceCloses.incrementAndGet();
                 throw new IOException("source close");
             }
@@ -211,31 +226,28 @@ final class LayoutRecordProtocolTest {
         AtomicInteger providerDeletes = new AtomicInteger();
         AtomicInteger validatorDeletes = new AtomicInteger();
         LayoutTokenStore.Faults provider = new LayoutTokenStore.Faults() {
-            @Override public void beforeDelete() throws IOException {
-                providerDeletes.incrementAndGet(); throw new IOException("provider delete");
+            @Override
+            public void beforeDelete() throws IOException {
+                providerDeletes.incrementAndGet();
+                throw new IOException("provider delete");
             }
         };
         LayoutTokenStore.Faults validator = new LayoutTokenStore.Faults() {
-            @Override public void beforeDelete() throws IOException {
-                validatorDeletes.incrementAndGet(); throw new IOException("validator delete");
+            @Override
+            public void beforeDelete() throws IOException {
+                validatorDeletes.incrementAndGet();
+                throw new IOException("validator delete");
             }
         };
         ExtractionOutcome<AnalysisSummary> outcome = KernelScan.scanBtfSourceForTest(REQUEST,
                 source, SourceKind.SYSFS_BTF_VMLINUX, BtfTarget.AARCH64_LE,
-                record -> {}, provider, validator);
+                record -> {
+                }, provider, validator);
         ExtractionOutcome.Failed<?> failure = assertInstanceOf(ExtractionOutcome.Failed.class, outcome);
         assertEquals(FailureStage.CLEANUP, failure.stage());
         assertEquals(1, sourceCloses.get());
         assertEquals(1, providerDeletes.get());
         assertEquals(1, validatorDeletes.get());
         assertEquals(before, scratchDirs());
-    }
-
-    private static Set<String> scratchDirs() throws IOException {
-        try (var paths = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
-            return paths.map(path -> path.getFileName().toString())
-                    .filter(name -> name.startsWith("kse-layout-"))
-                    .collect(java.util.stream.Collectors.toSet());
-        }
     }
 }

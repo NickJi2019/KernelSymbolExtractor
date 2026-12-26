@@ -2,20 +2,16 @@ package io.github.nickji2019.kernelsymbolextractor.api.fact;
 
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
-import java.util.ArrayDeque;
-import java.util.Collections;
-import java.util.IdentityHashMap;
-import java.util.Iterator;
-import java.util.List;
-import java.util.Set;
+
+import java.util.*;
 
 /**
  * A query and its result used to explain another fact. Follow {@link #result()}
  * to inspect this dependency even if it was not requested as a top-level query.
  * An incomplete supporting result makes the enclosing result incomplete.
  *
- * @param <T> the supporting query's value type
- * @param query the supporting query
+ * @param <T>    the supporting query's value type
+ * @param query  the supporting query
  * @param result the corresponding result, including its own attempts and evidence
  */
 public record SupportingFact<T extends FactValue>(FactQuery<T> query, FactResult<T> result) {
@@ -42,7 +38,7 @@ public record SupportingFact<T extends FactValue>(FactQuery<T> query, FactResult
     }
 
     static <T> void validateAcyclicGraph(Iterable<? extends T> roots,
-            java.util.function.Function<T, ? extends Iterable<? extends T>> childrenOf) {
+                                         java.util.function.Function<T, ? extends Iterable<? extends T>> childrenOf) {
         Set<Object> visiting = Collections.newSetFromMap(new IdentityHashMap<>());
         IdentityHashMap<Object, Boolean> genericVisited = new IdentityHashMap<>();
         ArrayDeque<GenericFrame<T>> stack = new ArrayDeque<>();
@@ -68,13 +64,7 @@ public record SupportingFact<T extends FactValue>(FactQuery<T> query, FactResult
         }
     }
 
-    private static final class GenericFrame<T> {
-        final T node;
-        final Iterator<? extends T> children;
-        GenericFrame(T node, Iterator<? extends T> children) {
-            this.node = node;
-            this.children = children;
-        }
+    private record GenericFrame<T>(T node, Iterator<? extends T> children) {
     }
 
 }

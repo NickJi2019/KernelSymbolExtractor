@@ -14,8 +14,10 @@ internal class ElfFdtLocator(
         val end: Long get() = offset + fileSize
     }
 
-    internal data class Image(val elfClass: Int, val byteOrder: ByteOrder,
-        val segments: List<Segment>, val children: List<FdtSpan>)
+    internal data class Image(
+        val elfClass: Int, val byteOrder: ByteOrder,
+        val segments: List<Segment>, val children: List<FdtSpan>
+    )
 
     fun locate(): Image = locate(forPreparation = false)
 
@@ -33,7 +35,8 @@ internal class ElfFdtLocator(
                 throw ContainerMalformed("input.format_unsupported")
             if (source.size < 16L) throw ContainerMalformed("elf_fdt.header")
         } else if (source.size < ELF32_HEADER_SIZE ||
-            !source.bytes(0, ELF_MAGIC.size).contentEquals(ELF_MAGIC)) {
+            !source.bytes(0, ELF_MAGIC.size).contentEquals(ELF_MAGIC)
+        ) {
             throw ContainerMalformed("elf_fdt.header")
         }
 
@@ -58,7 +61,8 @@ internal class ElfFdtLocator(
 
         val minimumProgramEntrySize = if (elfClass == 1) ELF32_PROGRAM_SIZE else ELF64_PROGRAM_SIZE
         if (encodedProgramCount > 0 && programEntrySize < minimumProgramEntrySize ||
-            encodedProgramCount == 0 && programEntrySize != 0 && programEntrySize < minimumProgramEntrySize)
+            encodedProgramCount == 0 && programEntrySize != 0 && programEntrySize < minimumProgramEntrySize
+        )
             throw ContainerMalformed("elf_fdt.program_headers")
         val programCount = if (encodedProgramCount == PN_XNUM)
             extendedProgramCount(header, elfClass, order)
@@ -153,8 +157,10 @@ internal class ElfFdtLocator(
         return actualProgramCount
     }
 
-    private fun scanSegment(segment: Segment, children: MutableList<FdtSpan>,
-            forPreparation: Boolean) {
+    private fun scanSegment(
+        segment: Segment, children: MutableList<FdtSpan>,
+        forPreparation: Boolean
+    ) {
         val end = segment.end
         var blockStart = align4(segment.offset)
         while (blockStart < end) {
@@ -215,6 +221,7 @@ internal class ElfFdtLocator(
     private fun u32(buffer: ByteBuffer, offset: Int): Long = buffer.getInt(offset).toLong() and 0xffff_ffffL
     private fun be32(bytes: ByteArray): Long = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
         .int.toLong() and 0xffff_ffffL
+
     private fun readBe32(bytes: ByteArray, offset: Int): Long =
         ByteBuffer.wrap(bytes, offset, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xffff_ffffL
 

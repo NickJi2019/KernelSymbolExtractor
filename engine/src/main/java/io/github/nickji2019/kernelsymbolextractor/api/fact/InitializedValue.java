@@ -4,9 +4,12 @@ import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import java.util.List;
 
-/** Static bytes interpreted only under their BTF layout. */
+/**
+ * Static bytes interpreted only under their BTF layout.
+ */
 public sealed interface InitializedValue permits InitializedValue.IntegerValue,
         InitializedValue.PointerValue, InitializedValue.ArrayValue, InitializedValue.StructValue {
     record IntegerValue(UInt64 bits, int widthBits, boolean signed) implements InitializedValue {
@@ -18,6 +21,7 @@ public sealed interface InitializedValue permits InitializedValue.IntegerValue,
                 throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "bits");
         }
     }
+
     record PointerValue(UInt64 bits, AddressSpace space) implements InitializedValue {
         public PointerValue {
             ModelSupport.require(bits, "bits");
@@ -25,6 +29,7 @@ public sealed interface InitializedValue permits InitializedValue.IntegerValue,
                 throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "space");
         }
     }
+
     record ArrayValue(LayoutType elementType, List<InitializedValue> elements) implements InitializedValue {
         public ArrayValue {
             ModelSupport.require(elementType, "elementType");
@@ -38,16 +43,35 @@ public sealed interface InitializedValue permits InitializedValue.IntegerValue,
                     throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "elements");
             }
         }
-        @Override public boolean equals(Object other) { return SupportStructure.graphEquals(this, other); }
-        @Override public int hashCode() { return SupportStructure.graphHash(this, () -> {}); }
+
+        @Override
+        public boolean equals(Object other) {
+            return SupportStructure.graphEquals(this, other);
+        }
+
+        @Override
+        public int hashCode() {
+            return SupportStructure.graphHash(this, () -> {
+            });
+        }
     }
+
     record StructValue(String typeName, UInt64 byteSize, List<MemberResult> members) implements InitializedValue {
         public StructValue {
             ModelSupport.requireString(typeName, "typeName");
             ModelSupport.require(byteSize, "byteSize");
             members = ModelSupport.copyList(members, "members");
         }
-        @Override public boolean equals(Object other) { return SupportStructure.graphEquals(this, other); }
-        @Override public int hashCode() { return SupportStructure.graphHash(this, () -> {}); }
+
+        @Override
+        public boolean equals(Object other) {
+            return SupportStructure.graphEquals(this, other);
+        }
+
+        @Override
+        public int hashCode() {
+            return SupportStructure.graphHash(this, () -> {
+            });
+        }
     }
 }

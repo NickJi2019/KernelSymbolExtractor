@@ -2,9 +2,12 @@ package io.github.nickji2019.kernelsymbolextractor.api.fact;
 
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 
-/** Built-in provider-to-probe capability relation and evidence-family metadata. */
+/**
+ * Built-in provider-to-probe capability relation and evidence-family metadata.
+ */
 public final class ProviderProbeCatalog {
-    private ProviderProbeCatalog() {}
+    private ProviderProbeCatalog() {
+    }
 
     public static boolean accepts(ProviderKind kind, ProbeSpec probe) {
         ModelSupport.require(kind, "kind");

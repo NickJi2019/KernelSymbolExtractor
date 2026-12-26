@@ -3,6 +3,7 @@ package io.github.nickji2019.kernelsymbolextractor.api.btf;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
+
 import java.nio.ByteBuffer;
 
 /**
@@ -16,16 +17,7 @@ import java.nio.ByteBuffer;
  * @hidden
  */
 public final class BtfDataFillBridge {
-    private BtfDataFillBridge() {}
-
-    /**
-     * Supplies one exact, read-only chunk from the requested table range.
-     *
-     * @hidden
-     */
-    @FunctionalInterface
-    public interface ChunkReader {
-        ByteChunk readFully(long offset, int length);
+    private BtfDataFillBridge() {
     }
 
     /**
@@ -33,10 +25,10 @@ public final class BtfDataFillBridge {
      *
      * @param length complete table length, from 1 through {@link BtfData#MAX_BYTES}
      * @param reader synchronous source of exact chunks, each no larger than
-     *                {@link ByteChunk#MAX_BYTES}
+     *               {@link ByteChunk#MAX_BYTES}
      * @return immutable table backed by the filled buffer
      * @throws ModelConstructionException for a null reader or invalid length
-     * @throws RuntimeException if the reader fails or returns an invalid chunk
+     * @throws RuntimeException           if the reader fails or returns an invalid chunk
      */
     public static BtfData copyFrom(int length, ChunkReader reader) {
         ChunkReader source = ModelSupport.require(reader, "reader");
@@ -56,5 +48,15 @@ public final class BtfDataFillBridge {
         }
         owned.flip();
         return BtfData.fromOwnedBuffer(owned);
+    }
+
+    /**
+     * Supplies one exact, read-only chunk from the requested table range.
+     *
+     * @hidden
+     */
+    @FunctionalInterface
+    public interface ChunkReader {
+        ByteChunk readFully(long offset, int length);
     }
 }

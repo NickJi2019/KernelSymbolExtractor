@@ -2,7 +2,9 @@ package io.github.nickji2019.kernelsymbolextractor.api;
 
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 
-/** An immutable unsigned 64-bit value represented without a Kotlin runtime type. */
+/**
+ * An immutable unsigned 64-bit value represented without a Kotlin runtime type.
+ */
 public final class UInt64 implements Comparable<UInt64> {
     private final long bits;
 

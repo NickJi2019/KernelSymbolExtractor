@@ -2,45 +2,20 @@ package io.github.nickji2019.kernelsymbolextractor.internal.provider.symbol
 
 import io.github.nickji2019.kernelsymbolextractor.KernelResources
 import io.github.nickji2019.kernelsymbolextractor.LegacySymbolOracle
-import io.github.nickji2019.kernelsymbolextractor.PreparedAnalyzerTestSupport;
+import io.github.nickji2019.kernelsymbolextractor.PreparedAnalyzerTestSupport
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome
 import io.github.nickji2019.kernelsymbolextractor.api.FailureStage
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceFamily
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactReport
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactScope
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*
 import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord
-import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource
-import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
-import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfSymbolTable
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResourcesAccess
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolCategory
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolFilter
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolNeighborDirection
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolRecord
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.*
 import io.github.nickji2019.kernelsymbolextractor.internal.TestFixtures
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.lang.management.ManagementFactory
@@ -50,11 +25,8 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
-import java.util.Optional
+import java.util.*
 import java.util.concurrent.atomic.AtomicInteger
-import org.junit.jupiter.api.Assertions.*
-import org.junit.jupiter.api.Assumptions.assumeTrue
-import org.junit.jupiter.api.Test
 
 internal class SymbolRecordQueryTest {
     private val policy = VerificationPolicy.RequireIndependentFamilies(1)
@@ -63,8 +35,11 @@ internal class SymbolRecordQueryTest {
         is SymbolInput.SystemMap -> KernelInput.systemMap(source())
         is SymbolInput.KallsymsText -> KernelInput.kallsymsText(source(), declaredSpace())
         is SymbolInput.ProcKallsyms -> KernelInput.procKallsyms(source())
-        is SymbolInput.AndroidBoot -> KernelInput.androidBoot(source(), BtfTarget.AARCH64_LE,
-            UInt64.fromBits(0))
+        is SymbolInput.AndroidBoot -> KernelInput.androidBoot(
+            source(), BtfTarget.AARCH64_LE,
+            UInt64.fromBits(0)
+        )
+
         is SymbolInput.Arm64Image -> KernelInput.arm64Image(source(), BtfTarget.AARCH64_LE)
         is SymbolInput.Vmlinux -> KernelInput.vmlinux(source(), BtfTarget.AARCH64_LE)
     }
@@ -73,8 +48,9 @@ internal class SymbolRecordQueryTest {
         val pools = ManagementFactory.getMemoryPoolMXBeans().filter { it.type == MemoryType.HEAP }
         pools.forEach { it.resetPeakUsage() }
         val result = action()
-        println("e3a-scan-peak label=$label heapPoolPeakUsedBytes=" +
-            pools.sumOf { it.peakUsage.used })
+        println(
+            "e3a-scan-peak label=$label heapPoolPeakUsedBytes=" +
+                    pools.sumOf { it.peakUsage.used })
         return result
     }
 
@@ -89,7 +65,10 @@ internal class SymbolRecordQueryTest {
                 file.readFully(bytes)
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
             }
-            override fun close() { file.close() }
+
+            override fun close() {
+                file.close()
+            }
         }
     }
 
@@ -111,19 +90,28 @@ internal class SymbolRecordQueryTest {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    @Test fun exactFilterAndNeighborPreserveDistinctProbeIdentity() {
+    @Test
+    fun exactFilterAndNeighborPreserveDistinctProbeIdentity() {
         val rows = "1000 T _text\n1200 T foo\n1200 D bar\n1300 D target\n".toByteArray()
         val input = SymbolInput.SystemMap(TestFixtures.source(rows))
-        val function = FactQuery.symbol("foo", AddressSpace.STATIC_VIRTUAL,
-            SymbolFilter(Optional.of(SymbolCategory.FUNCTION), Optional.empty()), policy)
-        val data = FactQuery.symbol("foo", AddressSpace.STATIC_VIRTUAL,
-            SymbolFilter(Optional.of(SymbolCategory.DATA), Optional.empty()), policy)
-        val neighbor = FactQuery.SymbolNeighbor(FactScope.kernelImage(), UInt64.fromBits(0x1300),
+        val function = FactQuery.symbol(
+            "foo", AddressSpace.STATIC_VIRTUAL,
+            SymbolFilter(Optional.of(SymbolCategory.FUNCTION), Optional.empty()), policy
+        )
+        val data = FactQuery.symbol(
+            "foo", AddressSpace.STATIC_VIRTUAL,
+            SymbolFilter(Optional.of(SymbolCategory.DATA), Optional.empty()), policy
+        )
+        val neighbor = FactQuery.SymbolNeighbor(
+            FactScope.kernelImage(), UInt64.fromBits(0x1300),
             AddressSpace.STATIC_VIRTUAL, SymbolNeighborDirection.BEFORE,
-            SymbolFilter.any(), policy)
+            SymbolFilter.any(), policy
+        )
         val request = AnalysisRequest(listOf(function, data, neighbor))
-        val completed = assertInstanceOf(ExtractionOutcome.Completed::class.java,
-            LegacySymbolOracle.symbols().extract(request, input))
+        val completed = assertInstanceOf(
+            ExtractionOutcome.Completed::class.java,
+            LegacySymbolOracle.symbols().extract(request, input)
+        )
         val report = completed.report() as ProviderFactReport
         assertEquals(FactState.VALUE, report.result(function).state())
         assertEquals(FactState.NO_CANDIDATE, report.result(data).state())
@@ -132,20 +120,25 @@ internal class SymbolRecordQueryTest {
         assertEquals(listOf("bar", "foo"), value.aliases().map { it.name() })
     }
 
-    @Test fun textScanEmitsMatchesAndFinalReadyState() {
+    @Test
+    fun textScanEmitsMatchesAndFinalReadyState() {
         val rows = "1000 T _text\n1200 T ZeroCopy_Receive\n1300 D zerocopy_stats\n".toByteArray()
         val input = SymbolInput.SystemMap(TestFixtures.source(rows))
         val selection = SymbolSelection.AllFragments(listOf("zero", "COPY"), SymbolFilter.any())
         val records = ArrayList<KernelRecord>()
         val outcome = LegacySymbolOracle.scanSymbols(input, selection) { records += it }
         assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
-        assertEquals(listOf("ZeroCopy_Receive", "zerocopy_stats"),
+        assertEquals(
+            listOf("ZeroCopy_Receive", "zerocopy_stats"),
             records.filterIsInstance<KernelRecord.SymbolMatch>().map { it.record().name() })
-        assertEquals(SourceState.READY,
-            records.filterIsInstance<KernelRecord.SourceEnd>().single().state())
+        assertEquals(
+            SourceState.READY,
+            records.filterIsInstance<KernelRecord.SourceEnd>().single().state()
+        )
     }
 
-    @Test fun textScanAcceptsMoreThanOldSourceAndRecordLimits() {
+    @Test
+    fun textScanAcceptsMoreThanOldSourceAndRecordLimits() {
         val first = "1000 T target\n".toByteArray()
         val row = ("1000 T filler" + "x".repeat(57) + "\n").toByteArray()
         val repeats = 1_000_001L
@@ -162,46 +155,59 @@ internal class SymbolRecordQueryTest {
                     for (i in bytes.indices) {
                         val at = offset + i
                         bytes[i] = if (at < first.size) first[at.toInt()]
-                            else row[((at - first.size) % row.size).toInt()]
+                        else row[((at - first.size) % row.size).toInt()]
                     }
                     return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                 }
-                override fun close() { closes.incrementAndGet() }
+
+                override fun close() {
+                    closes.incrementAndGet()
+                }
             }
         }
         var matches = 0
         var terminal: KernelRecord.SourceEnd? = null
-        val result = measured("text_over_old_limits") { LegacySymbolOracle.scanSymbols(
-            SymbolInput.SystemMap(source),
-            SymbolSelection.ExactName("target", SymbolFilter.any())) { event ->
-            if (event is KernelRecord.SymbolMatch) matches++
-            if (event is KernelRecord.SourceEnd) terminal = event
-        } }
-        assertInstanceOf(ExtractionOutcome.Completed::class.java, result,
+        val result = measured("text_over_old_limits") {
+            LegacySymbolOracle.scanSymbols(
+                SymbolInput.SystemMap(source),
+                SymbolSelection.ExactName("target", SymbolFilter.any())
+            ) { event ->
+                if (event is KernelRecord.SymbolMatch) matches++
+                if (event is KernelRecord.SourceEnd) terminal = event
+            }
+        }
+        assertInstanceOf(
+            ExtractionOutcome.Completed::class.java, result,
             if (result is ExtractionOutcome.Failed)
                 "${result.stage()} ${result.failure().detailCode().value()}"
-            else result.toString())
+            else result.toString()
+        )
         assertEquals(1, matches)
         assertEquals(SourceState.READY, terminal!!.state())
         assertEquals(1, closes.get())
         assertTrue(largestRead.get() <= 65_536)
     }
 
-    @Test fun textScanAcceptsLongValidLineAndConstantTextAnchorState() {
+    @Test
+    fun textScanAcceptsLongValidLineAndConstantTextAnchorState() {
         val longName = "x".repeat(4097)
         val rows = "1000 T _text\n1000 T _text\n1200 T $longName\n1300 T target\n"
         val matches = ArrayList<KernelRecord.SymbolMatch>()
         val result = LegacySymbolOracle.scanSymbols(
             SymbolInput.SystemMap(TestFixtures.source(rows.toByteArray())),
-            SymbolSelection.Neighbor(UInt64.fromBits(0x250), AddressSpace.TEXT_RELATIVE,
-                SymbolNeighborDirection.BEFORE, SymbolFilter.any())) { event ->
+            SymbolSelection.Neighbor(
+                UInt64.fromBits(0x250), AddressSpace.TEXT_RELATIVE,
+                SymbolNeighborDirection.BEFORE, SymbolFilter.any()
+            )
+        ) { event ->
             if (event is KernelRecord.SymbolMatch) matches += event
         }
         assertInstanceOf(ExtractionOutcome.Completed::class.java, result)
         assertEquals(listOf(longName), matches.map { it.record().name() })
     }
 
-    @Test fun elfScanAcceptsLargeSymtabStringTableAndName() {
+    @Test
+    fun elfScanAcceptsLargeSymtabStringTableAndName() {
         val name = "symbol_" + "x".repeat(4097)
         val symbolCount = 1_000_002L
         val symbolOffset = 320L
@@ -226,8 +232,10 @@ internal class SymbolRecordQueryTest {
         ByteBuffer.wrap(symbol).order(ByteOrder.LITTLE_ENDIAN)
             .putInt(0, 1).put(4, 2).putShort(6, 3).putLong(8, 0x1234)
         val string = ("\u0000" + name + "\u0000").toByteArray()
-        val segments = listOf(0L to header, symbolOffset + 24L to symbol,
-            stringOffset to string)
+        val segments = listOf(
+            0L to header, symbolOffset + 24L to symbol,
+            stringOffset to string
+        )
         val source = ArtifactSource {
             object : ArtifactSource.ReadLease {
                 override fun size() = stringOffset + stringSize
@@ -236,31 +244,40 @@ internal class SymbolRecordQueryTest {
                     for ((start, segment) in segments) {
                         val from = maxOf(start, offset)
                         val until = minOf(start + segment.size, offset + length)
-                        if (from < until) System.arraycopy(segment, (from - start).toInt(),
-                            bytes, (from - offset).toInt(), (until - from).toInt())
+                        if (from < until) System.arraycopy(
+                            segment, (from - start).toInt(),
+                            bytes, (from - offset).toInt(), (until - from).toInt()
+                        )
                     }
                     return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                 }
+
                 override fun close() {}
             }
         }
         var found: SymbolRecord? = null
         var end: KernelRecord.SourceEnd? = null
-        val result = measured("elf_over_old_limits") { LegacySymbolOracle.scanSymbols(
-            SymbolInput.Vmlinux(source),
-            SymbolSelection.ExactName(name, SymbolFilter.any())) { event ->
-            if (event is KernelRecord.SymbolMatch) found = event.record()
-            if (event is KernelRecord.SourceEnd) end = event
-        } }
-        assertInstanceOf(ExtractionOutcome.Completed::class.java, result,
+        val result = measured("elf_over_old_limits") {
+            LegacySymbolOracle.scanSymbols(
+                SymbolInput.Vmlinux(source),
+                SymbolSelection.ExactName(name, SymbolFilter.any())
+            ) { event ->
+                if (event is KernelRecord.SymbolMatch) found = event.record()
+                if (event is KernelRecord.SourceEnd) end = event
+            }
+        }
+        assertInstanceOf(
+            ExtractionOutcome.Completed::class.java, result,
             if (result is ExtractionOutcome.Failed) result.failure().detailCode().value()
-            else result.toString())
+            else result.toString()
+        )
         assertEquals(name, found?.name())
         assertEquals(0x1234L, found?.address()?.toBits())
         assertEquals(SourceState.READY, end?.state())
     }
 
-    @Test fun elfScanAcceptsExtendedSectionCountBeyondOldLimit() {
+    @Test
+    fun elfScanAcceptsExtendedSectionCountBeyondOldLimit() {
         val sections = 65_537
         val symbolOffset = 64 + sections * 64
         val stringOffset = symbolOffset + 48
@@ -285,22 +302,25 @@ internal class SymbolRecordQueryTest {
         var found: SymbolRecord? = null
         val result = LegacySymbolOracle.scanSymbols(
             SymbolInput.Vmlinux(TestFixtures.source(bytes)),
-            SymbolSelection.ExactName("target", SymbolFilter.any())) { event ->
+            SymbolSelection.ExactName("target", SymbolFilter.any())
+        ) { event ->
             if (event is KernelRecord.SymbolMatch) found = event.record()
         }
         assertInstanceOf(ExtractionOutcome.Completed::class.java, result)
         assertEquals(0x1234L, found?.address()?.toBits())
     }
 
-    @Test fun lateReadAndRecoverableAllocationKeepDistinctTerminals() {
+    @Test
+    fun lateReadAndRecoverableAllocationKeepDistinctTerminals() {
         val prefix = "1000 T target\n".toByteArray()
         val row = "1000 T filler\n".toByteArray()
         val firstBlock = ByteArray(65_536) { at ->
             if (at < prefix.size) prefix[at]
             else row[(at - prefix.size) % row.size]
         }
+
         fun scan(allocation: Boolean, badClose: Boolean): Pair<ExtractionOutcome<AnalysisSummary>,
-            List<KernelRecord>> {
+                List<KernelRecord>> {
             val events = ArrayList<KernelRecord>()
             val source = ArtifactSource {
                 object : ArtifactSource.ReadLease {
@@ -312,57 +332,80 @@ internal class SymbolRecordQueryTest {
                         }
                         return ByteChunk.copyOf(ByteBuffer.wrap(firstBlock).asReadOnlyBuffer())
                     }
+
                     override fun close() {
                         if (badClose) throw IOException("synthetic close")
                     }
                 }
             }
-            return LegacySymbolOracle.scanSymbols(SymbolInput.SystemMap(source),
-                SymbolSelection.ExactName("target", SymbolFilter.any())) { events += it } to events
+            return LegacySymbolOracle.scanSymbols(
+                SymbolInput.SystemMap(source),
+                SymbolSelection.ExactName("target", SymbolFilter.any())
+            ) { events += it } to events
         }
         val (readFailure, readEvents) = scan(false, false)
         assertInstanceOf(ExtractionOutcome.Completed::class.java, readFailure)
         assertEquals(1, readEvents.filterIsInstance<KernelRecord.SymbolMatch>().size)
-        assertEquals(SourceState.READ_FAILED,
-            readEvents.filterIsInstance<KernelRecord.SourceEnd>().single().state())
+        assertEquals(
+            SourceState.READ_FAILED,
+            readEvents.filterIsInstance<KernelRecord.SourceEnd>().single().state()
+        )
         val (allocation, allocationEvents) = scan(true, false)
-        assertEquals(FailureStage.RESOURCE,
-            assertInstanceOf(ExtractionOutcome.Failed::class.java, allocation).stage())
+        assertEquals(
+            FailureStage.RESOURCE,
+            assertInstanceOf(ExtractionOutcome.Failed::class.java, allocation).stage()
+        )
         assertEquals(1, allocationEvents.filterIsInstance<KernelRecord.SymbolMatch>().size)
         assertTrue(allocationEvents.none { it is KernelRecord.SourceEnd })
         val (cleanup, _) = scan(true, true)
-        assertEquals(FailureStage.CLEANUP,
-            assertInstanceOf(ExtractionOutcome.Failed::class.java, cleanup).stage())
+        assertEquals(
+            FailureStage.CLEANUP,
+            assertInstanceOf(ExtractionOutcome.Failed::class.java, cleanup).stage()
+        )
     }
 
-    @Test fun cleanupOverridesSinkFailureAndInterruption() {
+    @Test
+    fun cleanupOverridesSinkFailureAndInterruption() {
         val bytes = "1000 T target\n".toByteArray()
         fun source(): ArtifactSource = ArtifactSource {
             object : ArtifactSource.ReadLease {
                 override fun size() = bytes.size.toLong()
                 override fun readFully(offset: Long, length: Int): ByteChunk =
-                    ByteChunk.copyOf(ByteBuffer.wrap(bytes, offset.toInt(), length)
-                        .asReadOnlyBuffer())
+                    ByteChunk.copyOf(
+                        ByteBuffer.wrap(bytes, offset.toInt(), length)
+                            .asReadOnlyBuffer()
+                    )
+
                 override fun close(): Unit = throw IOException("synthetic close")
             }
         }
+
         val selected = SymbolSelection.ExactName("target", SymbolFilter.any())
-        val sinkFailure = LegacySymbolOracle.scanSymbols(SymbolInput.SystemMap(source()),
-            selected) { event ->
+        val sinkFailure = LegacySymbolOracle.scanSymbols(
+            SymbolInput.SystemMap(source()),
+            selected
+        ) { event ->
             if (event is KernelRecord.SymbolMatch) throw IllegalStateException("synthetic sink")
         }
-        assertEquals(FailureStage.CLEANUP,
-            assertInstanceOf(ExtractionOutcome.Failed::class.java, sinkFailure).stage())
+        assertEquals(
+            FailureStage.CLEANUP,
+            assertInstanceOf(ExtractionOutcome.Failed::class.java, sinkFailure).stage()
+        )
         val interruption = try {
             LegacySymbolOracle.scanSymbols(SymbolInput.SystemMap(source()), selected) { event ->
                 if (event is KernelRecord.SymbolMatch) Thread.currentThread().interrupt()
             }
-        } finally { Thread.interrupted() }
-        assertEquals(FailureStage.CLEANUP,
-            assertInstanceOf(ExtractionOutcome.Failed::class.java, interruption).stage())
+        } finally {
+            Thread.interrupted()
+        }
+        assertEquals(
+            FailureStage.CLEANUP,
+            assertInstanceOf(ExtractionOutcome.Failed::class.java, interruption).stage()
+        )
     }
 
-    @Test fun relativeNeighborHandlesMillionRepeatedOrConflictingTextAnchors() {
+    @Test
+    fun relativeNeighborHandlesMillionRepeatedOrConflictingTextAnchors() {
         val row = "00001000 T _text\n".toByteArray()
         val finalRow = "00001200 D target\n".toByteArray()
         val repetitions = 1_000_001L
@@ -386,6 +429,7 @@ internal class SymbolRecordQueryTest {
                     }
                     return ByteChunk.copyOf(ByteBuffer.wrap(result).asReadOnlyBuffer())
                 }
+
                 override fun close() {}
             }
         }
@@ -394,27 +438,37 @@ internal class SymbolRecordQueryTest {
             var end: KernelRecord.SourceEnd? = null
             val outcome = LegacySymbolOracle.scanSymbols(
                 SymbolInput.SystemMap(source(distinct)),
-                SymbolSelection.Neighbor(UInt64.fromBits(0x300), AddressSpace.TEXT_RELATIVE,
+                SymbolSelection.Neighbor(
+                    UInt64.fromBits(0x300), AddressSpace.TEXT_RELATIVE,
                     SymbolNeighborDirection.BEFORE,
-                    SymbolFilter(Optional.of(SymbolCategory.DATA), Optional.empty()))) { event ->
+                    SymbolFilter(Optional.of(SymbolCategory.DATA), Optional.empty())
+                )
+            ) { event ->
                 if (event is KernelRecord.SymbolMatch) matches += event.record()
                 if (event is KernelRecord.SourceEnd) end = event
             }
             assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
-            assertEquals(if (distinct) SourceState.SYMBOL_ABSENT else SourceState.READY,
-                end!!.state())
-            assertEquals(if (distinct) emptyList<String>() else listOf("target"),
+            assertEquals(
+                if (distinct) SourceState.SYMBOL_ABSENT else SourceState.READY,
+                end!!.state()
+            )
+            assertEquals(
+                if (distinct) emptyList<String>() else listOf("target"),
                 matches.map { it.name() })
         }
     }
 
-    @Test fun textRelativeNeighborUsesUniqueTextAnchorAndReturnsRawRecord() {
+    @Test
+    fun textRelativeNeighborUsesUniqueTextAnchorAndReturnsRawRecord() {
         val rows = "1000 T _text\n1200 T before\n1300 T exact\n1400 T after\n".toByteArray()
         val records = ArrayList<KernelRecord>()
         val outcome = LegacySymbolOracle.scanSymbols(
             SymbolInput.SystemMap(TestFixtures.source(rows)),
-            SymbolSelection.Neighbor(UInt64.fromBits(0x300), AddressSpace.TEXT_RELATIVE,
-                SymbolNeighborDirection.BEFORE, SymbolFilter.any())) { records += it }
+            SymbolSelection.Neighbor(
+                UInt64.fromBits(0x300), AddressSpace.TEXT_RELATIVE,
+                SymbolNeighborDirection.BEFORE, SymbolFilter.any()
+            )
+        ) { records += it }
         assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
         val match = records.filterIsInstance<KernelRecord.SymbolMatch>().single().record()
         assertEquals("before", match.name())
@@ -422,35 +476,51 @@ internal class SymbolRecordQueryTest {
         assertEquals(AddressSpace.STATIC_VIRTUAL, match.addressSpace())
     }
 
-    @Test fun neighborUsesUnsignedStrictOrderAndCategoryBeforeSelection() {
+    @Test
+    fun neighborUsesUnsignedStrictOrderAndCategoryBeforeSelection() {
         val rows = "1 T low\n7fffffffffffffff T middle\nfffffffffffffffe D near\n".toByteArray()
         val input = SymbolInput.SystemMap(TestFixtures.source(rows))
         val records = ArrayList<KernelRecord.SymbolMatch>()
-        val outcome = LegacySymbolOracle.scanSymbols(input,
-            SymbolSelection.Neighbor(UInt64.fromBits(-1L), AddressSpace.STATIC_VIRTUAL,
+        val outcome = LegacySymbolOracle.scanSymbols(
+            input,
+            SymbolSelection.Neighbor(
+                UInt64.fromBits(-1L), AddressSpace.STATIC_VIRTUAL,
                 SymbolNeighborDirection.BEFORE,
-                SymbolFilter(Optional.of(SymbolCategory.FUNCTION), Optional.empty()))) { record ->
+                SymbolFilter(Optional.of(SymbolCategory.FUNCTION), Optional.empty())
+            )
+        ) { record ->
             if (record is KernelRecord.SymbolMatch) records += record
         }
         assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
         assertEquals(listOf("middle"), records.map { it.record().name() })
     }
 
-    @Test fun unorderedAliasesAndMultipleTargetsKeepIndependentNeighborResults() {
+    @Test
+    fun unorderedAliasesAndMultipleTargetsKeepIndependentNeighborResults() {
         val rows = ("300 D data\n200 T beta\n100 T _text\n" +
-            "200 T alpha\n0 T redacted\n").toByteArray()
-        val before = FactQuery.SymbolNeighbor(FactScope.kernelImage(), UInt64.fromBits(0x250),
+                "200 T alpha\n0 T redacted\n").toByteArray()
+        val before = FactQuery.SymbolNeighbor(
+            FactScope.kernelImage(), UInt64.fromBits(0x250),
             AddressSpace.STATIC_VIRTUAL, SymbolNeighborDirection.BEFORE,
-            SymbolFilter.any(), policy)
-        val after = FactQuery.SymbolNeighbor(FactScope.kernelImage(), UInt64.fromBits(0x250),
+            SymbolFilter.any(), policy
+        )
+        val after = FactQuery.SymbolNeighbor(
+            FactScope.kernelImage(), UInt64.fromBits(0x250),
             AddressSpace.STATIC_VIRTUAL, SymbolNeighborDirection.AFTER,
-            SymbolFilter.any(), policy)
-        val filtered = FactQuery.SymbolNeighbor(FactScope.kernelImage(), UInt64.fromBits(0x200),
+            SymbolFilter.any(), policy
+        )
+        val filtered = FactQuery.SymbolNeighbor(
+            FactScope.kernelImage(), UInt64.fromBits(0x200),
             AddressSpace.STATIC_VIRTUAL, SymbolNeighborDirection.BEFORE,
-            SymbolFilter(Optional.of(SymbolCategory.DATA), Optional.empty()), policy)
-        val report = assertInstanceOf(ExtractionOutcome.Completed::class.java,
-            LegacySymbolOracle.symbols().extract(AnalysisRequest(listOf(before, after, filtered)),
-                SymbolInput.SystemMap(TestFixtures.source(rows)))).report() as ProviderFactReport
+            SymbolFilter(Optional.of(SymbolCategory.DATA), Optional.empty()), policy
+        )
+        val report = assertInstanceOf(
+            ExtractionOutcome.Completed::class.java,
+            LegacySymbolOracle.symbols().extract(
+                AnalysisRequest(listOf(before, after, filtered)),
+                SymbolInput.SystemMap(TestFixtures.source(rows))
+            )
+        ).report() as ProviderFactReport
         val previous = report.result(before).candidates().single().value()
         assertEquals(0x200L, previous.address().toBits())
         assertEquals(listOf("alpha", "beta"), previous.aliases().map { it.name() })
@@ -458,39 +528,61 @@ internal class SymbolRecordQueryTest {
         assertEquals(FactState.NO_CANDIDATE, report.result(filtered).state())
     }
 
-    @Test fun missingTextAnchorDoesNotProduceRelativeNeighbor() {
+    @Test
+    fun missingTextAnchorDoesNotProduceRelativeNeighbor() {
         val rows = "1200 T before\n1300 T after\n".toByteArray()
         val records = ArrayList<KernelRecord>()
         val outcome = LegacySymbolOracle.scanSymbols(
             SymbolInput.SystemMap(TestFixtures.source(rows)),
-            SymbolSelection.Neighbor(UInt64.fromBits(0x300), AddressSpace.TEXT_RELATIVE,
-                SymbolNeighborDirection.BEFORE, SymbolFilter.any())) { records += it }
+            SymbolSelection.Neighbor(
+                UInt64.fromBits(0x300), AddressSpace.TEXT_RELATIVE,
+                SymbolNeighborDirection.BEFORE, SymbolFilter.any()
+            )
+        ) { records += it }
         assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
         assertTrue(records.none { it is KernelRecord.SymbolMatch })
-        assertEquals(SourceState.SYMBOL_ABSENT,
-            records.filterIsInstance<KernelRecord.SourceEnd>().single().state())
+        assertEquals(
+            SourceState.SYMBOL_ABSENT,
+            records.filterIsInstance<KernelRecord.SourceEnd>().single().state()
+        )
     }
 
-    @Test fun malformedLaterRecordInvalidatesEarlierMatch() {
-        val input = SymbolInput.SystemMap(TestFixtures.source(
-            "1000 T _text\n1200 T target\nnot a symbol\n".toByteArray()))
+    @Test
+    fun malformedLaterRecordInvalidatesEarlierMatch() {
+        val input = SymbolInput.SystemMap(
+            TestFixtures.source(
+                "1000 T _text\n1200 T target\nnot a symbol\n".toByteArray()
+            )
+        )
         val records = ArrayList<KernelRecord>()
-        val outcome = LegacySymbolOracle.scanSymbols(input,
-            SymbolSelection.ExactName("target", SymbolFilter.any())) { records += it }
+        val outcome = LegacySymbolOracle.scanSymbols(
+            input,
+            SymbolSelection.ExactName("target", SymbolFilter.any())
+        ) { records += it }
         assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
         assertEquals(1, records.filterIsInstance<KernelRecord.SymbolMatch>().size)
-        assertEquals(SourceState.SOURCE_CORRUPT,
-            records.filterIsInstance<KernelRecord.SourceEnd>().single().state())
-        assertEquals(ProviderTerminalState.FAILED,
-            records.filterIsInstance<KernelRecord.ProviderEnd>().single().terminal())
+        assertEquals(
+            SourceState.SOURCE_CORRUPT,
+            records.filterIsInstance<KernelRecord.SourceEnd>().single().state()
+        )
+        assertEquals(
+            ProviderTerminalState.FAILED,
+            records.filterIsInstance<KernelRecord.ProviderEnd>().single().terminal()
+        )
     }
 
-    @Test fun sinkFailureHasNoSummaryAndClosesSource() {
+    @Test
+    fun sinkFailureHasNoSummaryAndClosesSource() {
         val closes = AtomicInteger()
-        val input = SymbolInput.SystemMap(TestFixtures.source(
-            "1000 T _text\n1200 T target\n".toByteArray(), closes = closes))
-        val outcome = LegacySymbolOracle.scanSymbols(input,
-            SymbolSelection.ExactName("target", SymbolFilter.any())) { record ->
+        val input = SymbolInput.SystemMap(
+            TestFixtures.source(
+                "1000 T _text\n1200 T target\n".toByteArray(), closes = closes
+            )
+        )
+        val outcome = LegacySymbolOracle.scanSymbols(
+            input,
+            SymbolSelection.ExactName("target", SymbolFilter.any())
+        ) { record ->
             if (record is KernelRecord.SymbolMatch) throw IllegalStateException("sink")
         }
         assertInstanceOf(ExtractionOutcome.Failed::class.java, outcome)
@@ -498,28 +590,40 @@ internal class SymbolRecordQueryTest {
     }
 
     private fun directAndAnalyzer(request: AnalysisRequest, input: SymbolInput):
-        Pair<ProviderFactReport, CombinedFactReport> {
+            Pair<ProviderFactReport, CombinedFactReport> {
         val directOutcome = LegacySymbolOracle.symbols().extract(request, input)
-        val direct = assertInstanceOf(ExtractionOutcome.Completed::class.java,
-            directOutcome).report() as ProviderFactReport
-        val analyzerOutcome = PreparedAnalyzerTestSupport.analyze(request,
-            listOf(input.asKernelInput()), emptyList())
-        val analyzed = assertInstanceOf(ExtractionOutcome.Completed::class.java,
-            analyzerOutcome).report() as CombinedFactReport
+        val direct = assertInstanceOf(
+            ExtractionOutcome.Completed::class.java,
+            directOutcome
+        ).report() as ProviderFactReport
+        val analyzerOutcome = PreparedAnalyzerTestSupport.analyze(
+            request,
+            listOf(input.asKernelInput()), emptyList()
+        )
+        val analyzed = assertInstanceOf(
+            ExtractionOutcome.Completed::class.java,
+            analyzerOutcome
+        ).report() as CombinedFactReport
         return direct to analyzed
     }
 
     /** Compare fact meaning across independently assembled reports, then verify each graph's own edges. */
-    private fun <T : FactValue> assertSemanticParity(query: FactQuery<T>, direct: FactReport,
-        analyzed: FactReport, message: String = "") {
+    private fun <T : FactValue> assertSemanticParity(
+        query: FactQuery<T>, direct: FactReport,
+        analyzed: FactReport, message: String = ""
+    ) {
         val left = direct.result(query)
         val right = analyzed.result(query)
         assertEquals(left.state(), right.state(), message)
         assertEquals(left.complete(), right.complete(), message)
-        assertEquals(left.candidates().map { Triple(it.value(), it.evidenceLevel(), it.policySatisfied()) },
-            right.candidates().map { Triple(it.value(), it.evidenceLevel(), it.policySatisfied()) }, message)
-        assertEquals(left.attempts().map { it.state() to it.reason() },
-            right.attempts().map { it.state() to it.reason() }, message)
+        assertEquals(
+            left.candidates().map { Triple(it.value(), it.evidenceLevel(), it.policySatisfied()) },
+            right.candidates().map { Triple(it.value(), it.evidenceLevel(), it.policySatisfied()) }, message
+        )
+        assertEquals(
+            left.attempts().map { it.state() to it.reason() },
+            right.attempts().map { it.state() to it.reason() }, message
+        )
         assertEquals(left.diagnostics(), right.diagnostics(), message)
 
         fun verifyGraph(report: FactReport, result: FactResult<*>) {
@@ -534,12 +638,14 @@ internal class SymbolRecordQueryTest {
             result.candidates().flatMap { it.evidence() }.forEach { evidence ->
                 assertTrue(sources.any { it === evidence.source() }, message)
                 evidence.supports().forEach { support ->
-                    assertTrue(support.source().isEmpty() ||
-                        sources.any { it === support.source().get() } ||
-                        result.supportingFacts().any { fact ->
-                            fact.result().candidates().flatMap { it.evidence() }
-                                .any { nested -> nested.source() === support.source().get() }
-                        }, message)
+                    assertTrue(
+                        support.source().isEmpty ||
+                            sources.any { it === support.source().get() } ||
+                            result.supportingFacts().any { fact ->
+                                fact.result().candidates().flatMap { it.evidence() }
+                                    .any { nested -> nested.source() === support.source().get() }
+                            }, message
+                    )
                 }
             }
         }
@@ -618,9 +724,13 @@ internal class SymbolRecordQueryTest {
         return bytes
     }
 
-    @Test fun preparedElfFreezesButDoesNotExposeExtendedIndexSectionBytes() {
-        val prepared = KernelResources.prepare(KernelSource.elfVmlinux(
-            TestFixtures.source(elfWithExtendedSymbolIndex())))
+    @Test
+    fun preparedElfFreezesButDoesNotExposeExtendedIndexSectionBytes() {
+        val prepared = KernelResources.prepare(
+            KernelSource.elfVmlinux(
+                TestFixtures.source(elfWithExtendedSymbolIndex())
+            )
+        )
         val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, prepared)
         ready.resources().use { owner ->
             val table = assertInstanceOf(ElfSymbolTable::class.java, owner.resources().single())
@@ -629,18 +739,29 @@ internal class SymbolRecordQueryTest {
                 assertThrows(IllegalArgumentException::class.java) {
                     borrow.readElfCompanion(table, 4, 0, 4)
                 }
-            } finally { borrow.close() }
+            } finally {
+                borrow.close()
+            }
         }
     }
 
-    @Test fun textRelativeExactLookupKeepsAnchorSupportForDirectAndAnalyzer() {
+    @Test
+    fun textRelativeExactLookupKeepsAnchorSupportForDirectAndAnalyzer() {
         val query = FactQuery.symbol("target", AddressSpace.TEXT_RELATIVE, SymbolFilter.any(), policy)
         val request = AnalysisRequest(listOf(query))
         val cases = listOf<Pair<String, SymbolInput>>(
-            "text" to SymbolInput.SystemMap(TestFixtures.source(
-                "1000 T _text\n1200 T target\n".toByteArray())),
-            "elf" to SymbolInput.Vmlinux(TestFixtures.source(elfSymbols(
-                listOf("_text" to 0x1000L, "target" to 0x1200L)))),
+            "text" to SymbolInput.SystemMap(
+                TestFixtures.source(
+                    "1000 T _text\n1200 T target\n".toByteArray()
+                )
+            ),
+            "elf" to SymbolInput.Vmlinux(
+                TestFixtures.source(
+                    elfSymbols(
+                        listOf("_text" to 0x1000L, "target" to 0x1200L)
+                    )
+                )
+            ),
         )
         for ((label, input) in cases) {
             val (direct, analyzed) = directAndAnalyzer(request, input)
@@ -650,25 +771,41 @@ internal class SymbolRecordQueryTest {
             val address = candidate.value() as FactValue.AddressValue
             assertEquals(0x200L, address.value().toBits(), label)
             val anchorSupport = candidate.evidence().single().supports().single()
-            assertEquals(FactValue.AddressValue(UInt64.fromBits(0x1000),
-                AddressSpace.STATIC_VIRTUAL), anchorSupport.value(), label)
+            assertEquals(
+                FactValue.AddressValue(
+                    UInt64.fromBits(0x1000),
+                    AddressSpace.STATIC_VIRTUAL
+                ), anchorSupport.value(), label
+            )
             assertEquals(EvidenceFamily.SYMBOL_TABLE, anchorSupport.family(), label)
             assertSemanticParity(query, direct, analyzed, label)
         }
     }
 
-    @Test fun textRelativeExactLookupMissingOrConflictingAnchorIsUnavailable() {
+    @Test
+    fun textRelativeExactLookupMissingOrConflictingAnchorIsUnavailable() {
         val query = FactQuery.symbol("target", AddressSpace.TEXT_RELATIVE, SymbolFilter.any(), policy)
         val request = AnalysisRequest(listOf(query))
         val textInputs = listOf<SymbolInput>(
             SymbolInput.SystemMap(TestFixtures.source("1200 T target\n".toByteArray())),
-            SymbolInput.SystemMap(TestFixtures.source(
-                "1000 T _text\n1100 T _text\n1200 T target\n".toByteArray())),
+            SymbolInput.SystemMap(
+                TestFixtures.source(
+                    "1000 T _text\n1100 T _text\n1200 T target\n".toByteArray()
+                )
+            ),
         )
         val elfInputs = listOf<SymbolInput>(
             SymbolInput.Vmlinux(TestFixtures.source(elfSymbols(listOf("target" to 0x1200L)))),
-            SymbolInput.Vmlinux(TestFixtures.source(elfSymbols(listOf("_text" to 0x1000L,
-                "_text" to 0x1100L, "target" to 0x1200L)))),
+            SymbolInput.Vmlinux(
+                TestFixtures.source(
+                    elfSymbols(
+                        listOf(
+                            "_text" to 0x1000L,
+                            "_text" to 0x1100L, "target" to 0x1200L
+                        )
+                    )
+                )
+            ),
         )
         for (input in textInputs + elfInputs) {
             val (direct, analyzed) = directAndAnalyzer(request, input)
@@ -685,7 +822,8 @@ internal class SymbolRecordQueryTest {
         }
     }
 
-    @Test fun publicDirectAndAnalyzerKeepExtendedSymbolIndexUnsupported() {
+    @Test
+    fun publicDirectAndAnalyzerKeepExtendedSymbolIndexUnsupported() {
         val bytes = elfWithExtendedSymbolIndex()
         val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val sectionOffset = header.getLong(40).toInt()
@@ -702,8 +840,10 @@ internal class SymbolRecordQueryTest {
         assertEquals(4L, indexSection.getLong(56))
 
         val query = FactQuery.symbol("target", AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
-        val (direct, analyzed) = directAndAnalyzer(AnalysisRequest(listOf(query)),
-            SymbolInput.Vmlinux(TestFixtures.source(bytes)))
+        val (direct, analyzed) = directAndAnalyzer(
+            AnalysisRequest(listOf(query)),
+            SymbolInput.Vmlinux(TestFixtures.source(bytes))
+        )
         val provider = direct.attempts().single()
         val source = direct.sources().single()
         assertEquals(SourceState.FORMAT_UNSUPPORTED, source.state())
@@ -714,7 +854,8 @@ internal class SymbolRecordQueryTest {
         assertEquals(SourceState.FORMAT_UNSUPPORTED, analyzed.sources().single().state())
     }
 
-    @Test fun publicTextExtractAndAnalyzerPassOldByteRecordAndLineLimits() {
+    @Test
+    fun publicTextExtractAndAnalyzerPassOldByteRecordAndLineLimits() {
         val filler = "1000 T filler_" + "f".repeat(64) + "\n"
         for (recordCount in listOf(1_000_000L, 1_000_001L)) {
             val nameLength = if (recordCount == 1_000_000L) 4_089 else 4_090
@@ -740,32 +881,48 @@ internal class SymbolRecordQueryTest {
                         }
                         return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                     }
-                    override fun close() { closes.incrementAndGet() }
+
+                    override fun close() {
+                        closes.incrementAndGet()
+                    }
                 }
             }
-            val query = FactQuery.symbol(longName,
-                AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+            val query = FactQuery.symbol(
+                longName,
+                AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy
+            )
             val request = AnalysisRequest(listOf(query))
             val (direct, analyzed) = directAndAnalyzer(request, SymbolInput.SystemMap(source))
             val result = direct.result(query)
             assertTrue(result.usable(), "records=$recordCount")
-            assertEquals(FactValue.AddressValue(UInt64.fromBits(0x2000),
-                AddressSpace.STATIC_VIRTUAL), result.candidates().single().value(),
-                "records=$recordCount")
-            assertEquals(EvidenceLocation.ArtifactByteRange(UInt64.fromBits(fillerBytes),
-                UInt64.fromBits(target.size.toLong())),
+            assertEquals(
+                FactValue.AddressValue(
+                    UInt64.fromBits(0x2000),
+                    AddressSpace.STATIC_VIRTUAL
+                ), result.candidates().single().value(),
+                "records=$recordCount"
+            )
+            assertEquals(
+                EvidenceLocation.ArtifactByteRange(
+                    UInt64.fromBits(fillerBytes),
+                    UInt64.fromBits(target.size.toLong())
+                ),
                 result.candidates().single().evidence().single().location(),
-                "records=$recordCount")
+                "records=$recordCount"
+            )
             assertSemanticParity(query, direct, analyzed, "records=$recordCount")
-            assertEquals(UInt64.fromBits(totalSize),
+            assertEquals(
+                UInt64.fromBits(totalSize),
                 direct.sources().single().sourceByteCount(),
-                "records=$recordCount")
+                "records=$recordCount"
+            )
             assertEquals(2, opens.get(), "records=$recordCount")
             assertEquals(2, closes.get(), "records=$recordCount")
         }
     }
 
-    @Test fun publicTextExtractAndAnalyzerPassOldSourceByteLimit() {
+    @Test
+    fun publicTextExtractAndAnalyzerPassOldSourceByteLimit() {
         val oldSourceLimit = 512L * 1024 * 1024
         val rowSize = 4096
         val repetitions = oldSourceLimit / rowSize
@@ -791,29 +948,43 @@ internal class SymbolRecordQueryTest {
                         }
                         return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                     }
+
                     override fun close() {}
                 }
             }
-            val query = FactQuery.symbol(targetName,
-                AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+            val query = FactQuery.symbol(
+                targetName,
+                AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy
+            )
             val request = AnalysisRequest(listOf(query))
             val (direct, analyzed) = directAndAnalyzer(request, SymbolInput.SystemMap(source))
             assertTrue(direct.result(query).usable(), "sourceBytes=$totalSize")
-            assertEquals(FactValue.AddressValue(UInt64.fromBits(0x2000),
-                AddressSpace.STATIC_VIRTUAL), direct.result(query).candidates().single().value(),
-                "sourceBytes=$totalSize")
-            assertEquals(EvidenceLocation.ArtifactByteRange(UInt64.fromBits(targetOffset),
-                UInt64.fromBits(target.size.toLong())),
+            assertEquals(
+                FactValue.AddressValue(
+                    UInt64.fromBits(0x2000),
+                    AddressSpace.STATIC_VIRTUAL
+                ), direct.result(query).candidates().single().value(),
+                "sourceBytes=$totalSize"
+            )
+            assertEquals(
+                EvidenceLocation.ArtifactByteRange(
+                    UInt64.fromBits(targetOffset),
+                    UInt64.fromBits(target.size.toLong())
+                ),
                 direct.result(query).candidates().single().evidence().single().location(),
-                "sourceBytes=$totalSize")
+                "sourceBytes=$totalSize"
+            )
             assertSemanticParity(query, direct, analyzed, "sourceBytes=$totalSize")
-            assertEquals(UInt64.fromBits(totalSize),
+            assertEquals(
+                UInt64.fromBits(totalSize),
                 direct.sources().single().sourceByteCount(),
-                "sourceBytes=$totalSize")
+                "sourceBytes=$totalSize"
+            )
         }
     }
 
-    @Test fun publicTextExtractAndAnalyzerPassOldTextByteBoundaryAndPlusOne() {
+    @Test
+    fun publicTextExtractAndAnalyzerPassOldTextByteBoundaryAndPlusOne() {
         val oldTextLimit = 64L * 1024 * 1024
         val rowSize = 128
         val repetitions = oldTextLimit / rowSize
@@ -839,31 +1010,48 @@ internal class SymbolRecordQueryTest {
                         }
                         return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                     }
+
                     override fun close() {}
                 }
             }
-            val query = FactQuery.symbol(targetName,
-                AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+            val query = FactQuery.symbol(
+                targetName,
+                AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy
+            )
             val request = AnalysisRequest(listOf(query))
             val (direct, analyzed) = directAndAnalyzer(request, SymbolInput.SystemMap(source))
             assertTrue(direct.result(query).usable(), "sourceBytes=$totalSize")
-            assertEquals(FactValue.AddressValue(UInt64.fromBits(0x2000),
-                AddressSpace.STATIC_VIRTUAL), direct.result(query).candidates().single().value(),
-                "sourceBytes=$totalSize")
-            assertEquals(EvidenceLocation.ArtifactByteRange(UInt64.fromBits(targetOffset),
-                UInt64.fromBits(target.size.toLong())),
+            assertEquals(
+                FactValue.AddressValue(
+                    UInt64.fromBits(0x2000),
+                    AddressSpace.STATIC_VIRTUAL
+                ), direct.result(query).candidates().single().value(),
+                "sourceBytes=$totalSize"
+            )
+            assertEquals(
+                EvidenceLocation.ArtifactByteRange(
+                    UInt64.fromBits(targetOffset),
+                    UInt64.fromBits(target.size.toLong())
+                ),
                 direct.result(query).candidates().single().evidence().single().location(),
-                "sourceBytes=$totalSize")
+                "sourceBytes=$totalSize"
+            )
             assertSemanticParity(query, direct, analyzed, "sourceBytes=$totalSize")
-            assertEquals(UInt64.fromBits(totalSize),
+            assertEquals(
+                UInt64.fromBits(totalSize),
                 direct.sources().single().sourceByteCount(),
-                "sourceBytes=$totalSize")
+                "sourceBytes=$totalSize"
+            )
         }
     }
 
-    @Test fun publicElfExtractAndAnalyzerPassOldCountStringAndSourceLimits() {
-        data class Geometry(val sectionCount: Int, val symbolCount: Long,
-            val nameLength: Int, val stringSize: Long)
+    @Test
+    fun publicElfExtractAndAnalyzerPassOldCountStringAndSourceLimits() {
+        data class Geometry(
+            val sectionCount: Int, val symbolCount: Long,
+            val nameLength: Int, val stringSize: Long
+        )
+
         val oldStringLimit = 64L * 1024 * 1024
         val sourceSize = 512L * 1024 * 1024 + 1L
         val cases = listOf(
@@ -901,18 +1089,24 @@ internal class SymbolRecordQueryTest {
             val targetSymbol = ByteArray(24)
             ByteBuffer.wrap(targetSymbol).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(0, 1).put(4, 2).putShort(6, 3).putLong(8, 0x1234)
-            val segments = listOf(0L to headerBytes, sectionOffset to sectionHeaders,
-                symbolOffset + 24L to targetSymbol, stringOffset + 1L to stringBytes)
+            val segments = listOf(
+                0L to headerBytes, sectionOffset to sectionHeaders,
+                symbolOffset + 24L to targetSymbol, stringOffset + 1L to stringBytes
+            )
+
             fun rawBytes(offset: Long, length: Int): ByteArray {
                 val bytes = ByteArray(length)
                 for ((start, segment) in segments) {
                     val from = maxOf(start, offset)
                     val until = minOf(start + segment.size, offset + length)
-                    if (from < until) System.arraycopy(segment, (from - start).toInt(),
-                        bytes, (from - offset).toInt(), (until - from).toInt())
+                    if (from < until) System.arraycopy(
+                        segment, (from - start).toInt(),
+                        bytes, (from - offset).toInt(), (until - from).toInt()
+                    )
                 }
                 return bytes
             }
+
             val rawHeader = ByteBuffer.wrap(rawBytes(0, 64)).order(ByteOrder.LITTLE_ENDIAN)
             assertEquals(0x7f, rawHeader.get(0).toInt() and 0xff)
             assertEquals('E'.code, rawHeader.get(1).toInt())
@@ -950,8 +1144,10 @@ internal class SymbolRecordQueryTest {
             assertEquals(0x1234L, rawSymbol.getLong(8))
             val rawName = rawBytes(rawStringSection.getLong(24), longName.length + 2)
             assertEquals(0, rawName[0].toInt())
-            assertArrayEquals(longName.toByteArray(),
-                rawName.copyOfRange(1, 1 + longName.length))
+            assertArrayEquals(
+                longName.toByteArray(),
+                rawName.copyOfRange(1, 1 + longName.length)
+            )
             assertEquals(0, rawName.last().toInt())
             assertTrue(stringOffset + geometry.stringSize <= sourceSize)
 
@@ -960,21 +1156,32 @@ internal class SymbolRecordQueryTest {
                     override fun size() = sourceSize
                     override fun readFully(offset: Long, length: Int): ByteChunk =
                         ByteChunk.copyOf(ByteBuffer.wrap(rawBytes(offset, length)).asReadOnlyBuffer())
+
                     override fun close() {}
                 }
             }
-            val query = FactQuery.symbol(longName,
-                AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+            val query = FactQuery.symbol(
+                longName,
+                AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy
+            )
             val request = AnalysisRequest(listOf(query))
             val (direct, analyzed) = directAndAnalyzer(request, SymbolInput.Vmlinux(source))
             val result = direct.result(query)
             assertTrue(result.usable(), geometry.toString())
-            assertEquals(FactValue.AddressValue(UInt64.fromBits(rawSymbol.getLong(8)),
-                AddressSpace.STATIC_VIRTUAL), result.candidates().single().value(),
-                geometry.toString())
-            assertEquals(EvidenceLocation.ArtifactByteRange(UInt64.fromBits(rawSymbolOffset),
-                UInt64.fromBits(24)), result.candidates().single().evidence().single().location(),
-                geometry.toString())
+            assertEquals(
+                FactValue.AddressValue(
+                    UInt64.fromBits(rawSymbol.getLong(8)),
+                    AddressSpace.STATIC_VIRTUAL
+                ), result.candidates().single().value(),
+                geometry.toString()
+            )
+            assertEquals(
+                EvidenceLocation.ArtifactByteRange(
+                    UInt64.fromBits(rawSymbolOffset),
+                    UInt64.fromBits(24)
+                ), result.candidates().single().evidence().single().location(),
+                geometry.toString()
+            )
             assertSemanticParity(query, direct, analyzed, geometry.toString())
             val sourceReport = direct.sources().single()
             assertEquals(DetectedFormat.ELF, sourceReport.detectedFormat())
@@ -982,13 +1189,14 @@ internal class SymbolRecordQueryTest {
         }
     }
 
-    @Test fun publicDirectAndPreparedCallerFaultsKeepTheirTerminalOwners() {
+    @Test
+    fun publicDirectAndPreparedCallerFaultsKeepTheirTerminalOwners() {
         val query = FactQuery.symbol("target", AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
         val request = AnalysisRequest(listOf(query))
         val faults = listOf("open", "read", "contract", "oom", "cleanup", "oom_cleanup", "interrupt")
         for (inputKind in listOf("text", "elf")) {
             val content = if (inputKind == "text") "1000 T target\n".toByteArray()
-                else elfSymbols(listOf("target" to 0x1000L))
+            else elfSymbols(listOf("target" to 0x1000L))
             val inputFactory: (ArtifactSource) -> SymbolInput = if (inputKind == "text")
                 ({ SymbolInput.SystemMap(it) }) else ({ SymbolInput.Vmlinux(it) })
             for (fault in faults) {
@@ -1007,9 +1215,10 @@ internal class SymbolRecordQueryTest {
                             }
                             if (fault == "interrupt") Thread.currentThread().interrupt()
                             val bytes = if (fault == "contract") content.copyOf(length - 1)
-                                else content.copyOfRange(offset.toInt(), offset.toInt() + length)
+                            else content.copyOfRange(offset.toInt(), offset.toInt() + length)
                             return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                         }
+
                         override fun close() {
                             closes.incrementAndGet()
                             if (fault == "cleanup" || fault == "oom_cleanup")
@@ -1026,9 +1235,11 @@ internal class SymbolRecordQueryTest {
                     assertTrue(directReport.result(query).candidates().isEmpty(), label)
                 } else if (fault != "interrupt") {
                     val directFailure = assertInstanceOf(ExtractionOutcome.Failed::class.java, direct)
-                    assertEquals(if (fault == "cleanup" || fault == "oom_cleanup") FailureStage.CLEANUP
+                    assertEquals(
+                        if (fault == "cleanup" || fault == "oom_cleanup") FailureStage.CLEANUP
                         else if (fault == "oom") FailureStage.RESOURCE else FailureStage.COORDINATION,
-                        directFailure.stage(), label)
+                        directFailure.stage(), label
+                    )
                 }
                 val directInterruptPreserved = fault == "interrupt" && Thread.currentThread().isInterrupted
                 if (fault == "interrupt") Thread.interrupted()
@@ -1036,8 +1247,10 @@ internal class SymbolRecordQueryTest {
                 val callerInterruptPreserved = Thread.currentThread().isInterrupted
                 if (fault == "interrupt") Thread.interrupted()
                 assertEquals(2, opens.get(), label)
-                assertEquals(if (fault == "open") 0 else if (fault == "cleanup") 1 else 2,
-                    closes.get(), label)
+                assertEquals(
+                    if (fault == "open") 0 else if (fault == "cleanup") 1 else 2,
+                    closes.get(), label
+                )
                 if (fault == "interrupt") {
                     assertInstanceOf(ExtractionOutcome.Cancelled::class.java, direct)
                     assertTrue(directInterruptPreserved, "$label direct interrupt flag")
@@ -1057,15 +1270,18 @@ internal class SymbolRecordQueryTest {
                         else -> "resource.cleanup_failed"
                     }
                     assertEquals(expected, failed.failure().detailCode().value(), label)
-                    assertEquals(if (fault == "contract") FailureStage.COORDINATION
+                    assertEquals(
+                        if (fault == "contract") FailureStage.COORDINATION
                         else if (fault == "oom_cleanup") FailureStage.CLEANUP else FailureStage.RESOURCE,
-                        failed.stage(), label)
+                        failed.stage(), label
+                    )
                 }
             }
         }
     }
 
-    @Test fun publicDirectAndAnalyzerDiscardCandidatesFoundBeforeLateReadFailure() {
+    @Test
+    fun publicDirectAndAnalyzerDiscardCandidatesFoundBeforeLateReadFailure() {
         val query = FactQuery.symbol("target", AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
         val request = AnalysisRequest(listOf(query))
 
@@ -1084,7 +1300,10 @@ internal class SymbolRecordQueryTest {
                     textPrefix.copyInto(bytes)
                     return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                 }
-                override fun close() { textCloses.incrementAndGet() }
+
+                override fun close() {
+                    textCloses.incrementAndGet()
+                }
             }
         }
 
@@ -1112,8 +1331,10 @@ internal class SymbolRecordQueryTest {
         eh.putInt((symbolOffset + 24).toInt(), 1)
             .put((symbolOffset + 28).toInt(), 2).putShort((symbolOffset + 30).toInt(), 3)
             .putLong((symbolOffset + 32).toInt(), 0x1000)
-        assertEquals(0x1000L, ByteBuffer.wrap(elfBytes).order(ByteOrder.LITTLE_ENDIAN)
-            .getLong((symbolOffset + 32).toInt()))
+        assertEquals(
+            0x1000L, ByteBuffer.wrap(elfBytes).order(ByteOrder.LITTLE_ENDIAN)
+                .getLong((symbolOffset + 32).toInt())
+        )
         val lateElfReadAt = symbolOffset + 2_730L * 24L
         val elfOpens = AtomicInteger()
         val elfCloses = AtomicInteger()
@@ -1123,31 +1344,52 @@ internal class SymbolRecordQueryTest {
                 override fun size() = elfBytes.size.toLong()
                 override fun readFully(offset: Long, length: Int): ByteChunk {
                     if (offset >= lateElfReadAt) throw IOException("late ELF symbol block")
-                    return ByteChunk.copyOf(ByteBuffer.wrap(
-                        elfBytes.copyOfRange(offset.toInt(), offset.toInt() + length))
-                        .asReadOnlyBuffer())
+                    return ByteChunk.copyOf(
+                        ByteBuffer.wrap(
+                            elfBytes.copyOfRange(offset.toInt(), offset.toInt() + length)
+                        )
+                            .asReadOnlyBuffer()
+                    )
                 }
-                override fun close() { elfCloses.incrementAndGet() }
+
+                override fun close() {
+                    elfCloses.incrementAndGet()
+                }
             }
         }
 
-        data class InputCase(val label: String, val input: SymbolInput, val kernelInput: KernelInput,
-            val opens: AtomicInteger, val closes: AtomicInteger)
-        val inputs = listOf(InputCase("text", SymbolInput.SystemMap(textSource),
-            KernelInput.systemMap(textSource), textOpens, textCloses),
-            InputCase("elf", SymbolInput.Vmlinux(elfSource), KernelInput.vmlinux(elfSource,
-                BtfTarget.AARCH64_LE), elfOpens, elfCloses))
+        data class InputCase(
+            val label: String, val input: SymbolInput, val kernelInput: KernelInput,
+            val opens: AtomicInteger, val closes: AtomicInteger
+        )
+
+        val inputs = listOf(
+            InputCase(
+                "text", SymbolInput.SystemMap(textSource),
+                KernelInput.systemMap(textSource), textOpens, textCloses
+            ),
+            InputCase(
+                "elf", SymbolInput.Vmlinux(elfSource), KernelInput.vmlinux(
+                    elfSource,
+                    BtfTarget.AARCH64_LE
+                ), elfOpens, elfCloses
+            )
+        )
         for ((name, input, kernelInput, opens, closes) in inputs) {
-            val direct = assertInstanceOf(ExtractionOutcome.Completed::class.java,
-                LegacySymbolOracle.symbols().extract(request, input)).report() as ProviderFactReport
+            val direct = assertInstanceOf(
+                ExtractionOutcome.Completed::class.java,
+                LegacySymbolOracle.symbols().extract(request, input)
+            ).report() as ProviderFactReport
             assertEquals(FactState.NO_CANDIDATE, direct.result(query).state(), name)
             assertTrue(direct.result(query).candidates().isEmpty(), name)
             val provider = direct.attempts().single()
             assertEquals(ProviderTerminalState.NOT_APPLICABLE, provider.terminal(), name)
             assertEquals(SourceState.READ_FAILED, direct.sources().single().state(), name)
             assertEquals("input.read_failed", direct.sources().single().reason().value(), name)
-            val analyzed = assertInstanceOf(ExtractionOutcome.Completed::class.java,
-                PreparedAnalyzerTestSupport.analyze(request, listOf(kernelInput), emptyList()))
+            val analyzed = assertInstanceOf(
+                ExtractionOutcome.Completed::class.java,
+                PreparedAnalyzerTestSupport.analyze(request, listOf(kernelInput), emptyList())
+            )
                 .report() as CombinedFactReport
             if (name == "text") {
                 assertEquals(FactState.NO_CANDIDATE, analyzed.result(query).state(), name)
@@ -1155,26 +1397,33 @@ internal class SymbolRecordQueryTest {
             } else {
                 // Prepared ELF symbol tables are bounded selected views; they do not read the late tail.
                 assertEquals(FactState.VALUE, analyzed.result(query).state(), name)
-                assertEquals(UInt64.fromBits(0x1000),
-                    (analyzed.result(query).candidates().single().value() as FactValue.AddressValue).value(), name)
+                assertEquals(
+                    UInt64.fromBits(0x1000),
+                    (analyzed.result(query).candidates().single().value() as FactValue.AddressValue).value(), name
+                )
             }
             assertEquals(2, opens.get(), name)
             assertEquals(2, closes.get(), name)
         }
     }
 
-    @Test fun publicDirectAndAnalyzerPassOldFactCountAndPlusOne() {
+    @Test
+    fun publicDirectAndAnalyzerPassOldFactCountAndPlusOne() {
         for (factCount in listOf(1_024, 1_025)) {
             val queries = (0 until factCount).map { index ->
-                FactQuery.symbol("symbol_$index",
-                    AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+                FactQuery.symbol(
+                    "symbol_$index",
+                    AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy
+                )
             }
             val rawRows = queries.mapIndexed { index, query ->
                 "%08x T %s\n".format(0x1000L + index * 8L, query.symbolName())
             }.joinToString("").toByteArray()
             val request = AnalysisRequest(queries)
-            val (direct, analyzed) = directAndAnalyzer(request,
-                SymbolInput.SystemMap(TestFixtures.source(rawRows)))
+            val (direct, analyzed) = directAndAnalyzer(
+                request,
+                SymbolInput.SystemMap(TestFixtures.source(rawRows))
+            )
             assertEquals(factCount, queries.sumOf { direct.result(it).candidates().size })
             for (query in queries) {
                 assertTrue(direct.result(query).usable(), query.symbolName())
@@ -1184,17 +1433,22 @@ internal class SymbolRecordQueryTest {
         }
     }
 
-    @Test fun publicDirectAndAnalyzerPassOldCandidateCount() {
-        val query = FactQuery.symbol("duplicate",
-            AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+    @Test
+    fun publicDirectAndAnalyzerPassOldCandidateCount() {
+        val query = FactQuery.symbol(
+            "duplicate",
+            AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy
+        )
         val request = AnalysisRequest(listOf(query))
         for (candidateCount in listOf(256, 257)) {
             val expected = (0 until candidateCount).map { 0x1000L + it * 8L }
             val rawRows = expected.joinToString("") { address ->
                 "%08x T duplicate\n".format(address)
             }.toByteArray()
-            val (direct, analyzed) = directAndAnalyzer(request,
-                SymbolInput.SystemMap(TestFixtures.source(rawRows)))
+            val (direct, analyzed) = directAndAnalyzer(
+                request,
+                SymbolInput.SystemMap(TestFixtures.source(rawRows))
+            )
             val candidates = direct.result(query).candidates()
             assertEquals(expected, candidates.map {
                 (it.value() as FactValue.AddressValue).value().toBits()
@@ -1203,7 +1457,8 @@ internal class SymbolRecordQueryTest {
         }
     }
 
-    @Test fun publicDirectAndAnalyzerKeepOnlyUniqueTextAnchorState() {
+    @Test
+    fun publicDirectAndAnalyzerKeepOnlyUniqueTextAnchorState() {
         val rowTemplate = "00001000 T _text\n".toByteArray()
         val rowSize = rowTemplate.size
         val anchors = 1_000_001L
@@ -1234,6 +1489,7 @@ internal class SymbolRecordQueryTest {
                     }
                     return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                 }
+
                 override fun close() {}
             }
         }
@@ -1241,8 +1497,10 @@ internal class SymbolRecordQueryTest {
         assertTrue(anchors > 1_000_000)
         assertTrue(0x1000L + anchors - 1 > 0x1000L)
         val query = FactQuery.symbol("target", AddressSpace.TEXT_RELATIVE, SymbolFilter.any(), policy)
-        val (direct, analyzed) = directAndAnalyzer(AnalysisRequest(listOf(query)),
-            SymbolInput.SystemMap(source))
+        val (direct, analyzed) = directAndAnalyzer(
+            AnalysisRequest(listOf(query)),
+            SymbolInput.SystemMap(source)
+        )
         val result = direct.result(query)
         assertEquals(FactState.NO_CANDIDATE, result.state())
         assertTrue(result.candidates().isEmpty())
@@ -1255,9 +1513,12 @@ internal class SymbolRecordQueryTest {
         assertSemanticParity(query, direct, analyzed)
     }
 
-    @Test fun publicDirectAndAnalyzerPassOldObservationCountAndPlusOne() {
-        val query = FactQuery.symbol("duplicate",
-            AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
+    @Test
+    fun publicDirectAndAnalyzerPassOldObservationCountAndPlusOne() {
+        val query = FactQuery.symbol(
+            "duplicate",
+            AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy
+        )
         val request = AnalysisRequest(listOf(query))
         for (observationCount in listOf(65_536, 65_537)) {
             val rowSize = "%08x T duplicate\n".format(0x1000L).toByteArray().size
@@ -1269,28 +1530,38 @@ internal class SymbolRecordQueryTest {
                 System.arraycopy(row, 0, rawRows, cursor, row.size)
                 cursor += row.size
             }
-            val (direct, analyzed) = directAndAnalyzer(request,
-                SymbolInput.SystemMap(TestFixtures.source(rawRows)))
+            val (direct, analyzed) = directAndAnalyzer(
+                request,
+                SymbolInput.SystemMap(TestFixtures.source(rawRows))
+            )
             assertEquals(observationCount, direct.result(query).candidates().size)
             assertSemanticParity(query, direct, analyzed)
         }
     }
 
-    private fun verifyRealSymbolInput(label: String, pathText: String?,
+    private fun verifyRealSymbolInput(
+        label: String, pathText: String?,
         space: AddressSpace, input: (ArtifactSource) -> SymbolInput,
-        rawExpected: Map<String, Long>? = null) {
+        rawExpected: Map<String, Long>? = null
+    ) {
         assumeTrue(pathText != null && Files.isRegularFile(Path.of(pathText)))
         val path = Path.of(pathText!!)
         val names = listOf("_text", "init_task", "init_cred")
         val expected = rawExpected ?: names.associateWith { rawTextAddress(path, it) }
-        val queries = names.map { name -> FactQuery.symbol(name,
-            space, SymbolFilter.any(), policy) }
+        val queries = names.map { name ->
+            FactQuery.symbol(
+                name,
+                space, SymbolFilter.any(), policy
+            )
+        }
         val request = AnalysisRequest(queries)
         val (direct, analyzed) = directAndAnalyzer(request, input(fileSource(path)))
         val sourceReport = direct.sources().single()
         val redacted = space == AddressSpace.RUNTIME_VIRTUAL && expected.values.all { it == 0L }
-        assertEquals(if (redacted) SourceState.REDACTED else SourceState.READY,
-            sourceReport.state(), label)
+        assertEquals(
+            if (redacted) SourceState.REDACTED else SourceState.READY,
+            sourceReport.state(), label
+        )
         if (redacted) {
             assertEquals("symbol.redacted", sourceReport.reason().value(), label)
             val analyzedSource = analyzed.sources().single()
@@ -1310,42 +1581,57 @@ internal class SymbolRecordQueryTest {
                 assertEquals(FactState.NO_CANDIDATE, analyzedResult.state(), message)
                 assertFalse(analyzedResult.complete(), message)
                 assertTrue(analyzedResult.candidates().isEmpty(), message)
-                val noInput = assertInstanceOf(FactAttempt.NoInput::class.java,
-                    analyzedResult.attempts().single())
+                val noInput = assertInstanceOf(
+                    FactAttempt.NoInput::class.java,
+                    analyzedResult.attempts().single()
+                )
                 assertEquals("analysis.no_input", noInput.reason().value(), message)
             } else {
                 assertSemanticParity(query, direct, analyzed, "$label ${query.symbolName()}")
                 assertTrue(result.usable(), "$label ${query.symbolName()}")
                 val address = result.candidates().single().value() as FactValue.AddressValue
-                assertEquals(expected.getValue(query.symbolName()),
-                    address.value().toBits(), "$label ${query.symbolName()}")
+                assertEquals(
+                    expected.getValue(query.symbolName()),
+                    address.value().toBits(), "$label ${query.symbolName()}"
+                )
             }
         }
-        println("e4d1-golden label=$label path=${path.toAbsolutePath()} sha256=${sha256(path)} " +
-            "version=${direct.producer().version()} request=${queries.map { it.symbolName() }} " +
-            "state=${sourceReport.state()}")
+        println(
+            "e4d1-golden label=$label path=${path.toAbsolutePath()} sha256=${sha256(path)} " +
+                    "version=${direct.producer().version()} request=${queries.map { it.symbolName() }} " +
+                    "state=${sourceReport.state()}"
+        )
     }
 
-    @Test fun realGkiSystemMapMatchesDirectAnalyzerAndRawLines() = verifyRealSymbolInput(
+    @Test
+    fun realGkiSystemMapMatchesDirectAnalyzerAndRawLines() = verifyRealSymbolInput(
         "aosp_gki_system_map", System.getenv("KSE_TEST_GKI_SYSTEM_MAP"),
         AddressSpace.STATIC_VIRTUAL, { SymbolInput.SystemMap(it) })
 
-    @Test fun realGkiElfMatchesDirectAnalyzerAndNmOracle() = verifyRealSymbolInput(
+    @Test
+    fun realGkiElfMatchesDirectAnalyzerAndNmOracle() = verifyRealSymbolInput(
         "aosp_gki_elf", System.getenv("KSE_TEST_ELF_VMLINUX"), AddressSpace.STATIC_VIRTUAL,
-        { SymbolInput.Vmlinux(it) }, mapOf("_text" to 0xffffffc080000000uL.toLong(),
+        { SymbolInput.Vmlinux(it) }, mapOf(
+            "_text" to 0xffffffc080000000uL.toLong(),
             "init_task" to 0xffffffc08202cac0uL.toLong(),
-            "init_cred" to 0xffffffc08203ed30uL.toLong()))
+            "init_cred" to 0xffffffc08203ed30uL.toLong()
+        )
+    )
 
-    @Test fun realIssue301SavedKallsymsMatchesDirectAnalyzerAndRawLines() =
-        verifyRealSymbolInput("issue301_saved_kallsyms", System.getenv("KSE_TEST_510_KALLSYMS"),
+    @Test
+    fun realIssue301SavedKallsymsMatchesDirectAnalyzerAndRawLines() =
+        verifyRealSymbolInput(
+            "issue301_saved_kallsyms", System.getenv("KSE_TEST_510_KALLSYMS"),
             AddressSpace.RUNTIME_VIRTUAL,
             { SymbolInput.KallsymsText(it, AddressSpace.RUNTIME_VIRTUAL) })
 
-    @Test fun realPixel5ProcMatchesDirectAnalyzerAndRawLines() = verifyRealSymbolInput(
+    @Test
+    fun realPixel5ProcMatchesDirectAnalyzerAndRawLines() = verifyRealSymbolInput(
         "pixel5_proc", System.getenv("KSE_TEST_PROC_KALLSYMS"), AddressSpace.RUNTIME_VIRTUAL,
         { SymbolInput.ProcKallsyms(it) })
 
-    @Test fun realMondrianProcMatchesDirectAnalyzerAndRawLines() = verifyRealSymbolInput(
+    @Test
+    fun realMondrianProcMatchesDirectAnalyzerAndRawLines() = verifyRealSymbolInput(
         "mondrian_proc", System.getenv("KSE_TEST_MONDRIAN_KALLSYMS"),
         AddressSpace.RUNTIME_VIRTUAL, { SymbolInput.ProcKallsyms(it) })
 }

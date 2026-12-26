@@ -18,15 +18,19 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcom
 import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Public blocking DeviceTree scan examples, compiled against the staged Maven artifact. */
+/**
+ * Public blocking DeviceTree scan examples, compiled against the staged Maven artifact.
+ */
 final class DeviceTreeScanSmoke {
-    private DeviceTreeScanSmoke() {}
+    private DeviceTreeScanSmoke() {
+    }
 
     static void verify() {
         verifyBlockingSurface();
@@ -49,7 +53,7 @@ final class DeviceTreeScanSmoke {
         byte[] elf = elf(raw);
         KernelInput.ElfWithDeviceTrees elfInput = new KernelInput.ElfWithDeviceTrees(source(elf));
         scan(DeviceTreeView.base(DeviceTreeChild.elfOffset(elfInput,
-                UInt64.fromBits(4096), UInt64.fromBits(raw.length))), List.of(elfInput),
+                        UInt64.fromBits(4096), UInt64.fromBits(raw.length))), List.of(elfInput),
                 elfInput, 4096, "device-tree-model\0", 2);
 
         byte[] first = overlay("first\0"), second = overlay("second\0");
@@ -93,19 +97,19 @@ final class DeviceTreeScanSmoke {
         for (var method : KernelExtractors.class.getMethods()) {
             if (method.getName().toLowerCase().contains("scandevicetree") &&
                     (method.getName().toLowerCase().contains("async") ||
-                    java.util.concurrent.Future.class.isAssignableFrom(method.getReturnType()) ||
-                    java.util.concurrent.CompletionStage.class.isAssignableFrom(method.getReturnType())))
+                            java.util.concurrent.Future.class.isAssignableFrom(method.getReturnType()) ||
+                            java.util.concurrent.CompletionStage.class.isAssignableFrom(method.getReturnType())))
                 throw new IllegalStateException("unexpected asynchronous DeviceTree facade: " + method);
         }
     }
 
     private static void scan(DeviceTreeView view, List<KernelInput> inputs, KernelInput leaf,
-            long rootBase, String expected, long sourceCount) {
+                             long rootBase, String expected, long sourceCount) {
         scan(view, inputs, leaf, rootBase, expected, sourceCount, "/board", List.of("/", "/board"));
     }
 
     private static void scan(DeviceTreeView view, List<KernelInput> inputs, KernelInput leaf,
-            long rootBase, String expected, long sourceCount, String path, List<String> expectedNodes) {
+                             long rootBase, String expected, long sourceCount, String path, List<String> expectedNodes) {
         ArrayList<DeviceTreeRecord> events = new ArrayList<>();
         ExtractionOutcome<AnalysisSummary> outcome = scanOutcome(view, inputs, events::add);
         if (!(outcome instanceof ExtractionOutcome.Completed<AnalysisSummary> completed))
@@ -119,7 +123,7 @@ final class DeviceTreeScanSmoke {
     }
 
     private static ExtractionOutcome<AnalysisSummary> scanOutcome(DeviceTreeView view,
-            List<KernelInput> inputs, DeviceTreeRecordSink sink) {
+                                                                  List<KernelInput> inputs, DeviceTreeRecordSink sink) {
         java.util.IdentityHashMap<KernelInput, PreparedResources> owners = new java.util.IdentityHashMap<>();
         try {
             for (KernelInput input : inputs) owners.computeIfAbsent(input, DeviceTreeScanSmoke::prepare);
@@ -132,8 +136,12 @@ final class DeviceTreeScanSmoke {
             return KernelExtractors.scanDeviceTree(base, overlays, sink);
         } finally {
             java.util.ArrayList<PreparedResources> opened = new java.util.ArrayList<>(owners.values());
-            for (int i = opened.size() - 1; i >= 0; i--) try { opened.get(i).close(); }
-                catch (java.io.IOException failure) { throw new IllegalStateException(failure); }
+            for (int i = opened.size() - 1; i >= 0; i--)
+                try {
+                    opened.get(i).close();
+                } catch (java.io.IOException failure) {
+                    throw new IllegalStateException(failure);
+                }
         }
     }
 
@@ -155,14 +163,14 @@ final class DeviceTreeScanSmoke {
         return owner.resources().stream().filter(FdtBlob.class::isInstance).map(FdtBlob.class::cast)
                 .filter(blob -> child.usesElfSpan()
                         ? blob.origin().sourceOffset().toBits() == child.elfOffset().toBits()
-                                && blob.size() == child.elfTotalSize().toBits()
+                        && blob.size() == child.elfTotalSize().toBits()
                         : blob.origin().sourceKind() == SourceKind.RAW_FDT ||
-                                blob.childIndex().isPresent() && blob.childIndex().getAsInt() == child.childIndex())
+                        blob.childIndex().isPresent() && blob.childIndex().getAsInt() == child.childIndex())
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("selected FDT not prepared"));
     }
 
     private static void assertEvents(List<DeviceTreeRecord> events, AnalysisSummary summary,
-            String expected, long sourceCount, String path, List<String> expectedNodes) {
+                                     String expected, long sourceCount, String path, List<String> expectedNodes) {
         List<String> nodes = events.stream().filter(DeviceTreeRecord.Node.class::isInstance)
                 .map(DeviceTreeRecord.Node.class::cast).map(DeviceTreeRecord.Node::path).toList();
         if (!nodes.equals(expectedNodes)) throw new IllegalStateException("node order: " + nodes);
@@ -189,31 +197,60 @@ final class DeviceTreeScanSmoke {
 
     private static String chunkText(ByteChunk chunk) {
         ByteBuffer buffer = chunk.asReadOnlyBuffer();
-        byte[] bytes = new byte[buffer.remaining()]; buffer.get(bytes);
+        byte[] bytes = new byte[buffer.remaining()];
+        buffer.get(bytes);
         return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
     }
 
     private static byte[] fdt(String model) {
         ByteArrayOutputStream structure = new ByteArrayOutputStream();
-        word(structure, 1); write(structure, text("\0")); align(structure);
-        word(structure, 1); write(structure, text("board\0")); align(structure);
-        word(structure, 3); word(structure, text(model).length); word(structure, 0);
-        write(structure, text(model)); align(structure); word(structure, 2); word(structure, 2); word(structure, 9);
+        word(structure, 1);
+        write(structure, text("\0"));
+        align(structure);
+        word(structure, 1);
+        write(structure, text("board\0"));
+        align(structure);
+        word(structure, 3);
+        word(structure, text(model).length);
+        word(structure, 0);
+        write(structure, text(model));
+        align(structure);
+        word(structure, 2);
+        word(structure, 2);
+        word(structure, 9);
         return image(structure.toByteArray(), text("model\0"));
     }
 
-    private static byte[] overlay(String value) { return overlay(value, "/board"); }
+    private static byte[] overlay(String value) {
+        return overlay(value, "/board");
+    }
 
     private static byte[] overlay(String value, String target) {
         ByteArrayOutputStream structure = new ByteArrayOutputStream();
-        word(structure, 1); write(structure, text("\0")); align(structure);
-        word(structure, 1); write(structure, text("fragment@0\0")); align(structure);
+        word(structure, 1);
+        write(structure, text("\0"));
+        align(structure);
+        word(structure, 1);
+        write(structure, text("fragment@0\0"));
+        align(structure);
         byte[] targetBytes = text(target + "\0");
-        word(structure, 3); word(structure, targetBytes.length); word(structure, 0);
-        write(structure, targetBytes); align(structure);
-        word(structure, 1); write(structure, text("__overlay__\0")); align(structure);
-        word(structure, 3); word(structure, text(value).length); word(structure, 12);
-        write(structure, text(value)); align(structure); word(structure, 2); word(structure, 2); word(structure, 2); word(structure, 9);
+        word(structure, 3);
+        word(structure, targetBytes.length);
+        word(structure, 0);
+        write(structure, targetBytes);
+        align(structure);
+        word(structure, 1);
+        write(structure, text("__overlay__\0"));
+        align(structure);
+        word(structure, 3);
+        word(structure, text(value).length);
+        word(structure, 12);
+        write(structure, text(value));
+        align(structure);
+        word(structure, 2);
+        word(structure, 2);
+        word(structure, 2);
+        word(structure, 9);
         return image(structure.toByteArray(), text("target-path\0model\0"));
     }
 
@@ -226,52 +263,91 @@ final class DeviceTreeScanSmoke {
                 .put(structure).put(strings).array();
     }
 
-    private static void align(ByteArrayOutputStream out) { while ((out.size() & 3) != 0) out.write(0); }
+    private static void align(ByteArrayOutputStream out) {
+        while ((out.size() & 3) != 0) out.write(0);
+    }
+
     private static void word(ByteArrayOutputStream out, int value) {
         write(out, ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(value).array());
     }
-    private static void write(ByteArrayOutputStream out, byte[] bytes) { out.write(bytes, 0, bytes.length); }
-    private static byte[] text(String value) { return value.getBytes(java.nio.charset.StandardCharsets.UTF_8); }
+
+    private static void write(ByteArrayOutputStream out, byte[] bytes) {
+        out.write(bytes, 0, bytes.length);
+    }
+
+    private static byte[] text(String value) {
+        return value.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
 
     private static byte[] vendorBoot(byte[] fdt) {
         byte[] result = new byte[8192 + fdt.length];
-        writeAt(result, 0, text("VNDRBOOT")); putLe(result, 8, 3); putLe(result, 12, 4096);
-        putLe(result, 24, 1); putLe(result, 2096, 2112); putLe(result, 2100, fdt.length);
-        System.arraycopy(fdt, 0, result, 8192, fdt.length); return result;
+        writeAt(result, 0, text("VNDRBOOT"));
+        putLe(result, 8, 3);
+        putLe(result, 12, 4096);
+        putLe(result, 24, 1);
+        putLe(result, 2096, 2112);
+        putLe(result, 2100, fdt.length);
+        System.arraycopy(fdt, 0, result, 8192, fdt.length);
+        return result;
     }
 
     private static byte[] overlayContainer(byte[] fdt) {
-        byte[] result = new byte[64 + fdt.length]; ByteBuffer out = ByteBuffer.wrap(result).order(ByteOrder.BIG_ENDIAN);
+        byte[] result = new byte[64 + fdt.length];
+        ByteBuffer out = ByteBuffer.wrap(result).order(ByteOrder.BIG_ENDIAN);
         out.putInt(0, 0xd7b7ab1e).putInt(4, result.length).putInt(8, 32).putInt(12, 32)
                 .putInt(16, 1).putInt(20, 32).putInt(24, 4096).putInt(28, 0);
         out.putInt(32, fdt.length).putInt(36, 64).putInt(40, 7).putInt(44, 2);
-        System.arraycopy(fdt, 0, result, 64, fdt.length); return result;
+        System.arraycopy(fdt, 0, result, 64, fdt.length);
+        return result;
     }
 
     private static byte[] elf(byte[] fdt) {
-        byte[] result = new byte[4096 + fdt.length]; result[0]=0x7f; result[1]='E'; result[2]='L'; result[3]='F';
-        result[4]=2; result[5]=1; result[6]=1; ByteBuffer out=ByteBuffer.wrap(result).order(ByteOrder.LITTLE_ENDIAN);
-        out.putShort(16,(short)2).putShort(18,(short)183).putInt(20,1).putLong(32,64)
-                .putShort(52,(short)64).putShort(54,(short)56).putShort(56,(short)1);
-        out.putInt(64,1).putInt(68,5).putLong(72,4096).putLong(80,0).putLong(88,0)
-                .putLong(96,fdt.length).putLong(104,fdt.length).putLong(112,4096);
-        System.arraycopy(fdt,0,result,4096,fdt.length); return result;
+        byte[] result = new byte[4096 + fdt.length];
+        result[0] = 0x7f;
+        result[1] = 'E';
+        result[2] = 'L';
+        result[3] = 'F';
+        result[4] = 2;
+        result[5] = 1;
+        result[6] = 1;
+        ByteBuffer out = ByteBuffer.wrap(result).order(ByteOrder.LITTLE_ENDIAN);
+        out.putShort(16, (short) 2).putShort(18, (short) 183).putInt(20, 1).putLong(32, 64)
+                .putShort(52, (short) 64).putShort(54, (short) 56).putShort(56, (short) 1);
+        out.putInt(64, 1).putInt(68, 5).putLong(72, 4096).putLong(80, 0).putLong(88, 0)
+                .putLong(96, fdt.length).putLong(104, fdt.length).putLong(112, 4096);
+        System.arraycopy(fdt, 0, result, 4096, fdt.length);
+        return result;
     }
 
     private static ArtifactSource source(byte[] bytes) {
-        return source(bytes, () -> {});
+        return source(bytes, () -> {
+        });
     }
+
     private static ArtifactSource source(byte[] bytes, Runnable onClose) {
         return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length).slice().asReadOnlyBuffer());
             }
-            @Override public void close() { onClose.run(); }
+
+            @Override
+            public void close() {
+                onClose.run();
+            }
         };
     }
+
     private static void putLe(byte[] bytes, int offset, int value) {
         ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(offset, value);
     }
-    private static void writeAt(byte[] bytes, int offset, byte[] value) { System.arraycopy(value,0,bytes,offset,value.length); }
+
+    private static void writeAt(byte[] bytes, int offset, byte[] value) {
+        System.arraycopy(value, 0, bytes, offset, value.length);
+    }
 }

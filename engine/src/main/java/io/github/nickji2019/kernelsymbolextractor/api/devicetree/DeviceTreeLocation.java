@@ -4,9 +4,11 @@ import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 
-/** Exact leaf and root coordinates for one original device-tree byte range. */
+/**
+ * Exact leaf and root coordinates for one original device-tree byte range.
+ */
 public record DeviceTreeLocation(DeviceTreeChild leaf, UInt64 leafViewOffset, UInt64 rootOffset,
-        UInt64 sourceByteLength, StableCode recipeCode) {
+                                 UInt64 sourceByteLength, StableCode recipeCode) {
     public DeviceTreeLocation {
         ModelSupport.require(leaf, "leaf");
         ModelSupport.require(leafViewOffset, "leafViewOffset");

@@ -50,7 +50,7 @@ publishing {
                 name.set("Kernel Symbol Extractor")
                 description.set(
                     "Provides Java object APIs for extracting kernel type, symbol, initialized object, " +
-                        "device-tree, and physical-layout evidence from kernel artifacts and metadata.",
+                            "device-tree, and physical-layout evidence from kernel artifacts and metadata.",
                 )
                 url.set("https://github.com/NickJi2019/KernelSymbolExtractor")
                 licenses {

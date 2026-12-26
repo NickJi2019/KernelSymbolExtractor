@@ -67,6 +67,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolAddressCoordi
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolFilter;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSource;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -77,9 +78,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.zip.GZIPOutputStream;
 
-/** Compiled only against staged public Maven artifacts. */
+/**
+ * Compiled only against staged public Maven artifacts.
+ */
 public final class JavaConsumerSmoke {
-    private JavaConsumerSmoke() {}
+    private JavaConsumerSmoke() {
+    }
 
     public static void main(String[] args) {
         if (!verifyExternalProviderAnalyzerContract())
@@ -118,7 +122,7 @@ public final class JavaConsumerSmoke {
     public static BtfMaterial constructMaterial() {
         return new BtfMaterial(SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
                 BtfTarget.AARCH64_LE, SourceState.READY, new StableCode("btf.ready"),
-                UInt64.fromBits(1), List.of(), BtfData.copyOf(ByteBuffer.wrap(new byte[] {1})));
+                UInt64.fromBits(1), List.of(), BtfData.copyOf(ByteBuffer.wrap(new byte[]{1})));
     }
 
     public static ProviderFactReport constructReport() {
@@ -127,7 +131,7 @@ public final class JavaConsumerSmoke {
         ProviderAttempt attempt = providerAttempt();
         FactResult<FactValue.OffsetValue> result = new FactResult<>(FactState.NO_CANDIDATE,
                 true, List.of(), List.of(new FactAttempt.FromProvider(query, attempt,
-                        FactAttempt.State.MISS, new StableCode("btf.absent"))), List.of());
+                FactAttempt.State.MISS, new StableCode("btf.absent"))), List.of());
         return new ProviderFactReport(request, producerIdentity(), ProviderKind.BTF,
                 List.of(new FactEntry<>(query, result)), List.of(), attempt);
     }
@@ -172,12 +176,20 @@ public final class JavaConsumerSmoke {
         ByteBuffer.wrap(imageBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(16, 256);
         imageBytes[64] = 0x5a;
         ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return imageBytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return imageBytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(imageBytes, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() {}
+
+            @Override
+            public void close() {
+            }
         };
         VerificationPolicy policy = new VerificationPolicy.RequireIndependentFamilies(1);
         FactQuery.InitializedObject object = FactQuery.initializedObject("init_smoke", "smoke", policy);
@@ -218,8 +230,8 @@ public final class JavaConsumerSmoke {
     }
 
     private static ProviderFactReport preparedDependencyReport(AnalysisRequest request,
-            FactQuery<?> declared, ProviderKind kind, SourceKind sourceKind, DetectedFormat format,
-            FactValue value) {
+                                                               FactQuery<?> declared, ProviderKind kind, SourceKind sourceKind, DetectedFormat format,
+                                                               FactValue value) {
         ExtractorBuildIdentity producer = producerIdentity();
         ProviderAttempt provider = new ProviderAttempt(kind, ProviderTerminalState.COMPLETED,
                 new StableCode("consumer.provider_completed"), producer, List.of());
@@ -234,7 +246,7 @@ public final class JavaConsumerSmoke {
     }
 
     private static <T extends FactValue> FactEntry<T> preparedCandidate(FactQuery<T> query,
-            FactValue value, SourceAttempt source, ProviderKind kind) {
+                                                                        FactValue value, SourceAttempt source, ProviderKind kind) {
         T typed = query.valueClass().cast(value);
         CandidateEvidence evidence = new CandidateEvidence(query.factKind(),
                 EvidenceMethod.forQuery(kind, query), source,
@@ -249,7 +261,9 @@ public final class JavaConsumerSmoke {
         return AnalysisRequest.of(FactQuery.initializedObject("init_cred", "cred"));
     }
 
-    /** Exercises declared external facts and fail-closed rejection through the public analyzer. */
+    /**
+     * Exercises declared external facts and fail-closed rejection through the public analyzer.
+     */
     public static boolean verifyExternalProviderAnalyzerContract() {
         FactQuery.TypeSize declared = FactQuery.typeSize("demo_record");
         FactQuery.TypeSize undeclared = FactQuery.typeSize("other_record");
@@ -262,7 +276,7 @@ public final class JavaConsumerSmoke {
         FactResult<FactValue.OffsetValue> positiveResult = completed.report().result(declared);
         if (!positiveResult.usable() || positiveResult.candidates().isEmpty()
                 || ((FactValue.OffsetValue) positiveResult.candidates().get(0).value())
-                        .value().toBits() != 24L)
+                .value().toBits() != 24L)
             throw new IllegalStateException("declared candidate result: " + positiveResult.state()
                     + ", complete=" + positiveResult.complete() + ", candidates="
                     + positiveResult.candidates().size());
@@ -309,7 +323,7 @@ public final class JavaConsumerSmoke {
 
     private static void verifyKernelResourcePreparation() {
         byte[] image = resourceImage(ByteChunk.MAX_BYTES + 16);
-        byte[] boundary = { 11, 22, 33, 44, 55, 66, 77, 88 };
+        byte[] boundary = {11, 22, 33, 44, 55, 66, 77, 88};
         System.arraycopy(boundary, 0, image, ByteChunk.MAX_BYTES - 3, boundary.length);
         AtomicInteger reads = new AtomicInteger();
         AtomicInteger closes = new AtomicInteger();
@@ -319,10 +333,10 @@ public final class JavaConsumerSmoke {
             throw new IllegalStateException("Image preparation failed: " + outcome);
         try (PreparedResources resources = ready.resources()) {
             Arm64Image prepared = (Arm64Image) resources.resources().get(0);
-            requireBytes(new byte[] { 'A', 'R', 'M', 'd' }, bytes(prepared.readFully(56, 4)), "Image header");
-            requireBytes(new byte[] { 0, 0, 0, 0 }, bytes(prepared.readFully(0, 4)), "zero offset");
-            requireBytes(new byte[] { 0, 0, 0, 0 }, bytes(prepared.readFully(127, 4)), "nonsequential offset");
-            requireBytes(new byte[] { 0 }, bytes(prepared.readFully(prepared.size() - 1, 1)), "last byte");
+            requireBytes(new byte[]{'A', 'R', 'M', 'd'}, bytes(prepared.readFully(56, 4)), "Image header");
+            requireBytes(new byte[]{0, 0, 0, 0}, bytes(prepared.readFully(0, 4)), "zero offset");
+            requireBytes(new byte[]{0, 0, 0, 0}, bytes(prepared.readFully(127, 4)), "nonsequential offset");
+            requireBytes(new byte[]{0}, bytes(prepared.readFully(prepared.size() - 1, 1)), "last byte");
             byte[] left = bytes(prepared.readFully(ByteChunk.MAX_BYTES - 4L, 8));
             byte[] overlap = bytes(prepared.readFully(ByteChunk.MAX_BYTES - 2L, 8));
             for (int index = 0; index < 6; index++)
@@ -335,14 +349,16 @@ public final class JavaConsumerSmoke {
             try {
                 prepared.readFully(0, ByteChunk.MAX_BYTES + 1);
                 throw new IllegalStateException("oversized read unexpectedly succeeded");
-            } catch (IllegalArgumentException expected) { }
+            } catch (IllegalArgumentException expected) {
+            }
             if (reads.get() != readsBeforeOversize)
                 throw new IllegalStateException("oversized read reached the source");
             int readsBeforePastEnd = reads.get();
             try {
                 prepared.readFully(prepared.size(), 1);
                 throw new IllegalStateException("past-end read unexpectedly succeeded");
-            } catch (IllegalArgumentException expected) { }
+            } catch (IllegalArgumentException expected) {
+            }
             if (reads.get() != readsBeforePastEnd)
                 throw new IllegalStateException("past-end read reached the source");
         } catch (java.io.IOException failure) {
@@ -379,7 +395,9 @@ public final class JavaConsumerSmoke {
                     || dtboBlob.childIndex().orElse(-1) != 0)
                 throw new IllegalStateException("DTBO metadata or padded input span mismatch");
             verifyFdtBytes(dtboBlob, tree);
-        } catch (IOException failure) { throw new IllegalStateException("DTBO owner close failed", failure); }
+        } catch (IOException failure) {
+            throw new IllegalStateException("DTBO owner close failed", failure);
+        }
         verifyClosedFdt(dtboBlob, dtboCloses);
         AtomicInteger elfCloses = new AtomicInteger();
         verifyFdtSource(KernelSource.elfWithDeviceTrees(resourceSource(elfResourceBytes(tree), elfCloses)), tree,
@@ -387,7 +405,7 @@ public final class JavaConsumerSmoke {
     }
 
     private static void verifyFdtSource(KernelSource selected, byte[] expected, DetectedFormat format,
-            long expectedOffset, long expectedLength, Integer expectedChild, AtomicInteger closes) {
+                                        long expectedOffset, long expectedLength, Integer expectedChild, AtomicInteger closes) {
         PreparationOutcome outcome = KernelResources.prepare(selected);
         if (!(outcome instanceof PreparationOutcome.Ready ready))
             throw new IllegalStateException("FDT preparation failed: " + outcome);
@@ -402,16 +420,22 @@ public final class JavaConsumerSmoke {
                     || expectedChild != null && blob.childIndex().orElse(-1) != expectedChild)
                 throw new IllegalStateException("FDT selector mismatch for " + selected.kind());
             verifyFdtBytes(blob, expected);
-        } catch (IOException failure) { throw new IllegalStateException("FDT owner close failed", failure); }
+        } catch (IOException failure) {
+            throw new IllegalStateException("FDT owner close failed", failure);
+        }
         verifyClosedFdt(blob, closes);
     }
 
     private static void verifyClosedFdt(FdtBlob blob, AtomicInteger closes) {
         if (closes.get() != 1) throw new IllegalStateException("FDT source close count: " + closes.get());
         boolean rejected = false;
-        try { blob.readFully(0, 1); }
-        catch (IllegalStateException expected) { rejected = true; }
-        catch (IOException failure) { throw new IllegalStateException("unexpected post-close read error", failure); }
+        try {
+            blob.readFully(0, 1);
+        } catch (IllegalStateException expected) {
+            rejected = true;
+        } catch (IOException failure) {
+            throw new IllegalStateException("unexpected post-close read error", failure);
+        }
         if (!rejected) throw new IllegalStateException("FDT read succeeded after owner close");
     }
 
@@ -421,10 +445,14 @@ public final class JavaConsumerSmoke {
         requireBytes(java.util.Arrays.copyOfRange(expected, 68, 72), bytes(blob.readFully(68, 4)), "FDT boundary read");
         byte[] a = bytes(blob.readFully(0, 8));
         byte[] b = bytes(blob.readFully(4, 8));
-        for (int i = 0; i < 4; i++) if (a[i + 4] != b[i])
-            throw new IllegalStateException("FDT overlapping read mismatch");
-        try { blob.readFully(blob.size(), 1); throw new IllegalStateException("FDT past-end read succeeded"); }
-        catch (IllegalArgumentException expectedFailure) { }
+        for (int i = 0; i < 4; i++)
+            if (a[i + 4] != b[i])
+                throw new IllegalStateException("FDT overlapping read mismatch");
+        try {
+            blob.readFully(blob.size(), 1);
+            throw new IllegalStateException("FDT past-end read succeeded");
+        } catch (IllegalArgumentException expectedFailure) {
+        }
     }
 
     private static ArtifactSource resourceSource(byte[] data, AtomicInteger closes) {
@@ -466,8 +494,13 @@ public final class JavaConsumerSmoke {
     private static byte[] elfResourceBytes(byte[] tree) {
         int phoff = 64, segmentOffset = 4096;
         byte[] bytes = new byte[segmentOffset + tree.length];
-        bytes[0] = 0x7f; bytes[1] = 'E'; bytes[2] = 'L'; bytes[3] = 'F';
-        bytes[4] = 2; bytes[5] = 1; bytes[6] = 1;
+        bytes[0] = 0x7f;
+        bytes[1] = 'E';
+        bytes[2] = 'L';
+        bytes[3] = 'F';
+        bytes[4] = 2;
+        bytes[5] = 1;
+        bytes[6] = 1;
         ByteBuffer b = ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         b.putInt(16, 2).putInt(20, 1).putLong(32, phoff).putShort(52, (short) 64)
                 .putShort(54, (short) 56).putShort(56, (short) 1);
@@ -480,15 +513,20 @@ public final class JavaConsumerSmoke {
     private static void verifyDirectResourcePreparation() {
         assertDirectBtf(SourceKind.RAW_BTF);
         assertDirectBtf(SourceKind.SYSFS_BTF_VMLINUX);
-        assertMalformedDirectAttempt(new byte[] {(byte) 0x9f, (byte) 0xeb},
+        assertMalformedDirectAttempt(new byte[]{(byte) 0x9f, (byte) 0xeb},
                 source -> KernelSource.rawBtf(source, BtfTarget.AARCH64_LE));
-        assertMalformedDirectAttempt(new byte[] {(byte) 0x9f, (byte) 0xeb},
+        assertMalformedDirectAttempt(new byte[]{(byte) 0x9f, (byte) 0xeb},
                 source -> KernelSource.sysfsBtf(source, BtfTarget.AARCH64_LE));
         byte[] btf = new byte[25];
         ByteBuffer header = ByteBuffer.wrap(btf).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        btf[0] = (byte) 0x9f; btf[1] = (byte) 0xeb; btf[2] = 1;
-        header.putInt(4, 24); header.putInt(8, 0); header.putInt(12, 0);
-        header.putInt(16, 0); header.putInt(20, 1);
+        btf[0] = (byte) 0x9f;
+        btf[1] = (byte) 0xeb;
+        btf[2] = 1;
+        header.putInt(4, 24);
+        header.putInt(8, 0);
+        header.putInt(12, 0);
+        header.putInt(16, 0);
+        header.putInt(20, 1);
         assertDirectText(SourceKind.SYSTEM_MAP, AddressSpace.STATIC_VIRTUAL, "0 T _stext\n");
         assertDirectText(SourceKind.KALLSYMS_TEXT, AddressSpace.RUNTIME_VIRTUAL,
                 "ffffffffffffffff T _text\n");
@@ -504,7 +542,8 @@ public final class JavaConsumerSmoke {
 
     private static void verifyElfVmlinuxPreparation() {
         byte[] elf = elfVmlinuxBytes();
-        AtomicInteger reads = new AtomicInteger(); AtomicInteger closes = new AtomicInteger();
+        AtomicInteger reads = new AtomicInteger();
+        AtomicInteger closes = new AtomicInteger();
         ArtifactSource source = source(elf, reads, closes, -1, false, false);
         PreparationOutcome outcome = KernelResources.prepare(KernelSource.elfVmlinux(source));
         if (!(outcome instanceof PreparationOutcome.Ready ready))
@@ -513,7 +552,9 @@ public final class JavaConsumerSmoke {
             if (owner.resources().size() != 3) throw new IllegalStateException("ELF view count");
             if (!owner.attempts().stream().skip(1).map(ResourceAttempt::childIndex).toList()
                     .equals(List.of(2, 3, 6))) throw new IllegalStateException("ELF attempt order");
-            ElfSymbolTable symbols = null; ElfDataRegion data = null; BtfTable btf = null;
+            ElfSymbolTable symbols = null;
+            ElfDataRegion data = null;
+            BtfTable btf = null;
             for (KernelResource resource : owner.resources()) {
                 if (resource instanceof ElfSymbolTable value) symbols = value;
                 else if (resource instanceof ElfDataRegion value) data = value;
@@ -531,19 +572,21 @@ public final class JavaConsumerSmoke {
                     ArtifactConversionOperation.ELF_SECTION_SLICE);
             verifyElfCoordinates(data, source, 622, 16, DetectedFormat.ELF_DATA_REGION,
                     ArtifactConversionOperation.ELF_SECTION_SLICE);
-            requireBytes(new byte[] { (byte) 0x9f, (byte) 0xeb, 1, 0 }, bytes(btf.readFully(0, 4)), "ELF BTF start");
-            requireBytes(new byte[] { 0, 0, 0, 0 }, bytes(btf.readFully(21, 4)), "ELF BTF end boundary");
-            requireBytes(new byte[] { 0, 0, 0, 0 }, bytes(symbols.readFully(0, 4)), "ELF symbol sentinel");
-            requireBytes(new byte[] { 0, 0, 0, 0 }, bytes(symbols.readFully(20, 4)), "ELF symbol end boundary");
-            requireBytes(new byte[] { 16, 17, 18, 19 }, bytes(data.readFully(0, 4)), "ELF data prefix");
-            requireBytes(new byte[] { 28, 29, 30, 31 }, bytes(data.readFully(12, 4)), "ELF data random window");
-            requireBytes(new byte[] { 31 }, bytes(data.readFully(15, 1)), "ELF data end boundary");
-        } catch (IOException failure) { throw new IllegalStateException("ELF owner close failed", failure); }
+            requireBytes(new byte[]{(byte) 0x9f, (byte) 0xeb, 1, 0}, bytes(btf.readFully(0, 4)), "ELF BTF start");
+            requireBytes(new byte[]{0, 0, 0, 0}, bytes(btf.readFully(21, 4)), "ELF BTF end boundary");
+            requireBytes(new byte[]{0, 0, 0, 0}, bytes(symbols.readFully(0, 4)), "ELF symbol sentinel");
+            requireBytes(new byte[]{0, 0, 0, 0}, bytes(symbols.readFully(20, 4)), "ELF symbol end boundary");
+            requireBytes(new byte[]{16, 17, 18, 19}, bytes(data.readFully(0, 4)), "ELF data prefix");
+            requireBytes(new byte[]{28, 29, 30, 31}, bytes(data.readFully(12, 4)), "ELF data random window");
+            requireBytes(new byte[]{31}, bytes(data.readFully(15, 1)), "ELF data end boundary");
+        } catch (IOException failure) {
+            throw new IllegalStateException("ELF owner close failed", failure);
+        }
         if (closes.get() != 1) throw new IllegalStateException("ELF root close count: " + closes.get());
     }
 
     private static void verifyElfCoordinates(KernelResource resource, ArtifactSource source, long inputOffset,
-            long inputLength, DetectedFormat stepFormat, ArtifactConversionOperation operation) {
+                                             long inputLength, DetectedFormat stepFormat, ArtifactConversionOperation operation) {
         ResourceOrigin origin = resource.origin();
         if (origin.root() != source || origin.sourceKind() != SourceKind.ELF_VMLINUX
                 || origin.format() != DetectedFormat.ELF || origin.sourceOffset().toBits() != inputOffset
@@ -562,15 +605,15 @@ public final class JavaConsumerSmoke {
     }
 
     private static byte[] elfVmlinuxBytes() {
-        byte[] names = { 0, '.', 's','h','s','t','r','t','a','b',0,'.','B','T','F',0,'.','s','y','m','t','a','b',0,
-                '.', 's','t','r','t','a','b',0,'.','t','e','x','t',0,'.','d','a','t','a',0 };
+        byte[] names = {0, '.', 's', 'h', 's', 't', 'r', 't', 'a', 'b', 0, '.', 'B', 'T', 'F', 0, '.', 's', 'y', 'm', 't', 'a', 'b', 0,
+                '.', 's', 't', 'r', 't', 'a', 'b', 0, '.', 't', 'e', 'x', 't', 0, '.', 'd', 'a', 't', 'a', 0};
         int shoff = 64, count = 7, nameOff = shoff + count * 64, btfOff = nameOff + names.length;
         int symOff = btfOff + 25, strOff = symOff + 24, textOff = strOff + 1, dataOff = textOff + 16;
         ByteBuffer elf = ByteBuffer.allocate(dataOff + 16).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        elf.put(0,(byte)0x7f).put(1,(byte)'E').put(2,(byte)'L').put(3,(byte)'F');
-        elf.put(4,(byte)2).put(5,(byte)1).put(6,(byte)1).putShort(16,(short)3).putShort(18,(short)183)
-                .putInt(20,1).putLong(40,shoff).putShort(52,(short)64).putShort(58,(short)64)
-                .putShort(60,(short)count).putShort(62,(short)1);
+        elf.put(0, (byte) 0x7f).put(1, (byte) 'E').put(2, (byte) 'L').put(3, (byte) 'F');
+        elf.put(4, (byte) 2).put(5, (byte) 1).put(6, (byte) 1).putShort(16, (short) 3).putShort(18, (short) 183)
+                .putInt(20, 1).putLong(40, shoff).putShort(52, (short) 64).putShort(58, (short) 64)
+                .putShort(60, (short) count).putShort(62, (short) 1);
         section(elf, shoff, 1, nameIndex(names, ".shstrtab"), 3, 0, 0, nameOff, names.length, 0, 0, 1, 0);
         section(elf, shoff, 2, nameIndex(names, ".BTF"), 1, 2, 0, btfOff, 25, 0, 0, 1, 0);
         section(elf, shoff, 3, nameIndex(names, ".symtab"), 2, 0, 0, symOff, 24, 4, 0, 8, 24);
@@ -579,25 +622,32 @@ public final class JavaConsumerSmoke {
         section(elf, shoff, 6, nameIndex(names, ".data"), 1, 2, 0x2000, dataOff, 16, 0, 0, 4, 0);
         elf.position(nameOff);
         elf.put(names);
-        elf.put(btfOff,(byte)0x9f).put(btfOff+1,(byte)0xeb).put(btfOff+2,(byte)1)
-                .putInt(btfOff+4,24).putInt(btfOff+8,0).putInt(btfOff+12,0)
-                .putInt(btfOff+16,0).putInt(btfOff+20,1).put(btfOff+24,(byte)0);
-        for (int i=0;i<16;i++) { elf.put(textOff+i,(byte)(0x7f-i)); elf.put(dataOff+i,(byte)(i+16)); }
+        elf.put(btfOff, (byte) 0x9f).put(btfOff + 1, (byte) 0xeb).put(btfOff + 2, (byte) 1)
+                .putInt(btfOff + 4, 24).putInt(btfOff + 8, 0).putInt(btfOff + 12, 0)
+                .putInt(btfOff + 16, 0).putInt(btfOff + 20, 1).put(btfOff + 24, (byte) 0);
+        for (int i = 0; i < 16; i++) {
+            elf.put(textOff + i, (byte) (0x7f - i));
+            elf.put(dataOff + i, (byte) (i + 16));
+        }
         return elf.array();
     }
+
     private static int nameIndex(byte[] names, String value) {
         byte[] needle = value.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        outer: for (int i=1;i+needle.length<names.length;i++) {
-            for (int j=0;j<needle.length;j++) if (names[i+j] != needle[j]) continue outer;
-            if (names[i+needle.length] == 0) return i;
+        outer:
+        for (int i = 1; i + needle.length < names.length; i++) {
+            for (int j = 0; j < needle.length; j++) if (names[i + j] != needle[j]) continue outer;
+            if (names[i + needle.length] == 0) return i;
         }
         throw new IllegalArgumentException("missing ELF name: " + value);
     }
+
     private static void section(ByteBuffer elf, int table, int index, int name, int type, long flags,
-            long address, long offset, long size, int link, int info, int align, int entrySize) {
-        int p = table + index * 64; elf.putInt(p,name).putInt(p+4,type).putLong(p+8,flags)
-                .putLong(p+16,address).putLong(p+24,offset).putLong(p+32,size)
-                .putInt(p+40,link).putInt(p+44,info).putLong(p+48,align).putLong(p+56,entrySize);
+                                long address, long offset, long size, int link, int info, int align, int entrySize) {
+        int p = table + index * 64;
+        elf.putInt(p, name).putInt(p + 4, type).putLong(p + 8, flags)
+                .putLong(p + 16, address).putLong(p + 24, offset).putLong(p + 32, size)
+                .putInt(p + 40, link).putInt(p + 44, info).putLong(p + 48, align).putLong(p + 56, entrySize);
     }
 
     static void verifyMetadataAvailability() {
@@ -717,9 +767,14 @@ public final class JavaConsumerSmoke {
     private static void assertDirectBtf(SourceKind kind) {
         byte[] btf = new byte[25];
         ByteBuffer header = ByteBuffer.wrap(btf).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        btf[0] = (byte) 0x9f; btf[1] = (byte) 0xeb; btf[2] = 1;
-        header.putInt(4, 24); header.putInt(8, 0); header.putInt(12, 0);
-        header.putInt(16, 0); header.putInt(20, 1);
+        btf[0] = (byte) 0x9f;
+        btf[1] = (byte) 0xeb;
+        btf[2] = 1;
+        header.putInt(4, 24);
+        header.putInt(8, 0);
+        header.putInt(12, 0);
+        header.putInt(16, 0);
+        header.putInt(20, 1);
         AtomicInteger reads = new AtomicInteger();
         AtomicInteger closes = new AtomicInteger();
         ArtifactSource input = source(btf, reads, closes, -1, false, false);
@@ -735,9 +790,9 @@ public final class JavaConsumerSmoke {
                 || table.size() != btf.length || table.origin().root() != input
                 || table.origin().sourceKind() != kind || table.origin().format() != DetectedFormat.RAW_BTF)
             throw new IllegalStateException(kind + " metadata mismatch");
-        requireBytes(new byte[] {(byte) 0x9f, (byte) 0xeb, 1, 0},
+        requireBytes(new byte[]{(byte) 0x9f, (byte) 0xeb, 1, 0},
                 bytes(readResource(table, 0, 4)), kind + " prefix");
-        requireBytes(new byte[] {1, 0, 0, 0}, bytes(readResource(table, 20, 4)), kind + " tail window");
+        requireBytes(new byte[]{1, 0, 0, 0}, bytes(readResource(table, 20, 4)), kind + " tail window");
         int readsBeforeInvalid = reads.get();
         assertRejectedRead(table, table.size(), 1, IllegalArgumentException.class);
         assertRejectedRead(table, 0, ByteChunk.MAX_BYTES + 1, IllegalArgumentException.class);
@@ -746,30 +801,42 @@ public final class JavaConsumerSmoke {
     }
 
     private static void assertRejectedRead(KernelResource resource, long offset, int length,
-            Class<? extends RuntimeException> expectedType) {
-        try { resource.readFully(offset, length); }
-        catch (RuntimeException failure) {
+                                           Class<? extends RuntimeException> expectedType) {
+        try {
+            resource.readFully(offset, length);
+        } catch (RuntimeException failure) {
             if (expectedType.isInstance(failure)) return;
             throw new IllegalStateException("wrong rejected-read exception", failure);
-        } catch (IOException failure) { throw new IllegalStateException("wrong rejected-read exception", failure); }
+        } catch (IOException failure) {
+            throw new IllegalStateException("wrong rejected-read exception", failure);
+        }
         throw new IllegalStateException("invalid direct resource read succeeded");
     }
 
     private static void assertMalformedDirectAttempt(byte[] input,
-            Function<ArtifactSource, KernelSource> factory) {
+                                                     Function<ArtifactSource, KernelSource> factory) {
         AtomicInteger reads = new AtomicInteger();
         AtomicInteger opens = new AtomicInteger();
         AtomicInteger closes = new AtomicInteger();
         ArtifactSource root = () -> {
             opens.incrementAndGet();
             return new ArtifactSource.ReadLease() {
-                @Override public long size() { return input.length; }
-                @Override public ByteChunk readFully(long offset, int length) {
+                @Override
+                public long size() {
+                    return input.length;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) {
                     reads.incrementAndGet();
                     return ByteChunk.copyOf(ByteBuffer.wrap(input, Math.toIntExact(offset), length)
                             .slice().asReadOnlyBuffer());
                 }
-                @Override public void close() { closes.incrementAndGet(); }
+
+                @Override
+                public void close() {
+                    closes.incrementAndGet();
+                }
             };
         };
         KernelSource source = factory.apply(root);
@@ -785,8 +852,11 @@ public final class JavaConsumerSmoke {
                 || !expectedCode.equals(attempt.code().value()))
             throw new IllegalStateException("malformed direct attempt mismatch: " + attempt);
         if (opens.get() != 1) throw new IllegalStateException("malformed direct source open count: " + opens.get());
-        try { ready.resources().close(); }
-        catch (IOException failure) { throw new IllegalStateException("malformed source owner close failed", failure); }
+        try {
+            ready.resources().close();
+        } catch (IOException failure) {
+            throw new IllegalStateException("malformed source owner close failed", failure);
+        }
         if (closes.get() != 1) throw new IllegalStateException("malformed direct source close count: " + closes.get());
     }
 
@@ -813,38 +883,52 @@ public final class JavaConsumerSmoke {
             throw new IllegalStateException("symbol text metadata mismatch: " + direct.kind());
         requireBytes(java.util.Arrays.copyOfRange(expected, 2, Math.min(6, expected.length)),
                 bytes(readResource(symbols, 2, Math.min(4, expected.length - 2))), direct.kind() + " bytes");
-        requireBytes(new byte[] { expected[expected.length - 1] },
+        requireBytes(new byte[]{expected[expected.length - 1]},
                 bytes(readResource(symbols, expected.length - 1, 1)), direct.kind() + " last byte");
         int readsBeforeInvalid = reads.get();
         assertRejectedRead(symbols, symbols.size(), 1, IllegalArgumentException.class);
         assertRejectedRead(symbols, 0, ByteChunk.MAX_BYTES + 1, IllegalArgumentException.class);
-        if (reads.get() != readsBeforeInvalid) throw new IllegalStateException(direct.kind() + " invalid read reached source");
+        if (reads.get() != readsBeforeInvalid)
+            throw new IllegalStateException(direct.kind() + " invalid read reached source");
         closeDirectOwner(ready.resources(), symbols, closes, direct.kind().toString());
     }
 
     private static void closeDirectOwner(PreparedResources owner, KernelResource resource,
-            AtomicInteger closes, String label) {
-        try { owner.close(); } catch (IOException failure) {
+                                         AtomicInteger closes, String label) {
+        try {
+            owner.close();
+        } catch (IOException failure) {
             throw new IllegalStateException(label + " close failed", failure);
         }
         if (closes.get() != 1) throw new IllegalStateException(label + " close count: " + closes.get());
         boolean rejected = false;
-        try { resource.readFully(0, 1); }
-        catch (IllegalStateException expected) { rejected = true; }
-        catch (IOException failure) { throw new IllegalStateException(label + " post-close read type", failure); }
+        try {
+            resource.readFully(0, 1);
+        } catch (IllegalStateException expected) {
+            rejected = true;
+        } catch (IOException failure) {
+            throw new IllegalStateException(label + " post-close read type", failure);
+        }
         if (!rejected) throw new IllegalStateException(label + " read succeeded after close");
     }
 
     private static ByteChunk readResource(KernelResource resource, long offset, int length) {
-        try { return resource.readFully(offset, length); }
-        catch (IOException failure) { throw new IllegalStateException("direct resource read failed", failure); }
+        try {
+            return resource.readFully(offset, length);
+        } catch (IOException failure) {
+            throw new IllegalStateException("direct resource read failed", failure);
+        }
     }
 
-    private static byte[] ascii(String text) { return text.getBytes(java.nio.charset.StandardCharsets.US_ASCII); }
+    private static byte[] ascii(String text) {
+        return text.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    }
 
     private static void verifyKernelResourceFaultPriorities() {
         byte[] image = resourceImage(128);
-        ArtifactSource openFailure = () -> { throw new IOException("open"); };
+        ArtifactSource openFailure = () -> {
+            throw new IOException("open");
+        };
         expectFailure(KernelResources.prepare(KernelSource.arm64Image(openFailure)),
                 FailureStage.RESOURCE, "resource.open_failed");
 
@@ -857,13 +941,22 @@ public final class JavaConsumerSmoke {
         AtomicInteger interruptReadCalls = new AtomicInteger();
         AtomicInteger interruptReadCloses = new AtomicInteger();
         ArtifactSource interruptReadFailure = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return image.length; }
-            @Override public ByteChunk readFully(long offset, int length) throws IOException {
+            @Override
+            public long size() {
+                return image.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) throws IOException {
                 interruptReadCalls.incrementAndGet();
                 Thread.currentThread().interrupt();
                 throw new IOException("interrupted read");
             }
-            @Override public void close() { interruptReadCloses.incrementAndGet(); }
+
+            @Override
+            public void close() {
+                interruptReadCloses.incrementAndGet();
+            }
         };
         Thread.interrupted();
         try {
@@ -871,7 +964,9 @@ public final class JavaConsumerSmoke {
             if (!(cancelled instanceof PreparationOutcome.Cancelled) || interruptReadCalls.get() != 1
                     || interruptReadCloses.get() != 1 || !Thread.currentThread().isInterrupted())
                 throw new IllegalStateException("acquired-lease interrupt/read cancellation mismatch: " + cancelled);
-        } finally { Thread.interrupted(); }
+        } finally {
+            Thread.interrupted();
+        }
 
         ArtifactSource shortRead = source(image, new AtomicInteger(), new AtomicInteger(), 0, true, false);
         expectFailure(KernelResources.prepare(KernelSource.arm64Image(shortRead)),
@@ -879,7 +974,9 @@ public final class JavaConsumerSmoke {
 
         try {
             ByteArrayOutputStream encoded = new ByteArrayOutputStream();
-            try (GZIPOutputStream gzip = new GZIPOutputStream(encoded)) { gzip.write(image); }
+            try (GZIPOutputStream gzip = new GZIPOutputStream(encoded)) {
+                gzip.write(image);
+            }
             AtomicInteger compressedReads = new AtomicInteger();
             AtomicInteger compressedCloses = new AtomicInteger();
             ArtifactSource failDuringDecode = source(encoded.toByteArray(), compressedReads,
@@ -888,7 +985,9 @@ public final class JavaConsumerSmoke {
                     FailureStage.RESOURCE, "resource.read_failed");
             if (compressedReads.get() < 3 || compressedCloses.get() != 1)
                 throw new IllegalStateException("decode read fault/source close behavior mismatch");
-        } catch (IOException failure) { throw new IllegalStateException("cannot build gzip fixture", failure); }
+        } catch (IOException failure) {
+            throw new IllegalStateException("cannot build gzip fixture", failure);
+        }
 
         AtomicInteger cleanupCloses = new AtomicInteger();
         ArtifactSource cleanupAfterInterrupt = source(image, new AtomicInteger(), cleanupCloses, 1, false, true);
@@ -897,7 +996,9 @@ public final class JavaConsumerSmoke {
             expectFailure(interrupted, FailureStage.CLEANUP, "resource.cleanup_failed");
             if (!Thread.currentThread().isInterrupted() || cleanupCloses.get() != 1)
                 throw new IllegalStateException("cleanup failure lost cancellation or source close");
-        } finally { Thread.interrupted(); }
+        } finally {
+            Thread.interrupted();
+        }
 
         AtomicInteger closeFaults = new AtomicInteger();
         ArtifactSource closeFailure = source(image, new AtomicInteger(), closeFaults, -1, false, true);
@@ -915,28 +1016,39 @@ public final class JavaConsumerSmoke {
         Thread.currentThread().interrupt();
         try {
             PreparationOutcome cancelled = KernelResources.prepare(KernelSource.arm64Image(() -> {
-                opens.incrementAndGet(); throw new IOException("must not open");
+                opens.incrementAndGet();
+                throw new IOException("must not open");
             }));
             if (!(cancelled instanceof PreparationOutcome.Cancelled) || opens.get() != 0
                     || !Thread.currentThread().isInterrupted())
                 throw new IllegalStateException("pre-interrupted preparation mismatch: " + cancelled);
-        } finally { Thread.interrupted(); }
+        } finally {
+            Thread.interrupted();
+        }
     }
 
     private static byte[] resourceImage(int size) {
         byte[] image = new byte[size];
         ByteBuffer header = ByteBuffer.wrap(image).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        header.putLong(16, 0); header.putLong(24, 0);
-        header.put(56, (byte) 'A'); header.put(57, (byte) 'R');
-        header.put(58, (byte) 'M'); header.put(59, (byte) 'd');
+        header.putLong(16, 0);
+        header.putLong(24, 0);
+        header.put(56, (byte) 'A');
+        header.put(57, (byte) 'R');
+        header.put(58, (byte) 'M');
+        header.put(59, (byte) 'd');
         return image;
     }
 
     private static ArtifactSource source(byte[] bytes, AtomicInteger reads, AtomicInteger closes,
-            int failOnRead, boolean shortRead, boolean interruptAndCloseFailure) {
+                                         int failOnRead, boolean shortRead, boolean interruptAndCloseFailure) {
         return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) throws IOException {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) throws IOException {
                 int call = reads.incrementAndGet();
                 if (call == failOnRead) {
                     if (interruptAndCloseFailure) Thread.currentThread().interrupt();
@@ -946,7 +1058,9 @@ public final class JavaConsumerSmoke {
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), actualLength)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() throws IOException {
+
+            @Override
+            public void close() throws IOException {
                 closes.incrementAndGet();
                 if (interruptAndCloseFailure) throw new IOException("injected close failure");
             }
@@ -974,11 +1088,18 @@ public final class JavaConsumerSmoke {
             FactQuery.TypeSize declared, AnalysisRequest returnedRequest) {
         ExtractorBuildIdentity producer = producerIdentity();
         return new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.BTF; }
-            @Override public boolean supports(FactQuery<?> requested, String input) {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.BTF;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> requested, String input) {
                 return "typed".equals(input) && declared.equals(requested);
             }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(
                     AnalysisRequest request, String input) {
                 if (!"typed".equals(input) || !request.queries().equals(List.of(declared)))
                     throw new AssertionError("extract received an unsupported input or query");
@@ -1023,12 +1144,20 @@ public final class JavaConsumerSmoke {
         byte[] identityBytes = "1000 T build_identity_probe\n"
                 .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         ArtifactSource identitySource = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return identityBytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return identityBytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(identityBytes, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() {}
+
+            @Override
+            public void close() {
+            }
         };
         PreparationOutcome prepared = KernelResources.prepare(KernelSource.systemMap(identitySource));
         if (!(prepared instanceof PreparationOutcome.Ready ready))

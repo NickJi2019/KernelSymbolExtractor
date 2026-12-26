@@ -1,12 +1,18 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
+import org.junit.jupiter.api.Test;
+
 import java.io.File;
 import java.util.List;
 import java.util.zip.ZipFile;
-import org.junit.jupiter.api.Test;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 final class MainArtifactSourceArchiveTest {
+    private static void assertExactlyOnce(List<String> entries, String expected) {
+        assertEquals(1, entries.stream().filter(expected::equals).count(), () -> "Expected exactly one archive entry for " + expected);
+    }
+
     @Test
     void sourcesArchiveContainsApiAndKotlinEngineSources() throws Exception {
         File archive = new File(System.getProperty("kse.main.sources.jar"));
@@ -28,10 +34,5 @@ final class MainArtifactSourceArchiveTest {
             assertExactlyOnce(entries, "io/github/nickji2019/kernelsymbolextractor/api/fact/AnalysisRequest.html");
             assertExactlyOnce(entries, "io/github/nickji2019/kernelsymbolextractor/KernelExtractors.html");
         }
-    }
-
-    private static void assertExactlyOnce(List<String> entries, String expected) {
-        assertTrue(entries.stream().filter(expected::equals).count() == 1,
-                () -> "Expected exactly one archive entry for " + expected);
     }
 }

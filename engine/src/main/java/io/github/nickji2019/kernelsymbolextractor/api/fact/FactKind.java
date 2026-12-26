@@ -1,8 +1,9 @@
 package io.github.nickji2019.kernelsymbolextractor.api.fact;
 
 
-
-/** Stable semantic category of a typed fact query. */
+/**
+ * Stable semantic category of a typed fact query.
+ */
 public enum FactKind {
     MEMBER_OFFSET,
     TYPE_SIZE,

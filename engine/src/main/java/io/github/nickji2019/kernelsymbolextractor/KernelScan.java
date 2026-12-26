@@ -1,59 +1,32 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionFailure;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
-import io.github.nickji2019.kernelsymbolextractor.api.RejectionStage;
-import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SourceAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ValueCandidate;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.AnalysisRequestAdapter;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.FactRequirement;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelEvidenceProvider;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelStreamingProvider;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderCall;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderSummary;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTable;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfSymbolTable;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.EmbeddedKallsymsTable;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResourcesAccess;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SymbolText;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.*;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.InternalEngineApi;
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.btf.LayoutTokenStore;
+
 import java.util.EnumMap;
 import java.util.List;
 
-/** Synchronous record delivery for one direct provider call. */
+/**
+ * Synchronous record delivery for one direct provider call.
+ */
 public final class KernelScan {
-    private KernelScan() {}
+    private KernelScan() {
+    }
 
     /**
      * Same-version bridge for explicitly selected BTF container scans.
+     *
      * @hidden
      */
     @InternalEngineApi
@@ -111,14 +84,17 @@ public final class KernelScan {
             result = failed(problem.cleanup() ? FailureStage.CLEANUP : FailureStage.RESOURCE,
                     problem.cleanup() ? "resource.cleanup_failed" : "resource.scratch_failed");
         }
-        try { checked.close(); }
-        catch (LayoutTokenStore.Problem cleanup) {
+        try {
+            checked.close();
+        } catch (LayoutTokenStore.Problem cleanup) {
             return failed(FailureStage.CLEANUP, "resource.cleanup_failed");
         }
         return result;
     }
 
-    /** Direct scalar scan over an admitted prepared BTF resource. */
+    /**
+     * Direct scalar scan over an admitted prepared BTF resource.
+     */
     static ExtractionOutcome<AnalysisSummary> scanPreparedBtf(
             AnalysisRequest request, KernelResource resource, KernelRecordSink sink) {
         return scanPreparedBtf(request, resource, sink,
@@ -179,8 +155,9 @@ public final class KernelScan {
             } catch (RuntimeException cleanup) {
                 cleanupException = cleanup;
             } finally {
-                try { borrow.close(); }
-                catch (RuntimeException cleanup) {
+                try {
+                    borrow.close();
+                } catch (RuntimeException cleanup) {
                     if (cleanupException == null) cleanupException = cleanup;
                 }
             }
@@ -213,7 +190,9 @@ public final class KernelScan {
         }
     }
 
-    /** Direct synchronous Symbol scan over one caller-selected prepared resource. */
+    /**
+     * Direct synchronous Symbol scan over one caller-selected prepared resource.
+     */
     public static ExtractionOutcome<AnalysisSummary> scanSymbols(
             KernelResource resource, SymbolSelection selection, KernelRecordSink sink) {
         return scanSymbols(resource, selection, sink, null, null);
@@ -223,12 +202,6 @@ public final class KernelScan {
             KernelResource resource, SymbolSelection selection, KernelRecordSink sink,
             Runnable beforeBorrow) {
         return scanSymbols(resource, selection, sink, beforeBorrow, null);
-    }
-
-    @FunctionalInterface
-    interface PreparedSymbolScanForTest {
-        ExtractionOutcome<AnalysisSummary> scan(KernelResource resource, SymbolSelection selection,
-                RecordProtocolSink checked, PreparedResourcesAccess.CallBorrow borrow);
     }
 
     static ExtractionOutcome<AnalysisSummary> scanSymbolsForTest(
@@ -242,7 +215,8 @@ public final class KernelScan {
             Runnable beforeBorrow, PreparedSymbolScanForTest testScan) {
         if (selection == null || sink == null) return rejected("request.invalid");
         if (resource == null || !(resource instanceof SymbolText || resource instanceof ElfSymbolTable
-                        || resource instanceof Arm64Image || resource instanceof EmbeddedKallsymsTable)) return rejected("symbol.input_invalid");
+                || resource instanceof Arm64Image || resource instanceof EmbeddedKallsymsTable))
+            return rejected("symbol.input_invalid");
         if (Thread.currentThread().isInterrupted())
             return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
         RecordProtocolSink checked;
@@ -257,13 +231,15 @@ public final class KernelScan {
                             new StableCode("resource.allocation_failed")));
         }
         PreparedResourcesAccess.CallBorrow borrow;
-        try { borrow = PreparedResourcesAccess.borrow(List.of(resource)); }
-        catch (IllegalStateException closed) {
+        try {
+            borrow = PreparedResourcesAccess.borrow(List.of(resource));
+        } catch (IllegalStateException closed) {
             return new ExtractionOutcome.Rejected<>(RejectionStage.INPUT_ACQUISITION,
                     new ExtractionFailure(new StableCode("input.invalid"),
                             new StableCode("resource.closed")));
-        } catch (IllegalArgumentException invalid) { return rejected("symbol.input_invalid"); }
-        catch (OutOfMemoryError allocation) {
+        } catch (IllegalArgumentException invalid) {
+            return rejected("symbol.input_invalid");
+        } catch (OutOfMemoryError allocation) {
             if (Thread.currentThread().isInterrupted())
                 return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
             return new ExtractionOutcome.Failed<>(FailureStage.RESOURCE,
@@ -296,7 +272,9 @@ public final class KernelScan {
             return new ExtractionOutcome.Failed<>(FailureStage.RESOURCE,
                     new ExtractionFailure(new StableCode("scan.failed"),
                             new StableCode("resource.allocation_failed")));
-        } finally { borrow.close(); }
+        } finally {
+            borrow.close();
+        }
     }
 
     public static <I> ExtractionOutcome<AnalysisSummary> scan(
@@ -321,8 +299,7 @@ public final class KernelScan {
                         && checkedSink.count() != 0)
                     result = failed(FailureStage.RECONCILIATION, "scan.record_contract");
                 else result = outcome;
-            }
-            catch (RuntimeException invalid) {
+            } catch (RuntimeException invalid) {
                 if (Thread.currentThread().isInterrupted())
                     result = new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
                 else if (invalid instanceof LayoutTokenStore.Problem problem)
@@ -335,15 +312,19 @@ public final class KernelScan {
                 result = failed(problem.cleanup() ? FailureStage.CLEANUP : FailureStage.RESOURCE,
                         problem.cleanup() ? "resource.cleanup_failed" : "resource.scratch_failed");
             }
-            try { checkedSink.close(); }
-            catch (LayoutTokenStore.Problem cleanup) {
+            try {
+                checkedSink.close();
+            } catch (LayoutTokenStore.Problem cleanup) {
                 return failed(FailureStage.CLEANUP, "resource.cleanup_failed");
             }
             return result;
         }
         ExtractionOutcome<ProviderFactReport> extracted;
-        try { extracted = call.extract(request); }
-        catch (RuntimeException invalid) { return failed(FailureStage.COORDINATION, "scan.provider_failed"); }
+        try {
+            extracted = call.extract(request);
+        } catch (RuntimeException invalid) {
+            return failed(FailureStage.COORDINATION, "scan.provider_failed");
+        }
         if (extracted == null) return failed(FailureStage.COORDINATION, "scan.provider_failed");
         if (extracted instanceof ExtractionOutcome.Rejected<ProviderFactReport> rejected)
             return new ExtractionOutcome.Rejected<>(rejected.stage(), rejected.failure());
@@ -385,16 +366,44 @@ public final class KernelScan {
     static ExtractionOutcome<AnalysisSummary> scanEagerBtf(
             AnalysisRequest request, BtfInput input, KernelRecordSink sink) {
         KernelEvidenceProvider<BtfInput> eager = new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.BTF; }
-            @Override public boolean supports(FactQuery<?> query, BtfInput selected) {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.BTF;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> query, BtfInput selected) {
                 return KernelExtractors.legacyBtf().supports(query, selected);
             }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(
                     AnalysisRequest requested, BtfInput selected) {
                 return KernelExtractors.legacyBtf().extract(requested, selected);
             }
         };
         return scan(request, new ProviderCall<>(eager, input), sink);
+    }
+
+    private static ExtractionOutcome.Rejected<AnalysisSummary> rejected(String detail) {
+        return new ExtractionOutcome.Rejected<>(RejectionStage.REQUEST_VALIDATION,
+                new ExtractionFailure(new StableCode("request.invalid"), new StableCode(detail)));
+    }
+
+    private static boolean cleanupFailure(ExtractionOutcome<?> result) {
+        return result instanceof ExtractionOutcome.Failed<?> failure
+                && failure.stage() == FailureStage.CLEANUP;
+    }
+
+    private static <R> ExtractionOutcome.Failed<R> failed(FailureStage stage, String detail) {
+        return new ExtractionOutcome.Failed<>(stage,
+                new ExtractionFailure(new StableCode("scan.failed"), new StableCode(detail)));
+    }
+
+    @FunctionalInterface
+    interface PreparedSymbolScanForTest {
+        ExtractionOutcome<AnalysisSummary> scan(KernelResource resource, SymbolSelection selection,
+                                                RecordProtocolSink checked, PreparedResourcesAccess.CallBorrow borrow);
     }
 
     private static final class Emitter {
@@ -408,6 +417,21 @@ public final class KernelScan {
             this.sink = sink;
             this.request = request;
             this.requirements = AnalysisRequestAdapter.toLegacy(request).facts();
+        }
+
+        private static VerificationPolicy verification(FactQuery<?> query) {
+            if (query instanceof FactQuery.MemberOffset value) return value.verification();
+            if (query instanceof FactQuery.TypeSize value) return value.verification();
+            if (query instanceof FactQuery.StructLayout value) return value.verification();
+            if (query instanceof FactQuery.EnumValue value) return value.verification();
+            if (query instanceof FactQuery.SymbolLookup value) return value.verification();
+            if (query instanceof FactQuery.SymbolNeighbor value) return value.verification();
+            return ((FactQuery.InitializedObject) query).verification();
+        }
+
+        @SuppressWarnings("unchecked")
+        private static <T extends FactValue> FactQuery<T> castQuery(FactQuery<?> query) {
+            return (FactQuery<T>) query;
         }
 
         void send(KernelRecord record) throws Exception {
@@ -494,41 +518,12 @@ public final class KernelScan {
 
         private long candidateOrdinal(FactResult<?> result, FactEvidence target) {
             long ordinal = 0;
-            for (ValueCandidate<?> candidate : result.candidates()) for (FactEvidence evidence : candidate.evidence()) {
-                if (evidence == target) return ordinal;
-                if (evidence.source() == target.source()) ordinal = Math.addExact(ordinal, 1L);
-            }
+            for (ValueCandidate<?> candidate : result.candidates())
+                for (FactEvidence evidence : candidate.evidence()) {
+                    if (evidence == target) return ordinal;
+                    if (evidence.source() == target.source()) ordinal = Math.addExact(ordinal, 1L);
+                }
             throw new IllegalStateException("candidate evidence missing");
         }
-
-        private static VerificationPolicy verification(FactQuery<?> query) {
-            if (query instanceof FactQuery.MemberOffset value) return value.verification();
-            if (query instanceof FactQuery.TypeSize value) return value.verification();
-            if (query instanceof FactQuery.StructLayout value) return value.verification();
-            if (query instanceof FactQuery.EnumValue value) return value.verification();
-            if (query instanceof FactQuery.SymbolLookup value) return value.verification();
-            if (query instanceof FactQuery.SymbolNeighbor value) return value.verification();
-            return ((FactQuery.InitializedObject) query).verification();
-        }
-
-        @SuppressWarnings("unchecked")
-        private static <T extends FactValue> FactQuery<T> castQuery(FactQuery<?> query) {
-            return (FactQuery<T>) query;
-        }
-    }
-
-    private static ExtractionOutcome.Rejected<AnalysisSummary> rejected(String detail) {
-        return new ExtractionOutcome.Rejected<>(RejectionStage.REQUEST_VALIDATION,
-                new ExtractionFailure(new StableCode("request.invalid"), new StableCode(detail)));
-    }
-
-    private static boolean cleanupFailure(ExtractionOutcome<?> result) {
-        return result instanceof ExtractionOutcome.Failed<?> failure
-                && failure.stage() == FailureStage.CLEANUP;
-    }
-
-    private static <R> ExtractionOutcome.Failed<R> failed(FailureStage stage, String detail) {
-        return new ExtractionOutcome.Failed<>(stage,
-                new ExtractionFailure(new StableCode("scan.failed"), new StableCode(detail)));
     }
 }

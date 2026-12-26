@@ -25,7 +25,8 @@ import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
  * rejection, failure or cancellation before using a completed scan's summary.
  */
 public final class AndroidBtfConversions {
-    private AndroidBtfConversions() {}
+    private AndroidBtfConversions() {
+    }
 
     /**
      * Converts a standalone BTF table.
@@ -86,9 +87,9 @@ public final class AndroidBtfConversions {
      * Scans a snapshot of the kernel's sysfs BTF export.
      *
      * @param request BTF queries to evaluate against the snapshot
-     * @param source stable view of the exported bytes
-     * @param target target platform declared by the caller
-     * @param sink synchronous recipient of the scan records
+     * @param source  stable view of the exported bytes
+     * @param target  target platform declared by the caller
+     * @param sink    synchronous recipient of the scan records
      * @return the terminal outcome, with a summary on completion
      */
     public static ExtractionOutcome<AnalysisSummary> scanFromSysfsVmlinux(
@@ -100,9 +101,9 @@ public final class AndroidBtfConversions {
      * Scans BTF material in an Android boot image.
      *
      * @param request BTF queries to evaluate
-     * @param source complete boot image supplied by the caller
-     * @param target target platform declared by the caller
-     * @param sink synchronous recipient of the scan records
+     * @param source  complete boot image supplied by the caller
+     * @param target  target platform declared by the caller
+     * @param sink    synchronous recipient of the scan records
      * @return the terminal outcome, with a summary on completion
      */
     public static ExtractionOutcome<AnalysisSummary> scanFromAndroidBoot(
@@ -114,9 +115,9 @@ public final class AndroidBtfConversions {
      * Scans BTF material in an ARM64 kernel image.
      *
      * @param request BTF queries to evaluate
-     * @param source kernel image bytes, which may be gzip-compressed
-     * @param target target platform declared by the caller
-     * @param sink synchronous recipient of the scan records
+     * @param source  kernel image bytes, which may be gzip-compressed
+     * @param target  target platform declared by the caller
+     * @param sink    synchronous recipient of the scan records
      * @return the terminal outcome, with a summary on completion
      */
     public static ExtractionOutcome<AnalysisSummary> scanFromArm64Image(
@@ -128,9 +129,9 @@ public final class AndroidBtfConversions {
      * Scans BTF material in an ELF vmlinux file.
      *
      * @param request BTF queries to evaluate
-     * @param source bytes of the ELF file
-     * @param target target platform declared by the caller
-     * @param sink synchronous recipient of the scan records
+     * @param source  bytes of the ELF file
+     * @param target  target platform declared by the caller
+     * @param sink    synchronous recipient of the scan records
      * @return the terminal outcome, with a summary on completion
      */
     public static ExtractionOutcome<AnalysisSummary> scanFromVmlinux(

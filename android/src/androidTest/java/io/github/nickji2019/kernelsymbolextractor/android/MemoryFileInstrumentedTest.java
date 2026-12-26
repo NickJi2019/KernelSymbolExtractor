@@ -5,81 +5,27 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+
 import static org.junit.Assert.*;
 
-/** ART-only positional reads over a caller-supplied, synthetic in-memory boot image. */
+/**
+ * ART-only positional reads over a caller-supplied, synthetic in-memory boot image.
+ */
 @RunWith(AndroidJUnit4.class)
 public final class MemoryFileInstrumentedTest {
-    private static final class Source implements ArtifactSource {
-        private final byte[] bytes;
-        private final AtomicInteger opens = new AtomicInteger();
-        private final AtomicInteger reads = new AtomicInteger();
-        private final AtomicInteger closes = new AtomicInteger();
-        private final boolean failRead;
-
-        Source(byte[] bytes, boolean failRead) {
-            this.bytes = bytes;
-            this.failRead = failRead;
-        }
-
-        static Source boot(boolean failRead) {
-            var boot = ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN);
-            boot.put("ANDROID!".getBytes(StandardCharsets.US_ASCII));
-            boot.putInt(8, 128).putInt(20, 1584).putInt(40, 4);
-            boot.putLong(4096 + 16, 128);
-            boot.position(4096 + 56);
-            boot.put(new byte[] {'A', 'R', 'M', 'd'});
-            return new Source(boot.array(), failRead);
-        }
-
-        @Override public ReadLease openRead() throws IOException {
-            var file = new MemoryFile("synthetic-input", bytes.length);
-            try {
-                file.writeBytes(bytes, 0, 0, bytes.length);
-                opens.incrementAndGet();
-                return new ReadLease() {
-                    @Override public long size() { return file.length(); }
-                    @Override public ByteChunk readFully(long offset, int length) throws IOException {
-                        reads.incrementAndGet();
-                        if (failRead) throw new IOException("fixture read failure");
-                        byte[] buffer = new byte[length];
-                        if (file.readBytes(buffer, Math.toIntExact(offset), 0, length) != length)
-                            throw new IOException("short memory file read");
-                        return ByteChunk.copyOf(ByteBuffer.wrap(buffer).asReadOnlyBuffer());
-                    }
-                    @Override public void close() {
-                        file.close();
-                        closes.incrementAndGet();
-                    }
-                };
-            } catch (IOException | RuntimeException | Error failure) {
-                file.close();
-                throw failure;
-            }
-        }
-    }
-
-    @Test public void interruptedAnalysisKeepsPreparedMemoryFileReusable() throws IOException {
+    @Test
+    public void interruptedAnalysisKeepsPreparedMemoryFileReusable() throws IOException {
         var source = Source.boot(false);
         var query = FactQuery.typeSize("SyntheticExample");
         var request = AnalysisRequest.of(query);
@@ -115,12 +61,13 @@ public final class MemoryFileInstrumentedTest {
         assertEquals(SourceState.BTF_ABSENT, report.sources().get(0).state());
     }
 
-    @Test public void typedCandidatesRetainTheirPolicyWhenMergedAfterClose() throws IOException {
+    @Test
+    public void typedCandidatesRetainTheirPolicyWhenMergedAfterClose() throws IOException {
         var table = ByteBuffer.allocate(45).order(ByteOrder.LITTLE_ENDIAN)
                 .putShort((short) 0xeb9f).put((byte) 1).put((byte) 0)
                 .putInt(24).putInt(0).putInt(16).putInt(16).putInt(5)
                 .putInt(1).putInt(1 << 24).putInt(4).putInt(32)
-                .put(new byte[] {0, 'i', 'n', 't', 0});
+                .put(new byte[]{0, 'i', 'n', 't', 0});
         var source = new Source(table.array(), false);
         var one = FactQuery.typeSize("int");
         var two = FactQuery.typeSize("int", new VerificationPolicy.RequireIndependentFamilies(2));
@@ -149,7 +96,8 @@ public final class MemoryFileInstrumentedTest {
         }
     }
 
-    @Test public void preparationReadFailureClosesMemoryFileOnce() {
+    @Test
+    public void preparationReadFailureClosesMemoryFileOnce() {
         var source = Source.boot(true);
         var outcome = KernelResources.prepare(KernelSource.androidBoot(source));
         if (!(outcome instanceof PreparationOutcome.Failed failed)) throw new AssertionError(outcome);
@@ -158,5 +106,62 @@ public final class MemoryFileInstrumentedTest {
         assertEquals(1, source.opens.get());
         assertEquals(1, source.reads.get());
         assertEquals(1, source.closes.get());
+    }
+
+    private static final class Source implements ArtifactSource {
+        private final byte[] bytes;
+        private final AtomicInteger opens = new AtomicInteger();
+        private final AtomicInteger reads = new AtomicInteger();
+        private final AtomicInteger closes = new AtomicInteger();
+        private final boolean failRead;
+
+        Source(byte[] bytes, boolean failRead) {
+            this.bytes = bytes;
+            this.failRead = failRead;
+        }
+
+        static Source boot(boolean failRead) {
+            var boot = ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN);
+            boot.put("ANDROID!".getBytes(StandardCharsets.US_ASCII));
+            boot.putInt(8, 128).putInt(20, 1584).putInt(40, 4);
+            boot.putLong(4096 + 16, 128);
+            boot.position(4096 + 56);
+            boot.put(new byte[]{'A', 'R', 'M', 'd'});
+            return new Source(boot.array(), failRead);
+        }
+
+        @Override
+        public ReadLease openRead() throws IOException {
+            var file = new MemoryFile("synthetic-input", bytes.length);
+            try {
+                file.writeBytes(bytes, 0, 0, bytes.length);
+                opens.incrementAndGet();
+                return new ReadLease() {
+                    @Override
+                    public long size() {
+                        return file.length();
+                    }
+
+                    @Override
+                    public ByteChunk readFully(long offset, int length) throws IOException {
+                        reads.incrementAndGet();
+                        if (failRead) throw new IOException("fixture read failure");
+                        byte[] buffer = new byte[length];
+                        if (file.readBytes(buffer, Math.toIntExact(offset), 0, length) != length)
+                            throw new IOException("short memory file read");
+                        return ByteChunk.copyOf(ByteBuffer.wrap(buffer).asReadOnlyBuffer());
+                    }
+
+                    @Override
+                    public void close() {
+                        file.close();
+                        closes.incrementAndGet();
+                    }
+                };
+            } catch (IOException | RuntimeException | Error failure) {
+                file.close();
+                throw failure;
+            }
+        }
     }
 }

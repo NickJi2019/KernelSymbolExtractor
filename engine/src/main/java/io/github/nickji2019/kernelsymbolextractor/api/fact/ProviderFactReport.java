@@ -3,16 +3,14 @@ package io.github.nickji2019.kernelsymbolextractor.api.fact;
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
-import io.github.nickji2019.kernelsymbolextractor.api.internal.EvidenceIndependence;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
-/** One provider's immutable, typed fact results. */
+import java.util.*;
+
+/**
+ * One provider's immutable, typed fact results.
+ */
 public final class ProviderFactReport implements FactReport {
     private final AnalysisRequest request;
     private final ExtractorBuildIdentity producer;
@@ -22,10 +20,12 @@ public final class ProviderFactReport implements FactReport {
     private final List<ProviderAttempt> attempts;
     private final List<SourceAttempt> sources;
 
-    /** Construct a provider report without caller keys or legacy report objects. */
+    /**
+     * Construct a provider report without caller keys or legacy report objects.
+     */
     public ProviderFactReport(AnalysisRequest request, ExtractorBuildIdentity producer,
-            ProviderKind kind, List<FactEntry<?>> entries, List<SourceAttempt> sources,
-            ProviderAttempt attempt) {
+                              ProviderKind kind, List<FactEntry<?>> entries, List<SourceAttempt> sources,
+                              ProviderAttempt attempt) {
         this.request = ModelSupport.require(request, "request");
         this.producer = ModelSupport.require(producer, "producer");
         ModelSupport.require(kind, "kind");
@@ -34,8 +34,9 @@ public final class ProviderFactReport implements FactReport {
             throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "attempt");
         this.facts = validateEntries(request, entries);
         List<SourceAttempt> ownedSources = ModelSupport.copyList(sources, "sources");
-        for (SourceAttempt source : ownedSources) if (source.providerAttempt() != attempt)
-            throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "sources");
+        for (SourceAttempt source : ownedSources)
+            if (source.providerAttempt() != attempt)
+                throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "sources");
         FactGraph.Ledger ledger = FactGraph.close(this.facts.values(), List.of(attempt), ownedSources);
         SupportingFact.validateAcyclicResults(this.facts.values());
         this.primaryAttempts = List.of(attempt);
@@ -60,7 +61,7 @@ public final class ProviderFactReport implements FactReport {
                             && ordinary.factKind() == entry.getKey().factKind()
                             && source.state() == SourceState.READY
                             && supportsMatch(entry.getKey(), evidence.supports(), source,
-                                    entry.getValue().supportingFacts());
+                            entry.getValue().supportingFacts());
                     if (source.sourceKind() != evidence.sourceKind()
                             || source.detectedFormat() != evidence.detectedFormat()
                             || !source.scope().equals(entry.getKey().scope())
@@ -73,17 +74,17 @@ public final class ProviderFactReport implements FactReport {
     }
 
     static boolean supportsMatch(FactQuery<?> query, List<SupportObservation> observations,
-            SourceAttempt source, List<SupportingFact<?>> reachable) {
+                                 SourceAttempt source, List<SupportingFact<?>> reachable) {
         java.util.ArrayDeque<SupportObservation> pending = new java.util.ArrayDeque<>(observations);
         while (!pending.isEmpty()) {
             SupportObservation observation = pending.pop();
             if (!observation.method().supports(observation.query())
                     || !observation.query().scope().equals(query.scope())
                     || observation.source().isPresent()
-                            && observation.source().get() != source
-                            && !containsSource(reachable, observation.source().get())
+                    && observation.source().get() != source
+                    && !containsSource(reachable, observation.source().get())
                     || observation.dependencyLink().isPresent()
-                            && !observation.dependencyLink().get().query().equals(observation.query())) return false;
+                    && !observation.dependencyLink().get().query().equals(observation.query())) return false;
             for (SupportObservation nested : observation.supports()) pending.push(nested);
         }
         return true;
@@ -151,12 +152,12 @@ public final class ProviderFactReport implements FactReport {
                     throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "entries");
                 if (entry.query() instanceof FactQuery.SymbolLookup query
                         && (!(candidate.value() instanceof FactValue.AddressValue address)
-                                || address.addressSpace() != query.addressSpace()
-                                || !address.sectionName().equals(query.sectionName())))
+                        || address.addressSpace() != query.addressSpace()
+                        || !address.sectionName().equals(query.sectionName())))
                     throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "entries");
                 if (entry.query() instanceof FactQuery.SymbolNeighbor query
                         && (!(candidate.value() instanceof FactValue.SymbolNeighborValue neighbor)
-                                || neighbor.addressSpace() != query.addressSpace()))
+                        || neighbor.addressSpace() != query.addressSpace()))
                     throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "entries");
                 if (candidate.evidence().isEmpty()
                         || candidate.evidenceLevel() != evidenceLevel(candidate.evidence())
@@ -166,8 +167,9 @@ public final class ProviderFactReport implements FactReport {
         }
         if (values.size() != request.queries().size())
             throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "entries");
-        for (FactQuery<?> query : request.queries()) if (!values.containsKey(query))
-            throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "entries");
+        for (FactQuery<?> query : request.queries())
+            if (!values.containsKey(query))
+                throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "entries");
         return Collections.unmodifiableMap(values);
     }
 
@@ -199,7 +201,8 @@ public final class ProviderFactReport implements FactReport {
         for (SupportingFact<?> supporting : result.supportingFacts()) {
             if (supporting.query().equals(layout)) hasLayout = true;
             else if (supporting.query().equals(symbol)) hasSymbol = true;
-            else throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "supportingFacts");
+            else
+                throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "supportingFacts");
             invalid |= supporting.result().state() == FactState.INVALID;
             failed |= supporting.result().state() == FactState.FAILED;
             conflict |= supporting.result().state() == FactState.CONFLICT;
@@ -207,9 +210,9 @@ public final class ProviderFactReport implements FactReport {
         if (!hasLayout || !hasSymbol || invalid && result.state() != FactState.INVALID
                 || !invalid && failed && result.state() != FactState.FAILED
                 || !invalid && !failed && conflict
-                        && (result.state() != FactState.CONFLICT || !result.candidates().isEmpty())
+                && (result.state() != FactState.CONFLICT || !result.candidates().isEmpty())
                 || !invalid && !failed && !conflict && result.state() == FactState.VALUE
-                        && result.candidates().isEmpty())
+                && result.candidates().isEmpty())
             throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "supportingFacts");
         if ((invalid || failed || conflict) && result.complete())
             throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "complete");
@@ -224,14 +227,40 @@ public final class ProviderFactReport implements FactReport {
     }
 
 
-    @Override public AnalysisRequest request() { return request; }
-    @Override public ExtractorBuildIdentity producer() { return producer; }
-    public ProviderKind kind() { return attempts.get(0).kind(); }
-    @Override public List<ProviderAttempt> attempts() { return attempts; }
-    @Override public List<SourceAttempt> sources() { return sources; }
-    List<ProviderAttempt> primaryAttempts() { return primaryAttempts; }
-    List<SourceAttempt> primarySources() { return primarySources; }
-    @Override public <T extends FactValue> FactResult<T> result(FactQuery<T> query) {
+    @Override
+    public AnalysisRequest request() {
+        return request;
+    }
+
+    @Override
+    public ExtractorBuildIdentity producer() {
+        return producer;
+    }
+
+    public ProviderKind kind() {
+        return attempts.get(0).kind();
+    }
+
+    @Override
+    public List<ProviderAttempt> attempts() {
+        return attempts;
+    }
+
+    @Override
+    public List<SourceAttempt> sources() {
+        return sources;
+    }
+
+    List<ProviderAttempt> primaryAttempts() {
+        return primaryAttempts;
+    }
+
+    List<SourceAttempt> primarySources() {
+        return primarySources;
+    }
+
+    @Override
+    public <T extends FactValue> FactResult<T> result(FactQuery<T> query) {
         ModelSupport.require(query, "query");
         if (!request.queries().contains(query)) throw new ModelConstructionException(
                 ModelConstructionException.Reason.INVALID_VALUE, "query");
@@ -239,5 +268,7 @@ public final class ProviderFactReport implements FactReport {
         return found;
     }
 
-    Map<FactQuery<?>, FactResult<? extends FactValue>> typedFacts() { return facts; }
+    Map<FactQuery<?>, FactResult<? extends FactValue>> typedFacts() {
+        return facts;
+    }
 }

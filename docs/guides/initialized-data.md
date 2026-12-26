@@ -1,6 +1,7 @@
 # Map an Image for initialized data
 
-See [ImageQueries.java](../../samples/first-symbol/common/example/ImageQueries.java) for the complete `inspectObject` method.
+See [ImageQueries.java](../../samples/first-symbol/common/example/ImageQueries.java) for the complete `inspectObject`
+method.
 Inside the [open Image owner](reuse-image.md), immediately after selecting
 `image`, replace the type queries with the block below. The object lookup
 does not depend on the example's `timespec64` lookup.
@@ -47,12 +48,12 @@ The [Java consumer test](../../samples/java-consumer/src/main/java/io/github/nic
 runs `verifyPreparedStaticDataFacade()`. It supplies the layout and symbol
 reports explicitly so the test does not need a real kernel.
 
-| Input | Test value |
-|---|---|
-| Decoded Image | 256 bytes, with byte 64 set to `0x5a` |
-| Position of `_text` | Byte 0 |
-| Position of `init_smoke` relative to `_text` | 64 bytes |
-| Layout of `smoke` | One unsigned byte named `value` at offset 0 |
+| Input                                        | Test value                                  |
+|----------------------------------------------|---------------------------------------------|
+| Decoded Image                                | 256 bytes, with byte 64 set to `0x5a`       |
+| Position of `_text`                          | Byte 0                                      |
+| Position of `init_smoke` relative to `_text` | 64 bytes                                    |
+| Layout of `smoke`                            | One unsigned byte named `value` at offset 0 |
 
 The member is at byte 0 + 64 + 0. The test checks that the decoded integer
 is 90. Its precomputed dependencies go to `extractStaticData` directly.

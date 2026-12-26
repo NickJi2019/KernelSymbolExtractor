@@ -6,10 +6,10 @@ The same filename can refer to different formats.
 
 ## Symbol text
 
-| Input | Factory | Query address space |
-|---|---|---|
-| System.map from a build | `systemMap(source)` | `STATIC_VIRTUAL` |
-| Saved /proc/kallsyms | `procKallsyms(source)` | `RUNTIME_VIRTUAL` |
+| Input                     | Factory                       | Query address space                    |
+|---------------------------|-------------------------------|----------------------------------------|
+| System.map from a build   | `systemMap(source)`           | `STATIC_VIRTUAL`                       |
+| Saved /proc/kallsyms      | `procKallsyms(source)`        | `RUNTIME_VIRTUAL`                      |
 | Other saved kallsyms text | `kallsymsText(source, space)` | Use the space of the original producer |
 
 A build address and a runtime address can differ. If a snapshot hides
@@ -17,13 +17,13 @@ addresses, a symbol name alone cannot restore the missing value.
 
 ## Kernel images
 
-| Input | Factory | What to look for |
-|---|---|---|
-| Android boot v3/v4 with a kernel payload | `androidBoot(source)` | Embedded BTF and kernel symbols |
-| ARM64 Image, raw, gzip or legacy LZ4 | `arm64Image(source)` | Embedded BTF and kernel symbols |
-| ELF vmlinux | `elfVmlinux(source)` | BTF section and ELF symbol table |
-| Standalone BTF bytes | `rawBtf(source, target)` | Types, layouts, members and enumerators |
-| Saved /sys/kernel/btf/vmlinux | `sysfsBtf(source, target)` | The same type queries as raw BTF |
+| Input                                    | Factory                    | What to look for                        |
+|------------------------------------------|----------------------------|-----------------------------------------|
+| Android boot v3/v4 with a kernel payload | `androidBoot(source)`      | Embedded BTF and kernel symbols         |
+| ARM64 Image, raw, gzip or legacy LZ4     | `arm64Image(source)`       | Embedded BTF and kernel symbols         |
+| ELF vmlinux                              | `elfVmlinux(source)`       | BTF section and ELF symbol table        |
+| Standalone BTF bytes                     | `rawBtf(source, target)`   | Types, layouts, members and enumerators |
+| Saved /sys/kernel/btf/vmlinux            | `sysfsBtf(source, target)` | The same type queries as raw BTF        |
 
 A recognized image can lack either table. A standalone BTF snapshot is
 different from the ELF file sometimes also named vmlinux. Supply the BTF
@@ -59,14 +59,14 @@ It cannot by itself establish the address used by a running kernel.
 
 ## Which inputs can answer my question?
 
-| Question | Required material | Important limit |
-|---|---|---|
-| Symbol address | System.map, kallsyms, ELF symbols or an Image with embedded symbols | Use the producer's address space. Hidden addresses cannot be reconstructed from names. |
-| Type size, member offset or enum | Standalone BTF or BTF inside ELF or an Image | Missing type information can leave a query unanswered. |
-| Initialized object | Image bytes, a mapping, a relative symbol and a layout | All dependencies must agree. See [the example](../guides/initialized-data.md). |
-| Node or property | Selected FDT and any ordered overlays | The library cannot choose the active board configuration for you. |
-| Named firmware region | A selected tree with the supported MemoryMap property | A declaration does not establish a runtime address. |
-| Inspect saved /proc/iomem text | `KernelSource.iomem(source)` prepared as `IomemText` | Range labels alone do not identify the kernel load address. |
+| Question                         | Required material                                                   | Important limit                                                                        |
+|----------------------------------|---------------------------------------------------------------------|----------------------------------------------------------------------------------------|
+| Symbol address                   | System.map, kallsyms, ELF symbols or an Image with embedded symbols | Use the producer's address space. Hidden addresses cannot be reconstructed from names. |
+| Type size, member offset or enum | Standalone BTF or BTF inside ELF or an Image                        | Missing type information can leave a query unanswered.                                 |
+| Initialized object               | Image bytes, a mapping, a relative symbol and a layout              | All dependencies must agree. See [the example](../guides/initialized-data.md).         |
+| Node or property                 | Selected FDT and any ordered overlays                               | The library cannot choose the active board configuration for you.                      |
+| Named firmware region            | A selected tree with the supported MemoryMap property               | A declaration does not establish a runtime address.                                    |
+| Inspect saved /proc/iomem text   | `KernelSource.iomem(source)` prepared as `IomemText`                | Range labels alone do not identify the kernel load address.                            |
 
 An Android boot container must contain a usable payload for Image queries.
 Select `elfVmlinux` for sections and `elfWithDeviceTrees` for embedded trees.

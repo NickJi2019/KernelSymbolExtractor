@@ -4,20 +4,10 @@ import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.CoordinateMapping;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import org.junit.Test;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -27,10 +17,12 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPOutputStream;
-import org.junit.Test;
+
 import static org.junit.Assert.*;
 
-/** Host-only checks using in-memory boot containers, without vendor artifacts. */
+/**
+ * Host-only checks using in-memory boot containers, without vendor artifacts.
+ */
 public final class AndroidBootResourceTest {
     private static final int PAGE = 4096;
 
@@ -38,14 +30,16 @@ public final class AndroidBootResourceTest {
         var image = ByteBuffer.allocate(257).order(ByteOrder.LITTLE_ENDIAN);
         image.putLong(16, image.capacity());
         image.position(56);
-        image.put(new byte[] {'A', 'R', 'M', 'd'});
+        image.put(new byte[]{'A', 'R', 'M', 'd'});
         for (int i = 64; i < image.capacity(); i++) image.put(i, (byte) (i % 97));
         return image.array();
     }
 
     private static byte[] gzip(byte[] input) throws IOException {
         var out = new ByteArrayOutputStream();
-        try (var gzip = new GZIPOutputStream(out)) { gzip.write(input); }
+        try (var gzip = new GZIPOutputStream(out)) {
+            gzip.write(input);
+        }
         return out.toByteArray();
     }
 
@@ -59,45 +53,6 @@ public final class AndroidBootResourceTest {
         // Keep the next page distinct to detect accidental inclusion of the ramdisk.
         Arrays.fill(boot.array(), 2 * PAGE, 2 * PAGE + 32, (byte) 0x55);
         return boot.array();
-    }
-
-    private enum Fault { NONE, OPEN, READ, CLOSE }
-
-    private static final class Input implements ArtifactSource {
-        private final byte[] bytes;
-        private final Fault fault;
-        private final AtomicInteger opens = new AtomicInteger();
-        private final AtomicInteger closes = new AtomicInteger();
-
-        Input(byte[] bytes) { this(bytes, Fault.NONE); }
-
-        Input(byte[] bytes, Fault fault) {
-            this.bytes = bytes;
-            this.fault = fault;
-        }
-
-        @Override public ReadLease openRead() throws IOException {
-            opens.incrementAndGet();
-            if (fault == Fault.OPEN) throw new IOException("fixture open");
-            return new ReadLease() {
-                @Override public long size() { return bytes.length; }
-                @Override public ByteChunk readFully(long offset, int length) throws IOException {
-                    assertEquals("read after release", 0, closes.get());
-                    if (fault == Fault.READ) throw new IOException("fixture read");
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
-                            .slice().asReadOnlyBuffer());
-                }
-                @Override public void close() throws IOException {
-                    closes.incrementAndGet();
-                    if (fault == Fault.CLOSE) throw new IOException("fixture close");
-                }
-            };
-        }
-
-        void assertReleased() {
-            assertEquals(1, opens.get());
-            assertEquals(1, closes.get());
-        }
     }
 
     private static PreparedResources prepare(KernelSource source) {
@@ -122,22 +77,6 @@ public final class AndroidBootResourceTest {
         assertEquals(expected.length, image.size());
         assertEquals(ByteBuffer.wrap(expected), image.readFully(0, expected.length).asReadOnlyBuffer());
         assertEquals(ByteBuffer.wrap(expected, 63, 8), image.readFully(63, 8).asReadOnlyBuffer());
-    }
-
-    @Test public void closingOlderRawViewLeavesNewVersionReadable() throws Exception {
-        verifyOverlappingVersions(DetectedFormat.ARM64_IMAGE, true);
-    }
-
-    @Test public void closingNewerRawViewLeavesOlderVersionReadable() throws Exception {
-        verifyOverlappingVersions(DetectedFormat.ARM64_IMAGE, false);
-    }
-
-    @Test public void closingOlderRawViewLeavesGzipVersionReadable() throws Exception {
-        verifyOverlappingVersions(DetectedFormat.GZIP, true);
-    }
-
-    @Test public void closingNewerGzipViewLeavesOlderVersionReadable() throws Exception {
-        verifyOverlappingVersions(DetectedFormat.GZIP, false);
     }
 
     private static void verifyOverlappingVersions(DetectedFormat newerFormat, boolean closeOlderFirst)
@@ -172,14 +111,6 @@ public final class AndroidBootResourceTest {
         newer.assertReleased();
     }
 
-    @Test public void failedOpenDoesNotInvalidateExistingLease() throws Exception {
-        verifyPreparationFailure(Fault.OPEN, "resource.open_failed");
-    }
-
-    @Test public void failedReadReleasesOnlyTheFailedLease() throws Exception {
-        verifyPreparationFailure(Fault.READ, "resource.read_failed");
-    }
-
     private static void verifyPreparationFailure(Fault fault, String code) throws Exception {
         byte[] expected = image();
         var first = new Input(boot(3, expected));
@@ -203,35 +134,6 @@ public final class AndroidBootResourceTest {
         }
         first.assertReleased();
     }
-
-    @Test public void failedCloseIsRecordedOnlyByItsOwner() throws Exception {
-        byte[] expected = image();
-        var first = new Input(boot(4, expected));
-        var failing = new Input(boot(4, expected), Fault.CLOSE);
-        var retry = new Input(boot(4, expected));
-        var source = versions(first, failing, retry);
-        try (var owner = prepare(source)) {
-            var active = view(owner, source);
-            var other = prepare(source);
-            var failure = assertThrows(IOException.class, () -> {
-                try (other) { assertContents(view(other, source), expected); }
-            });
-            assertEquals("fixture close", failure.getMessage());
-            assertSame(failure, assertThrows(IOException.class, other::close));
-            failing.assertReleased();
-            try (var recovered = prepare(source)) {
-                assertContents(view(recovered, source), expected);
-            }
-            retry.assertReleased();
-            assertContents(active, expected);
-        }
-        first.assertReleased();
-    }
-
-    @Test public void rawV3() throws Exception { verifyBoot(3, false); }
-    @Test public void gzipV3() throws Exception { verifyBoot(3, true); }
-    @Test public void rawV4() throws Exception { verifyBoot(4, false); }
-    @Test public void gzipV4() throws Exception { verifyBoot(4, true); }
 
     private static void verifyBoot(int version, boolean compressed) throws Exception {
         var expected = image();
@@ -283,16 +185,6 @@ public final class AndroidBootResourceTest {
         input.assertReleased();
     }
 
-    @Test public void truncatedKernelIsCorrupt() throws IOException {
-        var content = image();
-        var truncated = Arrays.copyOf(boot(4, content), PAGE + content.length - 1);
-        verifyUnavailable(truncated, SourceState.SOURCE_CORRUPT, "input.boot_corrupt");
-    }
-
-    @Test public void unsupportedVersionDoesNotExposeThePayload() throws IOException {
-        verifyUnavailable(boot(5, image()), SourceState.FORMAT_UNSUPPORTED, "input.format_unsupported");
-    }
-
     private static void verifyUnavailable(byte[] bytes, SourceState state, String code) throws IOException {
         var input = new Input(bytes);
         try (var owner = prepare(KernelSource.androidBoot(input))) {
@@ -304,5 +196,143 @@ public final class AndroidBootResourceTest {
             assertEquals(code, attempt.code().value());
         }
         input.assertReleased();
+    }
+
+    @Test
+    public void closingOlderRawViewLeavesNewVersionReadable() throws Exception {
+        verifyOverlappingVersions(DetectedFormat.ARM64_IMAGE, true);
+    }
+
+    @Test
+    public void closingNewerRawViewLeavesOlderVersionReadable() throws Exception {
+        verifyOverlappingVersions(DetectedFormat.ARM64_IMAGE, false);
+    }
+
+    @Test
+    public void closingOlderRawViewLeavesGzipVersionReadable() throws Exception {
+        verifyOverlappingVersions(DetectedFormat.GZIP, true);
+    }
+
+    @Test
+    public void closingNewerGzipViewLeavesOlderVersionReadable() throws Exception {
+        verifyOverlappingVersions(DetectedFormat.GZIP, false);
+    }
+
+    @Test
+    public void failedOpenDoesNotInvalidateExistingLease() throws Exception {
+        verifyPreparationFailure(Fault.OPEN, "resource.open_failed");
+    }
+
+    @Test
+    public void failedReadReleasesOnlyTheFailedLease() throws Exception {
+        verifyPreparationFailure(Fault.READ, "resource.read_failed");
+    }
+
+    @Test
+    public void failedCloseIsRecordedOnlyByItsOwner() throws Exception {
+        byte[] expected = image();
+        var first = new Input(boot(4, expected));
+        var failing = new Input(boot(4, expected), Fault.CLOSE);
+        var retry = new Input(boot(4, expected));
+        var source = versions(first, failing, retry);
+        try (var owner = prepare(source)) {
+            var active = view(owner, source);
+            var other = prepare(source);
+            var failure = assertThrows(IOException.class, () -> {
+                try (other) {
+                    assertContents(view(other, source), expected);
+                }
+            });
+            assertEquals("fixture close", failure.getMessage());
+            assertSame(failure, assertThrows(IOException.class, other::close));
+            failing.assertReleased();
+            try (var recovered = prepare(source)) {
+                assertContents(view(recovered, source), expected);
+            }
+            retry.assertReleased();
+            assertContents(active, expected);
+        }
+        first.assertReleased();
+    }
+
+    @Test
+    public void rawV3() throws Exception {
+        verifyBoot(3, false);
+    }
+
+    @Test
+    public void gzipV3() throws Exception {
+        verifyBoot(3, true);
+    }
+
+    @Test
+    public void rawV4() throws Exception {
+        verifyBoot(4, false);
+    }
+
+    @Test
+    public void gzipV4() throws Exception {
+        verifyBoot(4, true);
+    }
+
+    @Test
+    public void truncatedKernelIsCorrupt() throws IOException {
+        var content = image();
+        var truncated = Arrays.copyOf(boot(4, content), PAGE + content.length - 1);
+        verifyUnavailable(truncated, SourceState.SOURCE_CORRUPT, "input.boot_corrupt");
+    }
+
+    @Test
+    public void unsupportedVersionDoesNotExposeThePayload() throws IOException {
+        verifyUnavailable(boot(5, image()), SourceState.FORMAT_UNSUPPORTED, "input.format_unsupported");
+    }
+
+    private enum Fault {NONE, OPEN, READ, CLOSE}
+
+    private static final class Input implements ArtifactSource {
+        private final byte[] bytes;
+        private final Fault fault;
+        private final AtomicInteger opens = new AtomicInteger();
+        private final AtomicInteger closes = new AtomicInteger();
+
+        Input(byte[] bytes) {
+            this(bytes, Fault.NONE);
+        }
+
+        Input(byte[] bytes, Fault fault) {
+            this.bytes = bytes;
+            this.fault = fault;
+        }
+
+        @Override
+        public ReadLease openRead() throws IOException {
+            opens.incrementAndGet();
+            if (fault == Fault.OPEN) throw new IOException("fixture open");
+            return new ReadLease() {
+                @Override
+                public long size() {
+                    return bytes.length;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) throws IOException {
+                    assertEquals("read after release", 0, closes.get());
+                    if (fault == Fault.READ) throw new IOException("fixture read");
+                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
+                            .slice().asReadOnlyBuffer());
+                }
+
+                @Override
+                public void close() throws IOException {
+                    closes.incrementAndGet();
+                    if (fault == Fault.CLOSE) throw new IOException("fixture close");
+                }
+            };
+        }
+
+        void assertReleased() {
+            assertEquals(1, opens.get());
+            assertEquals(1, closes.get());
+        }
     }
 }

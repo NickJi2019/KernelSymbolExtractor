@@ -1,16 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.api.fact;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
-import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
-import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason;
-import io.github.nickji2019.kernelsymbolextractor.api.DistributionKind;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
-import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
-import io.github.nickji2019.kernelsymbolextractor.api.ObjectReferenceFixtures;
-import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
-import io.github.nickji2019.kernelsymbolextractor.api.SourceTreeState;
-import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
@@ -19,19 +10,23 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolNeighborDirection;
+import org.junit.jupiter.api.Test;
+
 import java.util.EnumSet;
 import java.util.List;
-import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class FactReportMergeContractTest {
     private static DeviceTreeView view() {
-        KernelInput input = KernelInput.rawFdt(() -> { throw new AssertionError("merge opened input"); });
+        KernelInput input = KernelInput.rawFdt(() -> {
+            throw new AssertionError("merge opened input");
+        });
         return DeviceTreeView.base(DeviceTreeChild.index(input, 0));
     }
 
     private static <T extends FactValue> FactEntry<T> entry(FactQuery<T> query, T value,
-            SourceAttempt source, boolean satisfied) {
+                                                            SourceAttempt source, boolean satisfied) {
         var evidence = new CandidateEvidence(query.factKind(),
                 EvidenceMethod.forQuery(source.providerAttempt().kind(), query),
                 source, ObjectReferenceFixtures.LOCATION, List.of());
@@ -41,7 +36,7 @@ final class FactReportMergeContractTest {
     }
 
     private static ProviderFactReport propertyReport(FactQuery.DeviceTreeProperty query,
-            ExtractorBuildIdentity producer, byte value) {
+                                                     ExtractorBuildIdentity producer, byte value) {
         var attempt = new ProviderAttempt(ProviderKind.DEVICE_TREE, ProviderTerminalState.COMPLETED,
                 new StableCode("fixture.complete"), producer, List.of());
         var source = ObjectReferenceFixtures.source(attempt, query.scope(), SourceState.READY,
@@ -51,7 +46,8 @@ final class FactReportMergeContractTest {
                 List.of(entry(query, property, source, true)), List.of(source), attempt);
     }
 
-    @Test void mergeAndAppendPreserveBothPropertySourcesAndNeverResolveConflictsByOrder() {
+    @Test
+    void mergeAndAppendPreserveBothPropertySourcesAndNeverResolveConflictsByOrder() {
         var query = FactQuery.deviceTreeProperty(view(), "/soc", "model");
         var producer = ObjectReferenceFixtures.PRODUCER;
         var first = propertyReport(query, producer, (byte) 1);
@@ -84,7 +80,8 @@ final class FactReportMergeContractTest {
         }
     }
 
-    @Test void blockingMergeRejectsInvalidReportsAndHonorsCallerInterruption() {
+    @Test
+    void blockingMergeRejectsInvalidReportsAndHonorsCallerInterruption() {
         var query = FactQuery.deviceTreeProperty(view(), "/soc", "model");
         var report = propertyReport(query, ObjectReferenceFixtures.PRODUCER, (byte) 1);
         var other = propertyReport(query, new ExtractorBuildIdentity(DistributionKind.LOCAL,
@@ -97,7 +94,8 @@ final class FactReportMergeContractTest {
         var projected = assertInstanceOf(ExtractionOutcome.Completed.class,
                 KernelExtractors.merge(AnalysisRequest.of(unrelated), List.of(report)));
         var missing = ((CombinedFactReport) projected.report()).result(unrelated);
-        assertEquals(FactState.NO_CANDIDATE, missing.state()); assertFalse(missing.complete());
+        assertEquals(FactState.NO_CANDIDATE, missing.state());
+        assertFalse(missing.complete());
         assertEquals("merge.no_compatible_evidence", missing.attempts().get(0).reason().value());
         Thread.currentThread().interrupt();
         try {
@@ -109,7 +107,8 @@ final class FactReportMergeContractTest {
         }
     }
 
-    @Test void identicalMemberEvidenceIsEvaluatedUnderEachRequestedPolicy() {
+    @Test
+    void identicalMemberEvidenceIsEvaluatedUnderEachRequestedPolicy() {
         var one = FactQuery.memberOffset("example", "field", ObjectReferenceFixtures.ONE);
         var two = FactQuery.memberOffset("example", "field", new VerificationPolicy.RequireIndependentFamilies(2));
         var attempt = ObjectReferenceFixtures.provider(ProviderKind.BTF, ProviderTerminalState.COMPLETED);
@@ -126,7 +125,8 @@ final class FactReportMergeContractTest {
                 merged.result(two).candidates().get(0).evidence());
     }
 
-    @Test void everyQueryKindRequiresEvidence() {
+    @Test
+    void everyQueryKindRequiresEvidence() {
         var view = view();
         var kinds = EnumSet.noneOf(FactKind.class);
         for (FactQuery<?> query : List.of(FactQuery.memberOffset("example", "field"),
@@ -144,7 +144,8 @@ final class FactReportMergeContractTest {
         assertEquals(EnumSet.allOf(FactKind.class), kinds);
     }
 
-    @Test void directMergeAcceptsOnlyMatchingTypedRequestsAndProducerIdentity() {
+    @Test
+    void directMergeAcceptsOnlyMatchingTypedRequestsAndProducerIdentity() {
         FactQuery.TypeSize query = ObjectReferenceFixtures.QUERY;
         ProviderFactReport report = ObjectReferenceFixtures.valueReport(query, 24, ProviderKind.BTF,
                 SourceKind.RAW_BTF, DetectedFormat.RAW_BTF);
@@ -162,7 +163,8 @@ final class FactReportMergeContractTest {
                 () -> CombinedFactReport.merge(null, report.producer(), List.of(report)));
     }
 
-    @Test void ordinaryMergePreservesAnExistingThreadInterrupt() {
+    @Test
+    void ordinaryMergePreservesAnExistingThreadInterrupt() {
         FactQuery.TypeSize query = ObjectReferenceFixtures.QUERY;
         Thread.currentThread().interrupt();
         try {
@@ -175,7 +177,8 @@ final class FactReportMergeContractTest {
         }
     }
 
-    @Test void oldProjectionBridgeIsAbsent() {
+    @Test
+    void oldProjectionBridgeIsAbsent() {
         assertThrows(ClassNotFoundException.class, () -> Class.forName(
                 "io.github.nickji2019.kernelsymbolextractor.api.internal.MergeProjectionBridge"));
     }

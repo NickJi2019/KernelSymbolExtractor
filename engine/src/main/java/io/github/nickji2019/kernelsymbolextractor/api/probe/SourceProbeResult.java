@@ -5,9 +5,12 @@ import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+
 import java.util.List;
 
-/** One source's raw response to a requested probe. */
+/**
+ * One source's raw response to a requested probe.
+ */
 public sealed interface SourceProbeResult<T extends FactValue> permits SourceProbeResult.Candidates,
         SourceProbeResult.Miss, SourceProbeResult.Unavailable, SourceProbeResult.Failed {
     SourceState state();
@@ -21,6 +24,7 @@ public sealed interface SourceProbeResult<T extends FactValue> permits SourcePro
                 throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "values");
         }
     }
+
     record Miss<T extends FactValue>(SourceState state, StableCode reason)
             implements SourceProbeResult<T> {
         public Miss {
@@ -28,6 +32,7 @@ public sealed interface SourceProbeResult<T extends FactValue> permits SourcePro
             ModelSupport.require(reason, "reason");
         }
     }
+
     record Unavailable<T extends FactValue>(SourceState state, StableCode reason)
             implements SourceProbeResult<T> {
         public Unavailable {
@@ -35,6 +40,7 @@ public sealed interface SourceProbeResult<T extends FactValue> permits SourcePro
             ModelSupport.require(reason, "reason");
         }
     }
+
     record Failed<T extends FactValue>(SourceState state, StableCode reason)
             implements SourceProbeResult<T> {
         public Failed {

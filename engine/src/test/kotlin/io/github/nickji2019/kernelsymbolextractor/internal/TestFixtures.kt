@@ -1,10 +1,6 @@
 package io.github.nickji2019.kernelsymbolextractor.internal
 
-import io.github.nickji2019.kernelsymbolextractor.api.DistributionKind
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity
-import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase
-import io.github.nickji2019.kernelsymbolextractor.api.SourceTreeState
-import io.github.nickji2019.kernelsymbolextractor.api.UInt64
+import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValueType
 import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec
 import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy
@@ -19,7 +15,8 @@ import java.util.concurrent.atomic.AtomicInteger
 internal object TestFixtures {
     val producer = ExtractorBuildIdentity(
         DistributionKind.LOCAL, "io.github.nickji2019:kernel-symbol-extractor",
-        "0.1.0-SNAPSHOT", null, SourceTreeState.DIRTY)
+        "0.1.0-SNAPSHOT", null, SourceTreeState.DIRTY
+    )
 
     fun limits(
         maxProviderObservations: Long = 1_024L,
@@ -43,28 +40,44 @@ internal object TestFixtures {
         10_000, UInt64.fromBits(4_096), UInt64.fromBits(1_048_576),
         256, maxExpressionNodes, maxExpressionDepth, maxEvidenceDependencies,
         maxCandidatesPerFact, maxProviderObservations, maxProviders, maxDiagnostics,
-        64, UInt64.fromBits(4_194_304))
+        64, UInt64.fromBits(4_194_304)
+    )
 
-    fun fact(key: String, type: FactValueType, probe: ProbeSpec,
-        policy: VerificationPolicy = VerificationPolicy.RequireIndependentFamilies(1)) =
+    fun fact(
+        key: String, type: FactValueType, probe: ProbeSpec,
+        policy: VerificationPolicy = VerificationPolicy.RequireIndependentFamilies(1)
+    ) =
         FactRequirement(key, type, true, listOf(probe), emptyList(), policy)
 
-    fun memberRequest() = ExtractionRequestSet(listOf(
-        fact("task_struct.cred", FactValueType.OffsetType(OffsetBase.STRUCT_MEMBER),
-            ProbeSpec.BtfMemberOffset("foo", listOf("bar")))))
+    fun memberRequest() = ExtractionRequestSet(
+        listOf(
+            fact(
+                "task_struct.cred", FactValueType.OffsetType(OffsetBase.STRUCT_MEMBER),
+                ProbeSpec.BtfMemberOffset("foo", listOf("bar"))
+            )
+        )
+    )
 
-    fun source(bytes: ByteArray, opens: AtomicInteger = AtomicInteger(),
+    fun source(
+        bytes: ByteArray, opens: AtomicInteger = AtomicInteger(),
         closes: AtomicInteger = AtomicInteger(),
-        reads: AtomicInteger = AtomicInteger()): ArtifactSource = ArtifactSource {
+        reads: AtomicInteger = AtomicInteger()
+    ): ArtifactSource = ArtifactSource {
         opens.incrementAndGet()
         object : ArtifactSource.ReadLease {
             override fun size() = bytes.size.toLong()
             override fun readFully(offset: Long, length: Int): ByteChunk {
                 reads.incrementAndGet()
-                return ByteChunk.copyOf(ByteBuffer.wrap(
-                    bytes.copyOfRange(offset.toInt(), offset.toInt() + length)).asReadOnlyBuffer())
+                return ByteChunk.copyOf(
+                    ByteBuffer.wrap(
+                        bytes.copyOfRange(offset.toInt(), offset.toInt() + length)
+                    ).asReadOnlyBuffer()
+                )
             }
-            override fun close() { closes.incrementAndGet() }
+
+            override fun close() {
+                closes.incrementAndGet()
+            }
         }
     }
 
@@ -102,8 +115,10 @@ internal object TestFixtures {
         return header.array() + typeBytes + strings
     }
 
-    fun enum64Btf(raw: Long, signed: Boolean,
-        order: ByteOrder = ByteOrder.LITTLE_ENDIAN): ByteArray {
+    fun enum64Btf(
+        raw: Long, signed: Boolean,
+        order: ByteOrder = ByteOrder.LITTLE_ENDIAN
+    ): ByteArray {
         val types = ByteBuffer.allocate(24).order(order)
         types.putInt(1).putInt((19 shl 24) or 1 or (if (signed) Int.MIN_VALUE else 0)).putInt(8)
         types.putInt(7).putInt(raw.toInt()).putInt((raw ushr 32).toInt())

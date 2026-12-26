@@ -4,51 +4,29 @@ import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ContributionRole;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceMethod;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEntry;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.PhysicalRange;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SourceAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportingFact;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ValueCandidate;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ViewProvenance;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ViewTerminal;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResourcesAccess;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree.OverlayComposer;
-import io.github.nickji2019.kernelsymbolextractor.internal.session.*;
+import io.github.nickji2019.kernelsymbolextractor.internal.session.AnalyzerOutcomeException;
+import io.github.nickji2019.kernelsymbolextractor.internal.session.ObservationBatch;
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint;
-import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationStop;
-import java.util.ArrayList;
-import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import static io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree.PreparedDeviceTreeProvider.*;
-import static io.github.nickji2019.kernelsymbolextractor.internal.session.AnalyzerOutcomeException.*;
 
-/** Internal prepared-resource evidence production; the caller retains every resource owner. */
+import java.util.*;
+
+/**
+ * Internal prepared-resource evidence production; the caller retains every resource owner.
+ */
 public final class PhysicalLayoutProvider {
-    private PhysicalLayoutProvider() {}
+    private PhysicalLayoutProvider() {
+    }
 
     public static List<ObservationBatch> collectPreparedPhysicalLayout(AnalysisRequest planned,
-            List<ObservationBatch> reports, PreparedResourcesAccess.CallBorrow borrow,
-            OperationCheckpoint checkpoint,
-            IdentityHashMap<DeviceTreeView.Overlay, OverlayComposer.Result> compositions, ClassLoader identityLoader) {
+                                                                       List<ObservationBatch> reports, PreparedResourcesAccess.CallBorrow borrow,
+                                                                       OperationCheckpoint checkpoint,
+                                                                       IdentityHashMap<DeviceTreeView.Overlay, OverlayComposer.Result> compositions, ClassLoader identityLoader) {
         ArrayList<ObservationBatch> result = new ArrayList<>();
         ExtractorBuildIdentity producer = BuildIdentityProvider.INSTANCE.current(identityLoader);
         for (FactQuery<?> query : planned.queries()) {
@@ -68,7 +46,10 @@ public final class PhysicalLayoutProvider {
             for (ObservationBatch batch : reports) {
                 if (batch.kind() != ProviderKind.DEVICE_TREE) continue;
                 FactResult<?> candidate = batch.resultOrNull(propertyQuery);
-                if (hasSelectedPropertyObservation(candidate, propertyQuery)) { propertyResult = candidate; break; }
+                if (hasSelectedPropertyObservation(candidate, propertyQuery)) {
+                    propertyResult = candidate;
+                    break;
+                }
             }
             if (propertyResult == null) continue;
             OverlayComposer.Result composition = propertyQuery.view() instanceof DeviceTreeView.Overlay overlay
@@ -79,7 +60,7 @@ public final class PhysicalLayoutProvider {
     }
 
     private static boolean hasSelectedPropertyObservation(FactResult<?> result,
-            FactQuery.DeviceTreeProperty query) {
+                                                          FactQuery.DeviceTreeProperty query) {
         if (result == null) return false;
         DeviceTreeView view = query.view();
         for (FactAttempt attempt : result.attempts()) {
@@ -93,7 +74,7 @@ public final class PhysicalLayoutProvider {
                     && composite.contributions().size() == overlay.overlays().size() + 1
                     && composite.contributions().get(0).role() == ContributionRole.BASE
                     && composite.contributions().stream().skip(1)
-                            .allMatch(item -> item.role() == ContributionRole.OVERLAY)
+                    .allMatch(item -> item.role() == ContributionRole.OVERLAY)
                     && composite.contributions().stream().anyMatch(item -> item.source().orElse(null) == from.source()))
                 return true;
         }
@@ -102,9 +83,9 @@ public final class PhysicalLayoutProvider {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static ObservationBatch physicalLayoutEntry(FactQuery<?> query,
-            FactQuery.DeviceTreeProperty propertyQuery, FactResult<?> propertyResult,
-            ExtractorBuildIdentity producer, OperationCheckpoint checkpoint,
-            OverlayComposer.Result overlayComposition) {
+                                                        FactQuery.DeviceTreeProperty propertyQuery, FactResult<?> propertyResult,
+                                                        ExtractorBuildIdentity producer, OperationCheckpoint checkpoint,
+                                                        OverlayComposer.Result overlayComposition) {
         boolean overlay = propertyQuery.view() instanceof DeviceTreeView.Overlay;
         FactAttempt.FromSource parentAttempt = propertyResult.attempts().stream()
                 .filter(FactAttempt.FromSource.class::isInstance).map(FactAttempt.FromSource.class::cast)
@@ -141,7 +122,7 @@ public final class PhysicalLayoutProvider {
         }
         OverlayComposer.PropertyOrigin overlayOrigin = overlayComposition == null ? null
                 : overlayComposition.getOrigins().get(new OverlayComposer.PropertyKey(
-                        "/sw/uefi/uefiplat", "payload"));
+                "/sw/uefi/uefiplat", "payload"));
         boolean transformedProperty = overlay && propertyResult.state() == FactState.VALUE
                 && query instanceof FactQuery.PhysicalRegion
                 && (overlayOrigin == null || !overlayOrigin.getExactSourceBytes());
@@ -154,7 +135,8 @@ public final class PhysicalLayoutProvider {
             try {
                 parsedRows = new io.github.nickji2019.kernelsymbolextractor.internal.provider.physical.MemoryMapParser(checkpoint)
                         .parse(property.bytes(), ((FactQuery.PhysicalRegion) query).label());
-            } catch (io.github.nickji2019.kernelsymbolextractor.internal.provider.physical.MemoryMapParser.Invalid invalid) {
+            } catch (
+                    io.github.nickji2019.kernelsymbolextractor.internal.provider.physical.MemoryMapParser.Invalid invalid) {
                 parseFailure = invalid.getMessage();
                 providerState = ProviderTerminalState.FAILED;
                 providerReason = parseFailure;
@@ -191,14 +173,13 @@ public final class PhysicalLayoutProvider {
             String reason = parentAttempt == null ? "device_tree.property.failed" : parentAttempt.reason().value();
             entry = physicalTerminal(query, propertyQuery, propertyResult, provider, source, path,
                     state, reason, false);
-        } else if (!(query instanceof FactQuery.PhysicalRegion)) {
+        } else if (!(query instanceof FactQuery.PhysicalRegion region)) {
             entry = physicalTerminal(query, propertyQuery, propertyResult, provider, source, path,
                     FactState.NO_CANDIDATE, "physical_layout.value_not_observed", true);
         } else if (propertyResult.state() == FactState.NO_CANDIDATE) {
             entry = physicalTerminal(query, propertyQuery, propertyResult, provider, source, path,
                     FactState.NO_CANDIDATE, "device_tree.property.absent", true);
         } else {
-            FactQuery.PhysicalRegion region = (FactQuery.PhysicalRegion) query;
             EvidenceLocation.ViewAndLeaf propertyLocation = (EvidenceLocation.ViewAndLeaf)
                     propertyResult.candidates().get(0).evidence().get(0).location();
             try {
@@ -252,10 +233,8 @@ public final class PhysicalLayoutProvider {
                 List.of(entry), List.of(provider), sources);
     }
 
-    private record PhysicalRegionKey(long base, long size, String label) {}
-
     private static SourceAttempt findCopiedSource(ViewProvenance original, ViewProvenance copied,
-            SourceAttempt preferred) {
+                                                  SourceAttempt preferred) {
         if (preferred == null) return null;
         if (original instanceof ViewProvenance.SingleSourcePath sourcePath
                 && copied instanceof ViewProvenance.SingleSourcePath copiedPath) {
@@ -284,13 +263,17 @@ public final class PhysicalLayoutProvider {
     }
 
     private static ViewProvenance copyPhysicalProvenance(ViewProvenance original, ProviderAttempt provider,
-            List<SourceAttempt> sources, IdentityHashMap<SourceAttempt, SourceAttempt> copied) {
+                                                         List<SourceAttempt> sources, IdentityHashMap<SourceAttempt, SourceAttempt> copied) {
         if (original instanceof ViewProvenance.SingleSourcePath path) {
             SourceAttempt root = copied.computeIfAbsent(path.root(), item -> {
-                SourceAttempt result = copyPhysicalSource(item, provider); sources.add(result); return result;
+                SourceAttempt result = copyPhysicalSource(item, provider);
+                sources.add(result);
+                return result;
             });
             SourceAttempt source = copied.computeIfAbsent(path.source(), item -> {
-                SourceAttempt result = copyPhysicalSource(item, provider); sources.add(result); return result;
+                SourceAttempt result = copyPhysicalSource(item, provider);
+                sources.add(result);
+                return result;
             });
             return new ViewProvenance.SingleSourcePath(root, source, path.steps(), path.terminal());
         }
@@ -306,8 +289,8 @@ public final class PhysicalLayoutProvider {
     }
 
     private static FactEntry<?> physicalTerminal(FactQuery<?> query, FactQuery.DeviceTreeProperty propertyQuery,
-            FactResult<?> propertyResult, ProviderAttempt provider, SourceAttempt source,
-            ViewProvenance path, FactState state, String reason, boolean complete) {
+                                                 FactResult<?> propertyResult, ProviderAttempt provider, SourceAttempt source,
+                                                 ViewProvenance path, FactState state, String reason, boolean complete) {
         if (source == null) throw new IllegalStateException("physical layout source missing");
         FactAttempt.State attemptState = switch (state) {
             case NO_CANDIDATE -> FactAttempt.State.MISS;
@@ -319,5 +302,8 @@ public final class PhysicalLayoutProvider {
                         java.util.Optional.of(path))), List.of(),
                 List.of(new SupportingFact(propertyQuery, propertyResult)));
         return new FactEntry(query, result);
+    }
+
+    private record PhysicalRegionKey(long base, long size, String label) {
     }
 }

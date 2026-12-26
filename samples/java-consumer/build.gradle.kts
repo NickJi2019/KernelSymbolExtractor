@@ -14,8 +14,8 @@ val externalIsolatedJavaConsumerBuildOptIn =
     gradle.startParameter.projectProperties["kse.externalIsolatedJavaConsumerBuild"]
 require(
     externalIsolatedJavaConsumerBuildOptIn == null ||
-        externalIsolatedJavaConsumerBuildOptIn == "true" ||
-        externalIsolatedJavaConsumerBuildOptIn == "false",
+            externalIsolatedJavaConsumerBuildOptIn == "true" ||
+            externalIsolatedJavaConsumerBuildOptIn == "false",
 ) {
     "Pass -Pkse.externalIsolatedJavaConsumerBuild=true or -Pkse.externalIsolatedJavaConsumerBuild=false on the Gradle command line."
 }
@@ -69,14 +69,17 @@ fun verifyNoSymlinksAndContainment(target: File, approved: File) {
             "java-consumer-gradle-home" -> setOf(
                 ".tmp", "caches", "daemon", "jdks", "kotlin", "native", "notifications", "workers", "wrapper",
             )
+
             "java-consumer-project-cache" -> setOf(
                 "9.7.0", "buildOutputCleanup", "caches", "checksums", "executionHistory", "fileHashes",
                 "gc.properties", "kotlin", "taskHistory", "transforms", "vcs-1",
             )
+
             "java-consumer-build" -> setOf(
                 "classes", "dependency-cache", "generated", "kotlin", "libs", "reports", "resources",
                 "test-results", "tmp",
             )
+
             else -> error("Unrecognized external Java consumer target: $targetPath")
         }
         val topLevelEntries = Files.list(targetPath).use { entries ->
@@ -85,7 +88,7 @@ fun verifyNoSymlinksAndContainment(target: File, approved: File) {
         val unexpectedEntries = topLevelEntries.filterNot(allowedTopLevelEntries::contains)
         check(unexpectedEntries.isEmpty()) {
             "External Java consumer target contains entries outside the regenerable allowlist: " +
-                "$targetPath -> $unexpectedEntries"
+                    "$targetPath -> $unexpectedEntries"
         }
         Files.walk(targetPath).use { entries ->
             entries.forEach { entry ->

@@ -1,8 +1,8 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.btf;
 
-import io.github.nickji2019.kernelsymbolextractor.api.fact.LayoutMember;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.LayoutShape;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
+
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -14,22 +14,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 
-/** Per-call disk comparison of complete layout token sequences; no tree is retained. */
+/**
+ * Per-call disk comparison of complete layout token sequences; no tree is retained.
+ */
 public final class LayoutTokenStore implements AutoCloseable {
-    public interface Faults {
-        default void beforeCreate() throws IOException {}
-        default void beforeWrite() throws IOException {}
-        default void beforeRead() throws IOException {}
-        default void beforeDelete() throws IOException {}
-        Faults NONE = new Faults() {};
-    }
-
-    public static final class Problem extends RuntimeException {
-        private final boolean cleanup;
-        public Problem(boolean cleanup, Throwable cause) { super(cause); this.cleanup = cleanup; }
-        public boolean cleanup() { return cleanup; }
-    }
-
     private final long[] starts;
     private final long[] lengths;
     private final boolean[] baselines;
@@ -43,15 +31,65 @@ public final class LayoutTokenStore implements AutoCloseable {
     private int active = -1;
     private boolean different;
     private boolean closed;
-
-    public LayoutTokenStore(int facts) { this(facts, Faults.NONE); }
-
+    public LayoutTokenStore(int facts) {
+        this(facts, Faults.NONE);
+    }
     public LayoutTokenStore(int facts, Faults faults) {
         if (facts < 0 || faults == null) throw new IllegalArgumentException();
         this.starts = new long[facts];
         this.lengths = new long[facts];
         this.baselines = new boolean[facts];
         this.faults = faults;
+    }
+
+    private static byte[] encode(KernelRecord record) {
+        try {
+            ByteArrayOutputStream payload = new ByteArrayOutputStream();
+            DataOutputStream data = new DataOutputStream(payload);
+            int tag;
+            if (record instanceof KernelRecord.LayoutTypeBegin begin) {
+                LayoutShape shape = begin.shape();
+                if (shape instanceof LayoutShape.Struct struct) {
+                    tag = 1;
+                    string(data, struct.name());
+                    data.writeLong(struct.byteSize().toBits());
+                    data.writeInt(struct.memberCount());
+                } else if (shape instanceof LayoutShape.Array array) {
+                    tag = 2;
+                    data.writeLong(array.count().toBits());
+                } else if (shape instanceof LayoutShape.Integer integer) {
+                    tag = 3;
+                    data.writeInt(integer.widthBits());
+                    data.writeBoolean(integer.signed());
+                } else if (shape instanceof LayoutShape.Pointer) {
+                    tag = 4;
+                } else if (shape instanceof LayoutShape.Unsupported unsupported) {
+                    tag = 5;
+                    string(data, unsupported.reason().value());
+                } else throw new IllegalStateException("layout shape");
+            } else if (record instanceof KernelRecord.LayoutMember member) {
+                tag = 6;
+                string(data, member.name());
+                data.writeLong(member.bitOffset().toBits());
+                data.writeInt(member.bitWidth());
+            } else if (record instanceof KernelRecord.LayoutTypeEnd) {
+                tag = 7;
+            } else throw new IllegalArgumentException("not a layout token");
+            byte[] body = payload.toByteArray();
+            ByteArrayOutputStream frame = new ByteArrayOutputStream();
+            DataOutputStream out = new DataOutputStream(frame);
+            out.writeByte(tag);
+            out.writeLong(body.length);
+            out.write(body);
+            return frame.toByteArray();
+        } catch (IOException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private static void string(DataOutputStream out, String value) throws IOException {
+        out.writeLong(value.length());
+        for (int i = 0; i < value.length(); i++) out.writeChar(value.charAt(i));
     }
 
     public void begin(int factOrdinal) {
@@ -88,7 +126,9 @@ public final class LayoutTokenStore implements AutoCloseable {
         }
     }
 
-    /** Returns true when this complete candidate equals the first complete candidate. */
+    /**
+     * Returns true when this complete candidate equals the first complete candidate.
+     */
     public boolean end() {
         if (active < 0 || closed) throw new IllegalStateException("layout candidate state");
         boolean same;
@@ -119,7 +159,12 @@ public final class LayoutTokenStore implements AutoCloseable {
             channel = FileChannel.open(file, StandardOpenOption.CREATE_NEW,
                     StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
         } catch (IOException problem) {
-            try { close(); } catch (Problem cleanup) { cleanup.addSuppressed(problem); throw cleanup; }
+            try {
+                close();
+            } catch (Problem cleanup) {
+                cleanup.addSuppressed(problem);
+                throw cleanup;
+            }
             throw new Problem(false, problem);
         }
     }
@@ -142,58 +187,64 @@ public final class LayoutTokenStore implements AutoCloseable {
         }
     }
 
-    private static byte[] encode(KernelRecord record) {
-        try {
-            ByteArrayOutputStream payload = new ByteArrayOutputStream();
-            DataOutputStream data = new DataOutputStream(payload);
-            int tag;
-            if (record instanceof KernelRecord.LayoutTypeBegin begin) {
-                LayoutShape shape = begin.shape();
-                if (shape instanceof LayoutShape.Struct struct) {
-                    tag = 1; string(data, struct.name()); data.writeLong(struct.byteSize().toBits());
-                    data.writeInt(struct.memberCount());
-                } else if (shape instanceof LayoutShape.Array array) {
-                    tag = 2; data.writeLong(array.count().toBits());
-                } else if (shape instanceof LayoutShape.Integer integer) {
-                    tag = 3; data.writeInt(integer.widthBits()); data.writeBoolean(integer.signed());
-                } else if (shape instanceof LayoutShape.Pointer) {
-                    tag = 4;
-                } else if (shape instanceof LayoutShape.Unsupported unsupported) {
-                    tag = 5; string(data, unsupported.reason().value());
-                } else throw new IllegalStateException("layout shape");
-            } else if (record instanceof KernelRecord.LayoutMember member) {
-                tag = 6; string(data, member.name()); data.writeLong(member.bitOffset().toBits());
-                data.writeInt(member.bitWidth());
-            } else if (record instanceof KernelRecord.LayoutTypeEnd) {
-                tag = 7;
-            } else throw new IllegalArgumentException("not a layout token");
-            byte[] body = payload.toByteArray();
-            ByteArrayOutputStream frame = new ByteArrayOutputStream();
-            DataOutputStream out = new DataOutputStream(frame);
-            out.writeByte(tag); out.writeLong(body.length); out.write(body);
-            return frame.toByteArray();
-        } catch (IOException impossible) { throw new IllegalStateException(impossible); }
-    }
-
-    private static void string(DataOutputStream out, String value) throws IOException {
-        out.writeLong(value.length());
-        for (int i = 0; i < value.length(); i++) out.writeChar(value.charAt(i));
-    }
-
-    @Override public void close() {
+    @Override
+    public void close() {
         if (closed) return;
         closed = true;
         Throwable problem = null;
-        try { if (channel != null) channel.close(); } catch (Throwable error) { problem = error; }
-        try { faults.beforeDelete(); } catch (Throwable error) {
-            if (problem == null) problem = error; else problem.addSuppressed(error);
+        try {
+            if (channel != null) channel.close();
+        } catch (Throwable error) {
+            problem = error;
         }
-        try { if (file != null) Files.deleteIfExists(file); } catch (Throwable error) {
-            if (problem == null) problem = error; else problem.addSuppressed(error);
+        try {
+            faults.beforeDelete();
+        } catch (Throwable error) {
+            if (problem == null) problem = error;
+            else problem.addSuppressed(error);
         }
-        try { if (directory != null) Files.deleteIfExists(directory); } catch (Throwable error) {
-            if (problem == null) problem = error; else problem.addSuppressed(error);
+        try {
+            if (file != null) Files.deleteIfExists(file);
+        } catch (Throwable error) {
+            if (problem == null) problem = error;
+            else problem.addSuppressed(error);
+        }
+        try {
+            if (directory != null) Files.deleteIfExists(directory);
+        } catch (Throwable error) {
+            if (problem == null) problem = error;
+            else problem.addSuppressed(error);
         }
         if (problem != null) throw new Problem(true, problem);
+    }
+
+    public interface Faults {
+        Faults NONE = new Faults() {
+        };
+
+        default void beforeCreate() throws IOException {
+        }
+
+        default void beforeWrite() throws IOException {
+        }
+
+        default void beforeRead() throws IOException {
+        }
+
+        default void beforeDelete() throws IOException {
+        }
+    }
+
+    public static final class Problem extends RuntimeException {
+        private final boolean cleanup;
+
+        public Problem(boolean cleanup, Throwable cause) {
+            super(cause);
+            this.cleanup = cleanup;
+        }
+
+        public boolean cleanup() {
+            return cleanup;
+        }
     }
 }

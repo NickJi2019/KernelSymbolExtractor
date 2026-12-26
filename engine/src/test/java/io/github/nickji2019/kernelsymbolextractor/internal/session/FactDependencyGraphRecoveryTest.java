@@ -1,46 +1,56 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.session;
 
-import io.github.nickji2019.kernelsymbolextractor.api.CheckedInterval;
-import io.github.nickji2019.kernelsymbolextractor.api.DistributionKind;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
-import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
-import io.github.nickji2019.kernelsymbolextractor.api.SourceTreeState;
-import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.DamageObservation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.DamageRange;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceMethod;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEntry;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.RecoveredCandidate;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.RecoveryEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.RecoveryStatus;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SourceAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ValueCandidate;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
+import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
-import java.util.List;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class FactDependencyGraphRecoveryTest {
-    @Test void partialReasonDoesNotBecomeInvalidDuringEitherMergePath() {
+    private static ProviderFactReport promotedRecoveryReport(FactQuery.TypeSize query,
+                                                             ExtractorBuildIdentity producer, long bits) {
+        ProviderAttempt provider = provider(producer);
+        SourceAttempt source = new SourceAttempt(query.scope(), SourceKind.RAW_BTF,
+                DetectedFormat.RAW_BTF, SourceState.PARTIAL, new StableCode("btf.partial"),
+                UInt64.fromBits(64), provider);
+        RecoveryEvidence evidence = new RecoveryEvidence(EvidenceMethod.forQuery(ProviderKind.BTF, query),
+                source, location(), RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE);
+        FactValue.OffsetValue value = offset(bits);
+        ValueCandidate<FactValue.OffsetValue> candidate = new ValueCandidate<>(value,
+                VerificationLevel.SINGLE_SOURCE, true, List.of(evidence));
+        DamageObservation damage = new DamageObservation(new StableCode("btf.unknown_suffix"), List.of(),
+                List.of(new DamageRange(new CheckedInterval(UInt64.fromBits(48), UInt64.fromBits(64)),
+                        new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(48), UInt64.fromBits(16)))));
+        RecoveredCandidate<FactValue.OffsetValue> recovered = new RecoveredCandidate<>(query, value,
+                evidence, damage);
+        FactResult<FactValue.OffsetValue> result = new FactResult<>(FactState.VALUE, true,
+                List.of(candidate), List.of(), List.of(), List.of(), List.of(recovered));
+        return new ProviderFactReport(AnalysisRequest.of(query), producer, ProviderKind.BTF,
+                List.of(new FactEntry<>(query, result)), List.of(source), provider);
+    }
+
+    private static ProviderAttempt provider(ExtractorBuildIdentity producer) {
+        return new ProviderAttempt(ProviderKind.BTF, ProviderTerminalState.COMPLETED,
+                new StableCode("fixture.completed"), producer, List.of());
+    }
+
+    private static FactValue.OffsetValue offset(long bits) {
+        return new FactValue.OffsetValue(UInt64.fromBits(bits), OffsetBase.TYPE_SIZE);
+    }
+
+    private static EvidenceLocation location() {
+        return new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(8), UInt64.fromBits(4));
+    }
+
+    @Test
+    void partialReasonDoesNotBecomeInvalidDuringEitherMergePath() {
         FactQuery.TypeSize query = FactQuery.typeSize("cred", new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(query);
         ExtractorBuildIdentity producer = new ExtractorBuildIdentity(DistributionKind.LOCAL,
@@ -63,7 +73,8 @@ final class FactDependencyGraphRecoveryTest {
                 .map(StableCode::value).toList());
     }
 
-    @Test void authoritativeReadyValueIgnoresPartialSiblingReasonAndCompleteness() {
+    @Test
+    void authoritativeReadyValueIgnoresPartialSiblingReasonAndCompleteness() {
         FactQuery.TypeSize query = FactQuery.typeSize("cred", new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(query);
         ExtractorBuildIdentity producer = new ExtractorBuildIdentity(DistributionKind.LOCAL,
@@ -103,7 +114,8 @@ final class FactDependencyGraphRecoveryTest {
         assertTrue(dependencyResult.diagnostics().isEmpty());
     }
 
-    @Test void damagedPromotionsNeverJoinAuthoritativeValuesAndUnknownKeepsPartial() {
+    @Test
+    void damagedPromotionsNeverJoinAuthoritativeValuesAndUnknownKeepsPartial() {
         FactQuery.TypeSize query = FactQuery.typeSize("cred", new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(query);
         ExtractorBuildIdentity producer = new ExtractorBuildIdentity(DistributionKind.LOCAL,
@@ -155,40 +167,5 @@ final class FactDependencyGraphRecoveryTest {
         assertEquals(FactState.PARTIAL, noReady.result(query).state());
         assertTrue(noReady.result(query).candidates().isEmpty());
         assertEquals(2, noReady.result(query).recoveredCandidates().size());
-    }
-
-    private static ProviderFactReport promotedRecoveryReport(FactQuery.TypeSize query,
-            ExtractorBuildIdentity producer, long bits) {
-        ProviderAttempt provider = provider(producer);
-        SourceAttempt source = new SourceAttempt(query.scope(), SourceKind.RAW_BTF,
-                DetectedFormat.RAW_BTF, SourceState.PARTIAL, new StableCode("btf.partial"),
-                UInt64.fromBits(64), provider);
-        RecoveryEvidence evidence = new RecoveryEvidence(EvidenceMethod.forQuery(ProviderKind.BTF, query),
-                source, location(), RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE);
-        FactValue.OffsetValue value = offset(bits);
-        ValueCandidate<FactValue.OffsetValue> candidate = new ValueCandidate<>(value,
-                VerificationLevel.SINGLE_SOURCE, true, List.of(evidence));
-        DamageObservation damage = new DamageObservation(new StableCode("btf.unknown_suffix"), List.of(),
-                List.of(new DamageRange(new CheckedInterval(UInt64.fromBits(48), UInt64.fromBits(64)),
-                        new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(48), UInt64.fromBits(16)))));
-        RecoveredCandidate<FactValue.OffsetValue> recovered = new RecoveredCandidate<>(query, value,
-                evidence, damage);
-        FactResult<FactValue.OffsetValue> result = new FactResult<>(FactState.VALUE, true,
-                List.of(candidate), List.of(), List.of(), List.of(), List.of(recovered));
-        return new ProviderFactReport(AnalysisRequest.of(query), producer, ProviderKind.BTF,
-                List.of(new FactEntry<>(query, result)), List.of(source), provider);
-    }
-
-    private static ProviderAttempt provider(ExtractorBuildIdentity producer) {
-        return new ProviderAttempt(ProviderKind.BTF, ProviderTerminalState.COMPLETED,
-                new StableCode("fixture.completed"), producer, List.of());
-    }
-
-    private static FactValue.OffsetValue offset(long bits) {
-        return new FactValue.OffsetValue(UInt64.fromBits(bits), OffsetBase.TYPE_SIZE);
-    }
-
-    private static EvidenceLocation location() {
-        return new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(8), UInt64.fromBits(4));
     }
 }

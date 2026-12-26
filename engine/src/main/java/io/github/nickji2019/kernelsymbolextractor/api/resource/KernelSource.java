@@ -3,6 +3,7 @@ package io.github.nickji2019.kernelsymbolextractor.api.resource;
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import java.util.Optional;
 
 /**
@@ -18,20 +19,12 @@ public final class KernelSource {
     private final AddressSpace addressSpace;
 
     private KernelSource(SourceKind kind, ArtifactSource source, BtfTarget btfTarget,
-            AddressSpace addressSpace) {
+                         AddressSpace addressSpace) {
         this.kind = ModelSupport.require(kind, "kind");
         this.source = ModelSupport.require(source, "source");
         this.btfTarget = btfTarget;
         this.addressSpace = addressSpace;
     }
-    /** @return the explicitly selected source family */
-    public SourceKind kind() { return kind; }
-    /** @return the caller-provided byte source, which must provide stable read leases */
-    public ArtifactSource source() { return source; }
-    /** @return a BTF target only for standalone BTF sources */
-    public Optional<BtfTarget> btfTarget() { return Optional.ofNullable(btfTarget); }
-    /** @return the declared coordinates for symbol text sources */
-    public Optional<AddressSpace> addressSpace() { return Optional.ofNullable(addressSpace); }
 
     /**
      * Selects an Android boot v3/v4 container source.
@@ -42,6 +35,7 @@ public final class KernelSource {
     public static KernelSource androidBoot(ArtifactSource source) {
         return new KernelSource(SourceKind.ANDROID_BOOT, source, null, null);
     }
+
     /**
      * Selects a raw ARM64 Linux Image source.
      *
@@ -51,6 +45,7 @@ public final class KernelSource {
     public static KernelSource arm64Image(ArtifactSource source) {
         return new KernelSource(SourceKind.ARM64_IMAGE, source, null, null);
     }
+
     /**
      * Selects standalone raw BTF with caller-declared target details.
      *
@@ -61,6 +56,7 @@ public final class KernelSource {
     public static KernelSource rawBtf(ArtifactSource source, BtfTarget target) {
         return new KernelSource(SourceKind.RAW_BTF, source, ModelSupport.require(target, "target"), null);
     }
+
     /**
      * Selects a caller-snapshotted sysfs vmlinux BTF table.
      *
@@ -72,6 +68,7 @@ public final class KernelSource {
         return new KernelSource(SourceKind.SYSFS_BTF_VMLINUX, source,
                 ModelSupport.require(target, "target"), null);
     }
+
     /**
      * Selects System.map text with static virtual addresses.
      *
@@ -81,12 +78,13 @@ public final class KernelSource {
     public static KernelSource systemMap(ArtifactSource source) {
         return new KernelSource(SourceKind.SYSTEM_MAP, source, null, AddressSpace.STATIC_VIRTUAL);
     }
+
     /**
      * Selects saved kallsyms text and declares its address coordinates.
      *
-     * @param source text bytes to inspect
+     * @param source       text bytes to inspect
      * @param addressSpace must be {@link AddressSpace#STATIC_VIRTUAL} or
-     *        {@link AddressSpace#RUNTIME_VIRTUAL}; this declaration does not translate addresses
+     *                     {@link AddressSpace#RUNTIME_VIRTUAL}; this declaration does not translate addresses
      * @return a route for kallsyms text in the declared address space
      * @throws ModelConstructionException if the address space is null or not virtual
      */
@@ -96,6 +94,7 @@ public final class KernelSource {
             throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "addressSpace");
         return new KernelSource(SourceKind.KALLSYMS_TEXT, source, null, addressSpace);
     }
+
     /**
      * Selects a caller-snapshotted proc kallsyms source with runtime virtual addresses.
      *
@@ -108,6 +107,7 @@ public final class KernelSource {
 
     /**
      * Selects an ELF64 AArch64 vmlinux container.
+     *
      * @param source ELF bytes to inspect
      * @return a route for an ELF vmlinux container
      */
@@ -117,6 +117,7 @@ public final class KernelSource {
 
     /**
      * Selects a raw flattened device tree beginning at root offset zero.
+     *
      * @param source FDT bytes to inspect
      * @return a route for a raw FDT blob
      */
@@ -126,6 +127,7 @@ public final class KernelSource {
 
     /**
      * Selects an Android vendor_boot v3/v4 container.
+     *
      * @param source container bytes to inspect
      * @return a route for a vendor_boot container
      */
@@ -135,6 +137,7 @@ public final class KernelSource {
 
     /**
      * Selects an Android DT table version 0 container.
+     *
      * @param source container bytes to inspect
      * @return a route for a DT table
      */
@@ -144,19 +147,50 @@ public final class KernelSource {
 
     /**
      * Selects an ELF container whose file-backed PT_LOAD ranges may contain FDTs.
+     *
      * @param source ELF bytes to inspect
      * @return a route for searching file-backed load ranges for FDTs
      */
     public static KernelSource elfWithDeviceTrees(ArtifactSource source) {
         return new KernelSource(SourceKind.ELF_DEVICE_TREES, source, null, null);
     }
+
     /**
      * Selects saved {@code /proc/iomem} range text without assigning load-address semantics to its labels.
+     *
      * @param source range text bytes to inspect
      * @return a route for iomem range text
      */
     public static KernelSource iomem(ArtifactSource source) {
         return new KernelSource(SourceKind.IOMEM, source, null, null);
+    }
+
+    /**
+     * @return the explicitly selected source family
+     */
+    public SourceKind kind() {
+        return kind;
+    }
+
+    /**
+     * @return the caller-provided byte source, which must provide stable read leases
+     */
+    public ArtifactSource source() {
+        return source;
+    }
+
+    /**
+     * @return a BTF target only for standalone BTF sources
+     */
+    public Optional<BtfTarget> btfTarget() {
+        return Optional.ofNullable(btfTarget);
+    }
+
+    /**
+     * @return the declared coordinates for symbol text sources
+     */
+    public Optional<AddressSpace> addressSpace() {
+        return Optional.ofNullable(addressSpace);
     }
 
 }

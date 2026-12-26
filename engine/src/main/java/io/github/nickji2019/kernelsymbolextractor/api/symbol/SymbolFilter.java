@@ -2,10 +2,13 @@ package io.github.nickji2019.kernelsymbolextractor.api.symbol;
 
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import java.util.Optional;
 import java.util.Set;
 
-/** Optional proven category and optional exact text type letters. */
+/**
+ * Optional proven category and optional exact text type letters.
+ */
 public record SymbolFilter(Optional<SymbolCategory> category, Optional<Set<Character>> rawLetters) {
     public SymbolFilter {
         ModelSupport.require(category, "category");
@@ -18,5 +21,8 @@ public record SymbolFilter(Optional<SymbolCategory> category, Optional<Set<Chara
             return copy;
         });
     }
-    public static SymbolFilter any() { return new SymbolFilter(Optional.empty(), Optional.empty()); }
+
+    public static SymbolFilter any() {
+        return new SymbolFilter(Optional.empty(), Optional.empty());
+    }
 }

@@ -12,8 +12,11 @@ internal class VendorBootParser(
     private val allowEmptyDtb: Boolean = false,
 ) {
     constructor(source: BoundedReader, checkpoint: OperationCheckpoint) : this(source, checkpoint, false)
-    internal data class Image(val version: Int, val pageSize: Long, val dtbOffset: Long,
-        val dtbSize: Long, val children: List<FdtSpan>)
+
+    internal data class Image(
+        val version: Int, val pageSize: Long, val dtbOffset: Long,
+        val dtbSize: Long, val children: List<FdtSpan>
+    )
 
     fun parse(): Image {
         if (source.size < V3_HEADER_SIZE || !source.bytes(0, 8).contentEquals(MAGIC))
@@ -26,7 +29,8 @@ internal class VendorBootParser(
         val ramdiskSize = u32(24)
         val dtbSize = u32(2100)
         if (pageSize !in SUPPORTED_PAGE_SIZES || headerSize != expectedHeader.toLong() ||
-            source.size < expectedHeader)
+            source.size < expectedHeader
+        )
             throw ContainerMalformed("vendor_boot.header")
 
         val dataStart = align(expectedHeader.toLong(), pageSize)

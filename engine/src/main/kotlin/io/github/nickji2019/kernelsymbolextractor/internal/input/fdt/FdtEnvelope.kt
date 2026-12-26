@@ -34,10 +34,14 @@ internal data class FdtEnvelope(
             val last = u32(b, 24)
             val stringsSize = u32(b, 32)
             val structureSize = u32(b, 36)
-            FdtHeaderGeometry.validate(source.size, total, structure, structureSize, strings,
-                stringsSize, reserve, version, last, "fdt.version")?.let { throw ContainerMalformed(it) }
-            return FdtEnvelope(total, structure, structureSize, strings, stringsSize,
-                reserve, version, last)
+            FdtHeaderGeometry.validate(
+                source.size, total, structure, structureSize, strings,
+                stringsSize, reserve, version, last, "fdt.version"
+            )?.let { throw ContainerMalformed(it) }
+            return FdtEnvelope(
+                total, structure, structureSize, strings, stringsSize,
+                reserve, version, last
+            )
         }
 
         private fun u32(buffer: ByteBuffer, offset: Int): Long =
@@ -47,16 +51,19 @@ internal data class FdtEnvelope(
 
 /** Pure FDT fixed-header geometry shared by preparation and the legacy parser. */
 internal object FdtHeaderGeometry {
-    fun validate(sourceSize: Long, total: Long, structure: Long, structureSize: Long,
-            strings: Long, stringsSize: Long, reserve: Long, version: Long, lastCompatible: Long,
-            unsupportedVersionReason: String): String? {
+    fun validate(
+        sourceSize: Long, total: Long, structure: Long, structureSize: Long,
+        strings: Long, stringsSize: Long, reserve: Long, version: Long, lastCompatible: Long,
+        unsupportedVersionReason: String
+    ): String? {
         val headerSize = 40L
         if (total < headerSize || total > sourceSize ||
             structure < headerSize || structure > total || structureSize > total - structure ||
             strings < headerSize || strings > total || stringsSize > total - strings ||
             reserve < headerSize || reserve > total - 16 || structure % 4L != 0L ||
             reserve % 8L != 0L || version < lastCompatible ||
-            overlaps(structure, structure + structureSize, strings, strings + stringsSize))
+            overlaps(structure, structure + structureSize, strings, strings + stringsSize)
+        )
             return "fdt.header"
         if (version < 17L || lastCompatible > 17L) return unsupportedVersionReason
         return null
@@ -77,11 +84,17 @@ internal object FdtStructureValidator {
         override fun wantsProperty(path: String, name: String) = false
         override fun node(path: String, tokenOffset: Long) = Unit
         override fun propertyBegin(path: String, name: String, byteLength: Long, valueOffset: Long) = Unit
-        override fun propertyChunk(path: String, name: String, propertyOffset: Long, bytes: io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk) = Unit
-        override fun regTupleBegin(path: String, tupleIndex: Long, addressCells: Long, sizeCells: Long,
-            byteLength: Long, tupleOffset: Long) = Unit
-        override fun regTupleChunk(path: String, tupleIndex: Long, tupleOffset: Long,
-            bytes: io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk) = Unit
+        override fun propertyChunk(path: String, name: String, propertyOffset: Long, bytes: ByteChunk) = Unit
+        override fun regTupleBegin(
+            path: String, tupleIndex: Long, addressCells: Long, sizeCells: Long,
+            byteLength: Long, tupleOffset: Long
+        ) = Unit
+
+        override fun regTupleChunk(
+            path: String, tupleIndex: Long, tupleOffset: Long,
+            bytes: ByteChunk
+        ) = Unit
+
         override fun regTupleUnavailable(path: String, reason: String, valueOffset: Long, byteLength: Long) = Unit
     }
 

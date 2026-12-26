@@ -25,20 +25,26 @@ internal data class DirectResourceClassification(
 internal object DirectResourceClassifier {
     private const val WINDOW_BYTES = 65_536
 
-    fun classify(source: BoundedReader, kind: SourceKind, target: BtfTarget?,
-            addressSpace: AddressSpace?, checkpoint: OperationCheckpoint,
-            maxLineBytes: Int = Int.MAX_VALUE,
-            faults: DirectResourceFaults = DirectResourceFaults.NONE): DirectResourceClassification {
+    fun classify(
+        source: BoundedReader, kind: SourceKind, target: BtfTarget?,
+        addressSpace: AddressSpace?, checkpoint: OperationCheckpoint,
+        maxLineBytes: Int = Int.MAX_VALUE,
+        faults: DirectResourceFaults = DirectResourceFaults.NONE
+    ): DirectResourceClassification {
         require(maxLineBytes > 0)
         return try {
             when (kind) {
                 SourceKind.IOMEM -> IomemTextSyntax.classify(source, checkpoint)
-                SourceKind.RAW_BTF, SourceKind.SYSFS_BTF_VMLINUX -> classifyBtf(source,
-                    target ?: throw InputFailed(StableCode("input.source_contract")), checkpoint)
+                SourceKind.RAW_BTF, SourceKind.SYSFS_BTF_VMLINUX -> classifyBtf(
+                    source,
+                    target ?: throw InputFailed(StableCode("input.source_contract")), checkpoint
+                )
+
                 SourceKind.SYSTEM_MAP, SourceKind.KALLSYMS_TEXT, SourceKind.PROC_KALLSYMS -> {
                     if (addressSpace == null) throw InputFailed(StableCode("input.source_contract"))
                     classifyText(source, kind, checkpoint, maxLineBytes, faults)
                 }
+
                 else -> throw InputFailed(StableCode("input.source_contract"))
             }
         } catch (_: OutOfMemoryError) {
@@ -46,23 +52,32 @@ internal object DirectResourceClassifier {
         }
     }
 
-    private fun classifyBtf(source: BoundedReader, target: BtfTarget,
-            checkpoint: OperationCheckpoint): DirectResourceClassification {
-        if (source.size == 0L) return DirectResourceClassification(SourceState.EMPTY,
-            "input.empty", DetectedFormat.UNKNOWN)
+    private fun classifyBtf(
+        source: BoundedReader, target: BtfTarget,
+        checkpoint: OperationCheckpoint
+    ): DirectResourceClassification {
+        if (source.size == 0L) return DirectResourceClassification(
+            SourceState.EMPTY,
+            "input.empty", DetectedFormat.UNKNOWN
+        )
         checkpoint.check()
         val magic = source.readFully(0, minOf(source.size, 2L).toInt()).asReadOnlyBuffer()
-        if (!isBtfMagic(magic)) return DirectResourceClassification(SourceState.FORMAT_UNSUPPORTED,
-            "input.format_unsupported", DetectedFormat.UNKNOWN)
+        if (!isBtfMagic(magic)) return DirectResourceClassification(
+            SourceState.FORMAT_UNSUPPORTED,
+            "input.format_unsupported", DetectedFormat.UNKNOWN
+        )
         checkpoint.check()
         return when (val candidate = ArtifactResolver.inspectBtfCandidate(source, 0, source.size, 0)) {
             ArtifactResolver.Candidate.Noise -> corruptBtf()
             is ArtifactResolver.Candidate.Invalid -> {
                 if (candidate.code.value() == "btf.kind_unsupported")
-                    DirectResourceClassification(SourceState.FORMAT_UNSUPPORTED,
-                        candidate.code.value(), DetectedFormat.RAW_BTF)
+                    DirectResourceClassification(
+                        SourceState.FORMAT_UNSUPPORTED,
+                        candidate.code.value(), DetectedFormat.RAW_BTF
+                    )
                 else corruptBtf()
             }
+
             is ArtifactResolver.Candidate.Valid -> {
                 val header = source.readFully(0, 24).asReadOnlyBuffer()
                 val order = if (candidate.span.endianness == Endianness.LITTLE)
@@ -70,20 +85,29 @@ internal object DirectResourceClassifier {
                 val typeLength = header.duplicate().order(order).getInt(12).toLong() and 0xffff_ffffL
                 if (typeLength % 4L != 0L) return corruptBtf()
                 if (candidate.span.endianness != if (target == BtfTarget.AARCH64_LE)
-                        Endianness.LITTLE else Endianness.BIG)
-                    DirectResourceClassification(SourceState.TARGET_MISMATCH,
-                        "btf.target_mismatch", DetectedFormat.RAW_BTF)
-                else DirectResourceClassification(SourceState.READY, "resource.ready",
-                    DetectedFormat.RAW_BTF, candidate.span.length, candidate.span.endianness)
+                        Endianness.LITTLE else Endianness.BIG
+                )
+                    DirectResourceClassification(
+                        SourceState.TARGET_MISMATCH,
+                        "btf.target_mismatch", DetectedFormat.RAW_BTF
+                    )
+                else DirectResourceClassification(
+                    SourceState.READY, "resource.ready",
+                    DetectedFormat.RAW_BTF, candidate.span.length, candidate.span.endianness
+                )
             }
         }
     }
 
-    private fun classifyText(source: BoundedReader, kind: SourceKind,
-            checkpoint: OperationCheckpoint, maxLineBytes: Int,
-            faults: DirectResourceFaults): DirectResourceClassification {
-        if (source.size == 0L) return DirectResourceClassification(SourceState.EMPTY,
-            "input.empty", DetectedFormat.UNKNOWN)
+    private fun classifyText(
+        source: BoundedReader, kind: SourceKind,
+        checkpoint: OperationCheckpoint, maxLineBytes: Int,
+        faults: DirectResourceFaults
+    ): DirectResourceClassification {
+        if (source.size == 0L) return DirectResourceClassification(
+            SourceState.EMPTY,
+            "input.empty", DetectedFormat.UNKNOWN
+        )
         faults.beforeStreamingParserInitialization()
         var parser = SymbolTextRecordSyntax.StreamingParser(kind)
         var lineLength = 0L
@@ -101,16 +125,21 @@ internal object DirectResourceClassifier {
                             parser = SymbolTextRecordSyntax.StreamingParser(kind)
                             lineLength = 0L
                         }
+
                         SymbolTextRecordSyntax.StreamLine.MALFORMED -> return malformedText()
                         SymbolTextRecordSyntax.StreamLine.VALID -> {
-                            return DirectResourceClassification(SourceState.READY,
-                                "resource.ready", DetectedFormat.SYMBOL_TEXT, source.size)
+                            return DirectResourceClassification(
+                                SourceState.READY,
+                                "resource.ready", DetectedFormat.SYMBOL_TEXT, source.size
+                            )
                         }
                     }
                 } else {
                     if (lineLength == maxLineBytes.toLong())
-                        return DirectResourceClassification(SourceState.LIMIT_EXCEEDED,
-                            "symbol.line_unrepresentable", DetectedFormat.SYMBOL_TEXT)
+                        return DirectResourceClassification(
+                            SourceState.LIMIT_EXCEEDED,
+                            "symbol.line_unrepresentable", DetectedFormat.SYMBOL_TEXT
+                        )
                     lineLength++
                     parser.offer(byte.toInt() and 0xff)
                 }
@@ -121,17 +150,24 @@ internal object DirectResourceClassifier {
             SymbolTextRecordSyntax.StreamLine.EMPTY -> Unit
             SymbolTextRecordSyntax.StreamLine.MALFORMED -> return malformedText()
             SymbolTextRecordSyntax.StreamLine.VALID -> return DirectResourceClassification(
-                SourceState.READY, "resource.ready", DetectedFormat.SYMBOL_TEXT, source.size)
+                SourceState.READY, "resource.ready", DetectedFormat.SYMBOL_TEXT, source.size
+            )
         }
-        return DirectResourceClassification(SourceState.SYMBOL_ABSENT,
-            "symbol.no_table", DetectedFormat.SYMBOL_TEXT)
+        return DirectResourceClassification(
+            SourceState.SYMBOL_ABSENT,
+            "symbol.no_table", DetectedFormat.SYMBOL_TEXT
+        )
     }
 
-    private fun malformedText() = DirectResourceClassification(SourceState.SOURCE_CORRUPT,
-        "symbol.text_malformed", DetectedFormat.SYMBOL_TEXT)
+    private fun malformedText() = DirectResourceClassification(
+        SourceState.SOURCE_CORRUPT,
+        "symbol.text_malformed", DetectedFormat.SYMBOL_TEXT
+    )
 
-    private fun corruptBtf() = DirectResourceClassification(SourceState.BTF_CORRUPT,
-        "btf.malformed", DetectedFormat.RAW_BTF)
+    private fun corruptBtf() = DirectResourceClassification(
+        SourceState.BTF_CORRUPT,
+        "btf.malformed", DetectedFormat.RAW_BTF
+    )
 
     private fun isBtfMagic(bytes: java.nio.ByteBuffer): Boolean {
         if (bytes.remaining() < 2) return false

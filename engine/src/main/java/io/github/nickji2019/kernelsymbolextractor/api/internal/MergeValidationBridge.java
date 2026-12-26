@@ -3,22 +3,30 @@ package io.github.nickji2019.kernelsymbolextractor.api.internal;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.ExtractionRequestSet;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport;
+
 import java.util.concurrent.CancellationException;
 
-/** Per-call cancellation boundary for merge validation shared with the engine. */
+/**
+ * Per-call cancellation boundary for merge validation shared with the engine.
+ */
 public final class MergeValidationBridge {
-    private MergeValidationBridge() {}
+    private MergeValidationBridge() {
+    }
 
-    /** Validates with caller cancellation while retaining the validator's established result codes. */
+    /**
+     * Validates with caller cancellation while retaining the validator's established result codes.
+     */
     public static StableCode validateRequest(ExtractionRequestSet request,
-            RequestContractValidator.Limits limits) {
+                                             RequestContractValidator.Limits limits) {
         if (request == null || limits == null)
             return RequestContractValidator.validate(request, limits);
         checkInterrupted();
         return RequestContractValidator.validate(request, limits, MergeValidationBridge::checkInterrupted);
     }
 
-    /** Validates a provider report; null inputs remain an ordinary false result. */
+    /**
+     * Validates a provider report; null inputs remain an ordinary false result.
+     */
     public static boolean validateProvider(ExtractionRequestSet request, ProviderReport provider) {
         if (request == null || provider == null)
             return ProviderReportContractValidator.valid(request, provider);

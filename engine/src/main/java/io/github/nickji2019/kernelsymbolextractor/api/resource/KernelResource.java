@@ -8,10 +8,14 @@ import java.io.IOException;
  */
 public sealed interface KernelResource permits Arm64Image, BtfTable, SymbolText,
         ElfSymbolTable, ElfDataRegion, FdtBlob, IomemText, EmbeddedKallsymsTable {
-    /** @return provenance and conversion history for this resource view */
+    /**
+     * @return provenance and conversion history for this resource view
+     */
     ResourceOrigin origin();
 
-    /** @return the number of bytes in this view */
+    /**
+     * @return the number of bytes in this view
+     */
     long size();
 
     /**
@@ -20,7 +24,7 @@ public sealed interface KernelResource permits Arm64Image, BtfTable, SymbolText,
      * @param offset byte offset from the start of this view
      * @param length number of bytes to read, from 1 through {@link ByteChunk#MAX_BYTES}
      * @return the requested bytes
-     * @throws IOException if the backing source or preparation resource cannot be read
+     * @throws IOException              if the backing source or preparation resource cannot be read
      * @throws IllegalArgumentException if the range is outside this view
      */
     ByteChunk readFully(long offset, int length) throws IOException;

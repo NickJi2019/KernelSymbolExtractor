@@ -12,7 +12,6 @@ import io.github.nickji2019.kernelsymbolextractor.internal.format.elf.ElfSection
 import io.github.nickji2019.kernelsymbolextractor.internal.format.elf.ElfSectionCodec.unsignedByte
 import io.github.nickji2019.kernelsymbolextractor.internal.format.elf.ElfSectionCodec.unsignedInt
 import io.github.nickji2019.kernelsymbolextractor.internal.format.elf.ElfSectionCodec.unsignedShort
-import io.github.nickji2019.kernelsymbolextractor.internal.input.*
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import io.github.nickji2019.kernelsymbolextractor.internal.session.SourceReader
 import java.nio.ByteBuffer
@@ -35,8 +34,10 @@ internal object ElfBtfLocator {
     private val sectionUnsupported = Result.Invalid(SourceState.FORMAT_UNSUPPORTED, "btf.section_unsupported")
     private val limit = Result.Invalid(SourceState.LIMIT_EXCEEDED, "limit.exceeded")
 
-    fun locate(source: SourceReader, prefix: ByteBuffer, target: BtfTarget,
-        checkpoint: OperationCheckpoint): Result {
+    fun locate(
+        source: SourceReader, prefix: ByteBuffer, target: BtfTarget,
+        checkpoint: OperationCheckpoint
+    ): Result {
         if (prefix.remaining() < 64) return corrupt
         val elfClass = unsignedByte(prefix, 4)
         val encoding = unsignedByte(prefix, 5)
@@ -47,7 +48,8 @@ internal object ElfBtfLocator {
         val type = unsignedShort(header, 16)
         val machine = unsignedShort(header, 18)
         if (type !in 2..3 || machine != 183 || unsignedInt(header, 20) != 1L ||
-            unsignedInt(header, 48) != 0L) return unsupported
+            unsignedInt(header, 48) != 0L
+        ) return unsupported
         if (unsignedShort(header, 52) != 64) return corrupt
         val endianness = if (encoding == 1) Endianness.LITTLE else Endianness.BIG
         if ((target == BtfTarget.AARCH64_LE) != (encoding == 1))
@@ -67,7 +69,8 @@ internal object ElfBtfLocator {
         if (!inside(sectionOffset, SECTION_BYTES.toLong(), source.size)) return corrupt
         val first = section(source.readFully(sectionOffset, SECTION_BYTES).asReadOnlyBuffer(), 0, order)
         if (first.name != 0L || first.type != 0L || first.flags != 0L || first.address != 0L ||
-            first.offset != 0L || first.alignment != 0L || first.entrySize != 0L) return corrupt
+            first.offset != 0L || first.alignment != 0L || first.entrySize != 0L
+        ) return corrupt
 
         val count: Long = if (encodedCount == 0) {
             if (first.size < SHN_LORESERVE) return corrupt
@@ -87,7 +90,8 @@ internal object ElfBtfLocator {
             encodedNameIndex.toLong()
         }
         if ((encodedProgramCount == PN_XNUM && first.info < PN_XNUM) ||
-            (encodedProgramCount != PN_XNUM && first.info != 0L)) return corrupt
+            (encodedProgramCount != PN_XNUM && first.info != 0L)
+        ) return corrupt
         if (nameIndex >= count) return corrupt
         if (nameIndex == 0L) return unsupported
 
@@ -100,7 +104,7 @@ internal object ElfBtfLocator {
         if (nameSection.size > Int.MAX_VALUE.toLong()) return limit
 
         val names = if (nameSection.size == 0L) ByteArray(0)
-            else readBytes(source, nameSection.offset, nameSection.size.toInt(), checkpoint)
+        else readBytes(source, nameSection.offset, nameSection.size.toInt(), checkpoint)
         if (names.isNotEmpty() && (names[0].toInt() != 0 || names.last().toInt() != 0))
             return corrupt
         var found: Section? = null
@@ -125,8 +129,10 @@ internal object ElfBtfLocator {
     }
 
     /** The streaming route reads section headers and names on demand. */
-    fun locateStreaming(source: SourceReader, prefix: ByteBuffer, target: BtfTarget,
-        checkpoint: OperationCheckpoint): Result {
+    fun locateStreaming(
+        source: SourceReader, prefix: ByteBuffer, target: BtfTarget,
+        checkpoint: OperationCheckpoint
+    ): Result {
         if (prefix.remaining() < 64) return corrupt
         val elfClass = unsignedByte(prefix, 4)
         val encoding = unsignedByte(prefix, 5)
@@ -134,7 +140,8 @@ internal object ElfBtfLocator {
         val order = if (encoding == 1) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN
         val header = prefix.duplicate().order(order)
         if (unsignedShort(header, 16) !in 2..3 || unsignedShort(header, 18) != 183 ||
-            unsignedInt(header, 20) != 1L || unsignedInt(header, 48) != 0L) return unsupported
+            unsignedInt(header, 20) != 1L || unsignedInt(header, 48) != 0L
+        ) return unsupported
         if (unsignedShort(header, 52) != 64) return corrupt
         val endianness = if (encoding == 1) Endianness.LITTLE else Endianness.BIG
         if ((target == BtfTarget.AARCH64_LE) != (encoding == 1))
@@ -156,9 +163,11 @@ internal object ElfBtfLocator {
             checkpoint.check()
             return section(source.readFully(offset, SECTION_BYTES).asReadOnlyBuffer(), 0, order)
         }
+
         val first = sectionAt(0) ?: return corrupt
         if (first.name != 0L || first.type != 0L || first.flags != 0L || first.address != 0L ||
-            first.offset != 0L || first.alignment != 0L || first.entrySize != 0L) return corrupt
+            first.offset != 0L || first.alignment != 0L || first.entrySize != 0L
+        ) return corrupt
         val count = if (encodedCount == 0) {
             if (first.size < SHN_LORESERVE) return corrupt
             first.size
@@ -175,14 +184,16 @@ internal object ElfBtfLocator {
             encodedNameIndex.toLong()
         }
         if ((encodedProgramCount == PN_XNUM && first.info < PN_XNUM) ||
-            (encodedProgramCount != PN_XNUM && first.info != 0L)) return corrupt
+            (encodedProgramCount != PN_XNUM && first.info != 0L)
+        ) return corrupt
         if (nameIndex >= count) return corrupt
         if (nameIndex == 0L) return unsupported
         val names = sectionAt(nameIndex) ?: return corrupt
         if (names.type != 3L || (names.flags and 0x800L) != 0L) return unsupported
         if (!inside(names.offset, names.size, source.size)) return corrupt
         if (names.size > 0L && (source.readFully(names.offset, 1).asReadOnlyBuffer().get(0).toInt() != 0 ||
-            source.readFully(names.offset + names.size - 1, 1).asReadOnlyBuffer().get(0).toInt() != 0))
+                    source.readFully(names.offset + names.size - 1, 1).asReadOnlyBuffer().get(0).toInt() != 0)
+        )
             return corrupt
         var found: Section? = null
         var index = 0L
@@ -196,7 +207,8 @@ internal object ElfBtfLocator {
                     val bytes = source.readFully(names.offset + candidate.name, 5).asReadOnlyBuffer()
                     if (bytes.get(0) == '.'.code.toByte() && bytes.get(1) == 'B'.code.toByte() &&
                         bytes.get(2) == 'T'.code.toByte() && bytes.get(3) == 'F'.code.toByte() &&
-                        bytes.get(4).toInt() == 0) {
+                        bytes.get(4).toInt() == 0
+                    ) {
                         if (found != null) return Result.Invalid(SourceState.BTF_AMBIGUOUS, "btf.ambiguous")
                         found = candidate
                     }
@@ -211,8 +223,10 @@ internal object ElfBtfLocator {
         return Result.Ready(btf.offset, btf.size, endianness)
     }
 
-    internal fun readBytes(source: SourceReader, offset: Long, length: Int,
-        checkpoint: OperationCheckpoint): ByteArray {
+    internal fun readBytes(
+        source: SourceReader, offset: Long, length: Int,
+        checkpoint: OperationCheckpoint
+    ): ByteArray {
         val result = ByteArray(length)
         var cursor = 0
         while (cursor < length) {
@@ -226,8 +240,8 @@ internal object ElfBtfLocator {
 
     private fun isBtfName(names: ByteArray, start: Int): Boolean =
         start <= names.size - 5 && names[start] == '.'.code.toByte() &&
-            names[start + 1] == 'B'.code.toByte() && names[start + 2] == 'T'.code.toByte() &&
-            names[start + 3] == 'F'.code.toByte() && names[start + 4].toInt() == 0
+                names[start + 1] == 'B'.code.toByte() && names[start + 2] == 'T'.code.toByte() &&
+                names[start + 3] == 'F'.code.toByte() && names[start + 4].toInt() == 0
 
 
 }

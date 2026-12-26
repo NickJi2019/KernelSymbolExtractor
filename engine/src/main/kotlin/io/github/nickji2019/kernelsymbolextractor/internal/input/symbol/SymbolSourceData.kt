@@ -26,11 +26,13 @@ internal data class SymbolEntry(
     val elfType: Int? = null,
     val elfSectionIndex: Int? = null,
 ) {
-    fun record(space: AddressSpace): SymbolRecord = SymbolRecord(name,
+    fun record(space: AddressSpace): SymbolRecord = SymbolRecord(
+        name,
         UInt64.fromBits(address), space, category, java.util.Optional.ofNullable(rawType),
         java.util.Optional.ofNullable(binding), java.util.Optional.ofNullable(section),
         java.util.Optional.ofNullable(size?.let(UInt64::fromBits)), location,
-        java.util.Optional.ofNullable(elfType), java.util.Optional.ofNullable(elfSectionIndex))
+        java.util.Optional.ofNullable(elfType), java.util.Optional.ofNullable(elfSectionIndex)
+    )
 }
 
 internal fun textCategory(type: Char): SymbolCategory = when (type) {

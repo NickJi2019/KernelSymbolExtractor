@@ -3,12 +3,20 @@ package io.github.nickji2019.kernelsymbolextractor.api.fact;
 import io.github.nickji2019.kernelsymbolextractor.api.ObjectReferenceFixtures;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import java.util.List;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class TypedMergeStatePrecedenceTest {
-    @Test void failureAndInvalidStateTakePrecedenceWhileRetainingCandidateEvidence() {
+    private static CombinedFactReport merge(FactQuery<?> query, FactReport... reports) {
+        return CombinedFactReport.merge(AnalysisRequest.of(query), ObjectReferenceFixtures.PRODUCER,
+                List.of(reports));
+    }
+
+    @Test
+    void failureAndInvalidStateTakePrecedenceWhileRetainingCandidateEvidence() {
         FactQuery.TypeSize query = ObjectReferenceFixtures.QUERY;
         ProviderFactReport value = ObjectReferenceFixtures.valueReport(query, 24, ProviderKind.BTF,
                 SourceKind.RAW_BTF, DetectedFormat.RAW_BTF);
@@ -34,7 +42,8 @@ final class TypedMergeStatePrecedenceTest {
         assertEquals(FactState.INVALID, merge(query, value, failed, invalid).result(query).state());
     }
 
-    @Test void noProviderCreatesOnlyTypedNoInputAttempt() {
+    @Test
+    void noProviderCreatesOnlyTypedNoInputAttempt() {
         FactQuery.TypeSize query = ObjectReferenceFixtures.QUERY;
         FactResult<FactValue.OffsetValue> result = CombinedFactReport.merge(AnalysisRequest.of(query),
                 ObjectReferenceFixtures.PRODUCER, List.of()).result(query);
@@ -42,10 +51,5 @@ final class TypedMergeStatePrecedenceTest {
         assertEquals(1, result.attempts().size());
         FactAttempt.NoInput noInput = assertInstanceOf(FactAttempt.NoInput.class, result.attempts().get(0));
         assertSame(query, noInput.query());
-    }
-
-    private static CombinedFactReport merge(FactQuery<?> query, FactReport... reports) {
-        return CombinedFactReport.merge(AnalysisRequest.of(query), ObjectReferenceFixtures.PRODUCER,
-                List.of(reports));
     }
 }

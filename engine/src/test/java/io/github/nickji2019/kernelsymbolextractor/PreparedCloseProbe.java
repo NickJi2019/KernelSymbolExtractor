@@ -1,12 +1,17 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
 import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
+
 import java.io.IOException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import static org.junit.jupiter.api.Assertions.*;
 
-/** White-box synchronization for tests which hold a read, borrow or release open. */
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * White-box synchronization for tests which hold a read, borrow or release open.
+ */
 public final class PreparedCloseProbe {
     private final CountDownLatch entered = new CountDownLatch(1);
     private final Object monitor;
@@ -56,7 +61,9 @@ public final class PreparedCloseProbe {
         }
     }
 
-    public void interrupt() { closer.interrupt(); }
+    public void interrupt() {
+        closer.interrupt();
+    }
 
     public void awaitCompletion() throws InterruptedException, IOException {
         closer.join(5000);
@@ -66,5 +73,7 @@ public final class PreparedCloseProbe {
         if (failure != null) throw new AssertionError("owner close failed", failure);
     }
 
-    public boolean interruptedOnExit() { return interruptedOnExit; }
+    public boolean interruptedOnExit() {
+        return interruptedOnExit;
+    }
 }

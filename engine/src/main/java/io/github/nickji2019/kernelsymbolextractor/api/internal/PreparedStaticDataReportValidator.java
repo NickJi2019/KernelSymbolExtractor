@@ -3,21 +3,7 @@ package io.github.nickji2019.kernelsymbolextractor.api.internal;
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.DependencyLink;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactScope;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportObservation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ValueCandidate;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderObservation;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.SourceReport;
@@ -25,16 +11,20 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.InternalEngineApi;
+
 import java.math.BigInteger;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 
-/** A3c validation for typed Image handles and their declared dependency graph. */
+/**
+ * A3c validation for typed Image handles and their declared dependency graph.
+ */
 @InternalEngineApi
 public final class PreparedStaticDataReportValidator {
-    private PreparedStaticDataReportValidator() {}
+    private PreparedStaticDataReportValidator() {
+    }
 
     @InternalEngineApi
     public static boolean validDependencies(AnalysisRequest request, FactReport dependencies) {
@@ -58,10 +48,12 @@ public final class PreparedStaticDataReportValidator {
         return !request.queries().isEmpty();
     }
 
-    /** Validates the prepared-only provider ledger using the converted query index as its handle. */
+    /**
+     * Validates the prepared-only provider ledger using the converted query index as its handle.
+     */
     @InternalEngineApi
     public static boolean validPreparedProvider(AnalysisRequest request, ProviderReport provider,
-            FactReport dependencies, Arm64Image image, Long expectedRootSize, UInt64 textImageOffset) {
+                                                FactReport dependencies, Arm64Image image, Long expectedRootSize, UInt64 textImageOffset) {
         if (request == null || provider == null || provider.kind() != ProviderKind.STATIC_DATA
                 || dependencies == null || image == null || request.queries().isEmpty()
                 || textImageOffset == null || provider.sources().size() != 1) return false;
@@ -76,9 +68,9 @@ public final class PreparedStaticDataReportValidator {
         SourceReport source = provider.sources().get(0);
         if (source.sourceKind() != image.origin().sourceKind()
                 || !Set.of(SourceState.READY, SourceState.FORMAT_UNSUPPORTED, SourceState.EMPTY,
-                    SourceState.READ_FAILED, SourceState.DENIED, SourceState.SOURCE_CORRUPT,
-                    SourceState.TARGET_MISMATCH, SourceState.LIMIT_EXCEEDED, SourceState.NOT_OPENED)
-                    .contains(source.state()) || source.observations().size() != queries.size()
+                        SourceState.READ_FAILED, SourceState.DENIED, SourceState.SOURCE_CORRUPT,
+                        SourceState.TARGET_MISMATCH, SourceState.LIMIT_EXCEEDED, SourceState.NOT_OPENED)
+                .contains(source.state()) || source.observations().size() != queries.size()
                 || !source.reasonCode().equals(provider.reasonCode())
                 || !source.reasonCode().value().equals(expectedReason(source.state()))) return false;
         if (source.state() == SourceState.NOT_OPENED) {
@@ -129,14 +121,14 @@ public final class PreparedStaticDataReportValidator {
         ProviderTerminalState terminal = source.state() == SourceState.READY
                 ? anyFailed ? ProviderTerminalState.FAILED : ProviderTerminalState.COMPLETED
                 : source.state() == SourceState.TARGET_MISMATCH || source.state() == SourceState.SOURCE_CORRUPT
-                    || source.state() == SourceState.LIMIT_EXCEEDED ? ProviderTerminalState.FAILED
-                    : ProviderTerminalState.NOT_APPLICABLE;
+                || source.state() == SourceState.LIMIT_EXCEEDED ? ProviderTerminalState.FAILED
+                : ProviderTerminalState.NOT_APPLICABLE;
         return provider.terminal() == terminal;
     }
 
     private static boolean validCandidate(FactQuery.InitializedObject query,
-            ProviderObservation.Candidate observation, FactReport dependencies, Arm64Image image,
-            UInt64 expectedTextImageOffset) {
+                                          ProviderObservation.Candidate observation, FactReport dependencies, Arm64Image image,
+                                          UInt64 expectedTextImageOffset) {
         if (!(observation.value() instanceof FactValue.InitializedObjectValue value)
                 || !(observation.location() instanceof EvidenceLocation.InitializedObject location)
                 || !value.symbolName().equals(query.symbolName()) || !value.typeName().equals(query.typeName())
@@ -166,9 +158,8 @@ public final class PreparedStaticDataReportValidator {
                 || !validDependencySupports(query, observation.supports(), dependencies)) return false;
         ValueCandidate<FactValue.StructLayoutValue> layoutCandidate = layouts.candidates().get(0);
         ValueCandidate<FactValue.AddressValue> symbolCandidate = symbols.candidates().get(0);
-        if (!layoutCandidate.value().layout().byteSize().equals(value.value().byteSize())
-                || !symbolCandidate.value().value().equals(value.textRelativeOffset())) return false;
-        return true;
+        return layoutCandidate.value().layout().byteSize().equals(value.value().byteSize())
+                && symbolCandidate.value().value().equals(value.textRelativeOffset());
     }
 
     private static boolean supportMatches(SupportObservation support, FactEvidence evidence) {
@@ -181,7 +172,8 @@ public final class PreparedStaticDataReportValidator {
     }
 
     private static boolean validSupportBudget(List<SupportObservation> roots) {
-        record Frame(SupportObservation item, boolean exit) {}
+        record Frame(SupportObservation item, boolean exit) {
+        }
         IdentityHashMap<SupportObservation, Byte> states = new IdentityHashMap<>();
         java.util.ArrayDeque<Frame> pending = new java.util.ArrayDeque<>();
         long count = 0;
@@ -189,11 +181,18 @@ public final class PreparedStaticDataReportValidator {
         while (!pending.isEmpty()) {
             Frame frame = pending.pop();
             byte state = states.getOrDefault(frame.item(), (byte) 0);
-            if (frame.exit()) { states.put(frame.item(), (byte) 2); continue; }
+            if (frame.exit()) {
+                states.put(frame.item(), (byte) 2);
+                continue;
+            }
             if (state == 1) return false;
             if (state == 2) continue;
             states.put(frame.item(), (byte) 1);
-            try { count = Math.addExact(count, 1); } catch (ArithmeticException overflow) { return false; }
+            try {
+                count = Math.addExact(count, 1);
+            } catch (ArithmeticException overflow) {
+                return false;
+            }
             pending.push(new Frame(frame.item(), true));
             for (SupportObservation child : frame.item().supports()) pending.push(new Frame(child, false));
         }
@@ -201,8 +200,8 @@ public final class PreparedStaticDataReportValidator {
     }
 
     private static boolean validUnavailable(FactQuery.InitializedObject query,
-            ProviderObservation.Unavailable observation, FactReport dependencies, Arm64Image image,
-            UInt64 textImageOffset, SourceState sourceState) {
+                                            ProviderObservation.Unavailable observation, FactReport dependencies, Arm64Image image,
+                                            UInt64 textImageOffset, SourceState sourceState) {
         if (!validUnavailableReason(query, observation, dependencies, sourceState)) return false;
         FactQuery.StructLayout layout = FactQuery.structLayout(query.scope(), query.typeName(), query.verification());
         FactQuery.SymbolLookup symbol = FactQuery.symbol(query.scope(), query.symbolName(),
@@ -223,7 +222,7 @@ public final class PreparedStaticDataReportValidator {
     }
 
     private static boolean validUnavailableReason(FactQuery.InitializedObject query,
-            ProviderObservation.Unavailable observation, FactReport dependencies, SourceState sourceState) {
+                                                  ProviderObservation.Unavailable observation, FactReport dependencies, SourceState sourceState) {
         FactQuery.StructLayout layout = FactQuery.structLayout(query.scope(), query.typeName(), query.verification());
         FactQuery.SymbolLookup symbol = FactQuery.symbol(query.scope(), query.symbolName(),
                 AddressSpace.TEXT_RELATIVE, query.verification());
@@ -246,7 +245,7 @@ public final class PreparedStaticDataReportValidator {
     }
 
     private static boolean validDependencySupports(FactQuery.InitializedObject query,
-            List<SupportObservation> supports, FactReport dependencies) {
+                                                   List<SupportObservation> supports, FactReport dependencies) {
         FactQuery.StructLayout layout = FactQuery.structLayout(query.scope(), query.typeName(), query.verification());
         FactQuery.SymbolLookup symbol = FactQuery.symbol(query.scope(), query.symbolName(),
                 AddressSpace.TEXT_RELATIVE, query.verification());
@@ -284,8 +283,8 @@ public final class PreparedStaticDataReportValidator {
         return switch (state) {
             case READY -> "provider.completed";
             case NOT_OPENED, EMPTY, READ_FAILED, DENIED, SOURCE_CORRUPT, TARGET_MISMATCH,
-                    LIMIT_EXCEEDED, FORMAT_UNSUPPORTED -> "static." + state.name().toLowerCase(
-                            java.util.Locale.ROOT);
+                 LIMIT_EXCEEDED, FORMAT_UNSUPPORTED -> "static." + state.name().toLowerCase(
+                    java.util.Locale.ROOT);
             default -> "";
         };
     }

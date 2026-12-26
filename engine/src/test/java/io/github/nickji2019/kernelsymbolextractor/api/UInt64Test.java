@@ -1,6 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
 import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class UInt64Test {

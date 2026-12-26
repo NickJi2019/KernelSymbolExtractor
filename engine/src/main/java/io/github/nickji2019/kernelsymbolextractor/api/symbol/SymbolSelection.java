@@ -4,9 +4,12 @@ import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import java.util.List;
 
-/** A bounded-memory selection over source symbol records. */
+/**
+ * A bounded-memory selection over source symbol records.
+ */
 public sealed interface SymbolSelection permits SymbolSelection.ExactName,
         SymbolSelection.AllFragments, SymbolSelection.Neighbor {
     SymbolFilter filter();
@@ -29,7 +32,7 @@ public sealed interface SymbolSelection permits SymbolSelection.ExactName,
     }
 
     record Neighbor(UInt64 target, AddressSpace space, SymbolNeighborDirection direction,
-            SymbolFilter filter) implements SymbolSelection {
+                    SymbolFilter filter) implements SymbolSelection {
         public Neighbor {
             ModelSupport.require(target, "target");
             ModelSupport.require(space, "space");

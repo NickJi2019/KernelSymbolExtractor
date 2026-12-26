@@ -27,7 +27,8 @@ internal class DtboTableParser(
         if (version != 0L) throw ContainerMalformed("dtbo.version")
         if (totalSize < HEADER_SIZE || totalSize > source.size || headerSize < HEADER_SIZE ||
             headerSize > totalSize || entrySize < ENTRY_SIZE || entriesOffset < headerSize ||
-            pageSize == 0L)
+            pageSize == 0L
+        )
             throw ContainerMalformed("dtbo.header")
         val entriesBytes = multiply(entryCount, entrySize)
         val entriesEnd = add(entriesOffset, entriesBytes)

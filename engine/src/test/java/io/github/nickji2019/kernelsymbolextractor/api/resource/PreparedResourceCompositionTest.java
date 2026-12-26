@@ -3,6 +3,8 @@ package io.github.nickji2019.kernelsymbolextractor.api.resource;
 import io.github.nickji2019.kernelsymbolextractor.PreparedCloseProbe;
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import org.junit.jupiter.api.Test;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
@@ -12,21 +14,55 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 final class PreparedResourceCompositionTest {
-    @Test void compositeBtfApiHasOnlyTheReviewedFragmentFactoryShape() throws Exception {
+    private static PreparedOwner preparedImage(byte[] data, AtomicInteger reads) {
+        return preparedImage(data, reads, () -> {
+        });
+    }
+
+    private static PreparedOwner preparedImage(byte[] data, AtomicInteger reads, Runnable beforeRead) {
+        PreparedResources owner = PreparedResourcesAccess.create(List.of(), data.length,
+                (offset, length) -> {
+                    reads.incrementAndGet();
+                    beforeRead.run();
+                    return ByteChunk.copyOf(ByteBuffer.wrap(data, Math.toIntExact(offset), length)
+                            .slice().asReadOnlyBuffer());
+                }, List.of());
+        return new PreparedOwner(owner, PreparedResourcesAccess.addArm64Image(owner, testOrigin(data.length),
+                data.length, UInt64.fromBits(data.length), Endianness.LITTLE, 0));
+    }
+
+    private static ResourceOrigin testOrigin(long size) {
+        ArtifactSource source = () -> {
+            throw new IOException("test origin is not opened");
+        };
+        return new ResourceOrigin(source, SourceKind.ARM64_IMAGE, DetectedFormat.ARM64_IMAGE,
+                UInt64.fromBits(0), UInt64.fromBits(size), List.of(), List.of());
+    }
+
+    private static byte[] bytes(ByteChunk chunk) {
+        ByteBuffer buffer = chunk.asReadOnlyBuffer();
+        byte[] result = new byte[buffer.remaining()];
+        buffer.get(result);
+        return result;
+    }
+
+    @Test
+    void compositeBtfApiHasOnlyTheReviewedFragmentFactoryShape() throws Exception {
         assertTrue(BtfTable.Fragment.class.isRecord());
-        assertArrayEquals(new Class<?>[] { KernelResource.class, long.class, long.class, long.class },
+        assertArrayEquals(new Class<?>[]{KernelResource.class, long.class, long.class, long.class},
                 java.util.Arrays.stream(BtfTable.Fragment.class.getRecordComponents())
                         .map(java.lang.reflect.RecordComponent::getType).toArray(Class<?>[]::new));
         assertEquals(BtfTable.class, BtfTable.class.getMethod("compose", BtfTarget.class,
                 Endianness.class, long.class, List.class).getReturnType());
     }
 
-    @Test void compositeBtfPublicReadSplitsAcrossOwnersAndNeverReadsAcrossGap() throws Exception {
+    @Test
+    void compositeBtfPublicReadSplitsAcrossOwnersAndNeverReadsAcrossGap() throws Exception {
         String fixturePath = System.getenv("KSE_BTF_MULTI_FIXTURE_DIR");
         assumeTrue(fixturePath != null && Files.isDirectory(Path.of(fixturePath)),
                 "external BTF-MULTI fixture directory is not configured");
@@ -79,7 +115,8 @@ final class PreparedResourceCompositionTest {
         }
     }
 
-    @Test void compositeAdmissionFailureRollsBackBeforeAnyLeafRead() throws Exception {
+    @Test
+    void compositeAdmissionFailureRollsBackBeforeAnyLeafRead() throws Exception {
         byte[] firstBytes = new byte[82];
         byte[] middleBytes = new byte[82];
         byte[] secondBytes = new byte[82];
@@ -91,7 +128,7 @@ final class PreparedResourceCompositionTest {
         PreparedOwner second = preparedImage(secondBytes, secondReads);
         second.owner().close();
         try (PreparedResources firstOwner = first.owner(); PreparedResources middleOwner = middle.owner();
-                PreparedResources secondOwner = second.owner()) {
+             PreparedResources secondOwner = second.owner()) {
             BtfTable split = BtfTable.compose(BtfTarget.AARCH64_LE, Endianness.LITTLE, 3,
                     List.of(new BtfTable.Fragment(first.image(), 0, 0, 1),
                             new BtfTable.Fragment(middle.image(), 0, 1, 1),
@@ -106,7 +143,8 @@ final class PreparedResourceCompositionTest {
         }
     }
 
-    @Test void compositeBorrowUsesLogicalOwnerOrderAndClosesInReverse() throws Exception {
+    @Test
+    void compositeBorrowUsesLogicalOwnerOrderAndClosesInReverse() throws Exception {
         byte[] data = new byte[16];
         PreparedOwner first = preparedImage(data, new AtomicInteger());
         PreparedOwner second = preparedImage(data, new AtomicInteger());
@@ -126,7 +164,8 @@ final class PreparedResourceCompositionTest {
         }
     }
 
-    @Test void compositeFactoryRejectsInvalidRangesOrderingAndNestedTables() throws Exception {
+    @Test
+    void compositeFactoryRejectsInvalidRangesOrderingAndNestedTables() throws Exception {
         byte[] data = new byte[16];
         PreparedOwner prepared = preparedImage(data, new AtomicInteger());
         try (PreparedResources owner = prepared.owner()) {
@@ -159,7 +198,8 @@ final class PreparedResourceCompositionTest {
         }
     }
 
-    @Test void compositeBorrowAdmitsAllOwnersBeforeTheFirstRead() throws Exception {
+    @Test
+    void compositeBorrowAdmitsAllOwnersBeforeTheFirstRead() throws Exception {
         byte[] data = new byte[16];
         AtomicInteger firstReads = new AtomicInteger();
         AtomicInteger secondReads = new AtomicInteger();
@@ -180,14 +220,17 @@ final class PreparedResourceCompositionTest {
         }
     }
 
-    @Test void compositePublicReadPreservesOrdinarySourceFailureCodes() throws Exception {
+    @Test
+    void compositePublicReadPreservesOrdinarySourceFailureCodes() throws Exception {
         for (PreparedResourcesAccess.ReadFaultKind kind : List.of(
                 PreparedResourcesAccess.ReadFaultKind.READ,
                 PreparedResourcesAccess.ReadFaultKind.DENIED,
                 PreparedResourcesAccess.ReadFaultKind.SOURCE_CONTRACT)) {
             PreparedResources owner = PreparedResourcesAccess.create(List.of(), 16,
-                    (offset, length) -> { throw new UncheckedIOException(
-                            new PreparedResourcesAccess.ReadFault(kind, new IOException("synthetic"))); },
+                    (offset, length) -> {
+                        throw new UncheckedIOException(
+                                new PreparedResourcesAccess.ReadFault(kind, new IOException("synthetic")));
+                    },
                     List.of());
             ResourceOrigin origin = testOrigin(16);
             Arm64Image image = PreparedResourcesAccess.addArm64Image(owner, origin, 16,
@@ -211,7 +254,7 @@ final class PreparedResourceCompositionTest {
             int requestedLength = returnNull ? 1 : 2;
             PreparedResources owner = PreparedResourcesAccess.create(List.of(), 16,
                     (offset, length) -> returnNull ? null : ByteChunk.copyOf(ByteBuffer
-                            .wrap(new byte[] { 1 }).asReadOnlyBuffer()), List.of());
+                            .wrap(new byte[]{1}).asReadOnlyBuffer()), List.of());
             Arm64Image image = PreparedResourcesAccess.addArm64Image(owner, testOrigin(16), 16,
                     UInt64.fromBits(16), Endianness.LITTLE, 0);
             BtfTable composite = BtfTable.compose(BtfTarget.AARCH64_LE, Endianness.LITTLE,
@@ -224,35 +267,7 @@ final class PreparedResourceCompositionTest {
         }
     }
 
-    private record PreparedOwner(PreparedResources owner, Arm64Image image) {}
-
-    private static PreparedOwner preparedImage(byte[] data, AtomicInteger reads) {
-        return preparedImage(data, reads, () -> {});
-    }
-
-    private static PreparedOwner preparedImage(byte[] data, AtomicInteger reads, Runnable beforeRead) {
-        PreparedResources owner = PreparedResourcesAccess.create(List.of(), data.length,
-                (offset, length) -> {
-                    reads.incrementAndGet();
-                    beforeRead.run();
-                    return ByteChunk.copyOf(ByteBuffer.wrap(data, Math.toIntExact(offset), length)
-                            .slice().asReadOnlyBuffer());
-                }, List.of());
-        return new PreparedOwner(owner, PreparedResourcesAccess.addArm64Image(owner, testOrigin(data.length),
-                data.length, UInt64.fromBits(data.length), Endianness.LITTLE, 0));
-    }
-
-    private static ResourceOrigin testOrigin(long size) {
-        ArtifactSource source = () -> { throw new IOException("test origin is not opened"); };
-        return new ResourceOrigin(source, SourceKind.ARM64_IMAGE, DetectedFormat.ARM64_IMAGE,
-                UInt64.fromBits(0), UInt64.fromBits(size), List.of(), List.of());
-    }
-
-    private static byte[] bytes(ByteChunk chunk) {
-        ByteBuffer buffer = chunk.asReadOnlyBuffer();
-        byte[] result = new byte[buffer.remaining()];
-        buffer.get(result);
-        return result;
+    private record PreparedOwner(PreparedResources owner, Arm64Image image) {
     }
 
 }

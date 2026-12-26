@@ -6,12 +6,12 @@ For one request, including several queries over one input, use
 Prepare explicitly when you need to select a child, inspect bytes or reuse
 a decoded image across calls.
 
-| What do you need? | Guide |
-|---|---|
-| Run two requests over one boot image | [Reuse an Image](reuse-image.md) |
-| Inspect a raw BTF table, symbol text or ELF sections | [Inspect metadata](inspect-metadata.md) |
-| List trees, select a base or apply overlays | [Select and scan a device tree](device-trees.md) |
-| Read initialized data using a known mapping | [Map an Image](initialized-data.md) |
+| What do you need?                                    | Guide                                            |
+|------------------------------------------------------|--------------------------------------------------|
+| Run two requests over one boot image                 | [Reuse an Image](reuse-image.md)                 |
+| Inspect a raw BTF table, symbol text or ELF sections | [Inspect metadata](inspect-metadata.md)          |
+| List trees, select a base or apply overlays          | [Select and scan a device tree](device-trees.md) |
+| Read initialized data using a known mapping          | [Map an Image](initialized-data.md)              |
 
 ## Who closes what?
 

@@ -14,7 +14,8 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class AnalysisScopeTest {
-    @Test fun plannerKeepsCallerOrderAndAddsExactDeduplicatedDependencies() {
+    @Test
+    fun plannerKeepsCallerOrderAndAddsExactDeduplicatedDependencies() {
         val scope = FactScope.kernelModule("vendor")
         val policy = VerificationPolicy.RequireIndependentFamilies(1)
         val first = FactQuery.initializedObject(scope, "init_cred", "cred", policy)
@@ -23,18 +24,23 @@ class AnalysisScopeTest {
         val graph = QueryPlanner.plan(AnalysisRequest.of(first, top, second))
 
         assertEquals(listOf(first, top, second), graph.callerQueries)
-        assertEquals(listOf(first, top, second,
-            FactQuery.structLayout(scope, "cred", policy),
-            FactQuery.symbol(scope, "init_cred", AddressSpace.TEXT_RELATIVE, policy),
-            FactQuery.structLayout(scope, "task_struct", policy)),
-            graph.plannedRequest.queries())
+        assertEquals(
+            listOf(
+                first, top, second,
+                FactQuery.structLayout(scope, "cred", policy),
+                FactQuery.symbol(scope, "init_cred", AddressSpace.TEXT_RELATIVE, policy),
+                FactQuery.structLayout(scope, "task_struct", policy)
+            ),
+            graph.plannedRequest.queries()
+        )
         assertEquals(4, graph.edges.size)
         assertEquals(graph.edges[1].nodeKey, graph.edges[3].nodeKey)
         assertNotEquals(graph.edges[1].key, graph.edges[3].key)
         assertNotEquals(graph.edges[0].nodeKey, graph.edges[2].nodeKey)
     }
 
-    @Test fun dependencyNodesKeepScopeAndVerificationAsPartOfIdentity() {
+    @Test
+    fun dependencyNodesKeepScopeAndVerificationAsPartOfIdentity() {
         val firstScope = FactScope.kernelModule("one")
         val secondScope = FactScope.kernelModule("two")
         val firstPolicy = VerificationPolicy.RequireIndependentFamilies(1)
@@ -47,7 +53,8 @@ class AnalysisScopeTest {
         assertEquals(4, graph.edges.map { it.nodeKey }.distinct().size)
     }
 
-    @Test fun physicalLayoutQueriesPreplanOneHiddenPayloadQueryPerDistinctView() {
+    @Test
+    fun physicalLayoutQueriesPreplanOneHiddenPayloadQueryPerDistinctView() {
         val source = ArtifactSource { error("planning must not open a source") }
         val input = KernelInput.rawFdt(source)
         val view = DeviceTreeView.base(DeviceTreeChild.index(input, 0))
@@ -64,7 +71,8 @@ class AnalysisScopeTest {
         assertEquals(listOf(region, load, offset), graph.callerQueries)
     }
 
-    @Test fun physicalLayoutReusesExplicitCallerPayloadQueryAndKeepsDistinctViewsSeparate() {
+    @Test
+    fun physicalLayoutReusesExplicitCallerPayloadQueryAndKeepsDistinctViewsSeparate() {
         val source = ArtifactSource { error("planning must not open a source") }
         val input = KernelInput.rawFdt(source)
         val firstView = DeviceTreeView.base(DeviceTreeChild.index(input, 0))
@@ -76,9 +84,13 @@ class AnalysisScopeTest {
 
         val graph = QueryPlanner.plan(AnalysisRequest.of(region, payload, load, otherLoad))
 
-        assertEquals(listOf(region, payload, load, otherLoad,
-            FactQuery.deviceTreeProperty(secondView, "/sw/uefi/uefiplat", "payload")),
-            graph.plannedRequest.queries())
+        assertEquals(
+            listOf(
+                region, payload, load, otherLoad,
+                FactQuery.deviceTreeProperty(secondView, "/sw/uefi/uefiplat", "payload")
+            ),
+            graph.plannedRequest.queries()
+        )
         assertEquals(listOf(graph.plannedRequest.queries().last()), graph.hiddenQueries)
         assertSame(payload, graph.plannedRequest.queries()[1])
         assertEquals(0, graph.hiddenQueries.count { it == payload })

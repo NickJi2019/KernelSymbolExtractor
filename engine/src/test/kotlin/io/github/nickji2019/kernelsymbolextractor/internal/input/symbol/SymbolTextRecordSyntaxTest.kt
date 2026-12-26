@@ -6,7 +6,8 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 
 class SymbolTextRecordSyntaxTest {
-    @Test fun sharedSyntaxKeepsAddressTypeNameAndModuleRules() {
+    @Test
+    fun sharedSyntaxKeepsAddressTypeNameAndModuleRules() {
         val saved = parse(" \tffffffffffffffff X snow雪\r", SourceKind.KALLSYMS_TEXT)
         val record = assertInstanceOf(SymbolTextRecordSyntax.ParsedLine.Valid::class.java, saved).record
         assertEquals(-1L, record.address)
@@ -14,38 +15,66 @@ class SymbolTextRecordSyntaxTest {
         assertEquals("snow雪", record.name)
         assertEquals(null, record.module)
 
-        val proc = assertInstanceOf(SymbolTextRecordSyntax.ParsedLine.Valid::class.java,
-            parse("0 t name [x]", SourceKind.PROC_KALLSYMS)).record
+        val proc = assertInstanceOf(
+            SymbolTextRecordSyntax.ParsedLine.Valid::class.java,
+            parse("0 t name [x]", SourceKind.PROC_KALLSYMS)
+        ).record
         assertEquals("[x]", proc.module)
-        assertInstanceOf(SymbolTextRecordSyntax.ParsedLine.Valid::class.java,
-            parse("0 A absolute", SourceKind.SYSTEM_MAP))
-        assertInstanceOf(SymbolTextRecordSyntax.ParsedLine.Malformed::class.java,
-            parse("0 T name [x]", SourceKind.SYSTEM_MAP))
-        assertInstanceOf(SymbolTextRecordSyntax.ParsedLine.Malformed::class.java,
-            parse("0 T name []", SourceKind.KALLSYMS_TEXT))
-        assertInstanceOf(SymbolTextRecordSyntax.ParsedLine.Valid::class.java,
-            parse("0 T name [x]", SourceKind.KALLSYMS_TEXT))
+        assertInstanceOf(
+            SymbolTextRecordSyntax.ParsedLine.Valid::class.java,
+            parse("0 A absolute", SourceKind.SYSTEM_MAP)
+        )
+        assertInstanceOf(
+            SymbolTextRecordSyntax.ParsedLine.Malformed::class.java,
+            parse("0 T name [x]", SourceKind.SYSTEM_MAP)
+        )
+        assertInstanceOf(
+            SymbolTextRecordSyntax.ParsedLine.Malformed::class.java,
+            parse("0 T name []", SourceKind.KALLSYMS_TEXT)
+        )
+        assertInstanceOf(
+            SymbolTextRecordSyntax.ParsedLine.Valid::class.java,
+            parse("0 T name [x]", SourceKind.KALLSYMS_TEXT)
+        )
     }
 
-    @Test fun sharedSyntaxUsesStrictUtf8AsciiSeparatorsAndNamePredicate() {
-        assertInstanceOf(SymbolTextRecordSyntax.ParsedLine.Malformed::class.java,
-            SymbolTextRecordSyntax.parse(byteArrayOf(0x30, 0x20, 0x54, 0x20, 0x61, 0xC3.toByte()),
-                6, SourceKind.SYSTEM_MAP))
-        assertInstanceOf(SymbolTextRecordSyntax.ParsedLine.Malformed::class.java,
-            parse("0 T name\u00a0suffix", SourceKind.SYSTEM_MAP))
-        assertInstanceOf(SymbolTextRecordSyntax.ParsedLine.Malformed::class.java,
-            parse("0\u00a0T name", SourceKind.SYSTEM_MAP))
-        assertInstanceOf(SymbolTextRecordSyntax.ParsedLine.Malformed::class.java,
-            parse("0 T name\u0000", SourceKind.SYSTEM_MAP))
-        assertInstanceOf(SymbolTextRecordSyntax.ParsedLine.Malformed::class.java,
-            parse("0  T  name extra", SourceKind.SYSTEM_MAP))
-        assertInstanceOf(SymbolTextRecordSyntax.ParsedLine.Empty::class.java,
-            parse(" \t\r", SourceKind.SYSTEM_MAP))
-        assertInstanceOf(SymbolTextRecordSyntax.ParsedLine.Valid::class.java,
-            parse("0  T name", SourceKind.SYSTEM_MAP))
+    @Test
+    fun sharedSyntaxUsesStrictUtf8AsciiSeparatorsAndNamePredicate() {
+        assertInstanceOf(
+            SymbolTextRecordSyntax.ParsedLine.Malformed::class.java,
+            SymbolTextRecordSyntax.parse(
+                byteArrayOf(0x30, 0x20, 0x54, 0x20, 0x61, 0xC3.toByte()),
+                6, SourceKind.SYSTEM_MAP
+            )
+        )
+        assertInstanceOf(
+            SymbolTextRecordSyntax.ParsedLine.Malformed::class.java,
+            parse("0 T name\u00a0suffix", SourceKind.SYSTEM_MAP)
+        )
+        assertInstanceOf(
+            SymbolTextRecordSyntax.ParsedLine.Malformed::class.java,
+            parse("0\u00a0T name", SourceKind.SYSTEM_MAP)
+        )
+        assertInstanceOf(
+            SymbolTextRecordSyntax.ParsedLine.Malformed::class.java,
+            parse("0 T name\u0000", SourceKind.SYSTEM_MAP)
+        )
+        assertInstanceOf(
+            SymbolTextRecordSyntax.ParsedLine.Malformed::class.java,
+            parse("0  T  name extra", SourceKind.SYSTEM_MAP)
+        )
+        assertInstanceOf(
+            SymbolTextRecordSyntax.ParsedLine.Empty::class.java,
+            parse(" \t\r", SourceKind.SYSTEM_MAP)
+        )
+        assertInstanceOf(
+            SymbolTextRecordSyntax.ParsedLine.Valid::class.java,
+            parse("0  T name", SourceKind.SYSTEM_MAP)
+        )
     }
 
-    @Test fun boundedStreamingProbeMatchesLegacyFirstLineLexicalOutcome() {
+    @Test
+    fun boundedStreamingProbeMatchesLegacyFirstLineLexicalOutcome() {
         val cases = listOf(
             " \t0 T snow雪\r".toByteArray(Charsets.UTF_8) to SourceKind.SYSTEM_MAP,
             "ffffffffffffffff x _text [module]".toByteArray(Charsets.UTF_8) to SourceKind.KALLSYMS_TEXT,
@@ -68,6 +97,8 @@ class SymbolTextRecordSyntaxTest {
     }
 
     private fun parse(value: String, kind: SourceKind) =
-        SymbolTextRecordSyntax.parse(value.toByteArray(Charsets.UTF_8),
-            value.toByteArray(Charsets.UTF_8).size, kind)
+        SymbolTextRecordSyntax.parse(
+            value.toByteArray(Charsets.UTF_8),
+            value.toByteArray(Charsets.UTF_8).size, kind
+        )
 }

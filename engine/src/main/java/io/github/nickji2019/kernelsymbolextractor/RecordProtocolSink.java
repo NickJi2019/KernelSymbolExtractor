@@ -1,19 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
 import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
-import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceMethod;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.LayoutMember;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.LayoutShape;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderProbeCatalog;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.RecoveryStatus;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
@@ -23,16 +11,12 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.btf.LayoutTokenStore;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.EnumMap;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
-/** Checks final source and fact terminals without retaining emitted fact values. */
+import java.util.*;
+
+/**
+ * Checks final source and fact terminals without retaining emitted fact values.
+ */
 final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     private final Thread owner = Thread.currentThread();
     private final AnalysisRequest request;
@@ -42,14 +26,14 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     private final Map<KernelRecord.SourceRef, RawFactState[]> rawSourceFacts = new HashMap<>();
     private final LayoutTokenStore layouts;
     private final ArrayDeque<LayoutFrame> layoutStack = new ArrayDeque<>();
-    private KernelRecord.CandidateRef activeLayout;
-    private KernelRecord.CandidateRef abortedLayout;
-    private boolean layoutRootSeen;
     private final KernelRecordSink downstream;
     private final Map<KernelRecord.SourceRef, SourceState> sources = new HashMap<>();
     private final List<KernelRecord.SourceEnd> pendingSourceEnds = new ArrayList<>();
     private final Set<Integer> factsEnded = new HashSet<>();
     private final EnumMap<SourceState, Long> counts = new EnumMap<>(SourceState.class);
+    private KernelRecord.CandidateRef activeLayout;
+    private KernelRecord.CandidateRef abortedLayout;
+    private boolean layoutRootSeen;
     private boolean providerBegun;
     private boolean providerEnded;
     private ProviderKind providerKind;
@@ -73,7 +57,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     }
 
     RecordProtocolSink(AnalysisRequest request, KernelRecordSink downstream, SourceKind directBtfKind,
-            LayoutTokenStore.Faults layoutFaults) {
+                       LayoutTokenStore.Faults layoutFaults) {
         this.request = request;
         this.directBtfKind = directBtfKind;
         this.rawBtf = directBtfKind != null;
@@ -92,7 +76,8 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         this.downstream = downstream;
     }
 
-    @Override public void accept(KernelRecord record) throws Exception {
+    @Override
+    public void accept(KernelRecord record) throws Exception {
         if (failed || Thread.currentThread() != owner || Thread.currentThread().isInterrupted()) {
             failed = true;
             protocolRejected = true;
@@ -175,7 +160,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
                     || !fact(ordinal, candidate.query()) || candidate.candidate().probeOrdinal() != 0
                     || !candidate.method().equals(evidenceMethod(candidate.query(), providerKind))
                     || sourceStates == null || candidate.candidate().candidateOrdinal()
-                        != sourceStates[ordinal].nextCandidate
+                    != sourceStates[ordinal].nextCandidate
                     || sourceStates[ordinal].probeState != null
                     || !rawValueMatches(candidate.query(), candidate.value())) throw bad();
             RawFactState local = sourceStates[ordinal];
@@ -326,7 +311,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
                 if (sources.values().stream().noneMatch(state -> state == SourceState.READY)
                         || rawFacts[reason.factOrdinal()].failed
                         || !reason.reason().equals(new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode(
-                                "fact.type_mismatch"))) throw bad();
+                        "fact.type_mismatch"))) throw bad();
                 rawFacts[reason.factOrdinal()].invalidCount = Math.addExact(
                         rawFacts[reason.factOrdinal()].invalidCount, 1);
             }
@@ -357,40 +342,28 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
                 && factsEnded.size() == (request == null ? 0 : request.queries().size())
                 && count == summary.emittedRecordCount() && counts.equals(summary.sourceCounts())
                 && summary.providers().equals(java.util.List.of(new ProviderSummary(
-                        providerKind, providerEnd.terminal(), providerEnd.reason())));
+                providerKind, providerEnd.terminal(), providerEnd.reason())));
     }
 
-    long count() { return count; }
-    LayoutTokenStore.Problem layoutProblem() { return layoutProblem; }
-    boolean protocolRejected() { return protocolRejected; }
-    boolean downstreamFailed() { return downstreamFailed; }
+    long count() {
+        return count;
+    }
 
-    private static final class RawFactState {
-        FactValue first;
-        FactValue second;
-        KernelRecord.CandidateRef winner;
-        long nextCandidate;
-        long invalidCount;
-        long expectedInvalidCount;
-        KernelRecord.SourceProbeState.State probeState;
-        boolean failed;
-        boolean partial;
-        boolean authoritative;
-        final List<KernelRecord.CandidateRef> recoveryCandidates = new ArrayList<>();
-        long layoutCandidates;
-        boolean layoutConflict;
+    LayoutTokenStore.Problem layoutProblem() {
+        return layoutProblem;
+    }
+
+    boolean protocolRejected() {
+        return protocolRejected;
+    }
+
+    boolean downstreamFailed() {
+        return downstreamFailed;
     }
 
     private RawFactState[] newRawFactStates() {
         return java.util.stream.IntStream.range(0, request.queries().size())
                 .mapToObj(ignored -> new RawFactState()).toArray(RawFactState[]::new);
-    }
-
-    private static final class LayoutFrame {
-        final LayoutShape shape;
-        int children;
-        boolean memberPending;
-        LayoutFrame(LayoutShape shape) { this.shape = shape; }
     }
 
     private void layoutToken(KernelRecord.CandidateRef ref, KernelRecord record) {
@@ -425,11 +398,11 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         FactQuery<?> query = request.queries().get(ordinal);
         boolean valueMatches = query instanceof FactQuery.MemberOffset
                 ? candidate.value() instanceof FactValue.OffsetValue offset
-                    && offset.offsetBase() == OffsetBase.STRUCT_MEMBER
+                && offset.offsetBase() == OffsetBase.STRUCT_MEMBER
                 : query instanceof FactQuery.TypeSize
-                    ? candidate.value() instanceof FactValue.OffsetValue offset
-                        && offset.offsetBase() == OffsetBase.TYPE_SIZE
-                    : candidate.value() instanceof FactValue.SignedValue;
+                ? candidate.value() instanceof FactValue.OffsetValue offset
+                && offset.offsetBase() == OffsetBase.TYPE_SIZE
+                : candidate.value() instanceof FactValue.SignedValue;
         if (!valueMatches) {
             state.expectedInvalidCount = Math.addExact(state.expectedInvalidCount, 1);
             state.nextCandidate = Math.addExact(state.nextCandidate, 1);
@@ -459,9 +432,9 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         return query instanceof FactQuery.MemberOffset
                 ? value instanceof FactValue.OffsetValue offset && offset.offsetBase() == OffsetBase.STRUCT_MEMBER
                 : query instanceof FactQuery.TypeSize
-                    ? value instanceof FactValue.OffsetValue offset && offset.offsetBase() == OffsetBase.TYPE_SIZE
-                    : query instanceof FactQuery.StructLayout ? value instanceof FactValue.StructLayoutValue
-                    : value instanceof FactValue.SignedValue;
+                ? value instanceof FactValue.OffsetValue offset && offset.offsetBase() == OffsetBase.TYPE_SIZE
+                : query instanceof FactQuery.StructLayout ? value instanceof FactValue.StructLayoutValue
+                : value instanceof FactValue.SignedValue;
     }
 
     private void acceptRawValue(RawFactState state, FactValue value, KernelRecord.CandidateRef ref) {
@@ -476,7 +449,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
                 || !probe.method().equals(evidenceMethod(request.queries().get(probe.factOrdinal()), ProviderKind.BTF))
                 || sourceStates[probe.factOrdinal()].probeState != null
                 || (probe.state() != KernelRecord.SourceProbeState.State.FAILED
-                    && sourceStates[probe.factOrdinal()].nextCandidate != 0)) throw bad();
+                && sourceStates[probe.factOrdinal()].nextCandidate != 0)) throw bad();
         RawFactState state = sourceStates[probe.factOrdinal()];
         state.probeState = probe.state();
         state.failed = probe.state() == KernelRecord.SourceProbeState.State.FAILED;
@@ -518,7 +491,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
             if (state.failed) continue;
             if (layout ? state.layoutCandidates == 0 && state.probeState == null
                     : state.first == null && state.probeState == null
-                        && state.recoveryCandidates.isEmpty()) throw bad();
+                    && state.recoveryCandidates.isEmpty()) throw bad();
             if (state.probeState == KernelRecord.SourceProbeState.State.UNAVAILABLE && !state.partial) throw bad();
             if (state.probeState == KernelRecord.SourceProbeState.State.MISS
                     && (layout ? state.layoutCandidates != 0 : state.first != null)) throw bad();
@@ -599,7 +572,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     }
 
     private void checkLayoutFactEnd(KernelRecord.FactEnd end, RawFactState state,
-            boolean ready) {
+                                    boolean ready) {
         if (ready && !state.failed && state.layoutCandidates == 0 && state.probeState == null)
             throw bad();
         if (state.partial && !state.authoritative && state.layoutCandidates == 0
@@ -645,7 +618,34 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         return new IllegalStateException("Invalid kernel record sequence");
     }
 
-    @Override public void close() {
+    @Override
+    public void close() {
         if (layouts != null) layouts.close();
+    }
+
+    private static final class RawFactState {
+        final List<KernelRecord.CandidateRef> recoveryCandidates = new ArrayList<>();
+        FactValue first;
+        FactValue second;
+        KernelRecord.CandidateRef winner;
+        long nextCandidate;
+        long invalidCount;
+        long expectedInvalidCount;
+        KernelRecord.SourceProbeState.State probeState;
+        boolean failed;
+        boolean partial;
+        boolean authoritative;
+        long layoutCandidates;
+        boolean layoutConflict;
+    }
+
+    private static final class LayoutFrame {
+        final LayoutShape shape;
+        int children;
+        boolean memberPending;
+
+        LayoutFrame(LayoutShape shape) {
+            this.shape = shape;
+        }
     }
 }

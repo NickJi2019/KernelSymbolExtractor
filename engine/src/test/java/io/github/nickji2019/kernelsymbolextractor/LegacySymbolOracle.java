@@ -7,9 +7,12 @@ import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
 
-/** Test-only access to the frozen root-based Symbol implementation for parity checks. */
+/**
+ * Test-only access to the frozen root-based Symbol implementation for parity checks.
+ */
 public final class LegacySymbolOracle {
-    private LegacySymbolOracle() {}
+    private LegacySymbolOracle() {
+    }
 
     public static KernelEvidenceProvider<SymbolInput> symbols() {
         return KernelExtractors.legacySymbols();

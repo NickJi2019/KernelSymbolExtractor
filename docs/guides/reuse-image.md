@@ -3,7 +3,8 @@
 Use this when the second request is decided separately from the first.
 For a known batch, use [one direct request](reading-results.md#query-several-facts).
 
-See [ImageQueries.java](../../samples/first-symbol/common/example/ImageQueries.java) for imports and the complete `inspectType` method.
+See [ImageQueries.java](../../samples/first-symbol/common/example/ImageQueries.java) for imports and the complete
+`inspectType` method.
 
 Supply a stable `ArtifactSource source` for a boot v3/v4 image containing BTF.
 The first request checks the size of a type. Only if that succeeds does the

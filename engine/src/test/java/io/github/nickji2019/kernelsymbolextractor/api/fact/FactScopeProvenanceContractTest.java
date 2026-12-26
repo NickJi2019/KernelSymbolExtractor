@@ -4,12 +4,15 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
 import io.github.nickji2019.kernelsymbolextractor.api.ObjectReferenceFixtures;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import java.util.List;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class FactScopeProvenanceContractTest {
-    @Test void sameFactNameInDifferentScopesIsNotMerged() {
+    @Test
+    void sameFactNameInDifferentScopesIsNotMerged() {
         FactQuery.TypeSize image = FactQuery.typeSize("cred", ObjectReferenceFixtures.ONE);
         FactQuery.TypeSize module = FactQuery.typeSize(FactScope.kernelModule("vendor_a"), "cred",
                 ObjectReferenceFixtures.ONE);
@@ -26,7 +29,8 @@ final class FactScopeProvenanceContractTest {
         assertThrows(ModelConstructionException.class, () -> imageReport.result(module));
     }
 
-    @Test void supportFactsCarryTypedQueriesAndNestedResultsByReference() {
+    @Test
+    void supportFactsCarryTypedQueriesAndNestedResultsByReference() {
         FactQuery.TypeSize dependencyQuery = FactQuery.typeSize("cred", ObjectReferenceFixtures.ONE);
         ProviderFactReport dependencyReport = ObjectReferenceFixtures.valueReport(dependencyQuery, 176,
                 ProviderKind.BTF, SourceKind.RAW_BTF, DetectedFormat.RAW_BTF);

@@ -30,10 +30,13 @@ internal sealed class BtfByteReader(val size: Long, private val little: Boolean)
         override fun readByte(offset: Long): Byte = view.get(offset.toInt())
     }
 
-    class Source(private val source: BoundedReader, endianness: Endianness,
-        private val metrics: BtfScanMetrics? = null) :
+    class Source(
+        private val source: BoundedReader, endianness: Endianness,
+        private val metrics: BtfScanMetrics? = null
+    ) :
         BtfByteReader(source.size, endianness == Endianness.LITTLE) {
         private data class Window(val start: Long, val block: ByteBuffer, var lastUse: Long)
+
         private var first: Window? = null
         private var second: Window? = null
         private var clock = 0L

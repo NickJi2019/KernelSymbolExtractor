@@ -1,84 +1,274 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionFailure;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
-import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
-import io.github.nickji2019.kernelsymbolextractor.api.RejectionStage;
-import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEntry;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactScope;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SourceAttempt;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.AnalysisRequestAdapter;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelEvidenceProvider;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderCall;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResourcesAccess;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceOrigin;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.StaticDataInput;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree.OverlayComposer;
-import io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree.PreparedDeviceTreeProvider;
-import io.github.nickji2019.kernelsymbolextractor.internal.session.*;
+import io.github.nickji2019.kernelsymbolextractor.internal.session.AnalyzerOutcomeException;
 import io.github.nickji2019.kernelsymbolextractor.internal.session.FactDependencyGraph;
+import io.github.nickji2019.kernelsymbolextractor.internal.session.ObservationBatch;
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint;
-import java.util.ArrayList;
-import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+
+import java.util.*;
 import java.util.stream.Collectors;
+
 import static io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree.PreparedDeviceTreeProvider.*;
 import static io.github.nickji2019.kernelsymbolextractor.internal.provider.physical.PhysicalLayoutProvider.collectPreparedPhysicalLayout;
-import static io.github.nickji2019.kernelsymbolextractor.internal.session.AnalyzerOutcomeException.*;
+import static io.github.nickji2019.kernelsymbolextractor.internal.session.AnalyzerOutcomeException.resourceFailure;
 
-/** Blocking coordination of caller-selected providers with one final fact projection. */
+/**
+ * Blocking coordination of caller-selected providers with one final fact projection.
+ */
 public final class KernelAnalyzer {
+    private static ExtractionOutcome<CombinedFactReport> preparedExternalFailure(
+            ExtractionOutcome<CombinedFactReport> outcome) {
+        if (outcome instanceof ExtractionOutcome.Rejected<CombinedFactReport> rejected
+                && rejected.failure().detailCode().value().equals("producer.mismatch"))
+            return preparedReportInvalid();
+        if (outcome instanceof ExtractionOutcome.Failed<CombinedFactReport> failed
+                && failed.stage() == FailureStage.RECONCILIATION)
+            return preparedReportInvalid();
+        return outcome;
+    }
+
+    private static ExtractionOutcome.Failed<CombinedFactReport> preparedReportInvalid() {
+        return new ExtractionOutcome.Failed<>(FailureStage.RECONCILIATION,
+                new ExtractionFailure(new StableCode("analysis.failed"),
+                        new StableCode("analysis.report_invalid")));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static AnalysisRequest supportedPreparedRequest(AnalysisRequest planned,
+                                                            KernelEvidenceProvider<?> provider, KernelResource resource) {
+        KernelEvidenceProvider<KernelResource> typed = (KernelEvidenceProvider<KernelResource>) provider;
+        List<FactQuery<?>> queries = planned.queries().stream()
+                .filter(query -> query.providers().allows(provider.kind()) && typed.supports(query, resource)).collect(Collectors.toList());
+        return queries.isEmpty() ? null : new AnalysisRequest(queries);
+    }
+
+    private static String validatePreparedBindings(AnalysisRequest planned,
+                                                   Map<DeviceTreeChild, FdtBlob> bindings) {
+        for (FactQuery<?> query : planned.queries()) {
+            DeviceTreeView view = deviceTreeViewOrNull(query);
+            if (view == null || !query.providers().allows(query instanceof FactQuery.PhysicalRegion
+                    || query instanceof FactQuery.KernelPhysicalLoad || query instanceof FactQuery.KernelPhysicalOffset
+                    ? ProviderKind.PHYSICAL_LAYOUT : ProviderKind.DEVICE_TREE)) continue;
+            for (DeviceTreeChild child : selectedChildren(view)) {
+                FdtBlob blob = bindings.get(child);
+                if (blob != null && !bindingMatches(child, blob))
+                    return "request.invalid/device_tree.binding_selector_mismatch";
+            }
+        }
+        return null;
+    }
+
+    private static boolean bindingMatches(DeviceTreeChild child, FdtBlob blob) {
+        SourceKind kind = sourceKind(child.input());
+        ResourceOrigin origin = blob.origin();
+        if (origin.sourceKind() != kind) return false;
+        if (child.input() instanceof KernelInput.RawFdt)
+            return child.childIndex() != null && child.childIndex() == 0
+                    && blob.childIndex().isPresent() && blob.childIndex().getAsInt() == 0
+                    && blob.dtboEntry().isEmpty();
+        if (child.input() instanceof KernelInput.VendorBoot)
+            return child.childIndex() != null && blob.childIndex().isPresent()
+                    && blob.childIndex().getAsInt() == child.childIndex() && blob.dtboEntry().isEmpty();
+        if (child.input() instanceof KernelInput.Dtbo)
+            return child.childIndex() != null && blob.childIndex().isPresent()
+                    && blob.childIndex().getAsInt() == child.childIndex() && blob.dtboEntry().isPresent();
+        if (child.input() instanceof KernelInput.ElfWithDeviceTrees)
+            return child.usesElfSpan() && blob.childIndex().isEmpty() && blob.dtboEntry().isEmpty()
+                    && PreparedResourcesAccess.fdtBlobRootOffset(blob) == child.elfOffset().toBits()
+                    && blob.size() == child.elfTotalSize().toBits();
+        return false;
+    }
+
+    private static List<FdtBlob> completePreparedFdtBlobs(AnalysisRequest planned,
+                                                          Map<DeviceTreeChild, FdtBlob> bindings) {
+        ArrayList<FdtBlob> result = new ArrayList<>();
+        for (FactQuery<?> query : planned.queries()) {
+            DeviceTreeView view = deviceTreeViewOrNull(query);
+            if (view == null || !query.providers().allows(query instanceof FactQuery.PhysicalRegion
+                    || query instanceof FactQuery.KernelPhysicalLoad || query instanceof FactQuery.KernelPhysicalOffset
+                    ? ProviderKind.PHYSICAL_LAYOUT : ProviderKind.DEVICE_TREE)) continue;
+            List<DeviceTreeChild> children = selectedChildren(view);
+            if (children.stream().anyMatch(child -> !bindings.containsKey(child))) continue;
+            for (DeviceTreeChild child : children) {
+                FdtBlob blob = bindings.get(child);
+                if (result.stream().noneMatch(item -> item == blob)) result.add(blob);
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    /**
+     * Projects view-bound firmware layout facts from the already completed F1 property observation.
+     */
+
+
+    @SuppressWarnings("unchecked")
+
+    private static SourceKind sourceKind(KernelInput input) {
+        if (input instanceof KernelInput.AndroidBoot) return SourceKind.ANDROID_BOOT;
+        if (input instanceof KernelInput.Arm64Image) return SourceKind.ARM64_IMAGE;
+        if (input instanceof KernelInput.Vmlinux) return SourceKind.ELF_VMLINUX;
+        if (input instanceof KernelInput.SystemMap) return SourceKind.SYSTEM_MAP;
+        if (input instanceof KernelInput.KallsymsText) return SourceKind.KALLSYMS_TEXT;
+        if (input instanceof KernelInput.ProcKallsyms) return SourceKind.PROC_KALLSYMS;
+        if (input instanceof KernelInput.RawFdt) return SourceKind.RAW_FDT;
+        if (input instanceof KernelInput.VendorBoot) return SourceKind.VENDOR_BOOT;
+        if (input instanceof KernelInput.Dtbo) return SourceKind.DTBO;
+        if (input instanceof KernelInput.ElfWithDeviceTrees) return SourceKind.ELF_DEVICE_TREES;
+        throw new IllegalArgumentException("input has no symbol source kind");
+    }
+
+    private static ProviderFactReport expandToRequest(AnalysisRequest request,
+                                                      AnalysisRequest providerRequest, ProviderFactReport report) {
+        ProviderAttempt primary = report.attempts().stream()
+                .filter(attempt -> attempt.kind() == report.kind()).findFirst()
+                .orElseThrow(ProviderContractFailure::new);
+        ArrayList<FactEntry<?>> entries = new ArrayList<>();
+        for (FactQuery<?> query : request.queries()) {
+            if (providerRequest.queries().contains(query)) {
+                entries.add(entry(query, report.result(castQuery(query))));
+            } else {
+                entries.add(entry(query, new FactResult<>(FactState.UNSUPPORTED, false,
+                        List.of(), List.of(), List.of(), List.of())));
+            }
+        }
+        List<SourceAttempt> primarySources = report.sources().stream()
+                .filter(source -> source.providerAttempt() == primary).collect(Collectors.toList());
+        return new ProviderFactReport(request, report.producer(), report.kind(), entries,
+                primarySources, primary);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static FactEntry<?> entry(FactQuery query, FactResult result) {
+        return new FactEntry(query, result);
+    }
+
+    private static Object sourceOf(Object input) {
+        if (input instanceof BtfInput.Raw raw) return raw.source();
+        if (input instanceof SymbolInput symbols) return symbols.source();
+        if (input instanceof StaticDataInput data) return data.source();
+        return null;
+    }
+
+    private static ObservationBatch stoppedReport(AnalysisRequest request,
+                                                  KernelEvidenceProvider<?> provider, Object input, StableCode reason) {
+        ExtractorBuildIdentity producer = BuildIdentityProvider.INSTANCE.current(
+                KernelAnalyzer.class.getClassLoader());
+        ProviderAttempt attempt = new ProviderAttempt(provider.kind(), ProviderTerminalState.FAILED,
+                reason, producer, List.of());
+        ArrayList<FactEntry<?>> entries = new ArrayList<>();
+        for (FactQuery<?> query : request.queries()) entries.add(stoppedEntry(query, provider, input, attempt, reason));
+        return new ObservationBatch(request, producer, provider.kind(), entries, List.of(attempt), List.of());
+    }
+
+    private static <T extends FactValue> FactEntry<T> stoppedEntry(FactQuery<T> query,
+                                                                   KernelEvidenceProvider<?> provider, Object input, ProviderAttempt attempt, StableCode reason) {
+        boolean supported = supports(provider, query, input);
+        FactResult<T> result = supported
+                ? new FactResult<>(FactState.FAILED, false, List.of(),
+                List.of(new FactAttempt.FromProvider(query, attempt, FactAttempt.State.FAILED, reason)), List.of())
+                : new FactResult<>(FactState.UNSUPPORTED, false, List.of(), List.of(), List.of());
+        return new FactEntry<>(query, result);
+    }
+
+    private static ProviderFactReport stoppedReport(AnalysisRequest request, ExtractorBuildIdentity producer,
+                                                    KernelEvidenceProvider<?> provider, Object input, ProviderTerminalState terminal, StableCode reason) {
+        ArrayList<FactEntry<?>> entries = new ArrayList<>();
+        ProviderAttempt attempt = new ProviderAttempt(provider.kind(), terminal, reason, producer, List.of());
+        for (FactQuery<?> query : request.queries())
+            entries.add(stoppedEntry(query, provider, input, terminal, reason, attempt));
+        return new ProviderFactReport(request, producer, provider.kind(), entries, List.of(),
+                attempt);
+    }
+
+    private static <T extends FactValue> FactEntry<T> stoppedEntry(FactQuery<T> query,
+                                                                   KernelEvidenceProvider<?> provider, Object input, ProviderTerminalState terminal, StableCode reason,
+                                                                   ProviderAttempt attempt) {
+        FactResult<T> result = terminal == ProviderTerminalState.NOT_APPLICABLE
+                ? new FactResult<>(FactState.UNSUPPORTED, false, List.of(), List.of(), List.of())
+                : supports(provider, query, input)
+                ? new FactResult<>(FactState.FAILED, false, List.of(),
+                List.of(new FactAttempt.FromProvider(query, attempt, FactAttempt.State.FAILED, reason)),
+                List.of())
+                : new FactResult<>(FactState.UNSUPPORTED, false, List.of(), List.of(), List.of());
+        return new FactEntry<>(query, result);
+    }
+
+    private static void validateCapabilities(AnalysisRequest request, ProviderCall<?> call,
+                                             ProviderFactReport report) {
+        validateCapabilities(request, call.provider(), call.input(), report);
+    }
+
+    private static void validateCapabilities(AnalysisRequest request, KernelEvidenceProvider<?> provider,
+                                             Object input, ProviderFactReport report) {
+        for (FactQuery<?> query : request.queries()) {
+            boolean supported = supports(provider, query, input);
+            FactResult<?> result = report.result(castQuery(query));
+            if (!supported && (result.state() != FactState.UNSUPPORTED || !result.candidates().isEmpty()
+                    || result.attempts().stream().anyMatch(item -> item.state() != FactAttempt.State.NO_INPUT
+                    && item.state() != FactAttempt.State.SKIPPED)))
+                throw new ProviderContractFailure();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends FactValue> FactQuery<T> castQuery(FactQuery<?> query) {
+        return (FactQuery<T>) query;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean supports(KernelEvidenceProvider<?> provider, FactQuery<?> query, Object input) {
+        return query.providers().allows(provider.kind()) && ((KernelEvidenceProvider<Object>) provider).supports(query, input);
+    }
+
+    private static ExtractionOutcome.Rejected<CombinedFactReport> rejected(String detail) {
+        return new ExtractionOutcome.Rejected<>(RejectionStage.REQUEST_VALIDATION,
+                new ExtractionFailure(new StableCode("request.invalid"), new StableCode(detail)));
+    }
+
+    private static ExtractionOutcome.Failed<CombinedFactReport> failed(FailureStage stage, String detail) {
+        return new ExtractionOutcome.Failed<>(stage, new ExtractionFailure(
+                new StableCode("analysis.failed"), new StableCode(detail)));
+    }
+
     /**
      * Analyzes caller-selected prepared resources without reopening their source roots.
      * The caller retains ownership of every resource and its PreparedResources owner.
-     * @param request caller query set
+     *
+     * @param request   caller query set
      * @param resources selected prepared views in observation order
      * @return one final report or a terminal failure
      */
     public ExtractionOutcome<CombinedFactReport> analyzePrepared(AnalysisRequest request,
-            List<? extends KernelResource> resources) {
+                                                                 List<? extends KernelResource> resources) {
         return analyzePrepared(request, resources, Map.of(), Map.of(), List.of());
     }
 
     /**
      * Runs explicit external calls before borrowing selected prepared BTF and Symbol resources.
-     * @param request caller query set
-     * @param resources selected prepared views in observation order
+     *
+     * @param request       caller query set
+     * @param resources     selected prepared views in observation order
      * @param externalCalls explicitly selected external provider calls
      * @return one final report or a terminal failure
      */
     public ExtractionOutcome<CombinedFactReport> analyzePrepared(AnalysisRequest request,
-            List<? extends KernelResource> resources, List<? extends ProviderCall<?>> externalCalls) {
+                                                                 List<? extends KernelResource> resources, List<? extends ProviderCall<?>> externalCalls) {
         return analyzePrepared(request, resources, Map.of(), Map.of(), externalCalls);
     }
 
@@ -86,15 +276,16 @@ public final class KernelAnalyzer {
      * Runs prepared BTF, Symbol, and mapped Image StaticData phases under one call borrow.
      * Image mappings are keyed by the selected {@link Arm64Image} object identity.
      * The caller retains ownership of every resource and its PreparedResources owner.
-     * @param request caller query set
-     * @param resources selected prepared views in observation order
+     *
+     * @param request          caller query set
+     * @param resources        selected prepared views in observation order
      * @param textImageOffsets byte offsets of {@code _text} in the selected Images
-     * @param externalCalls explicitly selected external provider calls
+     * @param externalCalls    explicitly selected external provider calls
      * @return one final report or a terminal failure
      */
     public ExtractionOutcome<CombinedFactReport> analyzePrepared(AnalysisRequest request,
-            List<? extends KernelResource> resources, Map<Arm64Image, UInt64> textImageOffsets,
-            List<? extends ProviderCall<?>> externalCalls) {
+                                                                 List<? extends KernelResource> resources, Map<Arm64Image, UInt64> textImageOffsets,
+                                                                 List<? extends ProviderCall<?>> externalCalls) {
         return analyzePrepared(request, resources, textImageOffsets, Map.of(), externalCalls);
     }
 
@@ -102,24 +293,25 @@ public final class KernelAnalyzer {
      * Runs prepared BTF, Symbol, typed DeviceTree and mapped StaticData under one call borrow.
      * DeviceTree selectors remain detached from resource ownership; each selected FDT child must be
      * explicitly associated with its still-open prepared blob in {@code deviceTreeBindings}.
-     * @param request caller query set
-     * @param resources caller-selected BTF, Symbol, and Image views
-     * @param textImageOffsets byte offsets of {@code _text} for selected Images
+     *
+     * @param request            caller query set
+     * @param resources          caller-selected BTF, Symbol, and Image views
+     * @param textImageOffsets   byte offsets of {@code _text} for selected Images
      * @param deviceTreeBindings selector-to-blob associations for selected FDT children
-     * @param externalCalls explicitly selected external provider calls
+     * @param externalCalls      explicitly selected external provider calls
      * @return one final caller-only report or a terminal failure
      */
     public ExtractionOutcome<CombinedFactReport> analyzePrepared(AnalysisRequest request,
-            List<? extends KernelResource> resources, Map<Arm64Image, UInt64> textImageOffsets,
-            Map<DeviceTreeChild, FdtBlob> deviceTreeBindings,
-            List<? extends ProviderCall<?>> externalCalls) {
+                                                                 List<? extends KernelResource> resources, Map<Arm64Image, UInt64> textImageOffsets,
+                                                                 Map<DeviceTreeChild, FdtBlob> deviceTreeBindings,
+                                                                 List<? extends ProviderCall<?>> externalCalls) {
         return analyzePrepared(request, resources, textImageOffsets, deviceTreeBindings, externalCalls, List.of());
     }
 
     ExtractionOutcome<CombinedFactReport> analyzePrepared(AnalysisRequest request,
-            List<? extends KernelResource> resources, Map<Arm64Image, UInt64> textImageOffsets,
-            Map<DeviceTreeChild, FdtBlob> deviceTreeBindings,
-            List<? extends ProviderCall<?>> externalCalls, List<ResourceAttempt> emptyRootAttempts) {
+                                                          List<? extends KernelResource> resources, Map<Arm64Image, UInt64> textImageOffsets,
+                                                          Map<DeviceTreeChild, FdtBlob> deviceTreeBindings,
+                                                          List<? extends ProviderCall<?>> externalCalls, List<ResourceAttempt> emptyRootAttempts) {
         if (request == null || resources == null || textImageOffsets == null
                 || deviceTreeBindings == null || externalCalls == null)
             return rejected("request.invalid");
@@ -174,8 +366,11 @@ public final class KernelAnalyzer {
             if (external != null && !(external instanceof ExtractionOutcome.Completed<CombinedFactReport>))
                 return preparedExternalFailure(external);
             if (external instanceof ExtractionOutcome.Completed<CombinedFactReport> completed) {
-                try { graph.recordExternal(completed.report()); }
-                catch (RuntimeException invalid) { return preparedReportInvalid(); }
+                try {
+                    graph.recordExternal(completed.report());
+                } catch (RuntimeException invalid) {
+                    return preparedReportInvalid();
+                }
             }
 
             ArrayList<KernelResource> eligible = new ArrayList<>();
@@ -197,20 +392,23 @@ public final class KernelAnalyzer {
                 if (btf != null) steps.add(new PreparedStep(resource, ProviderKind.BTF, btf));
             }
             List<FdtBlob> typedBlobs = completePreparedFdtBlobs(planned, fdtBindings);
-            for (FdtBlob blob : typedBlobs) if (eligible.stream().noneMatch(item -> item == blob))
-                eligible.add(blob);
+            for (FdtBlob blob : typedBlobs)
+                if (eligible.stream().noneMatch(item -> item == blob))
+                    eligible.add(blob);
             if (Thread.currentThread().isInterrupted())
                 return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
             PreparedResourcesAccess.CallBorrow borrow = null;
             try {
                 if (!eligible.isEmpty()) {
-                    try { borrow = PreparedResourcesAccess.borrow(eligible); }
-                    catch (IllegalStateException closed) {
+                    try {
+                        borrow = PreparedResourcesAccess.borrow(eligible);
+                    } catch (IllegalStateException closed) {
                         return new ExtractionOutcome.Rejected<>(RejectionStage.INPUT_ACQUISITION,
                                 new ExtractionFailure(new StableCode("input.invalid"),
                                         new StableCode("resource.closed")));
-                    } catch (IllegalArgumentException invalid) { return rejected("request.invalid"); }
-                    catch (OutOfMemoryError allocation) {
+                    } catch (IllegalArgumentException invalid) {
+                        return rejected("request.invalid");
+                    } catch (OutOfMemoryError allocation) {
                         if (Thread.currentThread().isInterrupted())
                             return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
                         return resourceFailure();
@@ -266,18 +464,24 @@ public final class KernelAnalyzer {
                         query instanceof FactQuery.InitializedObject object
                                 && object.scope().equals(FactScope.kernelImage()))
                         && selected.stream().anyMatch(resource -> resource instanceof Arm64Image image
-                                && offsets.containsKey(image));
+                        && offsets.containsKey(image));
                 if (hasMappedStaticData) {
                     for (ObservationBatch observation : observations) {
-                        try { graph.record(observation); }
-                        catch (RuntimeException invalid) { return preparedReportInvalid(); }
+                        try {
+                            graph.record(observation);
+                        } catch (RuntimeException invalid) {
+                            return preparedReportInvalid();
+                        }
                     }
                     observations.clear();
                     if (Thread.currentThread().isInterrupted())
                         return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
                     CombinedFactReport dependencies;
-                    try { dependencies = graph.mergePlanned(); }
-                    catch (RuntimeException invalid) { return preparedReportInvalid(); }
+                    try {
+                        dependencies = graph.mergePlanned();
+                    } catch (RuntimeException invalid) {
+                        return preparedReportInvalid();
+                    }
                     for (KernelResource resource : selected) {
                         if (!(resource instanceof Arm64Image image)) continue;
                         UInt64 textImageOffset = offsets.get(image);
@@ -326,17 +530,24 @@ public final class KernelAnalyzer {
                     }
                 }
                 for (ObservationBatch observation : observations) {
-                    try { graph.record(observation); }
-                    catch (RuntimeException invalid) { return preparedReportInvalid(); }
+                    try {
+                        graph.record(observation);
+                    } catch (RuntimeException invalid) {
+                        return preparedReportInvalid();
+                    }
                 }
                 if (Thread.currentThread().isInterrupted())
                     return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
-                try { return new ExtractionOutcome.Completed<>(graph.merge()); }
-                catch (RuntimeException invalid) { return preparedReportInvalid(); }
+                try {
+                    return new ExtractionOutcome.Completed<>(graph.merge());
+                } catch (RuntimeException invalid) {
+                    return preparedReportInvalid();
+                }
             } finally {
                 if (borrow != null) {
-                    try { borrow.close(); }
-                    catch (RuntimeException cleanup) {
+                    try {
+                        borrow.close();
+                    } catch (RuntimeException cleanup) {
                         throw new AnalyzerOutcomeException(new ExtractionOutcome.Failed<>(FailureStage.CLEANUP,
                                 new ExtractionFailure(new StableCode("cleanup.failed"),
                                         new StableCode("resource.cleanup_failed"))));
@@ -363,182 +574,6 @@ public final class KernelAnalyzer {
         }
     }
 
-    private static ExtractionOutcome<CombinedFactReport> preparedExternalFailure(
-            ExtractionOutcome<CombinedFactReport> outcome) {
-        if (outcome instanceof ExtractionOutcome.Rejected<CombinedFactReport> rejected
-                && rejected.failure().detailCode().value().equals("producer.mismatch"))
-            return preparedReportInvalid();
-        if (outcome instanceof ExtractionOutcome.Failed<CombinedFactReport> failed
-                && failed.stage() == FailureStage.RECONCILIATION)
-            return preparedReportInvalid();
-        return outcome;
-    }
-
-    private static ExtractionOutcome.Failed<CombinedFactReport> preparedReportInvalid() {
-        return new ExtractionOutcome.Failed<>(FailureStage.RECONCILIATION,
-                new ExtractionFailure(new StableCode("analysis.failed"),
-                        new StableCode("analysis.report_invalid")));
-    }
-
-    private record PreparedStep(KernelResource resource, ProviderKind kind, AnalysisRequest request) {}
-
-    @SuppressWarnings("unchecked")
-    private static AnalysisRequest supportedPreparedRequest(AnalysisRequest planned,
-            KernelEvidenceProvider<?> provider, KernelResource resource) {
-        KernelEvidenceProvider<KernelResource> typed = (KernelEvidenceProvider<KernelResource>) provider;
-        List<FactQuery<?>> queries = planned.queries().stream()
-                .filter(query -> query.providers().allows(provider.kind()) && typed.supports(query, resource)).collect(Collectors.toList());
-        return queries.isEmpty() ? null : new AnalysisRequest(queries);
-    }
-
-    private static String validatePreparedBindings(AnalysisRequest planned,
-            Map<DeviceTreeChild, FdtBlob> bindings) {
-        for (FactQuery<?> query : planned.queries()) {
-            DeviceTreeView view = deviceTreeViewOrNull(query);
-            if (view == null || !query.providers().allows(query instanceof FactQuery.PhysicalRegion
-                    || query instanceof FactQuery.KernelPhysicalLoad || query instanceof FactQuery.KernelPhysicalOffset
-                    ? ProviderKind.PHYSICAL_LAYOUT : ProviderKind.DEVICE_TREE)) continue;
-            for (DeviceTreeChild child : selectedChildren(view)) {
-                FdtBlob blob = bindings.get(child);
-                if (blob != null && !bindingMatches(child, blob))
-                    return "request.invalid/device_tree.binding_selector_mismatch";
-            }
-        }
-        return null;
-    }
-
-    private static boolean bindingMatches(DeviceTreeChild child, FdtBlob blob) {
-        SourceKind kind = sourceKind(child.input());
-        ResourceOrigin origin = blob.origin();
-        if (origin.sourceKind() != kind) return false;
-        if (child.input() instanceof KernelInput.RawFdt)
-            return child.childIndex() != null && child.childIndex() == 0
-                    && blob.childIndex().isPresent() && blob.childIndex().getAsInt() == 0
-                    && blob.dtboEntry().isEmpty();
-        if (child.input() instanceof KernelInput.VendorBoot)
-            return child.childIndex() != null && blob.childIndex().isPresent()
-                    && blob.childIndex().getAsInt() == child.childIndex() && blob.dtboEntry().isEmpty();
-        if (child.input() instanceof KernelInput.Dtbo)
-            return child.childIndex() != null && blob.childIndex().isPresent()
-                    && blob.childIndex().getAsInt() == child.childIndex() && blob.dtboEntry().isPresent();
-        if (child.input() instanceof KernelInput.ElfWithDeviceTrees)
-            return child.usesElfSpan() && blob.childIndex().isEmpty() && blob.dtboEntry().isEmpty()
-                    && PreparedResourcesAccess.fdtBlobRootOffset(blob) == child.elfOffset().toBits()
-                    && blob.size() == child.elfTotalSize().toBits();
-        return false;
-    }
-
-    private static List<FdtBlob> completePreparedFdtBlobs(AnalysisRequest planned,
-            Map<DeviceTreeChild, FdtBlob> bindings) {
-        ArrayList<FdtBlob> result = new ArrayList<>();
-        for (FactQuery<?> query : planned.queries()) {
-            DeviceTreeView view = deviceTreeViewOrNull(query);
-            if (view == null || !query.providers().allows(query instanceof FactQuery.PhysicalRegion
-                    || query instanceof FactQuery.KernelPhysicalLoad || query instanceof FactQuery.KernelPhysicalOffset
-                    ? ProviderKind.PHYSICAL_LAYOUT : ProviderKind.DEVICE_TREE)) continue;
-            List<DeviceTreeChild> children = selectedChildren(view);
-            if (children.stream().anyMatch(child -> !bindings.containsKey(child))) continue;
-            for (DeviceTreeChild child : children) {
-                FdtBlob blob = bindings.get(child);
-                if (result.stream().noneMatch(item -> item == blob)) result.add(blob);
-            }
-        }
-        return List.copyOf(result);
-    }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    /** Projects view-bound firmware layout facts from the already completed F1 property observation. */
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    @SuppressWarnings("unchecked")
-
-    private static SourceKind sourceKind(KernelInput input) {
-        if (input instanceof KernelInput.AndroidBoot) return SourceKind.ANDROID_BOOT;
-        if (input instanceof KernelInput.Arm64Image) return SourceKind.ARM64_IMAGE;
-        if (input instanceof KernelInput.Vmlinux) return SourceKind.ELF_VMLINUX;
-        if (input instanceof KernelInput.SystemMap) return SourceKind.SYSTEM_MAP;
-        if (input instanceof KernelInput.KallsymsText) return SourceKind.KALLSYMS_TEXT;
-        if (input instanceof KernelInput.ProcKallsyms) return SourceKind.PROC_KALLSYMS;
-        if (input instanceof KernelInput.RawFdt) return SourceKind.RAW_FDT;
-        if (input instanceof KernelInput.VendorBoot) return SourceKind.VENDOR_BOOT;
-        if (input instanceof KernelInput.Dtbo) return SourceKind.DTBO;
-        if (input instanceof KernelInput.ElfWithDeviceTrees) return SourceKind.ELF_DEVICE_TREES;
-        throw new IllegalArgumentException("input has no symbol source kind");
-    }
-
-
     private ExtractionOutcome<CombinedFactReport> analyzeExternalCalls(
             AnalysisRequest request, List<? extends ProviderCall<?>> calls) {
         try {
@@ -554,8 +589,11 @@ public final class KernelAnalyzer {
             AnalysisRequest request, List<? extends ProviderCall<?>> calls) {
         if (request == null || calls == null) return rejected("request.invalid");
         List<ProviderCall<?>> owned;
-        try { owned = List.copyOf(calls); }
-        catch (RuntimeException invalid) { return rejected("request.invalid"); }
+        try {
+            owned = List.copyOf(calls);
+        } catch (RuntimeException invalid) {
+            return rejected("request.invalid");
+        }
         if (Thread.currentThread().isInterrupted())
             return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
         if (owned.isEmpty()) return complete(request, List.of());
@@ -574,11 +612,15 @@ public final class KernelAnalyzer {
                 continue;
             }
             AnalysisRequest providerRequest;
-            try { providerRequest = new AnalysisRequest(supported); }
-            catch (RuntimeException invalid) { return rejected("request.invalid"); }
+            try {
+                providerRequest = new AnalysisRequest(supported);
+            } catch (RuntimeException invalid) {
+                return rejected("request.invalid");
+            }
             ExtractionOutcome<ProviderFactReport> outcome;
-            try { outcome = call.extract(providerRequest); }
-            catch (RuntimeException providerFailure) {
+            try {
+                outcome = call.extract(providerRequest);
+            } catch (RuntimeException providerFailure) {
                 gathered.add(new AttemptResult(index, null, ProviderTerminalState.FAILED,
                         new StableCode("analysis.provider_failed"), null,
                         call.provider(), call.input()));
@@ -620,33 +662,8 @@ public final class KernelAnalyzer {
         return complete(request, gathered);
     }
 
-    private static ProviderFactReport expandToRequest(AnalysisRequest request,
-            AnalysisRequest providerRequest, ProviderFactReport report) {
-        ProviderAttempt primary = report.attempts().stream()
-                .filter(attempt -> attempt.kind() == report.kind()).findFirst()
-                .orElseThrow(ProviderContractFailure::new);
-        ArrayList<FactEntry<?>> entries = new ArrayList<>();
-        for (FactQuery<?> query : request.queries()) {
-            if (providerRequest.queries().contains(query)) {
-                entries.add(entry(query, report.result(castQuery(query))));
-            } else {
-                entries.add(entry(query, new FactResult<>(FactState.UNSUPPORTED, false,
-                        List.of(), List.of(), List.of(), List.of())));
-            }
-        }
-        List<SourceAttempt> primarySources = report.sources().stream()
-                .filter(source -> source.providerAttempt() == primary).collect(Collectors.toList());
-        return new ProviderFactReport(request, report.producer(), report.kind(), entries,
-                primarySources, primary);
-    }
-
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private static FactEntry<?> entry(FactQuery query, FactResult result) {
-        return new FactEntry(query, result);
-    }
-
     private ExtractionOutcome<CombinedFactReport> complete(AnalysisRequest request,
-            List<AttemptResult> gathered) {
+                                                           List<AttemptResult> gathered) {
         try {
             ExtractorBuildIdentity producer = BuildIdentityProvider.INSTANCE.current(
                     KernelAnalyzer.class.getClassLoader());
@@ -670,123 +687,24 @@ public final class KernelAnalyzer {
         }
     }
 
-    private static Object sourceOf(Object input) {
-        if (input instanceof BtfInput.Raw raw) return raw.source();
-        if (input instanceof SymbolInput symbols) return symbols.source();
-        if (input instanceof StaticDataInput data) return data.source();
-        return null;
+    private record PreparedStep(KernelResource resource, ProviderKind kind, AnalysisRequest request) {
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    private static ObservationBatch stoppedReport(AnalysisRequest request,
-            KernelEvidenceProvider<?> provider, Object input, StableCode reason) {
-        ExtractorBuildIdentity producer = BuildIdentityProvider.INSTANCE.current(
-                KernelAnalyzer.class.getClassLoader());
-        ProviderAttempt attempt = new ProviderAttempt(provider.kind(), ProviderTerminalState.FAILED,
-                reason, producer, List.of());
-        ArrayList<FactEntry<?>> entries = new ArrayList<>();
-        for (FactQuery<?> query : request.queries()) entries.add(stoppedEntry(query, provider, input, attempt, reason));
-        return new ObservationBatch(request, producer, provider.kind(), entries, List.of(attempt), List.of());
-    }
-
-
-
-    private static <T extends FactValue> FactEntry<T> stoppedEntry(FactQuery<T> query,
-            KernelEvidenceProvider<?> provider, Object input, ProviderAttempt attempt, StableCode reason) {
-        boolean supported = supports(provider, query, input);
-        FactResult<T> result = supported
-                ? new FactResult<>(FactState.FAILED, false, List.of(),
-                        List.of(new FactAttempt.FromProvider(query, attempt, FactAttempt.State.FAILED, reason)), List.of())
-                : new FactResult<>(FactState.UNSUPPORTED, false, List.of(), List.of(), List.of());
-        return new FactEntry<>(query, result);
-    }
-
-    private static ProviderFactReport stoppedReport(AnalysisRequest request, ExtractorBuildIdentity producer,
-            KernelEvidenceProvider<?> provider, Object input, ProviderTerminalState terminal, StableCode reason) {
-        ArrayList<FactEntry<?>> entries = new ArrayList<>();
-        ProviderAttempt attempt = new ProviderAttempt(provider.kind(), terminal, reason, producer, List.of());
-        for (FactQuery<?> query : request.queries())
-            entries.add(stoppedEntry(query, provider, input, terminal, reason, attempt));
-        return new ProviderFactReport(request, producer, provider.kind(), entries, List.of(),
-                attempt);
-    }
-
-    private static <T extends FactValue> FactEntry<T> stoppedEntry(FactQuery<T> query,
-            KernelEvidenceProvider<?> provider, Object input, ProviderTerminalState terminal, StableCode reason,
-            ProviderAttempt attempt) {
-        FactResult<T> result = terminal == ProviderTerminalState.NOT_APPLICABLE
-                ? new FactResult<>(FactState.UNSUPPORTED, false, List.of(), List.of(), List.of())
-                : supports(provider, query, input)
-                    ? new FactResult<>(FactState.FAILED, false, List.of(),
-                            List.of(new FactAttempt.FromProvider(query, attempt, FactAttempt.State.FAILED, reason)),
-                            List.of())
-                : new FactResult<>(FactState.UNSUPPORTED, false, List.of(), List.of(), List.of());
-        return new FactEntry<>(query, result);
-    }
-
-    private static void validateCapabilities(AnalysisRequest request, ProviderCall<?> call,
-            ProviderFactReport report) {
-        validateCapabilities(request, call.provider(), call.input(), report);
-    }
-
-    private static void validateCapabilities(AnalysisRequest request, KernelEvidenceProvider<?> provider,
-            Object input, ProviderFactReport report) {
-        for (FactQuery<?> query : request.queries()) {
-            boolean supported = supports(provider, query, input);
-            FactResult<?> result = report.result(castQuery(query));
-            if (!supported && (result.state() != FactState.UNSUPPORTED || !result.candidates().isEmpty()
-                    || result.attempts().stream().anyMatch(item -> item.state() != FactAttempt.State.NO_INPUT
-                            && item.state() != FactAttempt.State.SKIPPED)))
-                throw new ProviderContractFailure();
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static <T extends FactValue> FactQuery<T> castQuery(FactQuery<?> query) {
-        return (FactQuery<T>) query;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static boolean supports(KernelEvidenceProvider<?> provider, FactQuery<?> query, Object input) {
-        return query.providers().allows(provider.kind()) && ((KernelEvidenceProvider<Object>) provider).supports(query, input);
-    }
-
-    private static ExtractionOutcome.Rejected<CombinedFactReport> rejected(String detail) {
-        return new ExtractionOutcome.Rejected<>(RejectionStage.REQUEST_VALIDATION,
-                new ExtractionFailure(new StableCode("request.invalid"), new StableCode(detail)));
-    }
-
-    private static ExtractionOutcome.Failed<CombinedFactReport> failed(FailureStage stage, String detail) {
-        return new ExtractionOutcome.Failed<>(stage, new ExtractionFailure(
-                new StableCode("analysis.failed"), new StableCode(detail)));
-    }
-
-
 
     private record AttemptResult(int ordinal, ProviderFactReport report,
-            ProviderTerminalState terminal, StableCode reason, ExtractorBuildIdentity producer,
-            KernelEvidenceProvider<?> provider, Object input) {}
-    private static final class ProviderCancelled extends RuntimeException {}
-    private static final class ProviderContractFailure extends RuntimeException {}
+                                 ProviderTerminalState terminal, StableCode reason, ExtractorBuildIdentity producer,
+                                 KernelEvidenceProvider<?> provider, Object input) {
+    }
+
+    private static final class ProviderCancelled extends RuntimeException {
+    }
+
+    private static final class ProviderContractFailure extends RuntimeException {
+    }
+
     private static final class ProviderHardFailure extends RuntimeException {
         final FailureStage stage;
         final ExtractionFailure failure;
+
         ProviderHardFailure(FailureStage stage, ExtractionFailure failure) {
             this.stage = stage;
             this.failure = failure;

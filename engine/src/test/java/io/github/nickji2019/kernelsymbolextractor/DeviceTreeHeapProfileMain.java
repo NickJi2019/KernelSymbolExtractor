@@ -7,6 +7,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput;
+
 import java.io.BufferedOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -21,13 +22,16 @@ import java.time.Instant;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** Repeatable external-heap-dump harness. Test source only; never included in the engine artifact. */
+/**
+ * Repeatable external-heap-dump harness. Test source only; never included in the engine artifact.
+ */
 public final class DeviceTreeHeapProfileMain {
     private static final int SMALL_GROUPS = 32_768;
     private static final int LARGE_GROUPS = 262_144;
     private static final int GROUP_DIGITS = 5;
 
-    private DeviceTreeHeapProfileMain() {}
+    private DeviceTreeHeapProfileMain() {
+    }
 
     public static void main(String[] args) throws Exception {
         if (args.length == 2 && args[0].equals("generate")) {
@@ -43,7 +47,7 @@ public final class DeviceTreeHeapProfileMain {
 
     private static void generate(Path directory) throws IOException {
         Files.createDirectories(directory);
-        for (String scale : new String[] {"small", "large"}) {
+        for (String scale : new String[]{"small", "large"}) {
             int groups = scale.equals("small") ? SMALL_GROUPS : LARGE_GROUPS;
             Path structure = Files.createTempFile(directory, "fdt-structure-", ".tmp");
             Path raw = directory.resolve("raw-" + scale + ".dtb");
@@ -122,7 +126,9 @@ public final class DeviceTreeHeapProfileMain {
             be32(out, strings.length);
             be32(out, Math.toIntExact(structSize));
             out.write(new byte[16]); // empty reserve map terminator
-            try (var input = Files.newInputStream(structure)) { input.transferTo(out); }
+            try (var input = Files.newInputStream(structure)) {
+                input.transferTo(out);
+            }
             out.write(strings);
         }
         if (groups <= 0) throw new IllegalArgumentException("groups must be positive");
@@ -212,8 +218,13 @@ public final class DeviceTreeHeapProfileMain {
             FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
             long size = channel.size();
             return new ArtifactSource.ReadLease() {
-                @Override public long size() { return size; }
-                @Override public ByteChunk readFully(long offset, int length) throws IOException {
+                @Override
+                public long size() {
+                    return size;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) throws IOException {
                     if (offset < 0 || length < 1 || length > ByteChunk.MAX_BYTES
                             || offset > size || length > size - offset)
                         throw new IOException("read outside file-backed lease");
@@ -225,7 +236,11 @@ public final class DeviceTreeHeapProfileMain {
                     buffer.flip();
                     return ByteChunk.copyOf(buffer.asReadOnlyBuffer());
                 }
-                @Override public void close() throws IOException { channel.close(); }
+
+                @Override
+                public void close() throws IOException {
+                    channel.close();
+                }
             };
         };
     }
@@ -270,7 +285,10 @@ public final class DeviceTreeHeapProfileMain {
         byte[] bytes = name.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         out.write(bytes);
         out.writeByte(0);
-        while ((bytes.length + 1) % 4 != 0) { out.writeByte(0); bytes = appendZero(bytes); }
+        while ((bytes.length + 1) % 4 != 0) {
+            out.writeByte(0);
+            bytes = appendZero(bytes);
+        }
     }
 
     private static byte[] appendZero(byte[] value) {
@@ -282,21 +300,28 @@ public final class DeviceTreeHeapProfileMain {
     private static void property(DataOutputStream out, int nameOffset, int value) throws IOException {
         word(out, 3);
         byte[] bytes = nameOffset == 27
-                ? new byte[] {'o', 'r', 'g', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e', ',', 'h', 'e', 'a', 'p', 0}
-                : nameOffset == 38 ? new byte[] {'o', 'k', 'a', 'y', 0} : null;
+                ? new byte[]{'o', 'r', 'g', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e', ',', 'h', 'e', 'a', 'p', 0}
+                : nameOffset == 38 ? new byte[]{'o', 'k', 'a', 'y', 0} : null;
         be32(out, bytes == null ? 4 : bytes.length);
         be32(out, nameOffset);
         if (bytes == null) be32(out, value);
         else {
             out.write(bytes);
-            while (bytes.length % 4 != 0) { out.writeByte(0); bytes = appendZero(bytes); }
+            while (bytes.length % 4 != 0) {
+                out.writeByte(0);
+                bytes = appendZero(bytes);
+            }
         }
     }
 
-    private static void word(DataOutputStream out, int value) throws IOException { be32(out, value); }
+    private static void word(DataOutputStream out, int value) throws IOException {
+        be32(out, value);
+    }
+
     private static void be32(DataOutputStream out, int value) throws IOException {
         out.writeInt(value);
     }
+
     private static void writeFully(FileChannel channel, ByteBuffer buffer, long position) throws IOException {
         while (buffer.hasRemaining()) position += channel.write(buffer, position);
     }

@@ -4,11 +4,8 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionStep;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+
 import java.util.List;
 
 /**
@@ -16,8 +13,8 @@ import java.util.List;
  * The root source byte count can be smaller than the extracted BTF after decompression.
  */
 public record BtfMaterial(SourceKind sourceKind, DetectedFormat detectedFormat, BtfTarget target,
-        SourceState state, StableCode reasonCode, UInt64 sourceByteCount,
-        List<ArtifactConversionStep> conversionSteps, BtfData data) {
+                          SourceState state, StableCode reasonCode, UInt64 sourceByteCount,
+                          List<ArtifactConversionStep> conversionSteps, BtfData data) {
     public BtfMaterial {
         ModelSupport.require(sourceKind, "sourceKind");
         ModelSupport.require(detectedFormat, "detectedFormat");
@@ -31,7 +28,7 @@ public record BtfMaterial(SourceKind sourceKind, DetectedFormat detectedFormat, 
         ModelSupport.require(reasonCode, "reasonCode");
         ModelSupport.require(conversionSteps, "conversionSteps");
         conversionSteps = ModelSupport.copyList(conversionSteps, "conversionSteps");
-        if ((state == SourceState.READY) != (data != null)) {
+        if ((state == SourceState.READY) == (data == null)) {
             throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "data");
         }
         if (sourceByteCount == null && state != SourceState.READ_FAILED) {

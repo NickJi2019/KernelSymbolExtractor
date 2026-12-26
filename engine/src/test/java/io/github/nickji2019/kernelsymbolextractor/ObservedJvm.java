@@ -4,21 +4,22 @@ import com.sun.jdi.Bootstrap;
 import com.sun.jdi.VMDisconnectedException;
 import com.sun.jdi.VirtualMachine;
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
+
 import java.io.File;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import static org.junit.jupiter.api.Assertions.*;
 
-/** Owns the child JVM. Observers install requests before resuming the VMStart event. */
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Owns the child JVM. Observers install requests before resuming the VMStart event.
+ */
 public final class ObservedJvm {
-    private ObservedJvm() {}
-
-    @FunctionalInterface
-    public interface Observer<T> {
-        T observe(VirtualMachine vm) throws Exception;
+    private ObservedJvm() {
     }
 
     public static <T> T run(Class<?> workload, Observer<T> observer, Class<?>... dependencies) throws Exception {
@@ -56,5 +57,10 @@ public final class ObservedJvm {
         for (var url : Collections.list(workload.getClassLoader().getResources("")))
             if (url.getProtocol().equals("file")) paths.add(Path.of(url.toURI()).toString());
         return String.join(File.pathSeparator, paths);
+    }
+
+    @FunctionalInterface
+    public interface Observer<T> {
+        T observe(VirtualMachine vm) throws Exception;
     }
 }

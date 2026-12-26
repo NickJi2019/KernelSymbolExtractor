@@ -7,9 +7,12 @@ import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.btf.LayoutTokenStore;
 
-/** Package bridge for deterministic direct prepared-scan fault tests. */
+/**
+ * Package bridge for deterministic direct prepared-scan fault tests.
+ */
 public final class PreparedBtfScanTestAccess {
-    private PreparedBtfScanTestAccess() {}
+    private PreparedBtfScanTestAccess() {
+    }
 
     public static ExtractionOutcome<AnalysisSummary> scanWithLayoutFaults(
             AnalysisRequest request, KernelResource resource, KernelRecordSink sink,

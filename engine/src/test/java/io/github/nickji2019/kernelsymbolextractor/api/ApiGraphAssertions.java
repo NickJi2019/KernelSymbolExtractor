@@ -7,12 +7,14 @@ import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
+
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 final class ApiGraphAssertions {
     private static final String API_PREFIX = "io.github.nickji2019.kernelsymbolextractor.api.";
 
-    private ApiGraphAssertions() {}
+    private ApiGraphAssertions() {
+    }
 
     static void assertNoOrdinalMembers(Set<Class<?>> roots, Set<Class<?>> exceptions) {
         Set<Class<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());

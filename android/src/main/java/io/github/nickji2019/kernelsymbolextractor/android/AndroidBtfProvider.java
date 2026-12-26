@@ -17,11 +17,18 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
 public final class AndroidBtfProvider implements KernelEvidenceProvider<KernelResource> {
     private final KernelEvidenceProvider<KernelResource> delegate = KernelExtractors.btf();
 
-    @Override public ProviderKind kind() { return delegate.kind(); }
-    @Override public boolean supports(FactQuery<?> query, KernelResource input) {
+    @Override
+    public ProviderKind kind() {
+        return delegate.kind();
+    }
+
+    @Override
+    public boolean supports(FactQuery<?> query, KernelResource input) {
         return delegate.supports(query, input);
     }
-    @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, KernelResource input) {
+
+    @Override
+    public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, KernelResource input) {
         return delegate.extract(request, input);
     }
 }

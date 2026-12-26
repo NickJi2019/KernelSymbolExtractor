@@ -1,9 +1,12 @@
 package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import java.nio.ByteBuffer;
 
-/** An immutable block of data from a bounded positional read. */
+/**
+ * An immutable block of data from a bounded positional read.
+ */
 public final class ByteChunk {
     public static final int MAX_BYTES = 1_048_576;
 
@@ -37,15 +40,27 @@ public final class ByteChunk {
         return new ByteChunk(copy.asReadOnlyBuffer());
     }
 
-    /** @return the number of bytes in the block */
-    public int size() { return bytes.remaining(); }
+    /**
+     * @return the number of bytes in the block
+     */
+    public int size() {
+        return bytes.remaining();
+    }
 
-    /** @return a read-only view with its own position and limit */
-    public ByteBuffer asReadOnlyBuffer() { return bytes.asReadOnlyBuffer(); }
+    /**
+     * @return a read-only view with its own position and limit
+     */
+    public ByteBuffer asReadOnlyBuffer() {
+        return bytes.asReadOnlyBuffer();
+    }
 
-    @Override public boolean equals(Object other) {
+    @Override
+    public boolean equals(Object other) {
         return this == other || other instanceof ByteChunk that && bytes.equals(that.bytes);
     }
 
-    @Override public int hashCode() { return bytes.hashCode(); }
+    @Override
+    public int hashCode() {
+        return bytes.hashCode();
+    }
 }

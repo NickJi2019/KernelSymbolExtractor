@@ -6,29 +6,14 @@ import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecord;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolFilter;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
+import org.junit.Test;
+
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -37,25 +22,55 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.Test;
+
 import static org.junit.Assert.*;
 import static org.junit.Assume.assumeTrue;
 
 public final class AndroidKernelExtractorsTest {
-    @Test public void androidConsumerCanPrepareRawImageResource() throws Exception {
+    private static ArtifactSource source(byte[] bytes) {
+        return () -> new ArtifactSource.ReadLease() {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
+                return ByteChunk.copyOf(java.nio.ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
+                        .slice().asReadOnlyBuffer());
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    @Test
+    public void androidConsumerCanPrepareRawImageResource() throws Exception {
         byte[] image = new byte[128];
         ByteBuffer header = ByteBuffer.wrap(image).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         header.putLong(16, 128L);
         header.putLong(24, 0L);
-        header.put(56, (byte) 'A'); header.put(57, (byte) 'R');
-        header.put(58, (byte) 'M'); header.put(59, (byte) 'd');
+        header.put(56, (byte) 'A');
+        header.put(57, (byte) 'R');
+        header.put(58, (byte) 'M');
+        header.put(59, (byte) 'd');
         ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return image.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return image.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(image, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() {}
+
+            @Override
+            public void close() {
+            }
         };
         PreparationOutcome outcome = KernelResources.prepare(KernelSource.arm64Image(source));
         assertTrue(String.valueOf(outcome), outcome instanceof PreparationOutcome.Ready);
@@ -65,7 +80,8 @@ public final class AndroidKernelExtractorsTest {
         }
     }
 
-    @Test public void androidFacadeSynchronouslyScansPreparedDeviceTree() throws Exception {
+    @Test
+    public void androidFacadeSynchronouslyScansPreparedDeviceTree() throws Exception {
         ByteBuffer image = ByteBuffer.allocate(72).order(java.nio.ByteOrder.BIG_ENDIAN);
         image.putInt(0xd00dfeed).putInt(72).putInt(56).putInt(72).putInt(40)
                 .putInt(17).putInt(16).putInt(0).putInt(0).putInt(16)
@@ -73,12 +89,20 @@ public final class AndroidKernelExtractorsTest {
         byte[] bytes = image.array();
         ArtifactSource source = () ->
                 new ArtifactSource.ReadLease() {
-                    @Override public long size() { return bytes.length; }
-                    @Override public ByteChunk readFully(long offset, int length) {
+                    @Override
+                    public long size() {
+                        return bytes.length;
+                    }
+
+                    @Override
+                    public ByteChunk readFully(long offset, int length) {
                         return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                 .slice().asReadOnlyBuffer());
                     }
-                    @Override public void close() {}
+
+                    @Override
+                    public void close() {
+                    }
                 };
         PreparationOutcome outcome = KernelResources.prepare(KernelSource.rawFdt(source));
         assertTrue(String.valueOf(outcome), outcome instanceof PreparationOutcome.Ready);
@@ -94,7 +118,8 @@ public final class AndroidKernelExtractorsTest {
         }
     }
 
-    @Test public void androidProviderAdapterDeclaresTypedQuerySupport() throws Exception {
+    @Test
+    public void androidProviderAdapterDeclaresTypedQuerySupport() throws Exception {
         FactQuery.MemberOffset query = FactQuery.memberOffset("foo", "bar");
         byte[] btf = java.nio.ByteBuffer.allocate(25).order(java.nio.ByteOrder.LITTLE_ENDIAN)
                 .putShort((short) 0xeb9f).put((byte) 1).put((byte) 0).putInt(24)
@@ -108,10 +133,13 @@ public final class AndroidKernelExtractorsTest {
             assertEquals(ProviderKind.BTF, provider.kind());
             assertTrue(provider.supports(query, owner.resources().get(0)));
             assertFalse(provider.supports(query, null));
-        } finally { owner.close(); }
+        } finally {
+            owner.close();
+        }
     }
 
-    @Test public void engineSymbolStreamAcceptsMoreThanOldTextLimits() throws Exception {
+    @Test
+    public void engineSymbolStreamAcceptsMoreThanOldTextLimits() throws Exception {
         byte[] first = "1000 T target\n".getBytes(StandardCharsets.US_ASCII);
         byte[] row = ("1000 T filler" + "x".repeat(57) + "\n")
                 .getBytes(StandardCharsets.US_ASCII);
@@ -119,8 +147,13 @@ public final class AndroidKernelExtractorsTest {
         assertTrue(size > 64L * 1024 * 1024);
         AtomicInteger closes = new AtomicInteger();
         ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return size; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return size;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 byte[] bytes = new byte[length];
                 for (int i = 0; i < length; i++) {
                     long at = offset + i;
@@ -129,7 +162,11 @@ public final class AndroidKernelExtractorsTest {
                 }
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
             }
-            @Override public void close() { closes.incrementAndGet(); }
+
+            @Override
+            public void close() {
+                closes.incrementAndGet();
+            }
         };
         AtomicInteger matches = new AtomicInteger();
         AtomicReference<KernelRecord.SourceEnd> end = new AtomicReference<>();
@@ -149,23 +186,34 @@ public final class AndroidKernelExtractorsTest {
         assertEquals(1, closes.get());
     }
 
-    @Test public void realA301soBootProducesTypedBtfAndSymbolFacts() throws Exception {
+    @Test
+    public void realA301soBootProducesTypedBtfAndSymbolFacts() throws Exception {
         String image = System.getenv("KSE_TEST_BOOT_IMAGE");
         assumeTrue(image != null && Files.isRegularFile(Path.of(image)));
         ArtifactSource boot = () -> {
             RandomAccessFile file = new RandomAccessFile(image, "r");
             return new ArtifactSource.ReadLease() {
-                @Override public long size() {
-                    try { return file.length(); }
-                    catch (java.io.IOException error) { throw new IllegalStateException(error); }
+                @Override
+                public long size() {
+                    try {
+                        return file.length();
+                    } catch (java.io.IOException error) {
+                        throw new IllegalStateException(error);
+                    }
                 }
-                @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+
+                @Override
+                public ByteChunk readFully(long offset, int length) throws java.io.IOException {
                     byte[] bytes = new byte[length];
                     file.seek(offset);
                     file.readFully(bytes);
                     return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
                 }
-                @Override public void close() throws java.io.IOException { file.close(); }
+
+                @Override
+                public void close() throws java.io.IOException {
+                    file.close();
+                }
             };
         };
         FactQuery.TypeSize size = FactQuery.typeSize("cred");
@@ -180,26 +228,16 @@ public final class AndroidKernelExtractorsTest {
                             preparedImage -> preparedImage, preparedImage -> UInt64.fromBits(0)));
             ExtractionOutcome<CombinedFactReport> outcome = AndroidKernelExtractors.analyzer()
                     .analyzePrepared(request, resources, offsets, List.of());
-        assertTrue(String.valueOf(outcome), outcome instanceof ExtractionOutcome.Completed<?>);
-        FactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
-        assertTrue(report.result(size).toString(), report.result(size).usable());
-        assertTrue(report.result(address).toString(), report.result(address).usable());
-        assertEquals(UInt64.fromBits(176), report.result(size).candidates().get(0).value().value());
+            assertTrue(String.valueOf(outcome), outcome instanceof ExtractionOutcome.Completed<?>);
+            FactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
+            assertTrue(report.result(size).toString(), report.result(size).usable());
+            assertTrue(report.result(address).toString(), report.result(address).usable());
+            assertEquals(UInt64.fromBits(176), report.result(size).candidates().get(0).value().value());
         }
     }
 
-    private static ArtifactSource source(byte[] bytes) {
-        return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
-                return ByteChunk.copyOf(java.nio.ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
-                        .slice().asReadOnlyBuffer());
-            }
-            @Override public void close() { }
-        };
-    }
-
-    @Test public void callArgumentEntryIsTheBlockingAndroidFacade() throws Exception {
+    @Test
+    public void callArgumentEntryIsTheBlockingAndroidFacade() throws Exception {
         var method = AndroidKernelExtractors.class.getMethod("analyzeCodeCallArgument",
                 Arm64Image.class, CodeCallArgumentQuery.class);
         assertEquals(ExtractionOutcome.class, method.getReturnType());

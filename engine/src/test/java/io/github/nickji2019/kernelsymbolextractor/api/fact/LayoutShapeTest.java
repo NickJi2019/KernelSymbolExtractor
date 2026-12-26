@@ -4,10 +4,13 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
 import org.junit.jupiter.api.Test;
-import static org.junit.jupiter.api.Assertions.*;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 final class LayoutShapeTest {
-    @Test void preservesUnsignedBtfFieldsAndRejectsOutOfRangeValues() {
+    @Test
+    void preservesUnsignedBtfFieldsAndRejectsOutOfRangeValues() {
         assertEquals(0xffff_ffffL,
                 new LayoutShape.Array(UInt64.fromBits(0xffff_ffffL)).count().toBits());
         assertThrows(ModelConstructionException.class,

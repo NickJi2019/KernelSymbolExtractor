@@ -1,25 +1,11 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.session;
 
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.DependencyLink;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEntry;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.RecoveryEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.RecoveryStatus;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SourceAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportObservation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportingFact;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ValueCandidate;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ViewProvenance;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 
@@ -28,17 +14,12 @@ import java.util.Set;
  *
  * @hidden
  */
-public final class ObservationBatch {
-    private final AnalysisRequest request;
-    private final ExtractorBuildIdentity producer;
-    private final ProviderKind kind;
-    private final List<FactEntry<?>> entries;
-    private final List<ProviderAttempt> attempts;
-    private final List<SourceAttempt> sources;
-
+public record ObservationBatch(AnalysisRequest request, ExtractorBuildIdentity producer, ProviderKind kind,
+                               List<FactEntry<?>> entries, List<ProviderAttempt> attempts,
+                               List<SourceAttempt> sources) {
     public ObservationBatch(AnalysisRequest request, ExtractorBuildIdentity producer,
-            ProviderKind kind, List<FactEntry<?>> entries, List<ProviderAttempt> attempts,
-            List<SourceAttempt> sources) {
+                            ProviderKind kind, List<FactEntry<?>> entries, List<ProviderAttempt> attempts,
+                            List<SourceAttempt> sources) {
         if (request == null || producer == null || kind == null || entries == null
                 || attempts == null || sources == null) throw new NullPointerException();
         this.request = request;
@@ -56,20 +37,8 @@ public final class ObservationBatch {
         validateClosure(kind, producer, this.entries, this.attempts, this.sources);
     }
 
-    public AnalysisRequest request() { return request; }
-    public ExtractorBuildIdentity producer() { return producer; }
-    public ProviderKind kind() { return kind; }
-    public List<FactEntry<?>> entries() { return entries; }
-    public List<ProviderAttempt> attempts() { return attempts; }
-    public List<SourceAttempt> sources() { return sources; }
-
-    public FactResult<?> resultOrNull(FactQuery<?> query) {
-        for (FactEntry<?> entry : entries) if (entry.query().equals(query)) return entry.result();
-        return null;
-    }
-
     private static void validateClosure(ProviderKind kind, ExtractorBuildIdentity producer,
-            List<FactEntry<?>> entries, List<ProviderAttempt> attempts, List<SourceAttempt> sources) {
+                                        List<FactEntry<?>> entries, List<ProviderAttempt> attempts, List<SourceAttempt> sources) {
         Set<ProviderAttempt> providerAttempts = identitySet();
         providerAttempts.addAll(attempts);
         Set<SourceAttempt> sourceAttempts = identitySet();
@@ -99,14 +68,15 @@ public final class ObservationBatch {
                         permittedExternalSources, dependencyActive, dependencyDone, false);
         Set<FactResult<?>> active = identitySet();
         Set<FactResult<?>> done = identitySet();
-        for (FactEntry<?> entry : entries) validateResult(kind, entry.query(), entry.result(), providerAttempts,
-                sourceAttempts, permittedExternalSources, active, done, true);
+        for (FactEntry<?> entry : entries)
+            validateResult(kind, entry.query(), entry.result(), providerAttempts,
+                    sourceAttempts, permittedExternalSources, active, done, true);
     }
 
     private static void validateResult(ProviderKind kind, FactQuery<?> query, FactResult<?> result,
-            Set<ProviderAttempt> providerAttempts, Set<SourceAttempt> sourceAttempts,
-            Set<SourceAttempt> permittedExternalSources,
-            Set<FactResult<?>> active, Set<FactResult<?>> done, boolean local) {
+                                       Set<ProviderAttempt> providerAttempts, Set<SourceAttempt> sourceAttempts,
+                                       Set<SourceAttempt> permittedExternalSources,
+                                       Set<FactResult<?>> active, Set<FactResult<?>> done, boolean local) {
         if (done.contains(result)) return;
         if (!active.add(result)) throw new IllegalArgumentException("observation cycle");
         for (FactAttempt attempt : result.attempts()) {
@@ -137,11 +107,9 @@ public final class ObservationBatch {
         done.add(result);
     }
 
-
-
     private static void prevalidateSupportingResult(FactQuery<?> query, FactResult<?> result,
-            Set<FactResult<?>> active, Set<FactResult<?>> done,
-            Set<SupportObservation> activeSupports) {
+                                                    Set<FactResult<?>> active, Set<FactResult<?>> done,
+                                                    Set<SupportObservation> activeSupports) {
         if (done.contains(result)) return;
         if (!active.add(result)) throw new IllegalArgumentException("observation cycle");
         for (FactAttempt attempt : result.attempts())
@@ -159,7 +127,7 @@ public final class ObservationBatch {
     }
 
     private static void prevalidateEvidence(FactQuery<?> query, FactEvidence evidence,
-            Set<SupportObservation> activeSupports) {
+                                            Set<SupportObservation> activeSupports) {
         if (!evidence.method().supports(query)
                 || !evidence.source().scope().equals(query.scope())
                 || evidence.providerKind() != evidence.source().providerAttempt().kind())
@@ -181,7 +149,7 @@ public final class ObservationBatch {
     }
 
     private static void prevalidateSupport(SupportObservation support,
-            Set<SupportObservation> activeSupports) {
+                                           Set<SupportObservation> activeSupports) {
         if (!activeSupports.add(support)) throw new IllegalArgumentException("support cycle");
         if (!support.method().supports(support.query()))
             throw new IllegalArgumentException("support method identity");
@@ -211,7 +179,7 @@ public final class ObservationBatch {
     }
 
     private static void collectSupportingSources(FactResult<?> result, Set<SourceAttempt> sources,
-            Set<FactResult<?>> visited) {
+                                                 Set<FactResult<?>> visited) {
         if (!visited.add(result)) return;
         for (SupportingFact<?> supporting : result.supportingFacts()) {
             FactResult<?> nested = supporting.result();
@@ -231,13 +199,13 @@ public final class ObservationBatch {
     }
 
     private static void validateEvidence(ProviderKind kind, FactQuery<?> query, FactEvidence evidence,
-            Set<SourceAttempt> localSources, Set<SourceAttempt> permittedExternalSources,
-            boolean local, Set<SupportObservation> active) {
+                                         Set<SourceAttempt> localSources, Set<SourceAttempt> permittedExternalSources,
+                                         boolean local, Set<SupportObservation> active) {
         boolean validEvidence = evidence instanceof CandidateEvidence ordinary
                 ? ordinary.factKind() == query.factKind() && evidence.source().state() == SourceState.READY
                 : evidence instanceof RecoveryEvidence recovered
-                    && recovered.status() == RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE
-                    && evidence.source().state() == SourceState.PARTIAL && kind == ProviderKind.BTF;
+                && recovered.status() == RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE
+                && evidence.source().state() == SourceState.PARTIAL && kind == ProviderKind.BTF;
         if (!validEvidence || !evidence.method().supports(query)
                 || !evidence.source().scope().equals(query.scope())
                 || evidence.providerKind() != evidence.source().providerAttempt().kind()
@@ -250,7 +218,7 @@ public final class ObservationBatch {
     }
 
     private static void validateSupport(SupportObservation support, Set<SourceAttempt> localSources,
-            Set<SourceAttempt> inheritedExternal, Set<SupportObservation> active) {
+                                        Set<SourceAttempt> inheritedExternal, Set<SupportObservation> active) {
         if (!active.add(support)) throw new IllegalArgumentException("support cycle");
         Set<SourceAttempt> permittedExternal = identitySet();
         permittedExternal.addAll(inheritedExternal);
@@ -299,7 +267,7 @@ public final class ObservationBatch {
     }
 
     private static void validateLocation(EvidenceLocation location, SourceAttempt source,
-            Set<SourceAttempt> localSources, Set<SourceAttempt> permittedExternal) {
+                                         Set<SourceAttempt> localSources, Set<SourceAttempt> permittedExternal) {
         if (!(location instanceof EvidenceLocation.ViewAndLeaf view)) return;
         if (source == null || view.source() != source)
             throw new IllegalArgumentException("view leaf source binding");
@@ -329,6 +297,11 @@ public final class ObservationBatch {
     }
 
     private static <T> Set<T> identitySet() {
-        return java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        return Collections.newSetFromMap(new IdentityHashMap<>());
+    }
+
+    public FactResult<?> resultOrNull(FactQuery<?> query) {
+        for (FactEntry<?> entry : entries) if (entry.query().equals(query)) return entry.result();
+        return null;
     }
 }

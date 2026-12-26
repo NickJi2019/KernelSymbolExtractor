@@ -2,11 +2,7 @@ package io.github.nickji2019.kernelsymbolextractor.internal.input.image
 
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
-import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
-import io.github.nickji2019.kernelsymbolextractor.internal.session.InputCleanupFailed
-import io.github.nickji2019.kernelsymbolextractor.internal.session.InputFailed
-import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
-import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationStop
+import io.github.nickji2019.kernelsymbolextractor.internal.session.*
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -22,14 +18,18 @@ interface ScratchImageFaults {
     fun beforeRead() {}
     fun beforeDelete() {}
 
-    companion object { val NONE: ScratchImageFaults = object : ScratchImageFaults {} }
+    companion object {
+        val NONE: ScratchImageFaults = object : ScratchImageFaults {}
+    }
 }
 
 /** Private per-call random-read scratch for a decoded Image. */
-internal class ScratchImage private constructor(private val directory: Path,
+internal class ScratchImage private constructor(
+    private val directory: Path,
     private val file: Path, private val channel: FileChannel,
     private val checkpoint: OperationCheckpoint,
-    private val faults: ScratchImageFaults) : BoundedReader, ImageOutput, AutoCloseable {
+    private val faults: ScratchImageFaults
+) : BoundedReader, ImageOutput, AutoCloseable {
     override var size = 0L
         private set
     private var writable = true
@@ -39,7 +39,8 @@ internal class ScratchImage private constructor(private val directory: Path,
         checkpoint.check()
         faults.beforeAppend()
         if (!writable || count < 0 || offset < 0 || offset > bytes.size - count ||
-            size > Long.MAX_VALUE - count) throw InputFailed(StableCode("scratch.invalid_write"))
+            size > Long.MAX_VALUE - count
+        ) throw InputFailed(StableCode("scratch.invalid_write"))
         val buffer = ByteBuffer.wrap(bytes, offset, count)
         var position = size
         try {
@@ -50,18 +51,25 @@ internal class ScratchImage private constructor(private val directory: Path,
                 position += written
             }
             size = position
-        } catch (stopped: OperationStop) { throw stopped }
-        catch (failure: InputFailed) { throw failure }
-        catch (_: Exception) { throw InputFailed(StableCode("scratch.write_failed")) }
+        } catch (stopped: OperationStop) {
+            throw stopped
+        } catch (failure: InputFailed) {
+            throw failure
+        } catch (_: Exception) {
+            throw InputFailed(StableCode("scratch.write_failed"))
+        }
     }
 
-    fun finish() { writable = false }
+    fun finish() {
+        writable = false
+    }
 
     override fun readFully(offset: Long, length: Int): ByteChunk {
         checkpoint.check()
         faults.beforeRead()
         if (writable || length !in 1..ByteChunk.MAX_BYTES || offset < 0 ||
-            offset > size || length.toLong() > size - offset)
+            offset > size || length.toLong() > size - offset
+        )
             throw InputFailed(StableCode("scratch.invalid_range"))
         val bytes = ByteArray(length)
         val buffer = ByteBuffer.wrap(bytes)
@@ -71,9 +79,13 @@ internal class ScratchImage private constructor(private val directory: Path,
                 val read = channel.read(buffer, offset + buffer.position())
                 if (read <= 0) throw InputFailed(StableCode("scratch.read_failed"))
             }
-        } catch (stopped: OperationStop) { throw stopped }
-        catch (failure: InputFailed) { throw failure }
-        catch (_: Exception) { throw InputFailed(StableCode("scratch.read_failed")) }
+        } catch (stopped: OperationStop) {
+            throw stopped
+        } catch (failure: InputFailed) {
+            throw failure
+        } catch (_: Exception) {
+            throw InputFailed(StableCode("scratch.read_failed"))
+        }
         return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
     }
 
@@ -81,55 +93,82 @@ internal class ScratchImage private constructor(private val directory: Path,
         if (closed) return
         closed = true
         var failure: Throwable? = null
-        try { channel.close() } catch (error: Throwable) { failure = error }
-        try { faults.beforeDelete() } catch (error: Throwable) {
+        try {
+            channel.close()
+        } catch (error: Throwable) {
+            failure = error
+        }
+        try {
+            faults.beforeDelete()
+        } catch (error: Throwable) {
             if (failure == null) failure = error else failure.addSuppressed(error)
         }
-        try { Files.deleteIfExists(file) } catch (error: Throwable) {
+        try {
+            Files.deleteIfExists(file)
+        } catch (error: Throwable) {
             if (failure == null) failure = error else failure.addSuppressed(error)
         }
-        try { Files.deleteIfExists(directory) } catch (error: Throwable) {
+        try {
+            Files.deleteIfExists(directory)
+        } catch (error: Throwable) {
             if (failure == null) failure = error else failure.addSuppressed(error)
         }
         if (failure != null) throw InputCleanupFailed(failure)
     }
 
     companion object {
-        fun <T> use(checkpoint: OperationCheckpoint,
+        fun <T> use(
+            checkpoint: OperationCheckpoint,
             faults: ScratchImageFaults = ScratchImageFaults.NONE,
-            action: (ScratchImage) -> T): T {
+            action: (ScratchImage) -> T
+        ): T {
             val scratch = create(checkpoint, faults)
             var primary: Throwable? = null
-            try { return action(scratch) }
-            catch (error: Throwable) { primary = error; throw error }
-            finally {
-                try { scratch.close() } catch (cleanup: InputCleanupFailed) {
+            try {
+                return action(scratch)
+            } catch (error: Throwable) {
+                primary = error; throw error
+            } finally {
+                try {
+                    scratch.close()
+                } catch (cleanup: InputCleanupFailed) {
                     if (primary != null) cleanup.addSuppressed(primary)
                     throw cleanup
                 }
             }
         }
 
-        fun create(checkpoint: OperationCheckpoint,
-            faults: ScratchImageFaults): ScratchImage {
+        fun create(
+            checkpoint: OperationCheckpoint,
+            faults: ScratchImageFaults
+        ): ScratchImage {
             checkpoint.check()
             faults.beforeCreate()
             var directory: Path? = null
             try {
-                directory = Files.createTempDirectory("kse-image-",
+                directory = Files.createTempDirectory(
+                    "kse-image-",
                     PosixFilePermissions.asFileAttribute(
-                        PosixFilePermissions.fromString("rwx------")))
+                        PosixFilePermissions.fromString("rwx------")
+                    )
+                )
                 val file = directory.resolve("image")
-                val channel = FileChannel.open(file, StandardOpenOption.CREATE_NEW,
-                    StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+                val channel = FileChannel.open(
+                    file, StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS
+                )
                 return ScratchImage(directory, file, channel, checkpoint, faults)
             } catch (createFailure: Exception) {
                 var cleanupFailure: Throwable? = null
                 if (directory != null) {
-                    try { Files.deleteIfExists(directory.resolve("image")) }
-                    catch (error: Exception) { cleanupFailure = error }
-                    try { Files.deleteIfExists(directory) }
-                    catch (error: Exception) {
+                    try {
+                        Files.deleteIfExists(directory.resolve("image"))
+                    } catch (error: Exception) {
+                        cleanupFailure = error
+                    }
+                    try {
+                        Files.deleteIfExists(directory)
+                    } catch (error: Exception) {
                         if (cleanupFailure == null) cleanupFailure = error
                         else cleanupFailure.addSuppressed(error)
                     }

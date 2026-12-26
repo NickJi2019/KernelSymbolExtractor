@@ -2,7 +2,9 @@ package io.github.nickji2019.kernelsymbolextractor.api;
 
 import java.util.Objects;
 
-/** Unchecked adapter for hard preparation, analysis, or cleanup failures in direct extraction. */
+/**
+ * Unchecked adapter for hard preparation, analysis, or cleanup failures in direct extraction.
+ */
 public final class KernelExtractionException extends RuntimeException {
     private final KernelExtractionPhase phase;
     private final KernelExtractionTerminalKind terminalKind;
@@ -11,8 +13,8 @@ public final class KernelExtractionException extends RuntimeException {
     private final String stage;
 
     public KernelExtractionException(KernelExtractionPhase phase,
-            KernelExtractionTerminalKind terminalKind, String code, String detailCode,
-            String stage, Throwable cause) {
+                                     KernelExtractionTerminalKind terminalKind, String code, String detailCode,
+                                     String stage, Throwable cause) {
         super(Objects.requireNonNull(detailCode, "detailCode"), cause);
         this.phase = Objects.requireNonNull(phase, "phase");
         this.terminalKind = Objects.requireNonNull(terminalKind, "terminalKind");
@@ -20,9 +22,24 @@ public final class KernelExtractionException extends RuntimeException {
         this.detailCode = detailCode;
         this.stage = Objects.requireNonNull(stage, "stage");
     }
-    public KernelExtractionPhase phase() { return phase; }
-    public KernelExtractionTerminalKind terminalKind() { return terminalKind; }
-    public String code() { return code; }
-    public String detailCode() { return detailCode; }
-    public String stage() { return stage; }
+
+    public KernelExtractionPhase phase() {
+        return phase;
+    }
+
+    public KernelExtractionTerminalKind terminalKind() {
+        return terminalKind;
+    }
+
+    public String code() {
+        return code;
+    }
+
+    public String detailCode() {
+        return detailCode;
+    }
+
+    public String stage() {
+        return stage;
+    }
 }

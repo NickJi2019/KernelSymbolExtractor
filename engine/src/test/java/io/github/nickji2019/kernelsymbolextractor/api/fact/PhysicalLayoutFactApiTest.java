@@ -6,18 +6,27 @@ import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import org.junit.jupiter.api.Test;
+
 import java.util.List;
 import java.util.Set;
-import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class PhysicalLayoutFactApiTest {
-    @Test void physicalRangeRequiresPositiveSizeAndCheckedUnsignedExclusiveEnd() {
+    private static FactResult<FactValue.PhysicalRegionValue> regionResult(
+            FactQuery.PhysicalRegion query, FactValue.PhysicalRegionValue value,
+            SourceAttempt source, EvidenceMethod method) {
+        CandidateEvidence evidence = new CandidateEvidence(query.factKind(), method, source,
+                ObjectReferenceFixtures.LOCATION, List.of());
+        ValueCandidate<FactValue.PhysicalRegionValue> candidate = new ValueCandidate<>(value,
+                VerificationLevel.SINGLE_SOURCE, true, List.of(evidence));
+        return new FactResult<>(FactState.VALUE, true, List.of(candidate), List.of(), List.of());
+    }
+
+    @Test
+    void physicalRangeRequiresPositiveSizeAndCheckedUnsignedExclusiveEnd() {
         PhysicalRange ordinary = new PhysicalRange(UInt64.fromBits(0x1000), UInt64.fromBits(0x2000));
         assertEquals(UInt64.fromBits(0x1000), ordinary.base());
         assertEquals(UInt64.fromBits(0x2000), ordinary.size());
@@ -32,7 +41,8 @@ final class PhysicalLayoutFactApiTest {
                 () -> new PhysicalRange(UInt64.fromBits(-2L), UInt64.fromBits(2)));
     }
 
-    @Test void queriesAreDistinctTypedAndBindOnlyKernelImageSelectedViews() {
+    @Test
+    void queriesAreDistinctTypedAndBindOnlyKernelImageSelectedViews() {
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(new EmptySource());
         DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
         FactQuery.PhysicalRegion region = FactQuery.physicalRegion(view, "Kernel");
@@ -58,12 +68,12 @@ final class PhysicalLayoutFactApiTest {
         assertEquals(EvidenceFamily.IMAGE_METADATA,
                 ProviderProbeCatalog.family(ProviderKind.PHYSICAL_LAYOUT));
         assertTrue(FactValueRules.matchesType(new FactValue.PhysicalRegionValue("Kernel",
-                new PhysicalRange(UInt64.fromBits(0x1000), UInt64.fromBits(0x1000))),
+                        new PhysicalRange(UInt64.fromBits(0x1000), UInt64.fromBits(0x1000))),
                 new FactValueType.PhysicalRegionType()));
         assertTrue(FactValueRules.matchesType(new FactValue.PhysicalAddressValue(UInt64.fromBits(0x1000)),
                 new FactValueType.PhysicalAddressType()));
         assertFalse(FactValueRules.matchesType(new FactValue.PhysicalRegionValue("Kernel",
-                new PhysicalRange(UInt64.fromBits(0x1000), UInt64.fromBits(0x1000))),
+                        new PhysicalRange(UInt64.fromBits(0x1000), UInt64.fromBits(0x1000))),
                 new FactValueType.PhysicalAddressType()));
         assertEquals(java.util.List.of(region, load, offset), AnalysisRequest.of(region, load, offset).queries());
 
@@ -76,7 +86,8 @@ final class PhysicalLayoutFactApiTest {
                 FactScope.kernelModule("vendor"), view));
     }
 
-    @Test void physicalRegionValueUsesTheSameLabelContractAndImmutableRange() {
+    @Test
+    void physicalRegionValueUsesTheSameLabelContractAndImmutableRange() {
         PhysicalRange range = new PhysicalRange(UInt64.fromBits(4), UInt64.fromBits(8));
         assertEquals(new FactValue.PhysicalRegionValue("Kernel", range),
                 new FactValue.PhysicalRegionValue("Kernel", range));
@@ -86,7 +97,8 @@ final class PhysicalLayoutFactApiTest {
                 () -> new FactValue.PhysicalRegionValue("x".repeat(33), range));
     }
 
-    @Test void typedProviderAndCombinedReportsAcceptPhysicalLayoutEvidence() {
+    @Test
+    void typedProviderAndCombinedReportsAcceptPhysicalLayoutEvidence() {
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(new EmptySource());
         FactQuery.PhysicalRegion query = FactQuery.physicalRegion(
                 DeviceTreeView.base(DeviceTreeChild.index(input, 0)), "Kernel");
@@ -116,7 +128,8 @@ final class PhysicalLayoutFactApiTest {
         assertEquals(method, combined.result(query).candidates().get(0).evidence().get(0).method());
     }
 
-    @Test void regionEntryRequiresTheExactRequestedLabelAndApprovedPhysicalLayoutRecipe() {
+    @Test
+    void regionEntryRequiresTheExactRequestedLabelAndApprovedPhysicalLayoutRecipe() {
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(new EmptySource());
         FactQuery.PhysicalRegion query = FactQuery.physicalRegion(
                 DeviceTreeView.base(DeviceTreeChild.index(input, 0)), "Kernel");
@@ -148,7 +161,8 @@ final class PhysicalLayoutFactApiTest {
                                 unapproved))), List.of(source), provider));
     }
 
-    @Test void physicalLoadAndOffsetContractsDoNotAllowCandidates() {
+    @Test
+    void physicalLoadAndOffsetContractsDoNotAllowCandidates() {
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(new EmptySource());
         DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
         FactQuery.KernelPhysicalLoad load = FactQuery.kernelPhysicalLoad(view);
@@ -183,7 +197,8 @@ final class PhysicalLayoutFactApiTest {
                 new FactResult<>(FactState.VALUE, true, List.of(offsetCandidate), List.of(), List.of())));
     }
 
-    @Test void supportingFactsAllowIndependentProviderEvidenceForPhysicalLoadAndOffset() {
+    @Test
+    void supportingFactsAllowIndependentProviderEvidenceForPhysicalLoadAndOffset() {
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(new EmptySource());
         DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
         FactQuery.KernelPhysicalLoad load = FactQuery.kernelPhysicalLoad(view);
@@ -218,17 +233,10 @@ final class PhysicalLayoutFactApiTest {
         assertDoesNotThrow(() -> new SupportingFact<>(offset, offsetResult));
     }
 
-    private static FactResult<FactValue.PhysicalRegionValue> regionResult(
-            FactQuery.PhysicalRegion query, FactValue.PhysicalRegionValue value,
-            SourceAttempt source, EvidenceMethod method) {
-        CandidateEvidence evidence = new CandidateEvidence(query.factKind(), method, source,
-                ObjectReferenceFixtures.LOCATION, List.of());
-        ValueCandidate<FactValue.PhysicalRegionValue> candidate = new ValueCandidate<>(value,
-                VerificationLevel.SINGLE_SOURCE, true, List.of(evidence));
-        return new FactResult<>(FactState.VALUE, true, List.of(candidate), List.of(), List.of());
-    }
-
     private static final class EmptySource implements ArtifactSource {
-        @Override public ReadLease openRead() { throw new UnsupportedOperationException(); }
+        @Override
+        public ReadLease openRead() {
+            throw new UnsupportedOperationException();
+        }
     }
 }

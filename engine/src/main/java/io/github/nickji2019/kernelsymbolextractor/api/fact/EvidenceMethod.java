@@ -3,11 +3,14 @@ package io.github.nickji2019.kernelsymbolextractor.api.fact;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import java.util.Set;
 
-/** Immutable, query-kind-aware description of the method that produced evidence. */
+/**
+ * Immutable, query-kind-aware description of the method that produced evidence.
+ */
 public record EvidenceMethod(ProviderKind providerKind, EvidenceFamily family,
-        StableCode recipeCode, Set<FactKind> supportedFactKinds) {
+                             StableCode recipeCode, Set<FactKind> supportedFactKinds) {
     public EvidenceMethod {
         ModelSupport.require(providerKind, "providerKind");
         ModelSupport.require(family, "family");
@@ -15,14 +18,6 @@ public record EvidenceMethod(ProviderKind providerKind, EvidenceFamily family,
         supportedFactKinds = Set.copyOf(ModelSupport.require(supportedFactKinds, "supportedFactKinds"));
         if (supportedFactKinds.isEmpty()) throw new ModelConstructionException(
                 ModelConstructionException.Reason.INVALID_VALUE, "supportedFactKinds");
-    }
-
-    public boolean supports(FactQuery<?> query) {
-        return supportedFactKinds.contains(ModelSupport.require(query, "query").factKind());
-    }
-
-    public boolean supports(FactKind kind) {
-        return supportedFactKinds.contains(ModelSupport.require(kind, "kind"));
     }
 
     public static EvidenceMethod forQuery(ProviderKind provider, FactQuery<?> query) {
@@ -48,5 +43,13 @@ public record EvidenceMethod(ProviderKind providerKind, EvidenceFamily family,
         EvidenceFamily family = ProviderProbeCatalog.family(provider);
         return new EvidenceMethod(provider, family,
                 new StableCode(recipe), Set.of(query.factKind()));
+    }
+
+    public boolean supports(FactQuery<?> query) {
+        return supportedFactKinds.contains(ModelSupport.require(query, "query").factKind());
+    }
+
+    public boolean supports(FactKind kind) {
+        return supportedFactKinds.contains(ModelSupport.require(kind, "kind"));
     }
 }

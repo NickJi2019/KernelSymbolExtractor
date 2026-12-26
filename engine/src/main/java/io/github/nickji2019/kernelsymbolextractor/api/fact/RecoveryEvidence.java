@@ -4,9 +4,11 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 
-/** Evidence for a candidate retained from a damaged source. */
+/**
+ * Evidence for a candidate retained from a damaged source.
+ */
 public record RecoveryEvidence(EvidenceMethod method, SourceAttempt source,
-        EvidenceLocation location, RecoveryStatus status) implements FactEvidence {
+                               EvidenceLocation location, RecoveryStatus status) implements FactEvidence {
     public RecoveryEvidence {
         ModelSupport.require(method, "method");
         ModelSupport.require(source, "source");

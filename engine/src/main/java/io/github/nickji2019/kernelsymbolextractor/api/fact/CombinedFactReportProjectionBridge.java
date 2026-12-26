@@ -3,6 +3,7 @@ package io.github.nickji2019.kernelsymbolextractor.api.fact;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -10,16 +11,20 @@ import java.util.Map;
 
 /**
  * Internal engine construction seam. This type is unsupported for application callers.
+ *
  * @hidden
  */
 public final class CombinedFactReportProjectionBridge {
-    private CombinedFactReportProjectionBridge() {}
+    private CombinedFactReportProjectionBridge() {
+    }
 
-    /** Builds a final caller-only report after the engine has closed its validated fact graph. */
+    /**
+     * Builds a final caller-only report after the engine has closed its validated fact graph.
+     */
     public static CombinedFactReport project(AnalysisRequest callerRequest,
-            ExtractorBuildIdentity producer,
-            Map<FactQuery<?>, FactResult<? extends FactValue>> callerResults,
-            List<ProviderAttempt> attempts, List<SourceAttempt> sources) {
+                                             ExtractorBuildIdentity producer,
+                                             Map<FactQuery<?>, FactResult<? extends FactValue>> callerResults,
+                                             List<ProviderAttempt> attempts, List<SourceAttempt> sources) {
         ModelSupport.require(callerRequest, "callerRequest");
         ModelSupport.require(producer, "producer");
         ModelSupport.require(callerResults, "callerResults");

@@ -2,25 +2,17 @@ package io.github.nickji2019.kernelsymbolextractor;
 
 import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceFamily;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceMethod;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
-import java.util.List;
 import org.junit.jupiter.api.Test;
-import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 final class RawBtfRecordProtocolTest {
     private static final StableCode REASON = new StableCode("source.test");
@@ -32,7 +24,8 @@ final class RawBtfRecordProtocolTest {
     private static final AnalysisRequest REQUEST = AnalysisRequest.of(QUERY);
 
     private static RecordProtocolSink sink() {
-        return new RecordProtocolSink(REQUEST, ignored -> {}, true);
+        return new RecordProtocolSink(REQUEST, ignored -> {
+        }, true);
     }
 
     private static KernelRecord.CandidateRef candidate(long ordinal) {
@@ -55,7 +48,8 @@ final class RawBtfRecordProtocolTest {
                 SourceState.READY, UInt64.fromBits(64), List.of(), REASON));
     }
 
-    @Test void rejectsWrongWinnerLevelPolicyAndTerminal() throws Exception {
+    @Test
+    void rejectsWrongWinnerLevelPolicyAndTerminal() throws Exception {
         for (int fault = 0; fault < 4; fault++) {
             RecordProtocolSink checked = sink();
             begin(checked);
@@ -80,7 +74,8 @@ final class RawBtfRecordProtocolTest {
         }
     }
 
-    @Test void rejectsCandidateAfterFailedProbeAndDuplicateFactTerminal() throws Exception {
+    @Test
+    void rejectsCandidateAfterFailedProbeAndDuplicateFactTerminal() throws Exception {
         RecordProtocolSink failed = sink();
         begin(failed);
         failed.accept(value(0, 4));
@@ -100,7 +95,8 @@ final class RawBtfRecordProtocolTest {
                         VerificationLevel.SINGLE_SOURCE, true)));
     }
 
-    @Test void rejectsEvidenceMethodThatDoesNotMatchQuerySemantics() throws Exception {
+    @Test
+    void rejectsEvidenceMethodThatDoesNotMatchQuerySemantics() throws Exception {
         RecordProtocolSink checked = sink();
         begin(checked);
         EvidenceMethod wrong = new EvidenceMethod(ProviderKind.BTF, EvidenceFamily.TYPE_INFO,

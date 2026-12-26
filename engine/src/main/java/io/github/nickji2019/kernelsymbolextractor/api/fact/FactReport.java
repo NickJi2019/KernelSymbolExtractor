@@ -15,10 +15,14 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
  * attempt and then {@link SourceAttempt#providerAttempt()} to the provider invocation.
  */
 public sealed interface FactReport permits ProviderFactReport, CombinedFactReport {
-    /** @return the ordered queries covered by this report */
+    /**
+     * @return the ordered queries covered by this report
+     */
     AnalysisRequest request();
 
-    /** @return the library build that produced this report */
+    /**
+     * @return the library build that produced this report
+     */
     ExtractorBuildIdentity producer();
 
     /**
@@ -29,16 +33,20 @@ public sealed interface FactReport permits ProviderFactReport, CombinedFactRepor
      * <p>A requested query with no candidate still has a result. Passing a null
      * query or one outside the request throws {@link ModelConstructionException}.
      *
-     * @param <T> the query's value type
+     * @param <T>   the query's value type
      * @param query a query equal to one in {@link #request()}
      * @return the stored result, including when the query has no candidate
      * @throws ModelConstructionException if the query is null or absent from the request
      */
     <T extends FactValue> FactResult<T> result(FactQuery<T> query);
 
-    /** @return provider invocations recorded across the report */
+    /**
+     * @return provider invocations recorded across the report
+     */
     java.util.List<ProviderAttempt> attempts();
 
-    /** @return source attempts recorded across the report */
+    /**
+     * @return source attempts recorded across the report
+     */
     java.util.List<SourceAttempt> sources();
 }

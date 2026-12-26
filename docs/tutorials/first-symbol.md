@@ -67,7 +67,7 @@ public class FirstSymbol {
         return "0x" + Long.toUnsignedString(address.value().toBits(), 16);
     }
 
-    public static void main(String[] args) throws IOException {
+    static void main(String[] args) throws IOException {
         byte[] bytes = Files.readAllBytes(Path.of("System.map"));
         System.out.println(lookup(snapshot(bytes), "example_start"));
     }
@@ -87,7 +87,8 @@ dependencies {
 application { mainClass.set("FirstSymbol") }
 ```
 
-Run `./gradlew -q run` with the application's wrapper, or run `FirstSymbol.main` with the directory containing `System.map` as the
+Run `./gradlew -q run` with the application's wrapper, or run `FirstSymbol.main` with the directory containing
+`System.map` as the
 working directory. Expect `0x1020`, the static virtual address in the second
 row. The first `value()` unwraps the candidate into a typed address.
 The second gives its unsigned number. Change the name to `example_missing`

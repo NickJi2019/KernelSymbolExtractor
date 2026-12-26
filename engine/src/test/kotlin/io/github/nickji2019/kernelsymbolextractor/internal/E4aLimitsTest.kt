@@ -5,7 +5,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 internal class E4aLimitsTest {
-    @Test fun mergeRemovesReportCountersWithoutChangingParserBudgets() {
+    @Test
+    fun mergeRemovesReportCountersWithoutChangingParserBudgets() {
         assertEquals(1_024, StandardLimits.btf.maxFacts())
         assertEquals(64, StandardLimits.btf.maxProbesPerFact())
         assertEquals(32, StandardLimits.btf.maxRootArtifacts())

@@ -8,20 +8,18 @@ import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeLocat
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import org.junit.jupiter.api.Test;
+
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Optional;
-import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class DeviceTreeFactApiTest {
-    @Test void deviceTreeScanEventsAreImmutableAndCarryNamedUnavailableRegReason() {
+    @Test
+    void deviceTreeScanEventsAreImmutableAndCarryNamedUnavailableRegReason() {
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(new EmptySource());
         DeviceTreeChild leaf = DeviceTreeChild.index(input, 0);
         DeviceTreeLocation location = new DeviceTreeLocation(leaf, UInt64.fromBits(12),
@@ -34,7 +32,7 @@ final class DeviceTreeFactApiTest {
         assertThrows(ModelConstructionException.class, () -> new DeviceTreeRecord.RegTupleUnavailable(
                 "/soc", new StableCode("invented.reason"), location));
 
-        ByteChunk supplied = ByteChunk.copyOf(ByteBuffer.wrap(new byte[] {1, 2})
+        ByteChunk supplied = ByteChunk.copyOf(ByteBuffer.wrap(new byte[]{1, 2})
                 .asReadOnlyBuffer());
         DeviceTreeRecord.PropertyChunk chunk = new DeviceTreeRecord.PropertyChunk("/soc", "reg",
                 UInt64.fromBits(0), supplied);
@@ -43,22 +41,24 @@ final class DeviceTreeFactApiTest {
         assertEquals(2, returned.remaining());
     }
 
-    @Test void rawPropertyValueOwnsItsBytesAndUsesContentEquality() {
+    @Test
+    void rawPropertyValueOwnsItsBytesAndUsesContentEquality() {
         byte[] supplied = {1, 2, 3};
         FactValue.DeviceTreePropertyValue value =
                 new FactValue.DeviceTreePropertyValue("/soc", "reg", supplied);
         supplied[0] = 9;
-        assertArrayEquals(new byte[] {1, 2, 3}, value.bytes());
+        assertArrayEquals(new byte[]{1, 2, 3}, value.bytes());
         byte[] returned = value.bytes();
         returned[1] = 9;
-        assertArrayEquals(new byte[] {1, 2, 3}, value.bytes());
+        assertArrayEquals(new byte[]{1, 2, 3}, value.bytes());
         assertEquals(value, new FactValue.DeviceTreePropertyValue("/soc", "reg",
-                new byte[] {1, 2, 3}));
+                new byte[]{1, 2, 3}));
         assertEquals(value.hashCode(), new FactValue.DeviceTreePropertyValue("/soc", "reg",
-                new byte[] {1, 2, 3}).hashCode());
+                new byte[]{1, 2, 3}).hashCode());
     }
 
-    @Test void deviceTreeQueriesAreTypedAndBindTheSelectedView() {
+    @Test
+    void deviceTreeQueriesAreTypedAndBindTheSelectedView() {
         KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(new EmptySource());
         DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
         FactQuery.DeviceTreeNode node = FactQuery.deviceTreeNode(view, "/soc");
@@ -83,7 +83,8 @@ final class DeviceTreeFactApiTest {
         assertThrows(ModelConstructionException.class, () -> FactQuery.deviceTreeProperty(view, "/soc/../x", "reg"));
     }
 
-    @Test void structuredMemoryValuesAreImmutableAndKeepZeroSizeTuples() {
+    @Test
+    void structuredMemoryValuesAreImmutableAndKeepZeroSizeTuples() {
         var range = new FactValue.DeviceTreeRange("/memory@0", UInt64.fromBits(0x1000), UInt64.fromBits(0));
         var value = new FactValue.DeviceTreeMemoryValue(new java.util.ArrayList<>(List.of(range)));
         assertEquals(List.of(range), value.ranges());
@@ -91,7 +92,8 @@ final class DeviceTreeFactApiTest {
         assertEquals(value, new FactValue.DeviceTreeMemoryValue(List.of(range)));
     }
 
-    @Test void elfChildRequiresExactOffsetAndTotalSizeAndOverlayDuplicationUsesInputIdentity() {
+    @Test
+    void elfChildRequiresExactOffsetAndTotalSizeAndOverlayDuplicationUsesInputIdentity() {
         KernelInput.ElfWithDeviceTrees elf = (KernelInput.ElfWithDeviceTrees)
                 KernelInput.elfWithDeviceTrees(new EmptySource());
         DeviceTreeChild selected = DeviceTreeChild.elfOffset(elf, UInt64.fromBits(0x1000), UInt64.fromBits(40));
@@ -118,7 +120,8 @@ final class DeviceTreeFactApiTest {
                 () -> DeviceTreeView.overlay(baseChild, List.of(highIndex, DeviceTreeChild.index(first, 128))));
     }
 
-    @Test void sourceFactAttemptCanCarryFailedChildPathWithoutChangingOtherProviders() {
+    @Test
+    void sourceFactAttemptCanCarryFailedChildPathWithoutChangingOtherProviders() {
         KernelInput.VendorBoot input = (KernelInput.VendorBoot) KernelInput.vendorBoot(new EmptySource());
         FactQuery.DeviceTreeNode query = FactQuery.deviceTreeNode(
                 DeviceTreeView.base(DeviceTreeChild.index(input, 4)), "/");
@@ -151,6 +154,9 @@ final class DeviceTreeFactApiTest {
     }
 
     private static final class EmptySource implements ArtifactSource {
-        @Override public ReadLease openRead() { throw new UnsupportedOperationException(); }
+        @Override
+        public ReadLease openRead() {
+            throw new UnsupportedOperationException();
+        }
     }
 }

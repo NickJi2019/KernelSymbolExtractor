@@ -1,6 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.api.fact;
 
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import java.util.ArrayDeque;
 import java.util.IdentityHashMap;
 
@@ -8,102 +9,12 @@ public sealed interface CheckedExpression permits CheckedExpression.Constant, Ch
         CheckedExpression.Add, CheckedExpression.Subtract, CheckedExpression.Multiply, CheckedExpression.BitAnd,
         CheckedExpression.ShiftLeft, CheckedExpression.ShiftRight {
 
-    final class Constant implements CheckedExpression {
-        private final FactValue value;
-        public Constant(FactValue value) { this.value = ModelSupport.require(value, "value"); }
-        public FactValue value() { return value; }
-        @Override public boolean equals(Object other) { return structuralEquals(this, other); }
-        @Override public int hashCode() { return structuralHash(this); }
-    }
-
-    final class Reference implements CheckedExpression {
-        private final String key;
-        public Reference(String key) { this.key = ModelSupport.requireFactKey(key, "key"); }
-        public String key() { return key; }
-        @Override public boolean equals(Object other) { return structuralEquals(this, other); }
-        @Override public int hashCode() { return structuralHash(this); }
-    }
-
-    final class Add implements CheckedExpression {
-        private final CheckedExpression left, right;
-        public Add(CheckedExpression left, CheckedExpression right) {
-            this.left = ModelSupport.require(left, "left");
-            this.right = ModelSupport.require(right, "right");
-        }
-        public CheckedExpression left() { return left; }
-        public CheckedExpression right() { return right; }
-        @Override public boolean equals(Object other) { return structuralEquals(this, other); }
-        @Override public int hashCode() { return structuralHash(this); }
-    }
-
-    final class Subtract implements CheckedExpression {
-        private final CheckedExpression left, right;
-        public Subtract(CheckedExpression left, CheckedExpression right) {
-            this.left = ModelSupport.require(left, "left");
-            this.right = ModelSupport.require(right, "right");
-        }
-        public CheckedExpression left() { return left; }
-        public CheckedExpression right() { return right; }
-        @Override public boolean equals(Object other) { return structuralEquals(this, other); }
-        @Override public int hashCode() { return structuralHash(this); }
-    }
-
-    final class Multiply implements CheckedExpression {
-        private final CheckedExpression left, right;
-        public Multiply(CheckedExpression left, CheckedExpression right) {
-            this.left = ModelSupport.require(left, "left");
-            this.right = ModelSupport.require(right, "right");
-        }
-        public CheckedExpression left() { return left; }
-        public CheckedExpression right() { return right; }
-        @Override public boolean equals(Object other) { return structuralEquals(this, other); }
-        @Override public int hashCode() { return structuralHash(this); }
-    }
-
-    final class BitAnd implements CheckedExpression {
-        private final CheckedExpression left, right;
-        public BitAnd(CheckedExpression left, CheckedExpression right) {
-            this.left = ModelSupport.require(left, "left");
-            this.right = ModelSupport.require(right, "right");
-        }
-        public CheckedExpression left() { return left; }
-        public CheckedExpression right() { return right; }
-        @Override public boolean equals(Object other) { return structuralEquals(this, other); }
-        @Override public int hashCode() { return structuralHash(this); }
-    }
-
-    final class ShiftLeft implements CheckedExpression {
-        private final CheckedExpression value;
-        private final int bits;
-        public ShiftLeft(CheckedExpression value, int bits) {
-            this.value = ModelSupport.require(value, "value");
-            this.bits = bits;
-        }
-        public CheckedExpression value() { return value; }
-        public int bits() { return bits; }
-        @Override public boolean equals(Object other) { return structuralEquals(this, other); }
-        @Override public int hashCode() { return structuralHash(this); }
-    }
-
-    final class ShiftRight implements CheckedExpression {
-        private final CheckedExpression value;
-        private final int bits;
-        public ShiftRight(CheckedExpression value, int bits) {
-            this.value = ModelSupport.require(value, "value");
-            this.bits = bits;
-        }
-        public CheckedExpression value() { return value; }
-        public int bits() { return bits; }
-        @Override public boolean equals(Object other) { return structuralEquals(this, other); }
-        @Override public int hashCode() { return structuralHash(this); }
-    }
-
     private static boolean structuralEquals(Object left, Object right) {
         if (left == right) return true;
         if (!(right instanceof CheckedExpression expression) || left.getClass() != right.getClass()) return false;
         ArrayDeque<Object[]> pending = new ArrayDeque<>();
         IdentityHashMap<CheckedExpression, IdentityHashMap<CheckedExpression, Boolean>> seen = new IdentityHashMap<>();
-        pending.push(new Object[] {(CheckedExpression) left, expression});
+        pending.push(new Object[]{left, expression});
         while (!pending.isEmpty()) {
             Object[] pair = pending.pop();
             CheckedExpression pairLeft = (CheckedExpression) pair[0];
@@ -119,25 +30,25 @@ public sealed interface CheckedExpression permits CheckedExpression.Constant, Ch
             } else if (a instanceof Reference x) {
                 if (!x.key().equals(((Reference) b).key())) return false;
             } else if (a instanceof Add x) {
-                pending.push(new Object[] {x.right(), ((Add) b).right()});
-                pending.push(new Object[] {x.left(), ((Add) b).left()});
+                pending.push(new Object[]{x.right(), ((Add) b).right()});
+                pending.push(new Object[]{x.left(), ((Add) b).left()});
             } else if (a instanceof Subtract x) {
-                pending.push(new Object[] {x.right(), ((Subtract) b).right()});
-                pending.push(new Object[] {x.left(), ((Subtract) b).left()});
+                pending.push(new Object[]{x.right(), ((Subtract) b).right()});
+                pending.push(new Object[]{x.left(), ((Subtract) b).left()});
             } else if (a instanceof Multiply x) {
-                pending.push(new Object[] {x.right(), ((Multiply) b).right()});
-                pending.push(new Object[] {x.left(), ((Multiply) b).left()});
+                pending.push(new Object[]{x.right(), ((Multiply) b).right()});
+                pending.push(new Object[]{x.left(), ((Multiply) b).left()});
             } else if (a instanceof BitAnd x) {
-                pending.push(new Object[] {x.right(), ((BitAnd) b).right()});
-                pending.push(new Object[] {x.left(), ((BitAnd) b).left()});
+                pending.push(new Object[]{x.right(), ((BitAnd) b).right()});
+                pending.push(new Object[]{x.left(), ((BitAnd) b).left()});
             } else if (a instanceof ShiftLeft x) {
                 ShiftLeft y = (ShiftLeft) b;
                 if (x.bits() != y.bits()) return false;
-                pending.push(new Object[] {x.value(), y.value()});
+                pending.push(new Object[]{x.value(), y.value()});
             } else if (a instanceof ShiftRight x) {
                 ShiftRight y = (ShiftRight) b;
                 if (x.bits() != y.bits()) return false;
-                pending.push(new Object[] {x.value(), y.value()});
+                pending.push(new Object[]{x.value(), y.value()});
             }
         }
         return true;
@@ -147,7 +58,7 @@ public sealed interface CheckedExpression permits CheckedExpression.Constant, Ch
         IdentityHashMap<CheckedExpression, Integer> hashes = new IdentityHashMap<>();
         IdentityHashMap<CheckedExpression, Boolean> active = new IdentityHashMap<>();
         ArrayDeque<Object[]> pending = new ArrayDeque<>();
-        pending.push(new Object[] {root, false});
+        pending.push(new Object[]{root, false});
         while (!pending.isEmpty()) {
             Object[] frame = pending.pop();
             CheckedExpression node = (CheckedExpression) frame[0];
@@ -168,7 +79,7 @@ public sealed interface CheckedExpression permits CheckedExpression.Constant, Ch
             }
             if (active.put(node, Boolean.TRUE) != null)
                 throw new IllegalStateException("cyclic CheckedExpression");
-            pending.push(new Object[] {node, true});
+            pending.push(new Object[]{node, true});
             if (node instanceof Add value) pushChildren(pending, active, hashes, value.left(), value.right());
             else if (node instanceof Subtract value) pushChildren(pending, active, hashes, value.left(), value.right());
             else if (node instanceof Multiply value) pushChildren(pending, active, hashes, value.left(), value.right());
@@ -180,22 +91,156 @@ public sealed interface CheckedExpression permits CheckedExpression.Constant, Ch
     }
 
     private static int binaryHash(IdentityHashMap<CheckedExpression, Integer> hashes,
-            CheckedExpression left, CheckedExpression right) {
+                                  CheckedExpression left, CheckedExpression right) {
         return 31 * (31 + hashes.get(left)) + hashes.get(right);
     }
 
     private static void pushChildren(ArrayDeque<Object[]> pending,
-            IdentityHashMap<CheckedExpression, Boolean> active,
-            IdentityHashMap<CheckedExpression, Integer> hashes,
-            CheckedExpression left, CheckedExpression right) {
+                                     IdentityHashMap<CheckedExpression, Boolean> active,
+                                     IdentityHashMap<CheckedExpression, Integer> hashes,
+                                     CheckedExpression left, CheckedExpression right) {
         pushChild(pending, active, hashes, right);
         pushChild(pending, active, hashes, left);
     }
 
     private static void pushChild(ArrayDeque<Object[]> pending,
-            IdentityHashMap<CheckedExpression, Boolean> active,
-            IdentityHashMap<CheckedExpression, Integer> hashes, CheckedExpression child) {
+                                  IdentityHashMap<CheckedExpression, Boolean> active,
+                                  IdentityHashMap<CheckedExpression, Integer> hashes, CheckedExpression child) {
         if (active.containsKey(child)) throw new IllegalStateException("cyclic CheckedExpression");
-        if (!hashes.containsKey(child)) pending.push(new Object[] {child, false});
+        if (!hashes.containsKey(child)) pending.push(new Object[]{child, false});
+    }
+
+    record Constant(FactValue value) implements CheckedExpression {
+        public Constant(FactValue value) {
+            this.value = ModelSupport.require(value, "value");
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return structuralEquals(this, other);
+        }
+
+        @Override
+        public int hashCode() {
+            return structuralHash(this);
+        }
+    }
+
+    record Reference(String key) implements CheckedExpression {
+        public Reference(String key) {
+            this.key = ModelSupport.requireFactKey(key, "key");
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return structuralEquals(this, other);
+        }
+
+        @Override
+        public int hashCode() {
+            return structuralHash(this);
+        }
+    }
+
+    record Add(CheckedExpression left, CheckedExpression right) implements CheckedExpression {
+        public Add(CheckedExpression left, CheckedExpression right) {
+            this.left = ModelSupport.require(left, "left");
+            this.right = ModelSupport.require(right, "right");
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return structuralEquals(this, other);
+        }
+
+        @Override
+        public int hashCode() {
+            return structuralHash(this);
+        }
+    }
+
+    record Subtract(CheckedExpression left, CheckedExpression right) implements CheckedExpression {
+        public Subtract(CheckedExpression left, CheckedExpression right) {
+            this.left = ModelSupport.require(left, "left");
+            this.right = ModelSupport.require(right, "right");
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return structuralEquals(this, other);
+        }
+
+        @Override
+        public int hashCode() {
+            return structuralHash(this);
+        }
+    }
+
+    record Multiply(CheckedExpression left, CheckedExpression right) implements CheckedExpression {
+        public Multiply(CheckedExpression left, CheckedExpression right) {
+            this.left = ModelSupport.require(left, "left");
+            this.right = ModelSupport.require(right, "right");
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return structuralEquals(this, other);
+        }
+
+        @Override
+        public int hashCode() {
+            return structuralHash(this);
+        }
+    }
+
+    record BitAnd(CheckedExpression left, CheckedExpression right) implements CheckedExpression {
+        public BitAnd(CheckedExpression left, CheckedExpression right) {
+            this.left = ModelSupport.require(left, "left");
+            this.right = ModelSupport.require(right, "right");
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return structuralEquals(this, other);
+        }
+
+        @Override
+        public int hashCode() {
+            return structuralHash(this);
+        }
+    }
+
+    record ShiftLeft(CheckedExpression value, int bits) implements CheckedExpression {
+        public ShiftLeft(CheckedExpression value, int bits) {
+            this.value = ModelSupport.require(value, "value");
+            this.bits = bits;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return structuralEquals(this, other);
+        }
+
+        @Override
+        public int hashCode() {
+            return structuralHash(this);
+        }
+    }
+
+    record ShiftRight(CheckedExpression value, int bits) implements CheckedExpression {
+        public ShiftRight(CheckedExpression value, int bits) {
+            this.value = ModelSupport.require(value, "value");
+            this.bits = bits;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return structuralEquals(this, other);
+        }
+
+        @Override
+        public int hashCode() {
+            return structuralHash(this);
+        }
     }
 }

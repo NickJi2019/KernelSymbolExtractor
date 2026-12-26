@@ -24,11 +24,11 @@ A family describes what kind of evidence produced the answer, such as type
 information or a symbol table. A recipe identifies a particular way to
 obtain that evidence within a family.
 
-| Level | Meaning for this candidate |
-|---|---|
+| Level           | Meaning for this candidate                                            |
+|-----------------|-----------------------------------------------------------------------|
 | `SINGLE_SOURCE` | One independent group. Several observations can belong to that group. |
-| `SAME_METHOD` | Two or more independent groups within one family. |
-| `CROSS_METHOD` | Two or more distinct evidence families support the value. |
+| `SAME_METHOD`   | Two or more independent groups within one family.                     |
+| `CROSS_METHOD`  | Two or more distinct evidence families support the value.             |
 
 Within a family, observations using the same recipe count together. Multiple
 inputs alone do not establish independent evidence when they use the same
@@ -36,9 +36,9 @@ method.
 
 ## Policy arguments
 
-| Policy | Accepted arguments |
-|---|---|
-| `RequireIndependentFamilies(minimum)` | 1 through 5 inclusive |
+| Policy                                     | Accepted arguments                                                 |
+|--------------------------------------------|--------------------------------------------------------------------|
+| `RequireIndependentFamilies(minimum)`      | 1 through 5 inclusive                                              |
 | `AllowIndependentRecipes(family, minimum)` | A non-null family other than `DERIVED` and a minimum of at least 2 |
 
 Invalid arguments raise `ModelConstructionException` during construction.

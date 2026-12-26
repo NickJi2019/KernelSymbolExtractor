@@ -1,71 +1,16 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
-import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason;
-import io.github.nickji2019.kernelsymbolextractor.api.DistributionKind;
-import io.github.nickji2019.kernelsymbolextractor.api.Endianness;
-import io.github.nickji2019.kernelsymbolextractor.api.EngineFactReportFixtures;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
-import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
-import io.github.nickji2019.kernelsymbolextractor.api.RejectionStage;
-import io.github.nickji2019.kernelsymbolextractor.api.SourceTreeState;
-import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.DependencyLink;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceMethod;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEntry;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactScope;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.InitializedValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.LayoutMember;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.LayoutType;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.MemberResult;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SourceAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportObservation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ValueCandidate;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ViewProvenance;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.AnalysisRequestAdapter;
-import io.github.nickji2019.kernelsymbolextractor.api.internal.PreparedStaticDataReportValidator;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderObservation;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.SourceReport;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelEvidenceProvider;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderCall;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionOperation;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionStep;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.CoordinateMapping;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResourcesAccess;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceOrigin;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.StaticDataInput;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
 import io.github.nickji2019.kernelsymbolextractor.internal.ExtractionLimits;
 import io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits;
@@ -73,8 +18,9 @@ import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
 import io.github.nickji2019.kernelsymbolextractor.internal.input.image.ScratchImageFaults;
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.staticdata.StaticDataExtractionCoordinator;
-import io.github.nickji2019.kernelsymbolextractor.internal.session.*;
 import io.github.nickji2019.kernelsymbolextractor.internal.session.InputFailed;
+import org.junit.jupiter.api.Test;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -89,14 +35,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
-import org.junit.jupiter.api.Test;
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 final class StaticDataStreamingScaleTest {
     private static final long PAYLOAD_SIZE = 600L * 1024 * 1024;
@@ -113,7 +53,651 @@ final class StaticDataStreamingScaleTest {
                 object));
     }
 
-    @Test void preparedStaticDataDirectFacadeUsesImageAndLeavesMixedModuleUnsupported() throws Exception {
+    private static ProviderFactReport policyDependencyReport(AnalysisRequest request, ProviderKind kind,
+                                                             SourceKind sourceKind, DetectedFormat format,
+                                                             java.util.function.Function<FactQuery<?>, FactValue> valueFor) {
+        ProviderAttempt provider = new ProviderAttempt(kind, ProviderTerminalState.COMPLETED,
+                new StableCode("fixture.provider_completed"), PRODUCER, List.of());
+        SourceAttempt source = new SourceAttempt(FactScope.kernelImage(), sourceKind, format,
+                SourceState.READY, new StableCode("fixture.source_ready"), UInt64.fromBits(256), provider);
+        ArrayList<FactEntry<?>> entries = new ArrayList<>();
+        for (FactQuery<?> query : request.queries()) {
+            FactValue value = valueFor.apply(query);
+            if (value == null) {
+                entries.add(unsupportedEntry(query));
+                continue;
+            }
+            entries.add(policyCandidateEntry(query, value, source, kind));
+        }
+        return new ProviderFactReport(request, PRODUCER, kind, entries, List.of(source), provider);
+    }
+
+    private static <T extends FactValue> FactEntry<T> policyCandidateEntry(FactQuery<T> query,
+                                                                           FactValue value, SourceAttempt source, ProviderKind kind) {
+        T typed = query.valueClass().cast(value);
+        CandidateEvidence evidence = new CandidateEvidence(query.factKind(),
+                EvidenceMethod.forQuery(kind, query), source,
+                new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(16), UInt64.fromBits(4)), List.of());
+        VerificationPolicy verification = query instanceof FactQuery.StructLayout layout
+                ? layout.verification() : ((FactQuery.SymbolLookup) query).verification();
+        boolean singleSatisfies = verification instanceof VerificationPolicy.RequireIndependentFamilies policy
+                && policy.minimum() == 1;
+        ValueCandidate<T> candidate = new ValueCandidate<>(typed, VerificationLevel.SINGLE_SOURCE,
+                singleSatisfies, List.of(evidence));
+        return new FactEntry<>(query, new FactResult<>(FactState.VALUE, true,
+                List.of(candidate), List.of(), List.of()));
+    }
+
+    private static ProviderFactReport scopedDependencyReport(AnalysisRequest request, ProviderKind kind,
+                                                             SourceKind sourceKind, DetectedFormat format, FactQuery<?> imageQuery, FactValue imageValue,
+                                                             FactQuery<?> moduleQuery, List<? extends FactValue> moduleValues) {
+        ProviderAttempt attempt = new ProviderAttempt(kind, ProviderTerminalState.COMPLETED,
+                new StableCode("fixture.provider_completed"), PRODUCER, List.of());
+        SourceAttempt imageSource = new SourceAttempt(imageQuery.scope(), sourceKind, format,
+                SourceState.READY, new StableCode("fixture.source_ready"), UInt64.fromBits(256), attempt);
+        SourceAttempt moduleSource = new SourceAttempt(moduleQuery.scope(), sourceKind, format,
+                SourceState.READY, new StableCode("fixture.source_ready"), UInt64.fromBits(256), attempt);
+        ArrayList<SourceAttempt> sources = new ArrayList<>(List.of(imageSource, moduleSource));
+        ArrayList<FactEntry<?>> entries = new ArrayList<>(request.queries().size());
+        for (FactQuery<?> query : request.queries()) {
+            if (query.equals(imageQuery)) entries.add(candidateEntry(query, imageValue, imageSource));
+            else if (query.equals(moduleQuery)) {
+                if (moduleValues.isEmpty()) entries.add(unavailableEntry(moduleQuery, moduleSource));
+                else entries.add(candidateValuesEntry(moduleQuery, moduleValues, moduleSource,
+                        sourceKind, format, attempt, sources));
+            } else entries.add(unsupportedEntry(query));
+        }
+        return new ProviderFactReport(request, PRODUCER, kind, entries, sources, attempt);
+    }
+
+    private static <T extends FactValue> FactEntry<T> unavailableEntry(FactQuery<T> query,
+                                                                       SourceAttempt source) {
+        FactAttempt missing = new FactAttempt.FromSource(query, source, FactAttempt.State.UNAVAILABLE,
+                new StableCode("fixture.dependency_missing"));
+        return new FactEntry<>(query, new FactResult<>(FactState.NO_CANDIDATE,
+                false, List.of(), List.of(missing), List.of()));
+    }
+
+    private static <T extends FactValue> FactEntry<T> candidateValuesEntry(FactQuery<T> query,
+                                                                           List<? extends FactValue> values, SourceAttempt firstSource, SourceKind sourceKind,
+                                                                           DetectedFormat format, ProviderAttempt attempt, List<SourceAttempt> allSources) {
+        ArrayList<ValueCandidate<T>> candidates = new ArrayList<>();
+        for (FactValue value : values) {
+            SourceAttempt source = firstSource;
+            if (!candidates.isEmpty()) {
+                source = new SourceAttempt(query.scope(), sourceKind, format, SourceState.READY,
+                        new StableCode("fixture.source_ready"),
+                        UInt64.fromBits(257 + candidates.size()), attempt);
+                allSources.add(source);
+            }
+            candidates.add(candidateFor(query, value, source));
+        }
+        FactState state = candidates.size() == 1 ? FactState.VALUE : FactState.CONFLICT;
+        return new FactEntry<>(query, new FactResult<>(state,
+                state == FactState.VALUE, candidates, List.of(), List.of()));
+    }
+
+    private static <T extends FactValue> FactEntry<T> candidateEntry(FactQuery<T> query,
+                                                                     FactValue value, SourceAttempt source) {
+        return new FactEntry<>(query, new FactResult<>(FactState.VALUE, true,
+                List.of(candidateFor(query, value, source)), List.of(), List.of()));
+    }
+
+    private static <T extends FactValue> ValueCandidate<T> candidateFor(FactQuery<T> query,
+                                                                        FactValue value, SourceAttempt source) {
+        T typedValue = query.valueClass().cast(value);
+        CandidateEvidence evidence = new CandidateEvidence(query.factKind(),
+                EvidenceMethod.forQuery(source.providerAttempt().kind(), query), source,
+                new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(16), UInt64.fromBits(4)), List.of());
+        return new ValueCandidate<>(typedValue, VerificationLevel.SINGLE_SOURCE, true, List.of(evidence));
+    }
+
+    private static void assertRejectedDetail(ExtractionOutcome<?> outcome, String detail) {
+        ExtractionOutcome.Rejected<?> rejected = assertInstanceOf(ExtractionOutcome.Rejected.class, outcome,
+                () -> outcomeText(outcome));
+        assertEquals(detail, rejected.failure().detailCode().value());
+    }
+
+    private static SyntheticPreparedImage syntheticImage(byte[] bytes,
+                                                         PreparedResourcesAccess.ReadFaultKind faultKind) {
+        return syntheticImage(bytes, faultKind, false);
+    }
+
+    private static SyntheticPreparedImage syntheticImage(byte[] bytes,
+                                                         PreparedResourcesAccess.ReadFaultKind faultKind, boolean outOfMemory) {
+        ArtifactSource root = byteSource(bytes);
+        PreparedResources owner = PreparedResourcesAccess.create(List.of(new ResourceAttempt(root,
+                        SourceKind.ARM64_IMAGE, SourceState.READY, new StableCode("resource.ready"),
+                        UInt64.fromBits(0), UInt64.fromBits(bytes.length), null)), bytes.length,
+                (offset, length) -> {
+                    if (outOfMemory && offset == 64L) throw new OutOfMemoryError("injected prepared allocation");
+                    if (faultKind != null && offset == 64L)
+                        throw new UncheckedIOException(new PreparedResourcesAccess.ReadFault(faultKind,
+                                new IOException("injected prepared image fault")));
+                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
+                            .slice().asReadOnlyBuffer());
+                }, List.of());
+        ResourceOrigin origin = new ResourceOrigin(root, SourceKind.ARM64_IMAGE,
+                DetectedFormat.ARM64_IMAGE, UInt64.fromBits(0), UInt64.fromBits(bytes.length), List.of(),
+                List.of(new CoordinateMapping.Exact(UInt64.fromBits(0), UInt64.fromBits(0),
+                        UInt64.fromBits(bytes.length))));
+        Arm64Image image = PreparedResourcesAccess.addArm64Image(owner, origin, bytes.length,
+                UInt64.fromBits(bytes.length), Endianness.LITTLE, 0);
+        return new SyntheticPreparedImage(owner, image);
+    }
+
+    private static SyntheticPreparedImage syntheticConvertedReadFaultImage(byte[] bytes) throws IOException {
+        ArtifactSource root = compressedRawImageSource(bytes, false);
+        long rootSize = sourceSize(root);
+        PreparedResources owner = PreparedResourcesAccess.create(List.of(new ResourceAttempt(root,
+                        SourceKind.ARM64_IMAGE, SourceState.READY, new StableCode("resource.ready"),
+                        UInt64.fromBits(0), UInt64.fromBits(rootSize), null)), rootSize,
+                (offset, length) -> {
+                    if (offset == 64L) throw new UncheckedIOException(new PreparedResourcesAccess.ReadFault(
+                            PreparedResourcesAccess.ReadFaultKind.READ, new IOException("converted read fault")));
+                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
+                            .slice().asReadOnlyBuffer());
+                }, List.of());
+        ResourceOrigin origin = new ResourceOrigin(root, SourceKind.ARM64_IMAGE, DetectedFormat.GZIP,
+                UInt64.fromBits(0), UInt64.fromBits(rootSize), List.of(new ArtifactConversionStep(
+                ArtifactConversionOperation.GZIP_DECOMPRESS, UInt64.fromBits(0),
+                UInt64.fromBits(rootSize), DetectedFormat.ARM64_IMAGE, UInt64.fromBits(bytes.length))),
+                List.of(new CoordinateMapping.ContainerRangeOnly(UInt64.fromBits(0), UInt64.fromBits(rootSize))));
+        Arm64Image image = PreparedResourcesAccess.addArm64Image(owner, origin, bytes.length,
+                UInt64.fromBits(bytes.length), Endianness.LITTLE, 0);
+        return new SyntheticPreparedImage(owner, image);
+    }
+
+    private static boolean validPrepared(ProviderReport report, AnalysisRequest request, FactReport dependencies,
+                                         Arm64Image image, long rootSize, UInt64 textImageOffset) {
+        return io.github.nickji2019.kernelsymbolextractor.api.internal.PreparedStaticDataReportValidator
+                .validPreparedProvider(request, report, dependencies, image, rootSize, textImageOffset);
+    }
+
+    private static boolean validPrepared(ProviderReport report, AnalysisRequest request, FactReport dependencies,
+                                         Arm64Image image, long rootSize) {
+        return validPrepared(report, request, dependencies, image, rootSize, UInt64.fromBits(0));
+    }
+
+    private static ProviderReport withTerminal(ProviderReport report, ProviderTerminalState terminal) {
+        return new ProviderReport(report.kind(), terminal, report.reasonCode(), report.producer(),
+                report.diagnostics(), report.sources());
+    }
+
+    private static ProviderReport withSource(ProviderReport report, SourceReport source) {
+        return new ProviderReport(report.kind(), report.terminal(), report.reasonCode(), report.producer(),
+                report.diagnostics(), List.of(source));
+    }
+
+    private static SourceReport cloneSource(SourceReport source, List<ProviderObservation> observations) {
+        return new SourceReport(source.sourceKind(), source.detectedFormat(), source.state(),
+                source.sourceByteCount(), source.reasonCode(), source.conversionSteps(), observations);
+    }
+
+    private static FactReport dependenciesWithSiblingState(AnalysisRequest request,
+                                                           FactQuery<?> badDependency, FactState state) {
+        FactQuery.StructLayout goodLayout = (FactQuery.StructLayout) request.queries().get(0);
+        FactQuery.StructLayout badLayout = (FactQuery.StructLayout) request.queries().get(1);
+        FactQuery.SymbolLookup goodSymbol = (FactQuery.SymbolLookup) request.queries().get(2);
+        FactQuery.SymbolLookup badSymbol = (FactQuery.SymbolLookup) request.queries().get(3);
+        FactQuery<?> goodSibling = badDependency.equals(badLayout) ? goodLayout : goodSymbol;
+        ProviderKind kind = badDependency instanceof FactQuery.StructLayout
+                ? ProviderKind.BTF : ProviderKind.SYMBOL;
+        SourceKind sourceKind = kind == ProviderKind.BTF ? SourceKind.RAW_BTF : SourceKind.SYSTEM_MAP;
+        DetectedFormat format = kind == ProviderKind.BTF ? DetectedFormat.RAW_BTF : DetectedFormat.SYMBOL_TEXT;
+        ArrayList<ProviderFactReport> selectedReports = new ArrayList<>();
+        if (state == FactState.CONFLICT) {
+            selectedReports.add(siblingDependencyReport(request, kind, sourceKind, format, badDependency,
+                    goodSibling, false));
+            selectedReports.add(siblingDependencyReport(request, kind, sourceKind, format, badDependency,
+                    goodSibling, true));
+        } else if (state == FactState.INVALID || state == FactState.FAILED) {
+            selectedReports.add(failedDependencyReport(request, kind, sourceKind, format, badDependency, state));
+            selectedReports.add(siblingDependencyReport(request, kind, sourceKind, format, goodSibling,
+                    goodSibling, false));
+        } else {
+            selectedReports.add(nonCandidateDependencyReport(request, kind, sourceKind, format,
+                    badDependency, goodSibling));
+        }
+        FactQuery<?> otherGood = kind == ProviderKind.BTF ? goodSymbol : goodLayout;
+        ProviderFactReport companion = siblingDependencyReport(request,
+                kind == ProviderKind.BTF ? ProviderKind.SYMBOL : ProviderKind.BTF,
+                kind == ProviderKind.BTF ? SourceKind.SYSTEM_MAP : SourceKind.RAW_BTF,
+                kind == ProviderKind.BTF ? DetectedFormat.SYMBOL_TEXT : DetectedFormat.RAW_BTF,
+                otherGood, otherGood, false);
+        selectedReports.add(companion);
+        return CombinedFactReport.merge(request, PRODUCER, selectedReports);
+    }
+
+    private static ProviderFactReport siblingDependencyReport(AnalysisRequest request, ProviderKind kind,
+                                                              SourceKind sourceKind, DetectedFormat format, FactQuery<?> primary, FactQuery<?> goodSibling,
+                                                              boolean alternate) {
+        return EngineFactReportFixtures.report(request, PRODUCER, kind, sourceKind, format,
+                UInt64.fromBits(256), query -> query.equals(primary) || query.equals(goodSibling), query -> {
+                    if (query.equals(goodSibling)) return valueForDependency(query, 64, 1);
+                    if (!query.equals(primary)) return null;
+                    return valueForDependency(query, alternate ? 65 : 64,
+                            alternate ? 2 : 1);
+                });
+    }
+
+    private static ProviderFactReport nonCandidateDependencyReport(AnalysisRequest request, ProviderKind kind,
+                                                                   SourceKind sourceKind, DetectedFormat format, FactQuery<?> nonCandidate,
+                                                                   FactQuery<?> goodSibling) {
+        return EngineFactReportFixtures.report(request, PRODUCER, kind, sourceKind, format,
+                UInt64.fromBits(256), query -> query.equals(nonCandidate) || query.equals(goodSibling),
+                query -> query.equals(goodSibling) ? valueForDependency(query, 64, 1) : null);
+    }
+
+    private static FactValue valueForDependency(FactQuery<?> query, long address, long size) {
+        if (query instanceof FactQuery.StructLayout layout)
+            return new FactValue.StructLayoutValue(new LayoutType.StructType(layout.typeName(),
+                    UInt64.fromBits(size), List.of(new LayoutMember("byte", UInt64.fromBits(0), 0,
+                    new LayoutType.IntegerType(8, false)))));
+        if (query instanceof FactQuery.SymbolLookup symbol)
+            return new FactValue.AddressValue(UInt64.fromBits(address), symbol.addressSpace());
+        return null;
+    }
+
+    private static FactResult<?> resultFor(FactReport report, FactQuery<?> query) {
+        if (query instanceof FactQuery.StructLayout layout) return report.result(layout);
+        if (query instanceof FactQuery.SymbolLookup symbol) return report.result(symbol);
+        throw new IllegalArgumentException("unexpected dependency query");
+    }
+
+    private static ProviderFactReport failedDependencyReport(AnalysisRequest request, ProviderKind kind,
+                                                             SourceKind sourceKind, DetectedFormat format, FactQuery<?> target, FactState state) {
+        ProviderAttempt provider = new ProviderAttempt(kind, ProviderTerminalState.FAILED,
+                new StableCode("fixture.dependency_failed"), PRODUCER, List.of());
+        SourceAttempt source = new SourceAttempt(target.scope(), sourceKind, format, SourceState.READY,
+                new StableCode("fixture.source_ready"), UInt64.fromBits(256), provider);
+        ArrayList<FactEntry<?>> entries = new ArrayList<>();
+        for (FactQuery<?> query : request.queries()) {
+            if (!query.equals(target)) {
+                entries.add(unsupportedEntry(query));
+                continue;
+            }
+            FactAttempt.FromSource failed = new FactAttempt.FromSource(query, source,
+                    FactAttempt.State.FAILED, new StableCode("fixture.dependency_failed"));
+            List<StableCode> diagnostics = state == FactState.INVALID
+                    ? List.of(new StableCode("fixture.dependency_invalid")) : List.of();
+            entries.add(failedOrInvalidEntry(query, state, failed, diagnostics));
+        }
+        return new ProviderFactReport(request, PRODUCER, kind, entries, List.of(source), provider);
+    }
+
+    private static FactReport dependenciesWithState(AnalysisRequest request,
+                                                    FactQuery<?> target, FactState state) {
+        FactQuery.StructLayout layout = (FactQuery.StructLayout) request.queries().get(0);
+        FactQuery.SymbolLookup symbol = (FactQuery.SymbolLookup) request.queries().get(1);
+        LayoutType.StructType layoutValue = new LayoutType.StructType("small", UInt64.fromBits(1),
+                List.of(new LayoutMember("byte", UInt64.fromBits(0), 0,
+                        new LayoutType.IntegerType(8, false))));
+        FactValue.AddressValue symbolValue = new FactValue.AddressValue(UInt64.fromBits(64),
+                AddressSpace.TEXT_RELATIVE);
+        if (state == FactState.CONFLICT) {
+            FactQuery<?> other = target.equals(layout) ? symbol : layout;
+            ProviderKind kind = target.equals(layout) ? ProviderKind.BTF : ProviderKind.SYMBOL;
+            SourceKind sourceKind = target.equals(layout) ? SourceKind.RAW_BTF : SourceKind.SYSTEM_MAP;
+            DetectedFormat format = target.equals(layout) ? DetectedFormat.RAW_BTF : DetectedFormat.SYMBOL_TEXT;
+            ProviderFactReport first = EngineFactReportFixtures.report(request, PRODUCER, kind,
+                    sourceKind, format, UInt64.fromBits(256), query -> query.equals(target), query ->
+                            !query.equals(target) ? null : query.equals(layout)
+                                    ? new FactValue.StructLayoutValue(layoutValue) : symbolValue);
+            ProviderFactReport second = EngineFactReportFixtures.report(request, PRODUCER, kind,
+                    sourceKind, format, UInt64.fromBits(256), query -> query.equals(target), query ->
+                            !query.equals(target) ? null : query.equals(layout)
+                                    ? new FactValue.StructLayoutValue(new LayoutType.StructType(
+                                    "small", UInt64.fromBits(2), layoutValue.members()))
+                                    : new FactValue.AddressValue(UInt64.fromBits(65), AddressSpace.TEXT_RELATIVE));
+            ProviderFactReport otherReport = EngineFactReportFixtures.report(request, PRODUCER,
+                    target.equals(layout) ? ProviderKind.SYMBOL : ProviderKind.BTF,
+                    target.equals(layout) ? SourceKind.SYSTEM_MAP : SourceKind.RAW_BTF,
+                    target.equals(layout) ? DetectedFormat.SYMBOL_TEXT : DetectedFormat.RAW_BTF,
+                    UInt64.fromBits(256), query -> query.equals(other), query -> !query.equals(other) ? null
+                            : query.equals(layout) ? new FactValue.StructLayoutValue(layoutValue) : symbolValue);
+            return CombinedFactReport.merge(request, PRODUCER, List.of(first, second, otherReport));
+        }
+
+        ProviderFactReport selected;
+        if (state == FactState.INVALID || state == FactState.FAILED) {
+            ProviderKind kind = target.equals(layout) ? ProviderKind.BTF : ProviderKind.SYMBOL;
+            SourceKind sourceKind = target.equals(layout) ? SourceKind.RAW_BTF : SourceKind.SYSTEM_MAP;
+            DetectedFormat format = target.equals(layout) ? DetectedFormat.RAW_BTF : DetectedFormat.SYMBOL_TEXT;
+            ProviderAttempt provider = new ProviderAttempt(kind, ProviderTerminalState.FAILED,
+                    new StableCode("fixture.dependency_failed"), PRODUCER, List.of());
+            SourceAttempt dependencySource = new SourceAttempt(target.scope(), sourceKind, format,
+                    SourceState.READY, new StableCode("fixture.source_ready"), UInt64.fromBits(256), provider);
+            ArrayList<FactEntry<?>> entries = new ArrayList<>();
+            for (FactQuery<?> query : request.queries()) {
+                if (!query.equals(target)) {
+                    entries.add(unsupportedEntry(query));
+                    continue;
+                }
+                FactAttempt.FromSource attempt = new FactAttempt.FromSource(query, dependencySource,
+                        FactAttempt.State.FAILED, new StableCode("fixture.dependency_failed"));
+                List<StableCode> diagnostics = state == FactState.INVALID
+                        ? List.of(new StableCode("fixture.dependency_invalid")) : List.of();
+                entries.add(failedOrInvalidEntry(query, state, attempt, diagnostics));
+            }
+            selected = new ProviderFactReport(request, PRODUCER, kind, entries,
+                    List.of(dependencySource), provider);
+        } else {
+            ProviderKind kind = target.equals(layout) ? ProviderKind.BTF : ProviderKind.SYMBOL;
+            SourceKind sourceKind = target.equals(layout) ? SourceKind.RAW_BTF : SourceKind.SYSTEM_MAP;
+            DetectedFormat format = target.equals(layout) ? DetectedFormat.RAW_BTF : DetectedFormat.SYMBOL_TEXT;
+            selected = EngineFactReportFixtures.report(request, PRODUCER, kind, sourceKind, format,
+                    UInt64.fromBits(256), query -> query.equals(target), query -> null);
+        }
+        FactQuery<?> other = target.equals(layout) ? symbol : layout;
+        ProviderKind otherKind = target.equals(layout) ? ProviderKind.SYMBOL : ProviderKind.BTF;
+        SourceKind otherSourceKind = target.equals(layout) ? SourceKind.SYSTEM_MAP : SourceKind.RAW_BTF;
+        DetectedFormat otherFormat = target.equals(layout) ? DetectedFormat.SYMBOL_TEXT : DetectedFormat.RAW_BTF;
+        ProviderFactReport companion = EngineFactReportFixtures.report(request, PRODUCER, otherKind,
+                otherSourceKind, otherFormat, UInt64.fromBits(256), query -> query.equals(other),
+                query -> query.equals(other) ? query.equals(layout)
+                        ? new FactValue.StructLayoutValue(layoutValue) : symbolValue : null);
+        return CombinedFactReport.merge(request, PRODUCER, List.of(selected, companion));
+    }
+
+    private static <T extends FactValue> FactEntry<T> unsupportedEntry(FactQuery<T> query) {
+        return new FactEntry<>(query, new FactResult<>(FactState.UNSUPPORTED, false,
+                List.of(), List.of(), List.of()));
+    }
+
+    private static <T extends FactValue> FactEntry<T> failedOrInvalidEntry(FactQuery<T> query, FactState state,
+                                                                           FactAttempt attempt, List<StableCode> diagnostics) {
+        return new FactEntry<>(query, new FactResult<>(state, false, List.of(), List.of(attempt), diagnostics));
+    }
+
+    private static byte[] imageBytes(int length, int objectByte) {
+        byte[] image = new byte[length];
+        System.arraycopy("ARMd".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, image, 56, 4);
+        ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).putLong(16, length);
+        image[64] = (byte) objectByte;
+        return image;
+    }
+
+    private static ArtifactSource byteSource(byte[] bytes) {
+        return () -> new ArtifactSource.ReadLease() {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
+                return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
+                        .slice().asReadOnlyBuffer());
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    private static ArtifactSource faultingImageSource(byte[] bytes, String fault) {
+        return faultingImageSource(bytes, fault, new AtomicInteger(), new AtomicInteger(), new ArrayList<>());
+    }
+
+    private static ArtifactSource faultingImageSource(byte[] bytes, String fault,
+                                                      AtomicInteger opens, AtomicInteger closes, List<Long> offsets) {
+        return () -> new ArtifactSource.ReadLease() {
+            {
+                opens.incrementAndGet();
+            }
+
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) throws IOException {
+                offsets.add(offset);
+                if (offset == 64) {
+                    if (fault.equals("read")) throw new IOException("read fault");
+                    if (fault.equals("denied")) throw new java.nio.file.AccessDeniedException("denied");
+                    if (fault.equals("security")) throw new SecurityException("denied");
+                    return ByteChunk.copyOf(ByteBuffer.allocate(0).asReadOnlyBuffer());
+                }
+                return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
+                        .slice().asReadOnlyBuffer());
+            }
+
+            @Override
+            public void close() {
+                closes.incrementAndGet();
+            }
+        };
+    }
+
+    private static ArtifactSource rawBootSource(byte[] image) {
+        return rawBootSource(image, 4);
+    }
+
+    private static ArtifactSource rawBootSource(byte[] image, int version) {
+        byte[] boot = new byte[4096 + image.length];
+        System.arraycopy("ANDROID!".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, boot, 0, 8);
+        ByteBuffer.wrap(boot).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(8, image.length).putInt(20, 1580).putInt(40, version);
+        System.arraycopy(image, 0, boot, 4096, image.length);
+        return byteSource(boot);
+    }
+
+    private static void assertSourceContractFailure(ExtractionOutcome<?> outcome) {
+        assertInstanceOf(ExtractionOutcome.Failed.class, outcome, () -> outcomeText(outcome));
+        ExtractionOutcome.Failed<?> failed = (ExtractionOutcome.Failed<?>) outcome;
+        assertEquals(FailureStage.COORDINATION, failed.stage());
+        assertEquals("input.source_contract", failed.failure().detailCode().value());
+    }
+
+    private static InputFailed injected(String code) {
+        return new InputFailed(new StableCode(code));
+    }
+
+    private static void assertFailureStage(FailureStage expected, ExtractionOutcome<?> outcome) {
+        assertInstanceOf(ExtractionOutcome.Failed.class, outcome, () -> outcomeText(outcome));
+        assertEquals(expected, ((ExtractionOutcome.Failed<?>) outcome).stage());
+    }
+
+    private static <I> KernelEvidenceProvider<I> provider(ProviderKind kind, ArtifactSource source,
+                                                          ProbeSpec probe, FactValue value, SourceKind sourceKind, DetectedFormat format) {
+        return provider(kind, source, probe, value, sourceKind, format, PAYLOAD_SIZE + 4096L);
+    }
+
+    private static <I> KernelEvidenceProvider<I> provider(ProviderKind kind, ArtifactSource source,
+                                                          ProbeSpec probe, FactValue value, SourceKind sourceKind, DetectedFormat format, long sourceSize) {
+        return new KernelEvidenceProvider<>() {
+            @Override
+            public ProviderKind kind() {
+                return kind;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> query, I input) {
+                return queryMatches(query, probe);
+            }
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, I input) {
+                return new ExtractionOutcome.Completed<>(EngineFactReportFixtures.report(request, PRODUCER,
+                        kind, sourceKind, format, UInt64.fromBits(sourceSize),
+                        query -> queryMatches(query, probe) && policyMinimum(query) == 1,
+                        query -> queryMatches(query, probe) && policyMinimum(query) == 1 ? value : null));
+            }
+        };
+    }
+
+    private static int policyMinimum(FactQuery<?> query) {
+        VerificationPolicy policy;
+        if (query instanceof FactQuery.StructLayout item) policy = item.verification();
+        else if (query instanceof FactQuery.SymbolLookup item) policy = item.verification();
+        else if (query instanceof FactQuery.InitializedObject item) policy = item.verification();
+        else return 1;
+        return policy instanceof VerificationPolicy.RequireIndependentFamilies families
+                ? families.minimum() : ((VerificationPolicy.AllowIndependentRecipes) policy).minimum();
+    }
+
+    private static boolean queryMatches(FactQuery<?> query, ProbeSpec probe) {
+        if (probe instanceof ProbeSpec.BtfStructLayout layout)
+            return query instanceof FactQuery.StructLayout fact && fact.typeName().equals(layout.typeName());
+        if (probe instanceof ProbeSpec.SymbolAddress symbol)
+            return query instanceof FactQuery.SymbolLookup fact && fact.symbolName().equals(symbol.symbolName())
+                    && fact.addressSpace() == symbol.requestedSpace();
+        return false;
+    }
+
+    private static String outcomeText(ExtractionOutcome<?> outcome) {
+        if (outcome instanceof ExtractionOutcome.Rejected<?> rejected)
+            return "Rejected " + rejected.stage() + " " + rejected.failure().detailCode().value();
+        if (outcome instanceof ExtractionOutcome.Failed<?> failed)
+            return "Failed " + failed.stage() + " " + failed.failure().detailCode().value();
+        if (outcome instanceof ExtractionOutcome.Cancelled<?> cancelled)
+            return "Cancelled " + cancelled.reason();
+        return outcome.toString();
+    }
+
+    private static ArtifactSource largeBootSource(long size) {
+        AtomicInteger closes = new AtomicInteger();
+        return () -> new ArtifactSource.ReadLease() {
+            @Override
+            public long size() {
+                return size;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
+                if (offset < 0 || length < 1 || offset > size || length > size - offset)
+                    throw new IllegalArgumentException("range");
+                byte[] bytes = new byte[length];
+                if (offset == 0 && length >= 44) {
+                    System.arraycopy("ANDROID!".getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+                            0, bytes, 0, 8);
+                    ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                            .putInt(8, (int) PAYLOAD_SIZE).putInt(20, 1580).putInt(40, 4);
+                } else if (offset == 4096 && length >= 64) {
+                    System.arraycopy("ARMd".getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+                            0, bytes, 56, 4);
+                    ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putLong(16, PAYLOAD_SIZE);
+                }
+                return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
+            }
+
+            @Override
+            public void close() {
+                closes.incrementAndGet();
+            }
+        };
+    }
+
+    private static ArtifactSource compressedBootSource(boolean failRead, boolean contractFailure)
+            throws IOException {
+        return compressedBootSource(false, failRead, contractFailure);
+    }
+
+    private static ArtifactSource compressedRawImageSource(byte[] image, boolean lz4) throws IOException {
+        byte[] payload;
+        if (lz4) {
+            ByteArrayOutputStream frame = new ByteArrayOutputStream();
+            frame.write(new byte[]{2, 0x21, 0x4c, 0x18});
+            ByteArrayOutputStream literalBlock = new ByteArrayOutputStream();
+            literalBlock.write(0xf0);
+            literalBlock.write(image.length - 15);
+            literalBlock.write(image);
+            byte[] encodedBlock = literalBlock.toByteArray();
+            writeLittleEndianInt(frame, encodedBlock.length);
+            frame.write(encodedBlock);
+            writeLittleEndianInt(frame, 0);
+            payload = frame.toByteArray();
+        } else {
+            ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+            try (GZIPOutputStream gzip = new GZIPOutputStream(compressed)) {
+                gzip.write(image);
+            }
+            payload = compressed.toByteArray();
+            try (GZIPInputStream decoded = new GZIPInputStream(new ByteArrayInputStream(payload))) {
+                assertArrayEquals(image, decoded.readAllBytes());
+            }
+        }
+        return byteSource(payload);
+    }
+
+    private static ArtifactSource compressedBootSource(boolean lz4) throws IOException {
+        return compressedBootSource(lz4, false, false);
+    }
+
+    private static ArtifactSource compressedBootSource(boolean lz4, boolean failRead, boolean contractFailure)
+            throws IOException {
+        byte[] image = new byte[256];
+        System.arraycopy("ARMd".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, image, 56, 4);
+        ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).putLong(16, image.length);
+        byte[] payload;
+        if (lz4) {
+            ByteArrayOutputStream frame = new ByteArrayOutputStream();
+            frame.write(new byte[]{2, 0x21, 0x4c, 0x18});
+            ByteArrayOutputStream literalBlock = new ByteArrayOutputStream();
+            literalBlock.write(0xf0);
+            literalBlock.write(image.length - 15);
+            literalBlock.write(image);
+            byte[] encodedBlock = literalBlock.toByteArray();
+            writeLittleEndianInt(frame, encodedBlock.length);
+            frame.write(encodedBlock);
+            writeLittleEndianInt(frame, 0);
+            payload = frame.toByteArray();
+        } else {
+            ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+            try (GZIPOutputStream gzip = new GZIPOutputStream(compressed)) {
+                gzip.write(image);
+            }
+            payload = compressed.toByteArray();
+            try (GZIPInputStream decoded = new GZIPInputStream(new ByteArrayInputStream(payload))) {
+                assertArrayEquals(image, decoded.readAllBytes());
+            }
+        }
+        byte[] boot = new byte[4096 + payload.length];
+        System.arraycopy("ANDROID!".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, boot, 0, 8);
+        ByteBuffer.wrap(boot).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(8, payload.length).putInt(20, 1580).putInt(40, 4);
+        System.arraycopy(payload, 0, boot, 4096, payload.length);
+        return () -> new ArtifactSource.ReadLease() {
+            @Override
+            public long size() {
+                return boot.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) throws IOException {
+                if (failRead && offset == 4096) {
+                    if (contractFailure) throw new IllegalStateException("source contract");
+                    throw new IOException("source read");
+                }
+                return ByteChunk.copyOf(ByteBuffer.wrap(boot, Math.toIntExact(offset), length)
+                        .slice().asReadOnlyBuffer());
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    private static void writeLittleEndianInt(ByteArrayOutputStream output, int value) {
+        output.write(value & 0xff);
+        output.write((value >>> 8) & 0xff);
+        output.write((value >>> 16) & 0xff);
+        output.write((value >>> 24) & 0xff);
+    }
+
+    private static long sourceSize(ArtifactSource source) throws IOException {
+        try (ArtifactSource.ReadLease lease = source.openRead()) {
+            return lease.size();
+        }
+    }
+
+    @Test
+    void preparedStaticDataDirectFacadeUsesImageAndLeavesMixedModuleUnsupported() throws Exception {
         AnalysisRequest dependencyRequest = objectRequest("init_small", "small");
         FactQuery.InitializedObject imageObject = (FactQuery.InitializedObject)
                 dependencyRequest.queries().get(2);
@@ -174,7 +758,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    @Test void preparedStaticDataIgnoresMissingAndConflictingModuleCompanionFacts() throws Exception {
+    @Test
+    void preparedStaticDataIgnoresMissingAndConflictingModuleCompanionFacts() throws Exception {
         VerificationPolicy policy = new VerificationPolicy.RequireIndependentFamilies(1);
         FactScope imageScope = FactScope.kernelImage();
         FactScope moduleScope = FactScope.kernelModule("sample");
@@ -230,7 +815,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    @Test void preparedStaticDataKeepsSameObjectQueriesWithDifferentPoliciesIsolated() throws Exception {
+    @Test
+    void preparedStaticDataKeepsSameObjectQueriesWithDifferentPoliciesIsolated() throws Exception {
         VerificationPolicy oneFamily = new VerificationPolicy.RequireIndependentFamilies(1);
         VerificationPolicy twoFamilies = new VerificationPolicy.RequireIndependentFamilies(2);
         FactQuery.InitializedObject first = FactQuery.initializedObject("init_small", "small", oneFamily);
@@ -310,7 +896,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    @Test void preparedStaticDataProjectsTwoUsableSameNamePoliciesByTypedHandle() throws Exception {
+    @Test
+    void preparedStaticDataProjectsTwoUsableSameNamePoliciesByTypedHandle() throws Exception {
         VerificationPolicy policyA = new VerificationPolicy.RequireIndependentFamilies(1);
         VerificationPolicy policyB = new VerificationPolicy.RequireIndependentFamilies(2);
         FactQuery.InitializedObject objectA = FactQuery.initializedObject("init_same", "small", policyA);
@@ -367,7 +954,7 @@ final class StaticDataStreamingScaleTest {
                 assertEquals(different ? 2L : sizeA, sizeB);
                 if (!different)
                     assertEquals(resultA.candidates().get(0).value(), resultB.candidates().get(0).value());
-                else assertFalse(resultA.candidates().get(0).value().equals(resultB.candidates().get(0).value()));
+                else assertNotEquals(resultA.candidates().get(0).value(), resultB.candidates().get(0).value());
             }
         }
 
@@ -406,8 +993,8 @@ final class StaticDataStreamingScaleTest {
         try (PreparedResources owner = prepared.resources()) {
             Arm64Image image = (Arm64Image) owner.resources().get(0);
             for (var testCase : List.of(
-                    new Object[] { conflictDependencies, FactState.CONFLICT },
-                    new Object[] { failedDependencies, FactState.FAILED })) {
+                    new Object[]{conflictDependencies, FactState.CONFLICT},
+                    new Object[]{failedDependencies, FactState.FAILED})) {
                 FactReport dependencies = (FactReport) testCase[0];
                 FactState expected = (FactState) testCase[1];
                 ExtractionOutcome<ProviderFactReport> outcome = KernelExtractors.extractStaticData(
@@ -423,7 +1010,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    @Test void preparedStaticDataBorrowKeepsOwnerAliveUntilProjectionCompletes() throws Exception {
+    @Test
+    void preparedStaticDataBorrowKeepsOwnerAliveUntilProjectionCompletes() throws Exception {
         AnalysisRequest request = objectRequest("init_small", "small");
         byte[] bytes = imageBytes(256, 0x5a);
         ArtifactSource dependencySource = byteSource(bytes);
@@ -438,7 +1026,7 @@ final class StaticDataStreamingScaleTest {
                 SourceKind.SYSTEM_MAP, DetectedFormat.SYMBOL_TEXT, bytes.length);
         FactReport dependencies = ((ExtractionOutcome.Completed<CombinedFactReport>) KernelExtractors.merge(
                 request, List.of(((ExtractionOutcome.Completed<ProviderFactReport>) btf.extract(request,
-                        new BtfInput.Raw(dependencySource, BtfTarget.AARCH64_LE))).report(),
+                                new BtfInput.Raw(dependencySource, BtfTarget.AARCH64_LE))).report(),
                         ((ExtractionOutcome.Completed<ProviderFactReport>) symbols.extract(request,
                                 new SymbolInput.SystemMap(dependencySource))).report()))).report();
 
@@ -446,8 +1034,8 @@ final class StaticDataStreamingScaleTest {
         CountDownLatch releaseRead = new CountDownLatch(1);
         ArtifactSource root = byteSource(bytes);
         PreparedResources owner = PreparedResourcesAccess.create(List.of(new ResourceAttempt(root,
-                SourceKind.ARM64_IMAGE, SourceState.READY, new StableCode("resource.ready"),
-                UInt64.fromBits(0), UInt64.fromBits(bytes.length), null)), bytes.length,
+                        SourceKind.ARM64_IMAGE, SourceState.READY, new StableCode("resource.ready"),
+                        UInt64.fromBits(0), UInt64.fromBits(bytes.length), null)), bytes.length,
                 (offset, length) -> {
                     if (offset == 64L) {
                         readEntered.countDown();
@@ -471,8 +1059,11 @@ final class StaticDataStreamingScaleTest {
         AtomicReference<ExtractionOutcome<ProviderFactReport>> result = new AtomicReference<>();
         AtomicReference<Throwable> threadFailure = new AtomicReference<>();
         Thread extraction = new Thread(() -> {
-            try { result.set(KernelExtractors.extractStaticData(request, image, dependencies, UInt64.fromBits(0))); }
-            catch (Throwable failure) { threadFailure.set(failure); }
+            try {
+                result.set(KernelExtractors.extractStaticData(request, image, dependencies, UInt64.fromBits(0)));
+            } catch (Throwable failure) {
+                threadFailure.set(failure);
+            }
         }, "prepared-static-data-call");
         var closer = new PreparedCloseProbe(owner);
         extraction.start();
@@ -494,42 +1085,8 @@ final class StaticDataStreamingScaleTest {
                 .report().result(object).state());
     }
 
-    private static ProviderFactReport policyDependencyReport(AnalysisRequest request, ProviderKind kind,
-            SourceKind sourceKind, DetectedFormat format,
-            java.util.function.Function<FactQuery<?>, FactValue> valueFor) {
-        ProviderAttempt provider = new ProviderAttempt(kind, ProviderTerminalState.COMPLETED,
-                new StableCode("fixture.provider_completed"), PRODUCER, List.of());
-        SourceAttempt source = new SourceAttempt(FactScope.kernelImage(), sourceKind, format,
-                SourceState.READY, new StableCode("fixture.source_ready"), UInt64.fromBits(256), provider);
-        ArrayList<FactEntry<?>> entries = new ArrayList<>();
-        for (FactQuery<?> query : request.queries()) {
-            FactValue value = valueFor.apply(query);
-            if (value == null) {
-                entries.add(unsupportedEntry(query));
-                continue;
-            }
-            entries.add(policyCandidateEntry(query, value, source, kind));
-        }
-        return new ProviderFactReport(request, PRODUCER, kind, entries, List.of(source), provider);
-    }
-
-    private static <T extends FactValue> FactEntry<T> policyCandidateEntry(FactQuery<T> query,
-            FactValue value, SourceAttempt source, ProviderKind kind) {
-        T typed = query.valueClass().cast(value);
-        CandidateEvidence evidence = new CandidateEvidence(query.factKind(),
-                EvidenceMethod.forQuery(kind, query), source,
-                new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(16), UInt64.fromBits(4)), List.of());
-        VerificationPolicy verification = query instanceof FactQuery.StructLayout layout
-                ? layout.verification() : ((FactQuery.SymbolLookup) query).verification();
-        boolean singleSatisfies = verification instanceof VerificationPolicy.RequireIndependentFamilies policy
-                && policy.minimum() == 1;
-        ValueCandidate<T> candidate = new ValueCandidate<>(typed, VerificationLevel.SINGLE_SOURCE,
-                singleSatisfies, List.of(evidence));
-        return new FactEntry<>(query, new FactResult<>(FactState.VALUE, true,
-                List.of(candidate), List.of(), List.of()));
-    }
-
-    @Test void preparedStaticDataRejectsUnsupportedAndUnboundDependencyRequests() throws Exception {
+    @Test
+    void preparedStaticDataRejectsUnsupportedAndUnboundDependencyRequests() throws Exception {
         AnalysisRequest dependenciesRequest = objectRequest("init_small", "small");
         FactQuery.InitializedObject imageObject = (FactQuery.InitializedObject)
                 dependenciesRequest.queries().get(2);
@@ -601,77 +1158,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    private static ProviderFactReport scopedDependencyReport(AnalysisRequest request, ProviderKind kind,
-            SourceKind sourceKind, DetectedFormat format, FactQuery<?> imageQuery, FactValue imageValue,
-            FactQuery<?> moduleQuery, List<? extends FactValue> moduleValues) {
-        ProviderAttempt attempt = new ProviderAttempt(kind, ProviderTerminalState.COMPLETED,
-                new StableCode("fixture.provider_completed"), PRODUCER, List.of());
-        SourceAttempt imageSource = new SourceAttempt(imageQuery.scope(), sourceKind, format,
-                SourceState.READY, new StableCode("fixture.source_ready"), UInt64.fromBits(256), attempt);
-        SourceAttempt moduleSource = new SourceAttempt(moduleQuery.scope(), sourceKind, format,
-                SourceState.READY, new StableCode("fixture.source_ready"), UInt64.fromBits(256), attempt);
-        ArrayList<SourceAttempt> sources = new ArrayList<>(List.of(imageSource, moduleSource));
-        ArrayList<FactEntry<?>> entries = new ArrayList<>(request.queries().size());
-        for (FactQuery<?> query : request.queries()) {
-            if (query.equals(imageQuery)) entries.add(candidateEntry(query, imageValue, imageSource));
-            else if (query.equals(moduleQuery)) {
-                if (moduleValues.isEmpty()) entries.add(unavailableEntry(moduleQuery, moduleSource));
-                else entries.add(candidateValuesEntry(moduleQuery, moduleValues, moduleSource,
-                        sourceKind, format, attempt, sources));
-            } else entries.add(unsupportedEntry(query));
-        }
-        return new ProviderFactReport(request, PRODUCER, kind, entries, sources, attempt);
-    }
-
-    private static <T extends FactValue> FactEntry<T> unavailableEntry(FactQuery<T> query,
-            SourceAttempt source) {
-        FactAttempt missing = new FactAttempt.FromSource(query, source, FactAttempt.State.UNAVAILABLE,
-                new StableCode("fixture.dependency_missing"));
-        return new FactEntry<>(query, new FactResult<>(FactState.NO_CANDIDATE,
-                false, List.of(), List.of(missing), List.of()));
-    }
-
-    private static <T extends FactValue> FactEntry<T> candidateValuesEntry(FactQuery<T> query,
-            List<? extends FactValue> values, SourceAttempt firstSource, SourceKind sourceKind,
-            DetectedFormat format, ProviderAttempt attempt, List<SourceAttempt> allSources) {
-        ArrayList<ValueCandidate<T>> candidates = new ArrayList<>();
-        for (FactValue value : values) {
-            SourceAttempt source = firstSource;
-            if (!candidates.isEmpty()) {
-                source = new SourceAttempt(query.scope(), sourceKind, format, SourceState.READY,
-                        new StableCode("fixture.source_ready"),
-                        UInt64.fromBits(257 + candidates.size()), attempt);
-                allSources.add(source);
-            }
-            candidates.add(candidateFor(query, value, source));
-        }
-        FactState state = candidates.size() == 1 ? FactState.VALUE : FactState.CONFLICT;
-        return new FactEntry<>(query, new FactResult<>(state,
-                state == FactState.VALUE, candidates, List.of(), List.of()));
-    }
-
-    private static <T extends FactValue> FactEntry<T> candidateEntry(FactQuery<T> query,
-            FactValue value, SourceAttempt source) {
-        return new FactEntry<>(query, new FactResult<>(FactState.VALUE, true,
-                List.of(candidateFor(query, value, source)), List.of(), List.of()));
-    }
-
-    private static <T extends FactValue> ValueCandidate<T> candidateFor(FactQuery<T> query,
-            FactValue value, SourceAttempt source) {
-        T typedValue = query.valueClass().cast(value);
-        CandidateEvidence evidence = new CandidateEvidence(query.factKind(),
-                EvidenceMethod.forQuery(source.providerAttempt().kind(), query), source,
-                new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(16), UInt64.fromBits(4)), List.of());
-        return new ValueCandidate<>(typedValue, VerificationLevel.SINGLE_SOURCE, true, List.of(evidence));
-    }
-
-    private static void assertRejectedDetail(ExtractionOutcome<?> outcome, String detail) {
-        ExtractionOutcome.Rejected<?> rejected = assertInstanceOf(ExtractionOutcome.Rejected.class, outcome,
-                () -> outcomeText(outcome));
-        assertEquals(detail, rejected.failure().detailCode().value());
-    }
-
-    @Test void preparedStaticDataReadsRawImageAndBootPayloadAndChecksUnsignedObjectRange() throws Exception {
+    @Test
+    void preparedStaticDataReadsRawImageAndBootPayloadAndChecksUnsignedObjectRange() throws Exception {
         AnalysisRequest request = objectRequest("init_small", "small");
         byte[] imageBytes = imageBytes(256, 0x5a);
         imageBytes[255] = 0x33;
@@ -754,7 +1242,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    @Test void preparedStaticDataMapsBorrowedReadFaultsToSourceTerminalCategories() throws Exception {
+    @Test
+    void preparedStaticDataMapsBorrowedReadFaultsToSourceTerminalCategories() throws Exception {
         AnalysisRequest request = objectRequest("init_small", "small");
         byte[] bytes = imageBytes(256, 0x5a);
         ArtifactSource good = byteSource(bytes);
@@ -801,7 +1290,9 @@ final class StaticDataStreamingScaleTest {
                     assertFalse(io.github.nickji2019.kernelsymbolextractor.api.internal
                             .PreparedStaticDataReportValidator.validPreparedProvider(request, malformed,
                                     dependencies, image, borrow.rootSourceSize(image), UInt64.fromBits(0)));
-                } finally { borrow.close(); }
+                } finally {
+                    borrow.close();
+                }
                 ExtractionOutcome<ProviderFactReport> outcome = KernelExtractors.extractStaticData(
                         request, image, dependencies, UInt64.fromBits(0));
                 assertInstanceOf(ExtractionOutcome.Completed.class, outcome, () -> outcomeText(outcome));
@@ -844,7 +1335,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    @Test void preparedStaticDataDoesNotOpenWhenEveryDependencyIsNonusableAndPreservesState() throws Exception {
+    @Test
+    void preparedStaticDataDoesNotOpenWhenEveryDependencyIsNonusableAndPreservesState() throws Exception {
         AnalysisRequest request = objectRequest("init_small", "small");
         FactQuery.StructLayout layout = (FactQuery.StructLayout) request.queries().get(0);
         FactQuery.SymbolLookup symbol = (FactQuery.SymbolLookup) request.queries().get(1);
@@ -884,14 +1376,15 @@ final class StaticDataStreamingScaleTest {
                     assertEquals(ProviderTerminalState.NOT_APPLICABLE, report.attempts().get(0).terminal());
                     assertEquals(FactAttempt.State.UNAVAILABLE, result.attempts().get(0).state());
                     assertEquals("static.dependency_" + (failedDependency.equals(layout) ? "layout" : "symbol")
-                            + "_" + dependencyState.name().toLowerCase(java.util.Locale.ROOT),
+                                    + "_" + dependencyState.name().toLowerCase(java.util.Locale.ROOT),
                             result.attempts().get(0).reason().value());
                 }
             }
         }
     }
 
-    @Test void preparedStaticDataClosedOwnerIsNotAdmittedWithoutUsableDependencies() throws Exception {
+    @Test
+    void preparedStaticDataClosedOwnerIsNotAdmittedWithoutUsableDependencies() throws Exception {
         AnalysisRequest request = objectRequest("init_small", "small");
         byte[] bytes = imageBytes(256, 0x5a);
         ArtifactSource source = byteSource(bytes);
@@ -936,7 +1429,8 @@ final class StaticDataStreamingScaleTest {
         assertEquals("resource.closed", rejected.failure().detailCode().value());
     }
 
-    @Test void preparedStaticDataReadFailureKeepsSiblingTypedDependencyState() throws Exception {
+    @Test
+    void preparedStaticDataReadFailureKeepsSiblingTypedDependencyState() throws Exception {
         VerificationPolicy policy = new VerificationPolicy.RequireIndependentFamilies(1);
         FactQuery.StructLayout goodLayout = FactQuery.structLayout(FactScope.kernelImage(), "good", policy);
         FactQuery.StructLayout badLayout = FactQuery.structLayout(FactScope.kernelImage(), "bad", policy);
@@ -997,7 +1491,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    @Test void preparedStaticDataInputFailedKeepsDependencyStateForEachTypedHandle() throws Exception {
+    @Test
+    void preparedStaticDataInputFailedKeepsDependencyStateForEachTypedHandle() throws Exception {
         VerificationPolicy policy = new VerificationPolicy.RequireIndependentFamilies(1);
         FactQuery.StructLayout goodLayout = FactQuery.structLayout(FactScope.kernelImage(), "good", policy);
         FactQuery.StructLayout badLayout = FactQuery.structLayout(FactScope.kernelImage(), "bad", policy);
@@ -1021,17 +1516,23 @@ final class StaticDataStreamingScaleTest {
                 io.github.nickji2019.kernelsymbolextractor.internal.session.MaterialView view =
                         new io.github.nickji2019.kernelsymbolextractor.internal.session.MaterialView(
                                 new io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader() {
-                                    @Override public long getSize() { return image.size(); }
-                                    @Override public ByteChunk readFully(long offset, int length) {
+                                    @Override
+                                    public long getSize() {
+                                        return image.size();
+                                    }
+
+                                    @Override
+                                    public ByteChunk readFully(long offset, int length) {
                                         if (offset == 64L) throw new InputFailed(new StableCode(
                                                 "fixture.input_failed"));
-                                        try { return image.readFully(offset, length); }
-                                        catch (IOException failure) {
+                                        try {
+                                            return image.readFully(offset, length);
+                                        } catch (IOException failure) {
                                             throw new UncheckedIOException(failure);
                                         }
                                     }
                                 }, SourceKind.ARM64_IMAGE, DetectedFormat.ARM64_IMAGE, bytes.length,
-                                List.of(), (long) image.declaredImageSize().toBits(), Endianness.LITTLE,
+                                List.of(), image.declaredImageSize().toBits(), Endianness.LITTLE,
                                 SourceState.READY, "provider.completed");
                 StaticDataInput.AndroidBootWithFacts input = new StaticDataInput.AndroidBootWithFacts(
                         image.origin().root(), UInt64.fromBits(0), dependencies);
@@ -1060,7 +1561,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    @Test void preparedStaticDataValidatorRejectsForgedTypedLedgerAndCandidateStructure() throws Exception {
+    @Test
+    void preparedStaticDataValidatorRejectsForgedTypedLedgerAndCandidateStructure() throws Exception {
         AnalysisRequest request = objectRequest("init_small", "small");
         FactQuery.InitializedObject object = (FactQuery.InitializedObject) request.queries().get(2);
         AnalysisRequest preparedRequest = AnalysisRequest.of(object);
@@ -1113,41 +1615,41 @@ final class StaticDataStreamingScaleTest {
                 ProviderObservation.Unavailable forgedRangeMiss = new ProviderObservation.Unavailable(
                         candidate.factKey(), candidate.probe(), new StableCode("static.object_out_of_range"));
                 assertFalse(validPrepared(withSource(valid, cloneSource(sourceReport,
-                        List.of(forgedRangeMiss))), preparedRequest, dependencies, image, rootSize,
+                                List.of(forgedRangeMiss))), preparedRequest, dependencies, image, rootSize,
                         UInt64.fromBits(0)));
 
                 assertFalse(validPrepared(withTerminal(valid, ProviderTerminalState.FAILED), preparedRequest,
                         dependencies, image, rootSize));
                 assertFalse(validPrepared(withSource(valid, new SourceReport(sourceReport.sourceKind(),
-                        DetectedFormat.GZIP, sourceReport.state(), sourceReport.sourceByteCount(),
-                        sourceReport.reasonCode(), sourceReport.conversionSteps(), sourceReport.observations())),
+                                DetectedFormat.GZIP, sourceReport.state(), sourceReport.sourceByteCount(),
+                                sourceReport.reasonCode(), sourceReport.conversionSteps(), sourceReport.observations())),
                         preparedRequest, dependencies, image, rootSize));
                 assertFalse(validPrepared(withSource(valid, new SourceReport(SourceKind.ANDROID_BOOT,
-                        sourceReport.detectedFormat(), sourceReport.state(), sourceReport.sourceByteCount(),
-                        sourceReport.reasonCode(), sourceReport.conversionSteps(), sourceReport.observations())),
+                                sourceReport.detectedFormat(), sourceReport.state(), sourceReport.sourceByteCount(),
+                                sourceReport.reasonCode(), sourceReport.conversionSteps(), sourceReport.observations())),
                         preparedRequest, dependencies, image, rootSize));
                 ArtifactConversionStep forgedStep = new ArtifactConversionStep(
                         ArtifactConversionOperation.GZIP_DECOMPRESS, UInt64.fromBits(0),
                         UInt64.fromBits(rootSize), DetectedFormat.ARM64_IMAGE, UInt64.fromBits(image.size()));
                 assertFalse(validPrepared(withSource(valid, new SourceReport(sourceReport.sourceKind(),
-                        sourceReport.detectedFormat(), sourceReport.state(), sourceReport.sourceByteCount(),
-                        sourceReport.reasonCode(), List.of(forgedStep), sourceReport.observations())),
+                                sourceReport.detectedFormat(), sourceReport.state(), sourceReport.sourceByteCount(),
+                                sourceReport.reasonCode(), List.of(forgedStep), sourceReport.observations())),
                         preparedRequest, dependencies, image, rootSize));
                 assertFalse(validPrepared(withSource(valid, new SourceReport(sourceReport.sourceKind(),
-                        sourceReport.detectedFormat(), SourceState.SOURCE_CORRUPT,
-                        sourceReport.sourceByteCount(), sourceReport.reasonCode(),
-                        sourceReport.conversionSteps(), sourceReport.observations())), preparedRequest,
+                                sourceReport.detectedFormat(), SourceState.SOURCE_CORRUPT,
+                                sourceReport.sourceByteCount(), sourceReport.reasonCode(),
+                                sourceReport.conversionSteps(), sourceReport.observations())), preparedRequest,
                         dependencies, image, rootSize));
                 assertFalse(validPrepared(withSource(valid, cloneSource(sourceReport, List.of())), preparedRequest,
                         dependencies, image, rootSize));
                 assertFalse(validPrepared(withSource(valid, cloneSource(sourceReport, List.of(
-                        new ProviderObservation.Candidate("kse.internal.query.99", candidate.probe(),
-                                candidate.value(), candidate.location(), candidate.supports())))), preparedRequest,
+                                new ProviderObservation.Candidate("kse.internal.query.99", candidate.probe(),
+                                        candidate.value(), candidate.location(), candidate.supports())))), preparedRequest,
                         dependencies, image, rootSize));
                 assertFalse(validPrepared(withSource(valid, cloneSource(sourceReport, List.of(
-                        new ProviderObservation.Candidate(candidate.factKey(),
-                                new ProbeSpec.InitializedObject("other", "small"), candidate.value(),
-                                candidate.location(), candidate.supports())))), preparedRequest, dependencies, image,
+                                new ProviderObservation.Candidate(candidate.factKey(),
+                                        new ProbeSpec.InitializedObject("other", "small"), candidate.value(),
+                                        candidate.location(), candidate.supports())))), preparedRequest, dependencies, image,
                         rootSize));
 
                 FactValue.InitializedObjectValue originalValue =
@@ -1155,8 +1657,8 @@ final class StaticDataStreamingScaleTest {
                 FactValue.InitializedObjectValue wrongValue = new FactValue.InitializedObjectValue("other",
                         originalValue.typeName(), originalValue.textRelativeOffset(), originalValue.value());
                 assertFalse(validPrepared(withSource(valid, cloneSource(sourceReport, List.of(
-                        new ProviderObservation.Candidate(candidate.factKey(), candidate.probe(), wrongValue,
-                                candidate.location(), candidate.supports())))), preparedRequest, dependencies, image,
+                                new ProviderObservation.Candidate(candidate.factKey(), candidate.probe(), wrongValue,
+                                        candidate.location(), candidate.supports())))), preparedRequest, dependencies, image,
                         rootSize));
 
                 EvidenceLocation.InitializedObject originalLocation =
@@ -1167,8 +1669,8 @@ final class StaticDataStreamingScaleTest {
                         UInt64.fromBits(originalLocation.imageByteOffset().toBits() + 1),
                         originalLocation.effectiveImageByteCount(), originalLocation.objectByteSize());
                 assertFalse(validPrepared(withSource(valid, cloneSource(sourceReport, List.of(
-                        new ProviderObservation.Candidate(candidate.factKey(), candidate.probe(), candidate.value(),
-                                wrongLocation, candidate.supports())))), preparedRequest, dependencies, image,
+                                new ProviderObservation.Candidate(candidate.factKey(), candidate.probe(), candidate.value(),
+                                        wrongLocation, candidate.supports())))), preparedRequest, dependencies, image,
                         rootSize, UInt64.fromBits(0)));
 
                 EvidenceLocation.InitializedObject shiftedLocation = new EvidenceLocation.InitializedObject(
@@ -1177,8 +1679,8 @@ final class StaticDataStreamingScaleTest {
                         UInt64.fromBits(originalLocation.imageByteOffset().toBits() + 1),
                         originalLocation.effectiveImageByteCount(), originalLocation.objectByteSize());
                 assertFalse(validPrepared(withSource(valid, cloneSource(sourceReport, List.of(
-                        new ProviderObservation.Candidate(candidate.factKey(), candidate.probe(), candidate.value(),
-                                shiftedLocation, candidate.supports())))), preparedRequest, dependencies, image,
+                                new ProviderObservation.Candidate(candidate.factKey(), candidate.probe(), candidate.value(),
+                                        shiftedLocation, candidate.supports())))), preparedRequest, dependencies, image,
                         rootSize, UInt64.fromBits(0)));
 
                 SupportObservation support = candidate.supports().get(0);
@@ -1192,8 +1694,8 @@ final class StaticDataStreamingScaleTest {
                 ArrayList<SupportObservation> wrongSourceSupports = new ArrayList<>(candidate.supports());
                 wrongSourceSupports.set(0, wrongSourceSupport);
                 assertFalse(validPrepared(withSource(valid, cloneSource(sourceReport, List.of(
-                        new ProviderObservation.Candidate(candidate.factKey(), candidate.probe(), candidate.value(),
-                                candidate.location(), wrongSourceSupports)))), preparedRequest, dependencies, image,
+                                new ProviderObservation.Candidate(candidate.factKey(), candidate.probe(), candidate.value(),
+                                        candidate.location(), wrongSourceSupports)))), preparedRequest, dependencies, image,
                         rootSize));
 
                 SupportObservation linkSupport = candidate.supports().get(0);
@@ -1207,8 +1709,8 @@ final class StaticDataStreamingScaleTest {
                 ArrayList<SupportObservation> wrongLinkSupports = new ArrayList<>(candidate.supports());
                 wrongLinkSupports.set(0, wrongLinkSupport);
                 assertFalse(validPrepared(withSource(valid, cloneSource(sourceReport, List.of(
-                        new ProviderObservation.Candidate(candidate.factKey(), candidate.probe(), candidate.value(),
-                                candidate.location(), wrongLinkSupports)))), preparedRequest, dependencies, image,
+                                new ProviderObservation.Candidate(candidate.factKey(), candidate.probe(), candidate.value(),
+                                        candidate.location(), wrongLinkSupports)))), preparedRequest, dependencies, image,
                         rootSize));
 
                 ArrayList<SupportObservation> interleavedSupports = new ArrayList<>(candidate.supports());
@@ -1216,14 +1718,17 @@ final class StaticDataStreamingScaleTest {
                 interleavedSupports.set(1, interleavedSupports.get(2));
                 interleavedSupports.set(2, secondLayoutSupport);
                 assertFalse(validPrepared(withSource(valid, cloneSource(sourceReport, List.of(
-                        new ProviderObservation.Candidate(candidate.factKey(), candidate.probe(), candidate.value(),
-                                candidate.location(), interleavedSupports)))), preparedRequest, dependencies,
+                                new ProviderObservation.Candidate(candidate.factKey(), candidate.probe(), candidate.value(),
+                                        candidate.location(), interleavedSupports)))), preparedRequest, dependencies,
                         image, rootSize));
-            } finally { borrow.close(); }
+            } finally {
+                borrow.close();
+            }
         }
     }
 
-    @Test void preparedStaticDataKeepsPerObjectRangeMissBesideSuccessfulSibling() throws Exception {
+    @Test
+    void preparedStaticDataKeepsPerObjectRangeMissBesideSuccessfulSibling() throws Exception {
         VerificationPolicy policy = new VerificationPolicy.RequireIndependentFamilies(1);
         FactQuery.StructLayout layout = FactQuery.structLayout(FactScope.kernelImage(), "small", policy);
         FactQuery.SymbolLookup goodSymbol = FactQuery.symbol(FactScope.kernelImage(), "init_good",
@@ -1269,7 +1774,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    @Test void preparedStaticDataRejectsHighBitAndTwoUnsignedRangeOverflows() throws Exception {
+    @Test
+    void preparedStaticDataRejectsHighBitAndTwoUnsignedRangeOverflows() throws Exception {
         AnalysisRequest request = objectRequest("init_small", "small");
         byte[] bytes = imageBytes(256, 0x5a);
         ArtifactSource source = byteSource(bytes);
@@ -1331,7 +1837,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    @Test void preparedStaticDataRejectsBigEndianAndZeroDeclaredImageSizeWithSourceState() throws Exception {
+    @Test
+    void preparedStaticDataRejectsBigEndianAndZeroDeclaredImageSizeWithSourceState() throws Exception {
         AnalysisRequest request = objectRequest("init_small", "small");
         byte[] base = imageBytes(256, 0x5a);
         ArtifactSource source = byteSource(base);
@@ -1390,7 +1897,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    @Test void preparedStaticDataClampsDeclaredImageSizeToViewAtBothRangeEdges() throws Exception {
+    @Test
+    void preparedStaticDataClampsDeclaredImageSizeToViewAtBothRangeEdges() throws Exception {
         AnalysisRequest request = objectRequest("init_small", "small");
         FactQuery.InitializedObject object = (FactQuery.InitializedObject) request.queries().get(2);
         byte[] bytes = imageBytes(256, 0x5a);
@@ -1439,9 +1947,10 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    @Test void preparedStaticDataDecodesFixedNestedByteOracleFromImageOffsets() throws Exception {
+    @Test
+    void preparedStaticDataDecodesFixedNestedByteOracleFromImageOffsets() throws Exception {
         AnalysisRequest request = objectRequest("init_nested", "outer");
-        byte[] oracle = new byte[] {0x7f, (byte) 0xfe, (byte) 0xff, 0x02, 0x11, 0x22,
+        byte[] oracle = new byte[]{0x7f, (byte) 0xfe, (byte) 0xff, 0x02, 0x11, 0x22,
                 (byte) 0xa5, 0x00};
         byte[] imageBytes = imageBytes(256, 0);
         System.arraycopy(oracle, 0, imageBytes, 64, oracle.length);
@@ -1508,7 +2017,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    @Test void preparedStaticDataDirectlyDecodesGzipAndLegacyLz4RawImages() throws Exception {
+    @Test
+    void preparedStaticDataDirectlyDecodesGzipAndLegacyLz4RawImages() throws Exception {
         AnalysisRequest request = objectRequest("init_small", "small");
         byte[] rawImage = imageBytes(256, 0x6b);
         ArtifactSource dependencySource = byteSource(rawImage);
@@ -1561,7 +2071,7 @@ final class StaticDataStreamingScaleTest {
                         location.provenance());
                 assertEquals(1, provenance.steps().size());
                 assertEquals(lz4 ? ArtifactConversionOperation.LZ4_LEGACY_DECOMPRESS
-                        : ArtifactConversionOperation.GZIP_DECOMPRESS,
+                                : ArtifactConversionOperation.GZIP_DECOMPRESS,
                         provenance.steps().get(0).operation());
                 assertEquals(rootSize, provenance.steps().get(0).inputLength().toBits());
                 assertEquals(rawImage.length, provenance.steps().get(0).outputByteCount().toBits());
@@ -1569,7 +2079,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    @Test void preparedStaticDataAllRangeMissPreservesConvertedViewLineage() throws Exception {
+    @Test
+    void preparedStaticDataAllRangeMissPreservesConvertedViewLineage() throws Exception {
         VerificationPolicy policy = new VerificationPolicy.RequireIndependentFamilies(1);
         FactQuery.StructLayout layout = FactQuery.structLayout(FactScope.kernelImage(), "small", policy);
         FactQuery.SymbolLookup symbol = FactQuery.symbol(FactScope.kernelImage(), "init_oob",
@@ -1612,7 +2123,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    @Test void preparedStaticDataMapsResourceFaultAndCancellationWithoutPartialCandidates() throws Exception {
+    @Test
+    void preparedStaticDataMapsResourceFaultAndCancellationWithoutPartialCandidates() throws Exception {
         AnalysisRequest request = objectRequest("init_small", "small");
         byte[] bytes = imageBytes(256, 0x5a);
         ArtifactSource source = byteSource(bytes);
@@ -1689,321 +2201,14 @@ final class StaticDataStreamingScaleTest {
                 ExtractionOutcome.Cancelled<ProviderFactReport> cancelled = assertInstanceOf(
                         ExtractionOutcome.Cancelled.class, outcome, () -> outcomeText(outcome));
                 assertEquals(CancellationReason.CALLER_REQUEST, cancelled.reason());
-            } finally { Thread.interrupted(); }
-        }
-    }
-
-    private record SyntheticPreparedImage(PreparedResources owner, Arm64Image image) {}
-
-    private static SyntheticPreparedImage syntheticImage(byte[] bytes,
-            PreparedResourcesAccess.ReadFaultKind faultKind) {
-        return syntheticImage(bytes, faultKind, false);
-    }
-
-    private static SyntheticPreparedImage syntheticImage(byte[] bytes,
-            PreparedResourcesAccess.ReadFaultKind faultKind, boolean outOfMemory) {
-        ArtifactSource root = byteSource(bytes);
-        PreparedResources owner = PreparedResourcesAccess.create(List.of(new ResourceAttempt(root,
-                SourceKind.ARM64_IMAGE, SourceState.READY, new StableCode("resource.ready"),
-                UInt64.fromBits(0), UInt64.fromBits(bytes.length), null)), bytes.length,
-                (offset, length) -> {
-                    if (outOfMemory && offset == 64L) throw new OutOfMemoryError("injected prepared allocation");
-                    if (faultKind != null && offset == 64L)
-                        throw new UncheckedIOException(new PreparedResourcesAccess.ReadFault(faultKind,
-                                new IOException("injected prepared image fault")));
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
-                            .slice().asReadOnlyBuffer());
-                }, List.of());
-        ResourceOrigin origin = new ResourceOrigin(root, SourceKind.ARM64_IMAGE,
-                DetectedFormat.ARM64_IMAGE, UInt64.fromBits(0), UInt64.fromBits(bytes.length), List.of(),
-                List.of(new CoordinateMapping.Exact(UInt64.fromBits(0), UInt64.fromBits(0),
-                        UInt64.fromBits(bytes.length))));
-        Arm64Image image = PreparedResourcesAccess.addArm64Image(owner, origin, bytes.length,
-                UInt64.fromBits(bytes.length), Endianness.LITTLE, 0);
-        return new SyntheticPreparedImage(owner, image);
-    }
-
-    private static SyntheticPreparedImage syntheticConvertedReadFaultImage(byte[] bytes) throws IOException {
-        ArtifactSource root = compressedRawImageSource(bytes, false);
-        long rootSize = sourceSize(root);
-        PreparedResources owner = PreparedResourcesAccess.create(List.of(new ResourceAttempt(root,
-                SourceKind.ARM64_IMAGE, SourceState.READY, new StableCode("resource.ready"),
-                UInt64.fromBits(0), UInt64.fromBits(rootSize), null)), rootSize,
-                (offset, length) -> {
-                    if (offset == 64L) throw new UncheckedIOException(new PreparedResourcesAccess.ReadFault(
-                            PreparedResourcesAccess.ReadFaultKind.READ, new IOException("converted read fault")));
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
-                            .slice().asReadOnlyBuffer());
-                }, List.of());
-        ResourceOrigin origin = new ResourceOrigin(root, SourceKind.ARM64_IMAGE, DetectedFormat.GZIP,
-                UInt64.fromBits(0), UInt64.fromBits(rootSize), List.of(new ArtifactConversionStep(
-                        ArtifactConversionOperation.GZIP_DECOMPRESS, UInt64.fromBits(0),
-                        UInt64.fromBits(rootSize), DetectedFormat.ARM64_IMAGE, UInt64.fromBits(bytes.length))),
-                List.of(new CoordinateMapping.ContainerRangeOnly(UInt64.fromBits(0), UInt64.fromBits(rootSize))));
-        Arm64Image image = PreparedResourcesAccess.addArm64Image(owner, origin, bytes.length,
-                UInt64.fromBits(bytes.length), Endianness.LITTLE, 0);
-        return new SyntheticPreparedImage(owner, image);
-    }
-
-    private static boolean validPrepared(ProviderReport report, AnalysisRequest request, FactReport dependencies,
-            Arm64Image image, long rootSize, UInt64 textImageOffset) {
-        return io.github.nickji2019.kernelsymbolextractor.api.internal.PreparedStaticDataReportValidator
-                .validPreparedProvider(request, report, dependencies, image, rootSize, textImageOffset);
-    }
-
-    private static boolean validPrepared(ProviderReport report, AnalysisRequest request, FactReport dependencies,
-            Arm64Image image, long rootSize) {
-        return validPrepared(report, request, dependencies, image, rootSize, UInt64.fromBits(0));
-    }
-
-    private static ProviderReport withTerminal(ProviderReport report, ProviderTerminalState terminal) {
-        return new ProviderReport(report.kind(), terminal, report.reasonCode(), report.producer(),
-                report.diagnostics(), report.sources());
-    }
-
-    private static ProviderReport withSource(ProviderReport report, SourceReport source) {
-        return new ProviderReport(report.kind(), report.terminal(), report.reasonCode(), report.producer(),
-                report.diagnostics(), List.of(source));
-    }
-
-    private static SourceReport cloneSource(SourceReport source, List<ProviderObservation> observations) {
-        return new SourceReport(source.sourceKind(), source.detectedFormat(), source.state(),
-                source.sourceByteCount(), source.reasonCode(), source.conversionSteps(), observations);
-    }
-
-    private static FactReport dependenciesWithSiblingState(AnalysisRequest request,
-            FactQuery<?> badDependency, FactState state) {
-        FactQuery.StructLayout goodLayout = (FactQuery.StructLayout) request.queries().get(0);
-        FactQuery.StructLayout badLayout = (FactQuery.StructLayout) request.queries().get(1);
-        FactQuery.SymbolLookup goodSymbol = (FactQuery.SymbolLookup) request.queries().get(2);
-        FactQuery.SymbolLookup badSymbol = (FactQuery.SymbolLookup) request.queries().get(3);
-        FactQuery<?> goodSibling = badDependency.equals(badLayout) ? goodLayout : goodSymbol;
-        ProviderKind kind = badDependency instanceof FactQuery.StructLayout
-                ? ProviderKind.BTF : ProviderKind.SYMBOL;
-        SourceKind sourceKind = kind == ProviderKind.BTF ? SourceKind.RAW_BTF : SourceKind.SYSTEM_MAP;
-        DetectedFormat format = kind == ProviderKind.BTF ? DetectedFormat.RAW_BTF : DetectedFormat.SYMBOL_TEXT;
-        ArrayList<ProviderFactReport> selectedReports = new ArrayList<>();
-        if (state == FactState.CONFLICT) {
-            selectedReports.add(siblingDependencyReport(request, kind, sourceKind, format, badDependency,
-                    goodSibling, false));
-            selectedReports.add(siblingDependencyReport(request, kind, sourceKind, format, badDependency,
-                    goodSibling, true));
-        } else if (state == FactState.INVALID || state == FactState.FAILED) {
-            selectedReports.add(failedDependencyReport(request, kind, sourceKind, format, badDependency, state));
-            selectedReports.add(siblingDependencyReport(request, kind, sourceKind, format, goodSibling,
-                    goodSibling, false));
-        } else {
-            selectedReports.add(nonCandidateDependencyReport(request, kind, sourceKind, format,
-                    badDependency, goodSibling));
-        }
-        FactQuery<?> otherGood = kind == ProviderKind.BTF ? goodSymbol : goodLayout;
-        ProviderFactReport companion = siblingDependencyReport(request,
-                kind == ProviderKind.BTF ? ProviderKind.SYMBOL : ProviderKind.BTF,
-                kind == ProviderKind.BTF ? SourceKind.SYSTEM_MAP : SourceKind.RAW_BTF,
-                kind == ProviderKind.BTF ? DetectedFormat.SYMBOL_TEXT : DetectedFormat.RAW_BTF,
-                otherGood, otherGood, false);
-        selectedReports.add(companion);
-        return CombinedFactReport.merge(request, PRODUCER, selectedReports);
-    }
-
-    private static ProviderFactReport siblingDependencyReport(AnalysisRequest request, ProviderKind kind,
-            SourceKind sourceKind, DetectedFormat format, FactQuery<?> primary, FactQuery<?> goodSibling,
-            boolean alternate) {
-        return EngineFactReportFixtures.report(request, PRODUCER, kind, sourceKind, format,
-                UInt64.fromBits(256), query -> query.equals(primary) || query.equals(goodSibling), query -> {
-                    if (query.equals(goodSibling)) return valueForDependency(query, 64, 1);
-                    if (!query.equals(primary)) return null;
-                    return valueForDependency(query, alternate ? 65 : 64,
-                            alternate ? 2 : 1);
-                });
-    }
-
-    private static ProviderFactReport nonCandidateDependencyReport(AnalysisRequest request, ProviderKind kind,
-            SourceKind sourceKind, DetectedFormat format, FactQuery<?> nonCandidate,
-            FactQuery<?> goodSibling) {
-        return EngineFactReportFixtures.report(request, PRODUCER, kind, sourceKind, format,
-                UInt64.fromBits(256), query -> query.equals(nonCandidate) || query.equals(goodSibling),
-                query -> query.equals(goodSibling) ? valueForDependency(query, 64, 1) : null);
-    }
-
-    private static FactValue valueForDependency(FactQuery<?> query, long address, long size) {
-        if (query instanceof FactQuery.StructLayout layout)
-            return new FactValue.StructLayoutValue(new LayoutType.StructType(layout.typeName(),
-                    UInt64.fromBits(size), List.of(new LayoutMember("byte", UInt64.fromBits(0), 0,
-                            new LayoutType.IntegerType(8, false)))));
-        if (query instanceof FactQuery.SymbolLookup symbol)
-            return new FactValue.AddressValue(UInt64.fromBits(address), symbol.addressSpace());
-        return null;
-    }
-
-    private static FactResult<?> resultFor(FactReport report, FactQuery<?> query) {
-        if (query instanceof FactQuery.StructLayout layout) return report.result(layout);
-        if (query instanceof FactQuery.SymbolLookup symbol) return report.result(symbol);
-        throw new IllegalArgumentException("unexpected dependency query");
-    }
-
-    private static ProviderFactReport failedDependencyReport(AnalysisRequest request, ProviderKind kind,
-            SourceKind sourceKind, DetectedFormat format, FactQuery<?> target, FactState state) {
-        ProviderAttempt provider = new ProviderAttempt(kind, ProviderTerminalState.FAILED,
-                new StableCode("fixture.dependency_failed"), PRODUCER, List.of());
-        SourceAttempt source = new SourceAttempt(target.scope(), sourceKind, format, SourceState.READY,
-                new StableCode("fixture.source_ready"), UInt64.fromBits(256), provider);
-        ArrayList<FactEntry<?>> entries = new ArrayList<>();
-        for (FactQuery<?> query : request.queries()) {
-            if (!query.equals(target)) {
-                entries.add(unsupportedEntry(query));
-                continue;
+            } finally {
+                Thread.interrupted();
             }
-            FactAttempt.FromSource failed = new FactAttempt.FromSource(query, source,
-                    FactAttempt.State.FAILED, new StableCode("fixture.dependency_failed"));
-            List<StableCode> diagnostics = state == FactState.INVALID
-                    ? List.of(new StableCode("fixture.dependency_invalid")) : List.of();
-            entries.add(failedOrInvalidEntry(query, state, failed, diagnostics));
         }
-        return new ProviderFactReport(request, PRODUCER, kind, entries, List.of(source), provider);
     }
 
-    private static FactReport dependenciesWithState(AnalysisRequest request,
-            FactQuery<?> target, FactState state) {
-        FactQuery.StructLayout layout = (FactQuery.StructLayout) request.queries().get(0);
-        FactQuery.SymbolLookup symbol = (FactQuery.SymbolLookup) request.queries().get(1);
-        LayoutType.StructType layoutValue = new LayoutType.StructType("small", UInt64.fromBits(1),
-                List.of(new LayoutMember("byte", UInt64.fromBits(0), 0,
-                        new LayoutType.IntegerType(8, false))));
-        FactValue.AddressValue symbolValue = new FactValue.AddressValue(UInt64.fromBits(64),
-                AddressSpace.TEXT_RELATIVE);
-        if (state == FactState.CONFLICT) {
-            FactQuery<?> other = target.equals(layout) ? symbol : layout;
-            ProviderKind kind = target.equals(layout) ? ProviderKind.BTF : ProviderKind.SYMBOL;
-            SourceKind sourceKind = target.equals(layout) ? SourceKind.RAW_BTF : SourceKind.SYSTEM_MAP;
-            DetectedFormat format = target.equals(layout) ? DetectedFormat.RAW_BTF : DetectedFormat.SYMBOL_TEXT;
-            ProviderFactReport first = EngineFactReportFixtures.report(request, PRODUCER, kind,
-                    sourceKind, format, UInt64.fromBits(256), query -> query.equals(target), query ->
-                            !query.equals(target) ? null : query.equals(layout)
-                                    ? new FactValue.StructLayoutValue(layoutValue) : symbolValue);
-            ProviderFactReport second = EngineFactReportFixtures.report(request, PRODUCER, kind,
-                    sourceKind, format, UInt64.fromBits(256), query -> query.equals(target), query ->
-                            !query.equals(target) ? null : query.equals(layout)
-                                    ? new FactValue.StructLayoutValue(new LayoutType.StructType(
-                                    "small", UInt64.fromBits(2), layoutValue.members()))
-                                    : new FactValue.AddressValue(UInt64.fromBits(65), AddressSpace.TEXT_RELATIVE));
-            ProviderFactReport otherReport = EngineFactReportFixtures.report(request, PRODUCER,
-                    target.equals(layout) ? ProviderKind.SYMBOL : ProviderKind.BTF,
-                    target.equals(layout) ? SourceKind.SYSTEM_MAP : SourceKind.RAW_BTF,
-                    target.equals(layout) ? DetectedFormat.SYMBOL_TEXT : DetectedFormat.RAW_BTF,
-                    UInt64.fromBits(256), query -> query.equals(other), query -> !query.equals(other) ? null
-                            : query.equals(layout) ? new FactValue.StructLayoutValue(layoutValue) : symbolValue);
-            return CombinedFactReport.merge(request, PRODUCER, List.of(first, second, otherReport));
-        }
-
-        ProviderFactReport selected;
-        if (state == FactState.INVALID || state == FactState.FAILED) {
-            ProviderKind kind = target.equals(layout) ? ProviderKind.BTF : ProviderKind.SYMBOL;
-            SourceKind sourceKind = target.equals(layout) ? SourceKind.RAW_BTF : SourceKind.SYSTEM_MAP;
-            DetectedFormat format = target.equals(layout) ? DetectedFormat.RAW_BTF : DetectedFormat.SYMBOL_TEXT;
-            ProviderAttempt provider = new ProviderAttempt(kind, ProviderTerminalState.FAILED,
-                    new StableCode("fixture.dependency_failed"), PRODUCER, List.of());
-            SourceAttempt dependencySource = new SourceAttempt(target.scope(), sourceKind, format,
-                    SourceState.READY, new StableCode("fixture.source_ready"), UInt64.fromBits(256), provider);
-            ArrayList<FactEntry<?>> entries = new ArrayList<>();
-            for (FactQuery<?> query : request.queries()) {
-                if (!query.equals(target)) {
-                    entries.add(unsupportedEntry(query));
-                    continue;
-                }
-                FactAttempt.FromSource attempt = new FactAttempt.FromSource(query, dependencySource,
-                        FactAttempt.State.FAILED, new StableCode("fixture.dependency_failed"));
-                List<StableCode> diagnostics = state == FactState.INVALID
-                        ? List.of(new StableCode("fixture.dependency_invalid")) : List.of();
-                entries.add(failedOrInvalidEntry(query, state, attempt, diagnostics));
-            }
-            selected = new ProviderFactReport(request, PRODUCER, kind, entries,
-                    List.of(dependencySource), provider);
-        } else {
-            ProviderKind kind = target.equals(layout) ? ProviderKind.BTF : ProviderKind.SYMBOL;
-            SourceKind sourceKind = target.equals(layout) ? SourceKind.RAW_BTF : SourceKind.SYSTEM_MAP;
-            DetectedFormat format = target.equals(layout) ? DetectedFormat.RAW_BTF : DetectedFormat.SYMBOL_TEXT;
-            selected = EngineFactReportFixtures.report(request, PRODUCER, kind, sourceKind, format,
-                    UInt64.fromBits(256), query -> query.equals(target), query -> null);
-        }
-        FactQuery<?> other = target.equals(layout) ? symbol : layout;
-        ProviderKind otherKind = target.equals(layout) ? ProviderKind.SYMBOL : ProviderKind.BTF;
-        SourceKind otherSourceKind = target.equals(layout) ? SourceKind.SYSTEM_MAP : SourceKind.RAW_BTF;
-        DetectedFormat otherFormat = target.equals(layout) ? DetectedFormat.SYMBOL_TEXT : DetectedFormat.RAW_BTF;
-        ProviderFactReport companion = EngineFactReportFixtures.report(request, PRODUCER, otherKind,
-                otherSourceKind, otherFormat, UInt64.fromBits(256), query -> query.equals(other),
-                query -> query.equals(other) ? query.equals(layout)
-                        ? new FactValue.StructLayoutValue(layoutValue) : symbolValue : null);
-        return CombinedFactReport.merge(request, PRODUCER, List.of(selected, companion));
-    }
-
-    private static <T extends FactValue> FactEntry<T> unsupportedEntry(FactQuery<T> query) {
-        return new FactEntry<>(query, new FactResult<>(FactState.UNSUPPORTED, false,
-                List.of(), List.of(), List.of()));
-    }
-
-    private static <T extends FactValue> FactEntry<T> failedOrInvalidEntry(FactQuery<T> query, FactState state,
-            FactAttempt attempt, List<StableCode> diagnostics) {
-        return new FactEntry<>(query, new FactResult<>(state, false, List.of(), List.of(attempt), diagnostics));
-    }
-
-    private static byte[] imageBytes(int length, int objectByte) {
-        byte[] image = new byte[length];
-        System.arraycopy("ARMd".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, image, 56, 4);
-        ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).putLong(16, length);
-        image[64] = (byte) objectByte;
-        return image;
-    }
-
-    private static ArtifactSource byteSource(byte[] bytes) {
-        return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
-                        .slice().asReadOnlyBuffer());
-            }
-            @Override public void close() {}
-        };
-    }
-
-    private static ArtifactSource faultingImageSource(byte[] bytes, String fault) {
-        return faultingImageSource(bytes, fault, new AtomicInteger(), new AtomicInteger(), new ArrayList<>());
-    }
-
-    private static ArtifactSource faultingImageSource(byte[] bytes, String fault,
-            AtomicInteger opens, AtomicInteger closes, List<Long> offsets) {
-        return () -> new ArtifactSource.ReadLease() {
-            { opens.incrementAndGet(); }
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) throws IOException {
-                offsets.add(offset);
-                if (offset == 64) {
-                    if (fault.equals("read")) throw new IOException("read fault");
-                    if (fault.equals("denied")) throw new java.nio.file.AccessDeniedException("denied");
-                    if (fault.equals("security")) throw new SecurityException("denied");
-                    return ByteChunk.copyOf(ByteBuffer.allocate(0).asReadOnlyBuffer());
-                }
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
-                        .slice().asReadOnlyBuffer());
-            }
-            @Override public void close() { closes.incrementAndGet(); }
-        };
-    }
-
-    private static ArtifactSource rawBootSource(byte[] image) {
-        return rawBootSource(image, 4);
-    }
-
-    private static ArtifactSource rawBootSource(byte[] image, int version) {
-        byte[] boot = new byte[4096 + image.length];
-        System.arraycopy("ANDROID!".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, boot, 0, 8);
-        ByteBuffer.wrap(boot).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(8, image.length).putInt(20, 1580).putInt(40, version);
-        System.arraycopy(image, 0, boot, 4096, image.length);
-        return byteSource(boot);
-    }
-
-    @Test void directAndAnalyzerReadLargeImageAndObjectPastFormerLimits() {
+    @Test
+    void directAndAnalyzerReadLargeImageAndObjectPastFormerLimits() {
         AnalysisRequest request = objectRequest("init_large", "large");
         LayoutType.IntegerType byteType = new LayoutType.IntegerType(8, false);
         LayoutType nestedType = byteType;
@@ -2061,7 +2266,8 @@ final class StaticDataStreamingScaleTest {
                 directValue.value().members().get(1).read()).value()).elements().size());
     }
 
-    @Test void directAndAnalyzerPreserveScratchResourceCleanupAndSourceFailureOwners() throws Exception {
+    @Test
+    void directAndAnalyzerPreserveScratchResourceCleanupAndSourceFailureOwners() throws Exception {
         AnalysisRequest request = objectRequest("init_small", "small");
         LayoutType.IntegerType byteType = new LayoutType.IntegerType(8, false);
         LayoutType.StructType layout = new LayoutType.StructType("small", UInt64.fromBits(1),
@@ -2083,31 +2289,67 @@ final class StaticDataStreamingScaleTest {
 
         AtomicInteger cleanupCalls = new AtomicInteger();
         List<ScratchImageFaults> faults = List.of(
-                new ScratchImageFaults() { @Override public void beforeCreate() { throw injected("scratch.create_failed"); } },
-                new ScratchImageFaults() { @Override public void beforeAppend() { throw injected("scratch.write_failed"); } },
-                new ScratchImageFaults() { @Override public void beforeRead() { throw injected("scratch.read_failed"); } },
-                new ScratchImageFaults() { @Override public void beforeAppend() { throw injected("scratch.space_exhausted"); } },
                 new ScratchImageFaults() {
-                    @Override public void beforeAppend() { throw injected("scratch.write_failed"); }
-                    @Override public void beforeDelete() {
+                    @Override
+                    public void beforeCreate() {
+                        throw injected("scratch.create_failed");
+                    }
+                },
+                new ScratchImageFaults() {
+                    @Override
+                    public void beforeAppend() {
+                        throw injected("scratch.write_failed");
+                    }
+                },
+                new ScratchImageFaults() {
+                    @Override
+                    public void beforeRead() {
+                        throw injected("scratch.read_failed");
+                    }
+                },
+                new ScratchImageFaults() {
+                    @Override
+                    public void beforeAppend() {
+                        throw injected("scratch.space_exhausted");
+                    }
+                },
+                new ScratchImageFaults() {
+                    @Override
+                    public void beforeAppend() {
+                        throw injected("scratch.write_failed");
+                    }
+
+                    @Override
+                    public void beforeDelete() {
                         cleanupCalls.incrementAndGet();
                         throw new java.io.UncheckedIOException(new IOException("delete"));
                     }
                 },
                 new ScratchImageFaults() {
-                    @Override public void beforeDelete() {
+                    @Override
+                    public void beforeDelete() {
                         cleanupCalls.incrementAndGet();
                         throw new java.io.UncheckedIOException(new IOException("delete"));
                     }
                 },
                 new ScratchImageFaults() {
-                    @Override public void beforeRead() { Thread.currentThread().interrupt(); }
-                    @Override public void beforeDelete() {
+                    @Override
+                    public void beforeRead() {
+                        Thread.currentThread().interrupt();
+                    }
+
+                    @Override
+                    public void beforeDelete() {
                         cleanupCalls.incrementAndGet();
                         throw new java.io.UncheckedIOException(new IOException("delete"));
                     }
                 },
-                new ScratchImageFaults() { @Override public void beforeRead() { Thread.currentThread().interrupt(); } });
+                new ScratchImageFaults() {
+                    @Override
+                    public void beforeRead() {
+                        Thread.currentThread().interrupt();
+                    }
+                });
         FailureStage[] stages = {FailureStage.RESOURCE, FailureStage.RESOURCE,
                 FailureStage.RESOURCE, FailureStage.RESOURCE, FailureStage.CLEANUP,
                 FailureStage.CLEANUP, FailureStage.CLEANUP, null};
@@ -2140,7 +2382,9 @@ final class StaticDataStreamingScaleTest {
                             report.result((FactQuery.InitializedObject) request.queries().get(2)).state());
                 } else assertFailureStage(stages[index], analyzed);
                 if (index >= 6) assertTrue(Thread.currentThread().isInterrupted());
-            } finally { Thread.interrupted(); }
+            } finally {
+                Thread.interrupted();
+            }
         }
         assertEquals(6, cleanupCalls.get());
 
@@ -2159,7 +2403,8 @@ final class StaticDataStreamingScaleTest {
                     localSymbols.extract(request, new SymbolInput.AndroidBoot(failedSource))).report();
             CombinedFactReport localDependencies = ((ExtractionOutcome.Completed<CombinedFactReport>)
                     KernelExtractors.merge(request, List.of(localBtfReport, localSymbolReport))).report();
-            FaultingStaticProvider noFault = new FaultingStaticProvider(new ScratchImageFaults() {});
+            FaultingStaticProvider noFault = new FaultingStaticProvider(new ScratchImageFaults() {
+            });
             ExtractionOutcome<ProviderFactReport> direct = noFault.extract(request,
                     new StaticDataInput.AndroidBootWithFacts(failedSource, UInt64.fromBits(0), localDependencies));
             ExtractionOutcome<CombinedFactReport> analyzed = PreparedAnalyzerTestSupport.analyze(request,
@@ -2187,14 +2432,8 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    private static void assertSourceContractFailure(ExtractionOutcome<?> outcome) {
-        assertInstanceOf(ExtractionOutcome.Failed.class, outcome, () -> outcomeText(outcome));
-        ExtractionOutcome.Failed<?> failed = (ExtractionOutcome.Failed<?>) outcome;
-        assertEquals(FailureStage.COORDINATION, failed.stage());
-        assertEquals("input.source_contract", failed.failure().detailCode().value());
-    }
-
-    @Test void directAndAnalyzerDecodeGzipAndLegacyLz4Images() throws Exception {
+    @Test
+    void directAndAnalyzerDecodeGzipAndLegacyLz4Images() throws Exception {
         AnalysisRequest request = objectRequest("init_small", "small");
         LayoutType.StructType layout = new LayoutType.StructType("small", UInt64.fromBits(1), List.of(
                 new LayoutMember("byte", UInt64.fromBits(0), 0,
@@ -2274,22 +2513,24 @@ final class StaticDataStreamingScaleTest {
         }
     }
 
-    private static InputFailed injected(String code) { return new InputFailed(new StableCode(code)); }
-
-    private static void assertFailureStage(FailureStage expected, ExtractionOutcome<?> outcome) {
-        assertInstanceOf(ExtractionOutcome.Failed.class, outcome, () -> outcomeText(outcome));
-        assertEquals(expected, ((ExtractionOutcome.Failed<?>) outcome).stage());
+    private record SyntheticPreparedImage(PreparedResources owner, Arm64Image image) {
     }
 
-    private static final class FaultingStaticProvider implements KernelEvidenceProvider<StaticDataInput> {
-        private final ScratchImageFaults faults;
-        FaultingStaticProvider(ScratchImageFaults faults) { this.faults = faults; }
-        @Override public ProviderKind kind() { return ProviderKind.STATIC_DATA; }
-        @Override public boolean supports(FactQuery<?> query, StaticDataInput input) {
+    private record FaultingStaticProvider(
+            ScratchImageFaults faults) implements KernelEvidenceProvider<StaticDataInput> {
+        @Override
+        public ProviderKind kind() {
+            return ProviderKind.STATIC_DATA;
+        }
+
+        @Override
+        public boolean supports(FactQuery<?> query, StaticDataInput input) {
             return query instanceof FactQuery.InitializedObject;
         }
-        @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request,
-                StaticDataInput input) {
+
+        @Override
+        public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request,
+                                                             StaticDataInput input) {
             if (!(input instanceof StaticDataInput.AndroidBootWithFacts bound))
                 throw new IllegalArgumentException("analyzer must bind dependencies first");
             ExtractionOutcome<ProviderReport> outcome = runRaw(request, bound);
@@ -2303,176 +2544,12 @@ final class StaticDataStreamingScaleTest {
         }
 
         ExtractionOutcome<ProviderReport> runRaw(AnalysisRequest request,
-                StaticDataInput.AndroidBootWithFacts bound) {
+                                                 StaticDataInput.AndroidBootWithFacts bound) {
             ExtractionLimits limits = StandardLimits.INSTANCE.getBtf();
             return StaticDataExtractionCoordinator.INSTANCE.extract(
                     AnalysisRequestAdapter.toLegacy(request), bound, limits,
                     () -> BuildIdentityProvider.INSTANCE.current(
                             StaticDataStreamingScaleTest.class.getClassLoader()), faults);
         }
-    }
-
-    private static <I> KernelEvidenceProvider<I> provider(ProviderKind kind, ArtifactSource source,
-            ProbeSpec probe, FactValue value, SourceKind sourceKind, DetectedFormat format) {
-        return provider(kind, source, probe, value, sourceKind, format, PAYLOAD_SIZE + 4096L);
-    }
-
-    private static <I> KernelEvidenceProvider<I> provider(ProviderKind kind, ArtifactSource source,
-            ProbeSpec probe, FactValue value, SourceKind sourceKind, DetectedFormat format, long sourceSize) {
-        return new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return kind; }
-            @Override public boolean supports(FactQuery<?> query, I input) {
-                return queryMatches(query, probe);
-            }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, I input) {
-                return new ExtractionOutcome.Completed<>(EngineFactReportFixtures.report(request, PRODUCER,
-                        kind, sourceKind, format, UInt64.fromBits(sourceSize),
-                        query -> queryMatches(query, probe) && policyMinimum(query) == 1,
-                        query -> queryMatches(query, probe) && policyMinimum(query) == 1 ? value : null));
-            }
-        };
-    }
-
-    private static int policyMinimum(FactQuery<?> query) {
-        VerificationPolicy policy;
-        if (query instanceof FactQuery.StructLayout item) policy = item.verification();
-        else if (query instanceof FactQuery.SymbolLookup item) policy = item.verification();
-        else if (query instanceof FactQuery.InitializedObject item) policy = item.verification();
-        else return 1;
-        return policy instanceof VerificationPolicy.RequireIndependentFamilies families
-                ? families.minimum() : ((VerificationPolicy.AllowIndependentRecipes) policy).minimum();
-    }
-
-    private static boolean queryMatches(FactQuery<?> query, ProbeSpec probe) {
-        if (probe instanceof ProbeSpec.BtfStructLayout layout)
-            return query instanceof FactQuery.StructLayout fact && fact.typeName().equals(layout.typeName());
-        if (probe instanceof ProbeSpec.SymbolAddress symbol)
-            return query instanceof FactQuery.SymbolLookup fact && fact.symbolName().equals(symbol.symbolName())
-                    && fact.addressSpace() == symbol.requestedSpace();
-        return false;
-    }
-
-    private static String outcomeText(ExtractionOutcome<?> outcome) {
-        if (outcome instanceof ExtractionOutcome.Rejected<?> rejected)
-            return "Rejected " + rejected.stage() + " " + rejected.failure().detailCode().value();
-        if (outcome instanceof ExtractionOutcome.Failed<?> failed)
-            return "Failed " + failed.stage() + " " + failed.failure().detailCode().value();
-        if (outcome instanceof ExtractionOutcome.Cancelled<?> cancelled)
-            return "Cancelled " + cancelled.reason();
-        return outcome.toString();
-    }
-
-    private static ArtifactSource largeBootSource(long size) {
-        AtomicInteger closes = new AtomicInteger();
-        return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return size; }
-            @Override public ByteChunk readFully(long offset, int length) {
-                if (offset < 0 || length < 1 || offset > size || length > size - offset)
-                    throw new IllegalArgumentException("range");
-                byte[] bytes = new byte[length];
-                if (offset == 0 && length >= 44) {
-                    System.arraycopy("ANDROID!".getBytes(java.nio.charset.StandardCharsets.US_ASCII),
-                            0, bytes, 0, 8);
-                    ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-                            .putInt(8, (int) PAYLOAD_SIZE).putInt(20, 1580).putInt(40, 4);
-                } else if (offset == 4096 && length >= 64) {
-                    System.arraycopy("ARMd".getBytes(java.nio.charset.StandardCharsets.US_ASCII),
-                            0, bytes, 56, 4);
-                    ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putLong(16, PAYLOAD_SIZE);
-                }
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
-            }
-            @Override public void close() { closes.incrementAndGet(); }
-        };
-    }
-
-    private static ArtifactSource compressedBootSource(boolean failRead, boolean contractFailure)
-            throws IOException {
-        return compressedBootSource(false, failRead, contractFailure);
-    }
-
-    private static ArtifactSource compressedRawImageSource(byte[] image, boolean lz4) throws IOException {
-        byte[] payload;
-        if (lz4) {
-            ByteArrayOutputStream frame = new ByteArrayOutputStream();
-            frame.write(new byte[] {2, 0x21, 0x4c, 0x18});
-            ByteArrayOutputStream literalBlock = new ByteArrayOutputStream();
-            literalBlock.write(0xf0);
-            literalBlock.write(image.length - 15);
-            literalBlock.write(image);
-            byte[] encodedBlock = literalBlock.toByteArray();
-            writeLittleEndianInt(frame, encodedBlock.length);
-            frame.write(encodedBlock);
-            writeLittleEndianInt(frame, 0);
-            payload = frame.toByteArray();
-        } else {
-            ByteArrayOutputStream compressed = new ByteArrayOutputStream();
-            try (GZIPOutputStream gzip = new GZIPOutputStream(compressed)) { gzip.write(image); }
-            payload = compressed.toByteArray();
-            try (GZIPInputStream decoded = new GZIPInputStream(new ByteArrayInputStream(payload))) {
-                assertArrayEquals(image, decoded.readAllBytes());
-            }
-        }
-        return byteSource(payload);
-    }
-
-    private static ArtifactSource compressedBootSource(boolean lz4) throws IOException {
-        return compressedBootSource(lz4, false, false);
-    }
-
-    private static ArtifactSource compressedBootSource(boolean lz4, boolean failRead, boolean contractFailure)
-            throws IOException {
-        byte[] image = new byte[256];
-        System.arraycopy("ARMd".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, image, 56, 4);
-        ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).putLong(16, image.length);
-        byte[] payload;
-        if (lz4) {
-            ByteArrayOutputStream frame = new ByteArrayOutputStream();
-            frame.write(new byte[] {2, 0x21, 0x4c, 0x18});
-            ByteArrayOutputStream literalBlock = new ByteArrayOutputStream();
-            literalBlock.write(0xf0);
-            literalBlock.write(image.length - 15);
-            literalBlock.write(image);
-            byte[] encodedBlock = literalBlock.toByteArray();
-            writeLittleEndianInt(frame, encodedBlock.length);
-            frame.write(encodedBlock);
-            writeLittleEndianInt(frame, 0);
-            payload = frame.toByteArray();
-        } else {
-            ByteArrayOutputStream compressed = new ByteArrayOutputStream();
-            try (GZIPOutputStream gzip = new GZIPOutputStream(compressed)) { gzip.write(image); }
-            payload = compressed.toByteArray();
-            try (GZIPInputStream decoded = new GZIPInputStream(new ByteArrayInputStream(payload))) {
-                assertArrayEquals(image, decoded.readAllBytes());
-            }
-        }
-        byte[] boot = new byte[4096 + payload.length];
-        System.arraycopy("ANDROID!".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, boot, 0, 8);
-        ByteBuffer.wrap(boot).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(8, payload.length).putInt(20, 1580).putInt(40, 4);
-        System.arraycopy(payload, 0, boot, 4096, payload.length);
-        return () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return boot.length; }
-            @Override public ByteChunk readFully(long offset, int length) throws IOException {
-                if (failRead && offset == 4096) {
-                    if (contractFailure) throw new IllegalStateException("source contract");
-                    throw new IOException("source read");
-                }
-                return ByteChunk.copyOf(ByteBuffer.wrap(boot, Math.toIntExact(offset), length)
-                        .slice().asReadOnlyBuffer());
-            }
-            @Override public void close() {}
-        };
-    }
-
-    private static void writeLittleEndianInt(ByteArrayOutputStream output, int value) {
-        output.write(value & 0xff);
-        output.write((value >>> 8) & 0xff);
-        output.write((value >>> 16) & 0xff);
-        output.write((value >>> 24) & 0xff);
-    }
-
-    private static long sourceSize(ArtifactSource source) throws IOException {
-        try (ArtifactSource.ReadLease lease = source.openRead()) { return lease.size(); }
     }
 }

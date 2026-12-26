@@ -5,13 +5,13 @@ retrieve its typed answer. Test `usable()` separately for each query.
 
 ## Did the call return a report?
 
-| Entry point | Outcome | What to do |
-|---|---|---|
-| Direct `extract` | `ModelConstructionException` during argument validation | Correct the request, for example an empty query list. |
-| Direct `extract` | `KernelExtractionCancelledException` | Stop the operation. An already interrupted thread can take this path. |
-| Direct `extract` | `KernelExtractionException` | Inspect the phase and failure details. Cleanup failure takes priority and can carry an earlier failure as a suppressed exception. |
-| `analyzePrepared` | `Rejected`, `Failed` or `Cancelled` | Handle the terminal outcome without reading a report. Close the resources you prepared even on cancellation. |
-| Direct return or analyzer `Completed` | Report available | Check each query separately using the table below. |
+| Entry point                           | Outcome                                                 | What to do                                                                                                                        |
+|---------------------------------------|---------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------|
+| Direct `extract`                      | `ModelConstructionException` during argument validation | Correct the request, for example an empty query list.                                                                             |
+| Direct `extract`                      | `KernelExtractionCancelledException`                    | Stop the operation. An already interrupted thread can take this path.                                                             |
+| Direct `extract`                      | `KernelExtractionException`                             | Inspect the phase and failure details. Cleanup failure takes priority and can carry an earlier failure as a suppressed exception. |
+| `analyzePrepared`                     | `Rejected`, `Failed` or `Cancelled`                     | Handle the terminal outcome without reading a report. Close the resources you prepared even on cancellation.                      |
+| Direct return or analyzer `Completed` | Report available                                        | Check each query separately using the table below.                                                                                |
 
 An input read failure can appear in a report. Catching exceptions alone will
 miss these failures. Conversely, a direct call that throws has no report.
@@ -44,16 +44,16 @@ before combining them. KSE does not check that relationship.
 
 ## When an answer is unavailable
 
-| Observation | How to interpret it |
-|---|---|
-| `usable()` | One complete answer satisfies the query's verification policy. |
-| `VALUE` with `usable() == false` | Inspect completeness and the candidate's policy result. |
-| `CONFLICT` | Check supporting facts too. A dependency can conflict even with zero or one direct candidate. Order does not rank values. |
-| `NO_CANDIDATE` | Check the name, input contents and address space. Do not substitute zero. |
-| `UNSUPPORTED` | Check the [source and query pairing](../reference/inputs.md). |
-| `PARTIAL` | The ordinary candidate list is empty. Inspect recovered observations and damage details. |
-| `complete() == false` | Coverage is incomplete for the query or a dependency. Check this independently of state. |
-| `FAILED` or `INVALID` | Review the report diagnostics and input before retrying. |
+| Observation                      | How to interpret it                                                                                                       |
+|----------------------------------|---------------------------------------------------------------------------------------------------------------------------|
+| `usable()`                       | One complete answer satisfies the query's verification policy.                                                            |
+| `VALUE` with `usable() == false` | Inspect completeness and the candidate's policy result.                                                                   |
+| `CONFLICT`                       | Check supporting facts too. A dependency can conflict even with zero or one direct candidate. Order does not rank values. |
+| `NO_CANDIDATE`                   | Check the name, input contents and address space. Do not substitute zero.                                                 |
+| `UNSUPPORTED`                    | Check the [source and query pairing](../reference/inputs.md).                                                             |
+| `PARTIAL`                        | The ordinary candidate list is empty. Inspect recovered observations and damage details.                                  |
+| `complete() == false`            | Coverage is incomplete for the query or a dependency. Check this independently of state.                                  |
+| `FAILED` or `INVALID`            | Review the report diagnostics and input before retrying.                                                                  |
 
 If a unique answer fails the policy, check [how evidence is counted](../reference/evidence-and-verification.md)
 before requesting more sources.

@@ -1,48 +1,19 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import io.github.nickji2019.kernelsymbolextractor.api.EngineFactReportFixtures;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionFailure;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
-import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
-import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
-import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceFamily;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceMethod;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
+import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelEvidenceProvider;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelStreamingProvider;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderCall;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderSummary;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResources;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SymbolText;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.*;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolFilter;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
+import org.junit.jupiter.api.Test;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class KernelScanTest {
@@ -59,11 +30,18 @@ final class KernelScanTest {
 
     private static ProviderCall<String> call() {
         return new ProviderCall<>(new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.BTF; }
-            @Override public boolean supports(FactQuery<?> query, String input) {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.BTF;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> query, String input) {
                 return QUERY.equals(query) && "test".equals(input);
             }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
                 ExtractorBuildIdentity producer = BuildIdentityProvider.INSTANCE.current(
                         KernelScanTest.class.getClassLoader());
                 ProviderFactReport report = EngineFactReportFixtures.report(request, producer,
@@ -76,7 +54,8 @@ final class KernelScanTest {
         }, "test");
     }
 
-    @Test void emitsCandidateBeforeSourceTerminalAndFactTerminal() {
+    @Test
+    void emitsCandidateBeforeSourceTerminalAndFactTerminal() {
         ArrayList<KernelRecord> records = new ArrayList<>();
         ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scan(request(), call(), records::add);
         AnalysisSummary summary = ((ExtractionOutcome.Completed<AnalysisSummary>) outcome).report();
@@ -89,7 +68,8 @@ final class KernelScanTest {
         assertEquals(records.size(), summary.emittedRecordCount());
     }
 
-    @Test void sinkExceptionReturnsFailureWithoutSummary() {
+    @Test
+    void sinkExceptionReturnsFailureWithoutSummary() {
         ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scan(request(), call(), record -> {
             throw new IllegalStateException("sink failed");
         });
@@ -100,17 +80,30 @@ final class KernelScanTest {
         assertEquals("scan.sink_failed", failed.failure().detailCode().value());
     }
 
-    @Test void genericProtocolFailureKeepsLegacyProviderOutcome() throws Exception {
+    @Test
+    void genericProtocolFailureKeepsLegacyProviderOutcome() throws Exception {
         KernelStreamingProvider<String> invalidProtocol = new KernelStreamingProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.BTF; }
-            @Override public boolean supports(FactQuery<?> query, String input) { return true; }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.BTF;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> query, String input) {
+                return true;
+            }
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
                 throw new AssertionError("streaming path expected");
             }
-            @Override public ExtractionOutcome<AnalysisSummary> scan(
+
+            @Override
+            public ExtractionOutcome<AnalysisSummary> scan(
                     AnalysisRequest request, String input, KernelRecordSink sink) {
-                try { sink.accept(new KernelRecord.ProviderEnd(0, ProviderTerminalState.COMPLETED, TEST)); }
-                catch (Exception ignored) {
+                try {
+                    sink.accept(new KernelRecord.ProviderEnd(0, ProviderTerminalState.COMPLETED, TEST));
+                } catch (Exception ignored) {
                     return new ExtractionOutcome.Failed<>(FailureStage.COORDINATION,
                             new ExtractionFailure(new StableCode("scan.failed"),
                                     new StableCode("scan.sink_failed")));
@@ -120,28 +113,40 @@ final class KernelScanTest {
         };
         ExtractionOutcome.Failed<AnalysisSummary> protocolFailure = assertInstanceOf(
                 ExtractionOutcome.Failed.class, KernelExtractors.scan(request(),
-                        new ProviderCall<>(invalidProtocol, "input"), record -> { }));
+                        new ProviderCall<>(invalidProtocol, "input"), record -> {
+                        }));
         assertEquals(FailureStage.COORDINATION, protocolFailure.stage());
         assertEquals("scan.sink_failed", protocolFailure.failure().detailCode().value());
 
         IllegalStateException sinkException = new IllegalStateException("caller sink failure");
-        RecordProtocolSink protocol = new RecordProtocolSink(record -> { throw sinkException; });
+        RecordProtocolSink protocol = new RecordProtocolSink(record -> {
+            throw sinkException;
+        });
         assertSame(sinkException, assertThrows(IllegalStateException.class,
                 () -> protocol.accept(new KernelRecord.ProviderBegin(0, ProviderKind.SYMBOL))));
         assertFalse(protocol.protocolRejected());
         assertTrue(protocol.downstreamFailed());
     }
 
-    @Test void preparedSymbolScanOwnsProtocolAndSinkFailureClassification() throws Exception {
+    @Test
+    void preparedSymbolScanOwnsProtocolAndSinkFailureClassification() throws Exception {
         byte[] bytes = "1000 T _text\n1200 D init_task\n"
                 .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(java.nio.ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                         .slice().asReadOnlyBuffer());
             }
-            @Override public void close() {}
+
+            @Override
+            public void close() {
+            }
         };
         PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
                 KernelResources.prepare(KernelSource.systemMap(source)));
@@ -150,7 +155,8 @@ final class KernelScanTest {
             SymbolSelection selection = new SymbolSelection.ExactName("init_task", SymbolFilter.any());
 
             ExtractionOutcome.Failed<AnalysisSummary> malformed = assertInstanceOf(ExtractionOutcome.Failed.class,
-                    KernelScan.scanSymbolsForTest(text, selection, record -> {},
+                    KernelScan.scanSymbolsForTest(text, selection, record -> {
+                            },
                             (resource, chosen, checked, borrow) -> {
                                 try {
                                     checked.accept(new KernelRecord.ProviderEnd(0,
@@ -166,7 +172,8 @@ final class KernelScanTest {
             assertEquals("scan.record_contract", malformed.failure().detailCode().value());
 
             ExtractionOutcome.Failed<AnalysisSummary> mismatchedSummary = assertInstanceOf(
-                    ExtractionOutcome.Failed.class, KernelScan.scanSymbolsForTest(text, selection, record -> {},
+                    ExtractionOutcome.Failed.class, KernelScan.scanSymbolsForTest(text, selection, record -> {
+                            },
                             (resource, chosen, checked, borrow) -> new ExtractionOutcome.Completed<>(
                                     new AnalysisSummary(BuildIdentityProvider.INSTANCE.current(
                                             KernelScanTest.class.getClassLoader()), List.of(), Map.of(), 0L, false))));
@@ -176,10 +183,15 @@ final class KernelScanTest {
             IllegalStateException callerFailure = new IllegalStateException("sink failed");
             ExtractionOutcome.Failed<AnalysisSummary> sinkFailed = assertInstanceOf(
                     ExtractionOutcome.Failed.class, KernelScan.scanSymbolsForTest(text, selection,
-                            record -> { throw callerFailure; },
+                            record -> {
+                                throw callerFailure;
+                            },
                             (resource, chosen, checked, borrow) -> {
-                                try { checked.accept(new KernelRecord.ProviderBegin(0, ProviderKind.SYMBOL)); }
-                                catch (Exception failure) { throw new IllegalStateException(failure); }
+                                try {
+                                    checked.accept(new KernelRecord.ProviderBegin(0, ProviderKind.SYMBOL));
+                                } catch (Exception failure) {
+                                    throw new IllegalStateException(failure);
+                                }
                                 throw new AssertionError("caller sink did not fail");
                             }));
             assertEquals(FailureStage.COORDINATION, sinkFailed.stage());
@@ -187,7 +199,8 @@ final class KernelScanTest {
         }
     }
 
-    @Test void preparedSymbolAllocationFailureBeforeBorrowDoesNotAcquireOwner() throws Exception {
+    @Test
+    void preparedSymbolAllocationFailureBeforeBorrowDoesNotAcquireOwner() throws Exception {
         byte[] bytes = "1000 T _text\n1200 D init_task\n"
                 .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         java.util.concurrent.atomic.AtomicInteger opens = new java.util.concurrent.atomic.AtomicInteger();
@@ -195,12 +208,21 @@ final class KernelScanTest {
         ArtifactSource source = () -> {
             opens.incrementAndGet();
             return new ArtifactSource.ReadLease() {
-                @Override public long size() { return bytes.length; }
-                @Override public ByteChunk readFully(long offset, int length) {
+                @Override
+                public long size() {
+                    return bytes.length;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) {
                     return ByteChunk.copyOf(java.nio.ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                             .slice().asReadOnlyBuffer());
                 }
-                @Override public void close() { closes.incrementAndGet(); }
+
+                @Override
+                public void close() {
+                    closes.incrementAndGet();
+                }
             };
         };
         PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
@@ -209,8 +231,11 @@ final class KernelScanTest {
         SymbolText text = assertInstanceOf(SymbolText.class, owner.resources().get(0));
         ExtractionOutcome.Failed<AnalysisSummary> failed = assertInstanceOf(ExtractionOutcome.Failed.class,
                 KernelScan.scanSymbolsForTest(text,
-                        new SymbolSelection.ExactName("init_task", SymbolFilter.any()), record -> { },
-                        () -> { throw new OutOfMemoryError("before owner admission"); }));
+                        new SymbolSelection.ExactName("init_task", SymbolFilter.any()), record -> {
+                        },
+                        () -> {
+                            throw new OutOfMemoryError("before owner admission");
+                        }));
         assertEquals(FailureStage.RESOURCE, failed.stage());
         assertEquals("resource.allocation_failed", failed.failure().detailCode().value());
         owner.close();
@@ -218,16 +243,26 @@ final class KernelScanTest {
         assertEquals(1, closes.get(), "failure before admission must leave no borrower token");
     }
 
-    @Test void streamingFailureInvalidatesEarlierTentativeCandidate() {
+    @Test
+    void streamingFailureInvalidatesEarlierTentativeCandidate() {
         KernelStreamingProvider<String> provider = new KernelStreamingProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.BTF; }
-            @Override public boolean supports(FactQuery<?> query, String input) {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.BTF;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> query, String input) {
                 return QUERY.equals(query) && "input".equals(input);
             }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
                 throw new AssertionError("streaming path must not call extract");
             }
-            @Override public ExtractionOutcome<AnalysisSummary> scan(
+
+            @Override
+            public ExtractionOutcome<AnalysisSummary> scan(
                     AnalysisRequest request, String input, KernelRecordSink sink) {
                 try {
                     KernelRecord.SourceRef source = new KernelRecord.SourceRef(0, 0);
@@ -265,16 +300,26 @@ final class KernelScanTest {
         assertTrue(events.stream().noneMatch(event -> event instanceof KernelRecord.FactEnd.Value));
     }
 
-    @Test void corruptSourceCannotBeReportedAsFinalValue() {
+    @Test
+    void corruptSourceCannotBeReportedAsFinalValue() {
         KernelStreamingProvider<String> invalid = new KernelStreamingProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.BTF; }
-            @Override public boolean supports(FactQuery<?> query, String input) {
+            @Override
+            public ProviderKind kind() {
+                return ProviderKind.BTF;
+            }
+
+            @Override
+            public boolean supports(FactQuery<?> query, String input) {
                 return QUERY.equals(query) && "input".equals(input);
             }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
+
+            @Override
+            public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
                 throw new AssertionError();
             }
-            @Override public ExtractionOutcome<AnalysisSummary> scan(
+
+            @Override
+            public ExtractionOutcome<AnalysisSummary> scan(
                     AnalysisRequest request, String input, KernelRecordSink sink) {
                 KernelRecord.SourceRef source = new KernelRecord.SourceRef(0, 0);
                 try {
@@ -301,7 +346,8 @@ final class KernelScanTest {
             }
         };
         ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scan(request(),
-                new ProviderCall<>(invalid, "input"), record -> {});
+                new ProviderCall<>(invalid, "input"), record -> {
+                });
         assertInstanceOf(ExtractionOutcome.Failed.class, outcome);
     }
 }

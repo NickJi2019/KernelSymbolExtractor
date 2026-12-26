@@ -11,12 +11,10 @@ import io.github.nickji2019.kernelsymbolextractor.internal.input.DirectResourceF
 import io.github.nickji2019.kernelsymbolextractor.internal.input.image.ScratchImageFaults
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
 
 internal class DeviceTreeContainerParserTest {
     private fun reader(bytes: ByteArray): BoundedReader = object : BoundedReader {
@@ -55,15 +53,20 @@ internal class DeviceTreeContainerParserTest {
         }.reason)
     }
 
-    private fun artifactSource(bytes: ByteArray, closes: java.util.concurrent.atomic.AtomicInteger,
-            failClose: Boolean = false, interruptOnClose: Boolean = false) = ArtifactSource {
+    private fun artifactSource(
+        bytes: ByteArray, closes: java.util.concurrent.atomic.AtomicInteger,
+        failClose: Boolean = false, interruptOnClose: Boolean = false
+    ) = ArtifactSource {
         object : ArtifactSource.ReadLease {
             override fun size(): Long = bytes.size.toLong()
             override fun readFully(offset: Long, length: Int): ByteChunk {
                 require(offset >= 0 && length > 0 && offset <= bytes.size - length)
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes, offset.toInt(), length)
-                    .slice().asReadOnlyBuffer())
+                return ByteChunk.copyOf(
+                    ByteBuffer.wrap(bytes, offset.toInt(), length)
+                        .slice().asReadOnlyBuffer()
+                )
             }
+
             override fun close() {
                 closes.incrementAndGet()
                 if (interruptOnClose) Thread.currentThread().interrupt()
@@ -86,8 +89,10 @@ internal class DeviceTreeContainerParserTest {
         return result.array()
     }
 
-    private fun vendorBoot(version: Int = 3, dtb: ByteArray = fdt(), dtbSizeDelta: Int = 0,
-        pageSize: Int = 4096, tableEntryCount: Int = 0): ByteArray {
+    private fun vendorBoot(
+        version: Int = 3, dtb: ByteArray = fdt(), dtbSizeDelta: Int = 0,
+        pageSize: Int = 4096, tableEntryCount: Int = 0
+    ): ByteArray {
         val headerSize = if (version == 3) 2112 else 2128
         val ramdiskSize = 1
         val dtbOffset = align(align(headerSize, pageSize) + ramdiskSize, pageSize)
@@ -107,7 +112,8 @@ internal class DeviceTreeContainerParserTest {
         return bytes
     }
 
-    @Test fun vendorBootV3UsesExactlyDtbSizeAndExcludesPagePadding() {
+    @Test
+    fun vendorBootV3UsesExactlyDtbSizeAndExcludesPagePadding() {
         val one = fdt()
         val two = fdt()
         val bytes = vendorBoot(dtb = one + two)
@@ -123,7 +129,8 @@ internal class DeviceTreeContainerParserTest {
         }.reason)
     }
 
-    @Test fun vendorBootV4ValidatesHeaderAndRamdiskTableTail() {
+    @Test
+    fun vendorBootV4ValidatesHeaderAndRamdiskTableTail() {
         val image = VendorBootParser(reader(vendorBoot(version = 4)), OperationCheckpoint()).parse()
         assertEquals(4, image.version)
         assertEquals(1, image.children.size)
@@ -147,7 +154,8 @@ internal class DeviceTreeContainerParserTest {
         ByteBuffer.wrap(it).order(ByteOrder.BIG_ENDIAN).putInt(68, 0)
     }
 
-    @Test fun vendorBootDiscoveryKeepsGeometricSiblingWhenOneFdtIsMalformed() {
+    @Test
+    fun vendorBootDiscoveryKeepsGeometricSiblingWhenOneFdtIsMalformed() {
         val good = fdt()
         val bad = malformedFdt()
         val root = reader(vendorBoot(dtb = bad + good))
@@ -182,7 +190,8 @@ internal class DeviceTreeContainerParserTest {
         return bytes
     }
 
-    @Test fun dtboVersionZeroPreservesEntryMetadataAndPayloadCoordinates() {
+    @Test
+    fun dtboVersionZeroPreservesEntryMetadataAndPayloadCoordinates() {
         val entries = listOf(
             EntrySpec(fdt(), 0x1234, 7, intArrayOf(1, 2, 3, 4)),
             EntrySpec(fdt(), 0x5678, 9, intArrayOf(5, 6, 7, 8)),
@@ -201,7 +210,8 @@ internal class DeviceTreeContainerParserTest {
         }.reason)
     }
 
-    @Test fun dtboRejectsInvalidVersionAndPayloadOutsideTotalSize() {
+    @Test
+    fun dtboRejectsInvalidVersionAndPayloadOutsideTotalSize() {
         val valid = dtbo(listOf(EntrySpec(fdt(), 1, 2, intArrayOf(0, 0, 0, 0))))
         val badVersion = valid.copyOf().also { ByteBuffer.wrap(it).order(ByteOrder.BIG_ENDIAN).putInt(28, 1) }
         assertEquals("dtbo.version", assertThrows(ContainerMalformed::class.java) {
@@ -215,13 +225,18 @@ internal class DeviceTreeContainerParserTest {
         }.reason)
     }
 
-    @Test fun dtboEntryDiscoveryDefersMalformedUnselectedFdt() {
+    @Test
+    fun dtboEntryDiscoveryDefersMalformedUnselectedFdt() {
         val good = fdt()
         val bad = malformedFdt()
-        val root = reader(dtbo(listOf(
-            EntrySpec(bad, 1, 0, intArrayOf(0, 0, 0, 0)),
-            EntrySpec(good, 2, 0, intArrayOf(0, 0, 0, 0)),
-        )))
+        val root = reader(
+            dtbo(
+                listOf(
+                    EntrySpec(bad, 1, 0, intArrayOf(0, 0, 0, 0)),
+                    EntrySpec(good, 2, 0, intArrayOf(0, 0, 0, 0)),
+                )
+            )
+        )
         val entries = DtboTableParser(root, OperationCheckpoint()).parse().entries
         assertEquals(2, entries.size)
         assertThrows(FdtParser.Malformed::class.java) {
@@ -255,21 +270,25 @@ internal class DeviceTreeContainerParserTest {
         return bytes
     }
 
-    @Test fun preparationElf52ByteNoProgramHeaderDiffersFromLegacyLocator() {
+    @Test
+    fun preparationElf52ByteNoProgramHeaderDiffersFromLegacyLocator() {
         val bytes = ByteArray(52)
         byteArrayOf(0x7f, 0x45, 0x4c, 0x46).copyInto(bytes)
         bytes[4] = 1; bytes[5] = 1; bytes[6] = 1
         ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(20, 1)
             .putShort(40, 52).putShort(42, 32).putShort(44, 0)
         val root = reader(bytes)
-        assertEquals(emptyList<FdtSpan>(), ElfFdtLocator(root, OperationCheckpoint())
-            .locateForPreparation().children)
+        assertEquals(
+            emptyList<FdtSpan>(), ElfFdtLocator(root, OperationCheckpoint())
+                .locateForPreparation().children
+        )
         assertEquals("elf_fdt.program_headers", assertThrows(ContainerMalformed::class.java) {
             ElfFdtLocator(root, OperationCheckpoint()).locate()
         }.reason)
     }
 
-    @Test fun ownerAllocationFailuresCloseLeaseAndPreserveCleanupThenInterruptPriority() {
+    @Test
+    fun ownerAllocationFailuresCloseLeaseAndPreserveCleanupThenInterruptPriority() {
         val payload = fdt() + fdt()
         val sourceBytes = vendorBoot(dtb = payload)
         val closes = java.util.concurrent.atomic.AtomicInteger()
@@ -280,9 +299,11 @@ internal class DeviceTreeContainerParserTest {
         }
         val lateSibling = EngineBridge.prepareResources(
             KernelSource.vendorBoot(artifactSource(sourceBytes, closes)),
-            ScratchImageFaults.NONE, lateSiblingFault)
+            ScratchImageFaults.NONE, lateSiblingFault
+        )
         val failed = org.junit.jupiter.api.Assertions.assertInstanceOf(
-            PreparationOutcome.Failed::class.java, lateSibling)
+            PreparationOutcome.Failed::class.java, lateSibling
+        )
         assertEquals(FailureStage.RESOURCE, failed.stage())
         assertEquals("resource.allocation_failed", failed.failure().code().value())
         assertEquals(1, closes.get())
@@ -290,9 +311,11 @@ internal class DeviceTreeContainerParserTest {
         val cleanupCloses = java.util.concurrent.atomic.AtomicInteger()
         val cleanupFailure = EngineBridge.prepareResources(
             KernelSource.vendorBoot(artifactSource(sourceBytes, cleanupCloses, failClose = true)),
-            ScratchImageFaults.NONE, lateSiblingFault)
+            ScratchImageFaults.NONE, lateSiblingFault
+        )
         val cleanup = org.junit.jupiter.api.Assertions.assertInstanceOf(
-            PreparationOutcome.Failed::class.java, cleanupFailure)
+            PreparationOutcome.Failed::class.java, cleanupFailure
+        )
         assertEquals(FailureStage.CLEANUP, cleanup.stage())
         assertEquals("resource.cleanup_failed", cleanup.failure().code().value())
         assertEquals(1, cleanupCloses.get())
@@ -306,10 +329,16 @@ internal class DeviceTreeContainerParserTest {
         }
         try {
             val interrupted = EngineBridge.prepareResources(
-                KernelSource.vendorBoot(artifactSource(sourceBytes, interruptCloses,
-                    interruptOnClose = true)), ScratchImageFaults.NONE, interruptFault)
+                KernelSource.vendorBoot(
+                    artifactSource(
+                        sourceBytes, interruptCloses,
+                        interruptOnClose = true
+                    )
+                ), ScratchImageFaults.NONE, interruptFault
+            )
             val cancelled = org.junit.jupiter.api.Assertions.assertInstanceOf(
-                PreparationOutcome.Cancelled::class.java, interrupted)
+                PreparationOutcome.Cancelled::class.java, interrupted
+            )
             assertEquals(CancellationReason.CALLER_REQUEST, cancelled.reason())
             assertTrue(Thread.currentThread().isInterrupted)
             assertEquals(1, interruptCloses.get())
@@ -318,7 +347,8 @@ internal class DeviceTreeContainerParserTest {
         }
     }
 
-    @Test fun elfFindsOnlyCompleteFdtInsidePtLoadAndHandlesBlockBoundary() {
+    @Test
+    fun elfFindsOnlyCompleteFdtInsidePtLoadAndHandlesBlockBoundary() {
         val tree = fdt()
         val start = 65_532
         val payload = ByteArray(start + tree.size).also { tree.copyInto(it, start) }
@@ -332,7 +362,8 @@ internal class DeviceTreeContainerParserTest {
         assertEquals(tree.size.toLong(), preparation.children.single().reader(reader(bytes)).size)
     }
 
-    @Test fun elfDoesNotJoinSegmentsOrScanUnownedBytesAndRejectsOverlappingLoadOwnership() {
+    @Test
+    fun elfDoesNotJoinSegmentsOrScanUnownedBytesAndRejectsOverlappingLoadOwnership() {
         val tree = fdt()
         val bytes = elf64(listOf(256 to tree.copyOfRange(0, 36), 512 to tree.copyOfRange(36, tree.size)))
         val (splitLegacy, splitPreparation) = locateBoth(bytes)
@@ -363,7 +394,8 @@ internal class DeviceTreeContainerParserTest {
         }.reason)
     }
 
-    @Test fun elfIgnoresMalformedMagicCandidates() {
+    @Test
+    fun elfIgnoresMalformedMagicCandidates() {
         val badFdt = fdt().also { ByteBuffer.wrap(it).order(ByteOrder.BIG_ENDIAN).putInt(4, 1) }
         val (legacy, preparation) = locateBoth(elf64(listOf(256 to badFdt)))
         assertEquals(emptyList<FdtSpan>(), legacy.children)
@@ -379,7 +411,8 @@ internal class DeviceTreeContainerParserTest {
         assertEquals(expected, candidatePreparation.children)
     }
 
-    @Test fun elf32ProgramHeadersUseTheirClassSpecificLayout() {
+    @Test
+    fun elf32ProgramHeadersUseTheirClassSpecificLayout() {
         val tree = fdt()
         val phoff = 52
         val payloadOffset = 84
@@ -442,7 +475,8 @@ internal class DeviceTreeContainerParserTest {
         return bytes
     }
 
-    @Test fun elf32AndElf64ResolveExtendedProgramHeaderCountsFromSectionZero() {
+    @Test
+    fun elf32AndElf64ResolveExtendedProgramHeaderCountsFromSectionZero() {
         val expectedOffsets = mapOf(1 to 2_097_212L, 2 to 3_670_088L)
         for (elfClass in listOf(1, 2)) {
             val fixture = elfExtendedProgramCount(elfClass)
@@ -456,7 +490,8 @@ internal class DeviceTreeContainerParserTest {
         }
     }
 
-    @Test fun elfExtendedProgramCountRejectsMissingSectionZeroAndInvalidCount() {
+    @Test
+    fun elfExtendedProgramCountRejectsMissingSectionZeroAndInvalidCount() {
         val valid = elfExtendedProgramCount(2)
         val missingSectionZero = valid.copyOf().also {
             ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(40, 0)
@@ -491,7 +526,8 @@ internal class DeviceTreeContainerParserTest {
         return bytes.array() to valueOffset
     }
 
-    @Test fun preparationOuterMagicScanIsSeparateAndNeverReadsPropertyValueOutsideScanWindow() {
+    @Test
+    fun preparationOuterMagicScanIsSeparateAndNeverReadsPropertyValueOutsideScanWindow() {
         val noMagicReads = mutableListOf<ReadRange>()
         val missingMagic = elf64(emptyList(), 128)
         val badMagic = missingMagic.copyOf().also { it[0] = 0 }
@@ -510,11 +546,14 @@ internal class DeviceTreeContainerParserTest {
         val propertyStart = rootOffset + valueOffset
         val propertyEnd = propertyStart + 128
         val valueOverlaps = reads.filter { it.offset < propertyEnd && propertyStart < it.offset + it.length }
-        assertEquals(listOf(ReadRange(rootOffset.toLong(), payload.size)), valueOverlaps,
-            "only the documented outer PT_LOAD scan window may overlap property value bytes")
+        assertEquals(
+            listOf(ReadRange(rootOffset.toLong(), payload.size)), valueOverlaps,
+            "only the documented outer PT_LOAD scan window may overlap property value bytes"
+        )
     }
 
-    @Test fun nestedFdtInsidePropertyValueHasSameOverlapTerminalForBothLocators() {
+    @Test
+    fun nestedFdtInsidePropertyValueHasSameOverlapTerminalForBothLocators() {
         val nested = fdt()
         val (outer, _) = fdtWithProperty(nested)
         val bytes = elf64(listOf(256 to outer))

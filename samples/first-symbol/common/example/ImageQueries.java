@@ -12,12 +12,16 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
+
 import java.io.IOException;
 import java.util.List;
 
-/** Examples compiled by both sample builds. The application supplies the input bytes. */
+/**
+ * Examples compiled by both sample builds. The application supplies the input bytes.
+ */
 public final class ImageQueries {
-    private ImageQueries() {}
+    private ImageQueries() {
+    }
 
     public static void inspectType(ArtifactSource source) throws IOException {
         var preparation = KernelResources.prepare(KernelSource.androidBoot(source));
@@ -63,7 +67,9 @@ public final class ImageQueries {
         }
     }
 
-    /** Call while the owner of image is open. The example expects a synthetic smoke type. */
+    /**
+     * Call while the owner of image is open. The example expects a synthetic smoke type.
+     */
     public static void inspectObject(Arm64Image image, UInt64 textImageOffset) {
         var object = FactQuery.initializedObject("init_smoke", "smoke");
         var objectLayout = FactQuery.structLayout("smoke");
@@ -72,7 +78,7 @@ public final class ImageQueries {
         var offsets = new java.util.IdentityHashMap<Arm64Image, UInt64>();
         offsets.put(image, textImageOffset);
         var outcome = KernelExtractors.analyzer().analyzePrepared(
-            request, List.of(image), offsets, List.of());
+                request, List.of(image), offsets, List.of());
         if (outcome instanceof ExtractionOutcome.Completed<CombinedFactReport> done) {
             var result = done.report().result(object);
             if (result.usable()) {

@@ -28,7 +28,10 @@ internal class IndexedImageBytes(private val reader: BoundedReader, val size: Lo
 
     fun copyOfRange(start: Long, end: Long): ByteArray {
         require(start >= 0 && end >= start && end <= size && end - start <= Int.MAX_VALUE)
-        return try { ByteArray((end - start).toInt()) { get(start + it) } }
-            catch (_: OutOfMemoryError) { throw SymbolAllocationFailure() }
+        return try {
+            ByteArray((end - start).toInt()) { get(start + it) }
+        } catch (_: OutOfMemoryError) {
+            throw SymbolAllocationFailure()
+        }
     }
 }

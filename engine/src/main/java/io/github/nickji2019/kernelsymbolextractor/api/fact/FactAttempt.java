@@ -3,22 +3,32 @@ package io.github.nickji2019.kernelsymbolextractor.api.fact;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import java.util.Optional;
 
-/** One typed query's relationship to an attempted provider call or source. */
+/**
+ * One typed query's relationship to an attempted provider call or source.
+ */
 public sealed interface FactAttempt permits FactAttempt.FromSource,
         FactAttempt.FromProvider, FactAttempt.NoInput {
+    private static void invalid() {
+        throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "attempt");
+    }
+
     FactQuery<?> query();
+
     State state();
+
     StableCode reason();
 
-    enum State { CANDIDATE, MISS, UNAVAILABLE, FAILED, SKIPPED, NO_INPUT }
+    enum State {CANDIDATE, MISS, UNAVAILABLE, FAILED, SKIPPED, NO_INPUT}
 
     record FromSource(FactQuery<?> query, SourceAttempt source, State state,
-            StableCode reason, Optional<ViewProvenance> viewProvenance) implements FactAttempt {
+                      StableCode reason, Optional<ViewProvenance> viewProvenance) implements FactAttempt {
         public FromSource(FactQuery<?> query, SourceAttempt source, State state, StableCode reason) {
             this(query, source, state, reason, Optional.empty());
         }
+
         public FromSource {
             ModelSupport.require(query, "query");
             ModelSupport.require(source, "source");
@@ -41,7 +51,7 @@ public sealed interface FactAttempt permits FactAttempt.FromSource,
     }
 
     record FromProvider(FactQuery<?> query, ProviderAttempt provider, State state,
-            StableCode reason) implements FactAttempt {
+                        StableCode reason) implements FactAttempt {
         public FromProvider {
             ModelSupport.require(query, "query");
             ModelSupport.require(provider, "provider");
@@ -56,10 +66,10 @@ public sealed interface FactAttempt permits FactAttempt.FromSource,
             ModelSupport.require(query, "query");
             ModelSupport.require(reason, "reason");
         }
-        @Override public State state() { return State.NO_INPUT; }
-    }
 
-    private static void invalid() {
-        throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "attempt");
+        @Override
+        public State state() {
+            return State.NO_INPUT;
+        }
     }
 }

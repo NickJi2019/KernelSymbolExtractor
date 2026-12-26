@@ -26,6 +26,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolFilter;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolNeighborDirection;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
+
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
@@ -36,9 +37,12 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 
-/** Direct-process performance runner; compiled only with the Java consumer test sources. */
+/**
+ * Direct-process performance runner; compiled only with the Java consumer test sources.
+ */
 public final class SymbolScanPerfRunner {
-    private SymbolScanPerfRunner() {}
+    private SymbolScanPerfRunner() {
+    }
 
     public static void main(String[] args) throws Exception {
         if (args.length != 9) {
@@ -74,55 +78,54 @@ public final class SymbolScanPerfRunner {
         if (!(prepared instanceof PreparationOutcome.Ready ready))
             throw new IllegalStateException("symbol input preparation failed: " + prepared);
         try (PreparedResources owner = ready.resources()) {
-        KernelResource input = owner.resources().stream().filter(resource ->
-                resource instanceof Arm64Image || resource instanceof SymbolText
-                        || resource instanceof ElfSymbolTable).findFirst().orElseThrow();
-        SymbolSelection selection = switch (selectionKind) {
-            case "exact" -> new SymbolSelection.ExactName(expectedName, SymbolFilter.any());
-            case "text-relative-exact" ->
-                    new SymbolSelection.ExactName(expectedName, SymbolFilter.any());
-            case "a301-neighbor-before" -> new SymbolSelection.Neighbor(
-                    UInt64.fromBits(46_412_801L), AddressSpace.TEXT_RELATIVE,
-                    SymbolNeighborDirection.BEFORE, SymbolFilter.any());
-            default -> throw new IllegalArgumentException("unsupported selection: " + selectionKind);
-        };
-        boolean relativeExpected = selectionKind.equals("a301-neighbor-before") ||
-                selectionKind.equals("text-relative-exact");
-        long expectedBaseAddress = relativeExpected
-                ? scanTextAnchor(input, inputSize, expectedFormat) : 0L;
-        long expectedSelectedAddress = relativeExpected
-                ? expectedBaseAddress + expectedAddress : expectedAddress;
+            KernelResource input = owner.resources().stream().filter(resource ->
+                    resource instanceof Arm64Image || resource instanceof SymbolText
+                            || resource instanceof ElfSymbolTable).findFirst().orElseThrow();
+            SymbolSelection selection = switch (selectionKind) {
+                case "exact" -> new SymbolSelection.ExactName(expectedName, SymbolFilter.any());
+                case "text-relative-exact" -> new SymbolSelection.ExactName(expectedName, SymbolFilter.any());
+                case "a301-neighbor-before" -> new SymbolSelection.Neighbor(
+                        UInt64.fromBits(46_412_801L), AddressSpace.TEXT_RELATIVE,
+                        SymbolNeighborDirection.BEFORE, SymbolFilter.any());
+                default -> throw new IllegalArgumentException("unsupported selection: " + selectionKind);
+            };
+            boolean relativeExpected = selectionKind.equals("a301-neighbor-before") ||
+                    selectionKind.equals("text-relative-exact");
+            long expectedBaseAddress = relativeExpected
+                    ? scanTextAnchor(input, inputSize, expectedFormat) : 0L;
+            long expectedSelectedAddress = relativeExpected
+                    ? expectedBaseAddress + expectedAddress : expectedAddress;
 
-        System.out.printf("input kind=%s bytes=%d sha256=%s selection=%s " +
-                "expectedName=%s expectedAddress=0x%s referenceAddress=0x%s warmups=%d iterations=%d%n",
-                inputKind, inputSize, beforeHash, selectionKind, expectedName,
-                Long.toUnsignedString(expectedAddress, 16),
-                Long.toUnsignedString(expectedBaseAddress, 16), warmups, iterations);
-        for (int i = 0; i < warmups; i++) {
-            scanOnce(input, selection, expectedName, expectedSelectedAddress,
-                    inputSize, expectedFormat);
-        }
+            System.out.printf("input kind=%s bytes=%d sha256=%s selection=%s " +
+                            "expectedName=%s expectedAddress=0x%s referenceAddress=0x%s warmups=%d iterations=%d%n",
+                    inputKind, inputSize, beforeHash, selectionKind, expectedName,
+                    Long.toUnsignedString(expectedAddress, 16),
+                    Long.toUnsignedString(expectedBaseAddress, 16), warmups, iterations);
+            for (int i = 0; i < warmups; i++) {
+                scanOnce(input, selection, expectedName, expectedSelectedAddress,
+                        inputSize, expectedFormat);
+            }
 
-        long[] durations = new long[iterations];
-        for (int i = 0; i < iterations; i++) {
-            durations[i] = scanOnce(input, selection, expectedName, expectedSelectedAddress,
-                    inputSize, expectedFormat);
-            System.out.printf("sample=%d elapsed_ns=%d%n", i + 1, durations[i]);
-        }
-        String afterHash = sha256(path);
-        if (!beforeHash.equals(afterHash) || java.nio.file.Files.size(path) != inputSize) {
-            throw new IllegalStateException("input changed during measurement");
-        }
-        java.util.Arrays.sort(durations);
-        System.out.printf("summary iterations=%d min_ns=%d median_ns=%d max_ns=%d " +
-                "input_sha256=%s bytes=%d%n", iterations, durations[0],
-                durations[durations.length / 2], durations[durations.length - 1], afterHash, inputSize);
+            long[] durations = new long[iterations];
+            for (int i = 0; i < iterations; i++) {
+                durations[i] = scanOnce(input, selection, expectedName, expectedSelectedAddress,
+                        inputSize, expectedFormat);
+                System.out.printf("sample=%d elapsed_ns=%d%n", i + 1, durations[i]);
+            }
+            String afterHash = sha256(path);
+            if (!beforeHash.equals(afterHash) || java.nio.file.Files.size(path) != inputSize) {
+                throw new IllegalStateException("input changed during measurement");
+            }
+            java.util.Arrays.sort(durations);
+            System.out.printf("summary iterations=%d min_ns=%d median_ns=%d max_ns=%d " +
+                            "input_sha256=%s bytes=%d%n", iterations, durations[0],
+                    durations[durations.length / 2], durations[durations.length - 1], afterHash, inputSize);
         }
     }
 
     private static long scanOnce(KernelResource input, SymbolSelection selection,
-            String expectedName, long expectedAddress, long inputSize,
-            DetectedFormat expectedFormat) {
+                                 String expectedName, long expectedAddress, long inputSize,
+                                 DetectedFormat expectedFormat) {
         ArrayList<SymbolRecord> matches = new ArrayList<>(1);
         KernelRecord.SourceEnd[] sourceEnd = new KernelRecord.SourceEnd[1];
         KernelRecord.ProviderEnd[] providerEnd = new KernelRecord.ProviderEnd[1];
@@ -156,14 +159,15 @@ public final class SymbolScanPerfRunner {
         if (providerEnd[0] == null || providerEnd[0].terminal() != ProviderTerminalState.COMPLETED) {
             throw new IllegalStateException("provider did not complete");
         }
-        if (matches.size() != 1) throw new IllegalStateException("expected exactly one selected record, got " + matches.size());
+        if (matches.size() != 1)
+            throw new IllegalStateException("expected exactly one selected record, got " + matches.size());
         SymbolRecord match = matches.get(0);
         if (!match.name().equals(expectedName) || match.address().toBits() != expectedAddress) {
             throw new IllegalStateException("selected value mismatch: " + match.name() + "@0x" +
                     Long.toUnsignedString(match.address().toBits(), 16));
         }
         System.out.printf("terminal sourceFormat=%s sourceBytes=%s conversions=%s " +
-                "providerTerminal=%s selected=%s@0x%s%n",
+                        "providerTerminal=%s selected=%s@0x%s%n",
                 sourceEnd[0].format(), sourceEnd[0].sourceByteCount(),
                 sourceEnd[0].conversionSteps().stream().map(ArtifactConversionStep::operation).toList(),
                 providerEnd[0].terminal(), match.name(),
@@ -172,7 +176,7 @@ public final class SymbolScanPerfRunner {
     }
 
     private static long scanTextAnchor(KernelResource input, long inputSize,
-            DetectedFormat expectedFormat) {
+                                       DetectedFormat expectedFormat) {
         ArrayList<SymbolRecord> matches = new ArrayList<>(1);
         KernelRecord.SourceEnd[] sourceEnd = new KernelRecord.SourceEnd[1];
         KernelRecord.ProviderEnd[] providerEnd = new KernelRecord.ProviderEnd[1];
@@ -208,7 +212,8 @@ public final class SymbolScanPerfRunner {
             RandomAccessFile file = new RandomAccessFile(path.toFile(), "r");
             FileChannel channel = file.getChannel();
             return new ArtifactSource.ReadLease() {
-                @Override public long size() {
+                @Override
+                public long size() {
                     try {
                         return channel.size();
                     } catch (IOException failure) {
@@ -216,7 +221,8 @@ public final class SymbolScanPerfRunner {
                     }
                 }
 
-                @Override public ByteChunk readFully(long offset, int length) throws IOException {
+                @Override
+                public ByteChunk readFully(long offset, int length) throws IOException {
                     ByteBuffer buffer = ByteBuffer.allocate(length);
                     long cursor = offset;
                     while (buffer.hasRemaining()) {
@@ -229,7 +235,10 @@ public final class SymbolScanPerfRunner {
                     return ByteChunk.copyOf(buffer.asReadOnlyBuffer());
                 }
 
-                @Override public void close() throws IOException { file.close(); }
+                @Override
+                public void close() throws IOException {
+                    file.close();
+                }
             };
         };
     }

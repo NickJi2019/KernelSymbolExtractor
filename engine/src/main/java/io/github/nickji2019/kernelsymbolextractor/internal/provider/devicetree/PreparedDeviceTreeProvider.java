@@ -4,64 +4,34 @@ import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ContributionRole;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceFamily;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceMethod;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEntry;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactScope;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SourceAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportObservation;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ValueCandidate;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ViewProvenance;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ViewTerminal;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionOperation;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionStep;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.CoordinateMapping;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResourcesAccess;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceOrigin;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
 import io.github.nickji2019.kernelsymbolextractor.internal.input.fdt.FdtParser;
 import io.github.nickji2019.kernelsymbolextractor.internal.input.fdt.FdtSpan;
 import io.github.nickji2019.kernelsymbolextractor.internal.session.*;
-import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader;
-import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint;
-import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationStop;
-import io.github.nickji2019.kernelsymbolextractor.internal.session.OptionalAccessDenied;
-import io.github.nickji2019.kernelsymbolextractor.internal.session.OptionalReadFailed;
+
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+
 import static io.github.nickji2019.kernelsymbolextractor.internal.session.AnalyzerOutcomeException.*;
 
-/** Internal prepared-resource evidence production; the caller retains every resource owner. */
+/**
+ * Internal prepared-resource evidence production; the caller retains every resource owner.
+ */
 public final class PreparedDeviceTreeProvider {
-    private PreparedDeviceTreeProvider() {}
+    private PreparedDeviceTreeProvider() {
+    }
 
     public static List<ObservationBatch> collectPreparedDeviceTree(AnalysisRequest planned,
-            Map<DeviceTreeChild, FdtBlob> bindings,
-            PreparedResourcesAccess.CallBorrow borrow, OperationCheckpoint checkpoint,
-            IdentityHashMap<DeviceTreeView.Overlay, OverlayComposer.Result> compositions, ClassLoader identityLoader) {
+                                                                   Map<DeviceTreeChild, FdtBlob> bindings,
+                                                                   PreparedResourcesAccess.CallBorrow borrow, OperationCheckpoint checkpoint,
+                                                                   IdentityHashMap<DeviceTreeView.Overlay, OverlayComposer.Result> compositions, ClassLoader identityLoader) {
         ArrayList<ObservationBatch> reports = new ArrayList<>();
         ArrayList<PreparedBaseGroup> bases = new ArrayList<>();
         ArrayList<PreparedOverlayGroup> overlays = new ArrayList<>();
@@ -75,12 +45,18 @@ public final class PreparedDeviceTreeProvider {
             if (view instanceof DeviceTreeView.Base base) {
                 PreparedBaseGroup group = bases.stream().filter(item -> item.view == base
                         && item.scope.equals(query.scope())).findFirst().orElse(null);
-                if (group == null) { group = new PreparedBaseGroup(base, query.scope()); bases.add(group); }
+                if (group == null) {
+                    group = new PreparedBaseGroup(base, query.scope());
+                    bases.add(group);
+                }
                 group.queries.add(query);
             } else {
                 PreparedOverlayGroup group = overlays.stream().filter(item -> item.view == view
                         && item.scope.equals(query.scope())).findFirst().orElse(null);
-                if (group == null) { group = new PreparedOverlayGroup((DeviceTreeView.Overlay) view, query.scope()); overlays.add(group); }
+                if (group == null) {
+                    group = new PreparedOverlayGroup((DeviceTreeView.Overlay) view, query.scope());
+                    overlays.add(group);
+                }
                 group.queries.add(query);
             }
         }
@@ -101,13 +77,16 @@ public final class PreparedDeviceTreeProvider {
                 tree = new FdtParser((BoundedReader) EngineBridge.preparedFdtReader(blob, borrow), checkpoint)
                         .parse(all ? null : properties);
             } catch (FdtParser.Malformed malformed) {
-                failure = malformed.getMessage(); state = SourceState.SOURCE_CORRUPT;
+                failure = malformed.getMessage();
+                state = SourceState.SOURCE_CORRUPT;
             } catch (FdtParser.OutputCapacity capacity) {
                 throw preparedResourceFailure(capacity.getReason());
             } catch (OptionalAccessDenied denied) {
-                failure = "input.denied"; state = SourceState.DENIED;
+                failure = "input.denied";
+                state = SourceState.DENIED;
             } catch (OptionalReadFailed readFailure) {
-                failure = "input.read_failed"; state = SourceState.READ_FAILED;
+                failure = "input.read_failed";
+                state = SourceState.READ_FAILED;
             } catch (OperationStop stopped) {
                 throw preparedCancelled(stopped);
             }
@@ -121,8 +100,9 @@ public final class PreparedDeviceTreeProvider {
             ViewProvenance.SingleSourcePath path = preparedSourcePath(root, source, blob, failure);
             List<SourceAttempt> sources = root == source ? List.of(source) : List.of(root, source);
             ArrayList<FactEntry<?>> entries = new ArrayList<>(planned.queries().size());
-            for (FactQuery<?> query : planned.queries()) entries.add(group.queries.contains(query)
-                    ? deviceTreeEntry(query, tree, failure, source, span, path) : unsupportedEntry(query));
+            for (FactQuery<?> query : planned.queries())
+                entries.add(group.queries.contains(query)
+                        ? deviceTreeEntry(query, tree, failure, source, span, path) : unsupportedEntry(query));
             reports.add(new ObservationBatch(planned, producer, ProviderKind.DEVICE_TREE,
                     entries, List.of(attempt), sources));
         }
@@ -150,7 +130,8 @@ public final class PreparedDeviceTreeProvider {
                         .stream().map(PreparedDeviceTreeProvider::composerInput).collect(Collectors.toList()));
                 compositions.put(group.view, composed);
             } catch (OverlayComposer.Failure invalid) {
-                failure = invalid.getCode(); unsupported = invalid.getUnsupported();
+                failure = invalid.getCode();
+                unsupported = invalid.getUnsupported();
                 if (invalid.getChild() != null) failureChild = invalid.getChild();
             } catch (OperationStop stopped) {
                 throw preparedCancelled(stopped);
@@ -192,10 +173,11 @@ public final class PreparedDeviceTreeProvider {
             ViewProvenance.CompositeView provenance = new ViewProvenance.CompositeView(
                     new StableCode("device_tree.overlay.apply"), contributions, terminal);
             ArrayList<FactEntry<?>> entries = new ArrayList<>(planned.queries().size());
-            for (FactQuery<?> query : planned.queries()) entries.add(group.queries.contains(query)
-                    ? overlayFactEntry(query, composed, provenance, materials, childSources, childPaths,
-                            failure, unsupported, failureChild)
-                    : unsupportedEntry(query));
+            for (FactQuery<?> query : planned.queries())
+                entries.add(group.queries.contains(query)
+                        ? overlayFactEntry(query, composed, provenance, materials, childSources, childPaths,
+                        failure, unsupported, failureChild)
+                        : unsupportedEntry(query));
             reports.add(new ObservationBatch(planned, producer, ProviderKind.DEVICE_TREE,
                     entries, List.of(attempt), sources));
         }
@@ -209,7 +191,7 @@ public final class PreparedDeviceTreeProvider {
     }
 
     private static OverlayChildMaterial loadPreparedOverlayChild(DeviceTreeChild child, FdtBlob blob,
-            PreparedResourcesAccess.CallBorrow borrow, OperationCheckpoint checkpoint) {
+                                                                 PreparedResourcesAccess.CallBorrow borrow, OperationCheckpoint checkpoint) {
         FdtSpan span = preparedSpan(child, blob);
         FdtParser.Tree tree = null;
         String failure = null;
@@ -218,13 +200,16 @@ public final class PreparedDeviceTreeProvider {
             checkpoint.check();
             tree = new FdtParser((BoundedReader) EngineBridge.preparedFdtReader(blob, borrow), checkpoint).parse(null);
         } catch (FdtParser.Malformed malformed) {
-            failure = malformed.getMessage(); state = SourceState.SOURCE_CORRUPT;
+            failure = malformed.getMessage();
+            state = SourceState.SOURCE_CORRUPT;
         } catch (FdtParser.OutputCapacity capacity) {
             throw preparedResourceFailure(capacity.getReason());
         } catch (OptionalAccessDenied denied) {
-            failure = "input.denied"; state = SourceState.DENIED;
+            failure = "input.denied";
+            state = SourceState.DENIED;
         } catch (OptionalReadFailed readFailure) {
-            failure = "input.read_failed"; state = SourceState.READ_FAILED;
+            failure = "input.read_failed";
+            state = SourceState.READ_FAILED;
         } catch (OperationStop stopped) {
             throw preparedCancelled(stopped);
         }
@@ -232,15 +217,15 @@ public final class PreparedDeviceTreeProvider {
     }
 
     private static SourceAttempt preparedRootSource(FactScope scope, FdtBlob blob,
-            PreparedResourcesAccess.CallBorrow borrow, ProviderAttempt attempt) {
+                                                    PreparedResourcesAccess.CallBorrow borrow, ProviderAttempt attempt) {
         ResourceOrigin origin = blob.origin();
         return new SourceAttempt(scope, origin.sourceKind(), origin.format(), SourceState.READY,
                 new StableCode("resource.ready"), UInt64.fromBits(borrow.rootSourceSize(blob)), attempt);
     }
 
     private static SourceAttempt preparedChildSource(FactScope scope, FdtBlob blob,
-            SourceState state, String failure,
-            ProviderAttempt attempt) {
+                                                     SourceState state, String failure,
+                                                     ProviderAttempt attempt) {
         DetectedFormat format = state == SourceState.READ_FAILED || state == SourceState.DENIED
                 ? DetectedFormat.UNKNOWN : DetectedFormat.FDT;
         return new SourceAttempt(scope, SourceKind.RAW_FDT, format, state,
@@ -249,7 +234,7 @@ public final class PreparedDeviceTreeProvider {
     }
 
     private static ViewProvenance.SingleSourcePath preparedSourcePath(SourceAttempt root,
-            SourceAttempt source, FdtBlob blob, String failure) {
+                                                                      SourceAttempt source, FdtBlob blob, String failure) {
         ArrayList<ViewProvenance.Conversion> conversions = new ArrayList<>();
         ResourceOrigin origin = blob.origin();
         if (!origin.steps().isEmpty()) {
@@ -274,47 +259,23 @@ public final class PreparedDeviceTreeProvider {
         return new ViewProvenance.SingleSourcePath(root, source, conversions, terminal);
     }
 
-    private static final class PreparedBaseGroup {
-        final DeviceTreeView.Base view;
-        final DeviceTreeChild child;
-        final FactScope scope;
-        final ArrayList<FactQuery<?>> queries = new ArrayList<>();
-        PreparedBaseGroup(DeviceTreeView.Base view, FactScope scope) {
-            this.view = view; this.child = view.baseChild(); this.scope = scope;
-        }
-    }
-
-    private static final class PreparedOverlayGroup {
-        final DeviceTreeView.Overlay view;
-        final FactScope scope;
-        final ArrayList<FactQuery<?>> queries = new ArrayList<>();
-        PreparedOverlayGroup(DeviceTreeView.Overlay view, FactScope scope) { this.view = view; this.scope = scope; }
-    }
-
-    private record PreparedOverlayChild(DeviceTreeChild child, FdtBlob blob, OverlayChildMaterial material) {}
-
-    @SuppressWarnings({"unchecked", "rawtypes"})
-
-    private record OverlayChildMaterial(DeviceTreeChild child, FdtSpan span, FdtParser.Tree tree,
-            String rootFailure, String failure, SourceState state) {}
-
     private static OverlayComposer.Input composerInput(OverlayChildMaterial material) {
         return new OverlayComposer.Input(material.child(), material.span(), material.tree());
     }
 
     private static FactEntry<?> overlayFactEntry(FactQuery<?> query, OverlayComposer.Result composed,
-            ViewProvenance.CompositeView provenance, List<OverlayChildMaterial> materials,
-            IdentityHashMap<DeviceTreeChild, SourceAttempt> childSources,
-            IdentityHashMap<DeviceTreeChild, ViewProvenance.SingleSourcePath> childPaths,
-            String failure, boolean unsupported,
-            DeviceTreeChild failureChild) {
+                                                 ViewProvenance.CompositeView provenance, List<OverlayChildMaterial> materials,
+                                                 IdentityHashMap<DeviceTreeChild, SourceAttempt> childSources,
+                                                 IdentityHashMap<DeviceTreeChild, ViewProvenance.SingleSourcePath> childPaths,
+                                                 String failure, boolean unsupported,
+                                                 DeviceTreeChild failureChild) {
         if (failure != null) {
             SourceAttempt source = childSources.get(failureChild == null ? materials.get(0).child() : failureChild);
             StableCode reason = new StableCode(failure);
             return entry(query, new FactResult<>(unsupported ? FactState.UNSUPPORTED : FactState.FAILED,
                     false, List.of(), List.of(new FactAttempt.FromSource(query, source,
-                            unsupported ? FactAttempt.State.UNAVAILABLE : FactAttempt.State.FAILED,
-                            reason, java.util.Optional.of(provenance))), List.of()));
+                    unsupported ? FactAttempt.State.UNAVAILABLE : FactAttempt.State.FAILED,
+                    reason, java.util.Optional.of(provenance))), List.of()));
         }
         if (query instanceof FactQuery.DeviceTreeNode node) {
             FdtParser.Node found = composed.getTree().getNodes().stream()
@@ -368,7 +329,7 @@ public final class PreparedDeviceTreeProvider {
     }
 
     private static FactEntry<?> overlayMiss(FactQuery<?> query, List<OverlayChildMaterial> materials,
-            IdentityHashMap<DeviceTreeChild, SourceAttempt> sources, ViewProvenance.CompositeView provenance, String reason) {
+                                            IdentityHashMap<DeviceTreeChild, SourceAttempt> sources, ViewProvenance.CompositeView provenance, String reason) {
         SourceAttempt source = sources.get(materials.get(0).child());
         return entry(query, new FactResult<>(FactState.NO_CANDIDATE, true, List.of(),
                 List.of(new FactAttempt.FromSource(query, source, FactAttempt.State.MISS,
@@ -376,9 +337,9 @@ public final class PreparedDeviceTreeProvider {
     }
 
     private static List<SupportObservation> overlayControlSupports(FactScope scope,
-            List<OverlayComposer.ControlOrigin> controls,
-            IdentityHashMap<DeviceTreeChild, SourceAttempt> sources,
-            IdentityHashMap<DeviceTreeChild, ViewProvenance.SingleSourcePath> paths) {
+                                                                   List<OverlayComposer.ControlOrigin> controls,
+                                                                   IdentityHashMap<DeviceTreeChild, SourceAttempt> sources,
+                                                                   IdentityHashMap<DeviceTreeChild, ViewProvenance.SingleSourcePath> paths) {
         ArrayList<SupportObservation> result = new ArrayList<>(controls.size());
         for (OverlayComposer.ControlOrigin control : controls) {
             FactQuery.DeviceTreeProperty supportQuery = new FactQuery.DeviceTreeProperty(scope,
@@ -398,8 +359,8 @@ public final class PreparedDeviceTreeProvider {
     }
 
     private static <T extends FactValue> FactEntry<T> overlayCandidate(FactQuery<T> query, T value,
-            SourceAttempt source, EvidenceLocation location, ViewProvenance.CompositeView provenance,
-            String recipe, List<SupportObservation> supports) {
+                                                                       SourceAttempt source, EvidenceLocation location, ViewProvenance.CompositeView provenance,
+                                                                       String recipe, List<SupportObservation> supports) {
         EvidenceMethod method = new EvidenceMethod(ProviderKind.DEVICE_TREE, EvidenceFamily.IMAGE_METADATA,
                 new StableCode(recipe), java.util.Set.of(query.factKind()));
         CandidateEvidence evidence = new CandidateEvidence(query.factKind(), method, source, location, supports);
@@ -429,9 +390,9 @@ public final class PreparedDeviceTreeProvider {
     }
 
     private static FactEntry<?> overlayStructuredMemoryEntry(FactQuery<?> query, OverlayComposer.Result composed,
-            ViewProvenance.CompositeView provenance, List<OverlayChildMaterial> materials,
-            IdentityHashMap<DeviceTreeChild, SourceAttempt> childSources,
-            IdentityHashMap<DeviceTreeChild, ViewProvenance.SingleSourcePath> childPaths) {
+                                                             ViewProvenance.CompositeView provenance, List<OverlayChildMaterial> materials,
+                                                             IdentityHashMap<DeviceTreeChild, SourceAttempt> childSources,
+                                                             IdentityHashMap<DeviceTreeChild, ViewProvenance.SingleSourcePath> childPaths) {
         FdtParser.Tree tree = composed.getTree();
         SourceAttempt source = childSources.get(materials.get(0).child());
         boolean reserved = query instanceof FactQuery.DeviceTreeReservedMemory;
@@ -441,9 +402,10 @@ public final class PreparedDeviceTreeProvider {
             if (nodes.isEmpty()) return overlayMiss(query, materials, childSources, provenance,
                     reserved ? "fdt.reserved_memory.absent" : "fdt.memory.absent");
             ArrayList<FactValue.DeviceTreeRange> ranges = new ArrayList<>();
-            for (FdtValues.MemoryNode node : nodes) for (FdtValues.Range range : node.getRanges())
-                ranges.add(new FactValue.DeviceTreeRange(node.getPath(), UInt64.fromBits(range.getBase()),
-                        UInt64.fromBits(range.getSize())));
+            for (FdtValues.MemoryNode node : nodes)
+                for (FdtValues.Range range : node.getRanges())
+                    ranges.add(new FactValue.DeviceTreeRange(node.getPath(), UInt64.fromBits(range.getBase()),
+                            UInt64.fromBits(range.getSize())));
             FactValue value = reserved ? new FactValue.DeviceTreeReservedMemoryValue(ranges)
                     : new FactValue.DeviceTreeMemoryValue(ranges);
             java.util.LinkedHashSet<OverlayComposer.PropertyKey> used = new java.util.LinkedHashSet<>();
@@ -470,7 +432,7 @@ public final class PreparedDeviceTreeProvider {
                                 new StableCode("device_tree.overlay." + origin.getRecipe().name()
                                         .toLowerCase(java.util.Locale.ROOT)), java.util.Set.of(query.factKind())),
                         leafSource, location, overlayControlSupports(query.scope(), origin.getControls(),
-                                childSources, childPaths)));
+                        childSources, childPaths)));
             }
             if (evidence.isEmpty()) return overlayMiss(query, materials, childSources, provenance,
                     reserved ? "fdt.reserved_memory.absent" : "fdt.memory.absent");
@@ -490,7 +452,7 @@ public final class PreparedDeviceTreeProvider {
     }
 
     private static <T extends FactValue> FactEntry<T> typedCompositeCandidateEntry(FactQuery<T> query, T value,
-            List<CandidateEvidence> evidence, SourceAttempt source, ViewProvenance.CompositeView provenance) {
+                                                                                   List<CandidateEvidence> evidence, SourceAttempt source, ViewProvenance.CompositeView provenance) {
         ValueCandidate<T> candidate = new ValueCandidate<>(value, VerificationLevel.SINGLE_SOURCE,
                 true, evidence);
         return new FactEntry<>(query, new FactResult<>(FactState.VALUE, true, List.of(candidate),
@@ -521,7 +483,7 @@ public final class PreparedDeviceTreeProvider {
     }
 
     private static EvidenceLocation leafLocation(FdtSpan span, long viewOffset, int length,
-            ViewProvenance.SingleSourcePath path, SourceAttempt source) {
+                                                 ViewProvenance.SingleSourcePath path, SourceAttempt source) {
         if (span == null) throw new IllegalArgumentException("missing span for candidate evidence");
         long rootOffset = Math.addExact(span.getOffset(), viewOffset);
         return new EvidenceLocation.ViewAndLeaf(
@@ -536,8 +498,8 @@ public final class PreparedDeviceTreeProvider {
     }
 
     private static FactEntry<?> structuredMemoryEntry(FactQuery<?> query, FdtParser.Tree tree,
-            SourceAttempt source, FdtSpan span, ViewProvenance.SingleSourcePath provenance,
-            boolean reserved) {
+                                                      SourceAttempt source, FdtSpan span, ViewProvenance.SingleSourcePath provenance,
+                                                      boolean reserved) {
         try {
             List<FdtValues.MemoryNode> nodes = reserved ? FdtValues.INSTANCE.reservedMemoryNodes(tree)
                     : FdtValues.INSTANCE.memoryNodes(tree);
@@ -553,9 +515,10 @@ public final class PreparedDeviceTreeProvider {
                 String parent = slash <= 0 ? "/" : node.getPath().substring(0, slash);
                 for (String cellName : List.of("#address-cells", "#size-cells"))
                     used.add(new kotlin.Pair<>(parent, cellName));
-                for (FdtValues.Range range : node.getRanges()) ranges.add(
-                        new FactValue.DeviceTreeRange(node.getPath(), UInt64.fromBits(range.getBase()),
-                                UInt64.fromBits(range.getSize())));
+                for (FdtValues.Range range : node.getRanges())
+                    ranges.add(
+                            new FactValue.DeviceTreeRange(node.getPath(), UInt64.fromBits(range.getBase()),
+                                    UInt64.fromBits(range.getSize())));
             }
             for (FdtParser.Property property : tree.getProperties()) {
                 if (!used.contains(new kotlin.Pair<>(property.getPath(), property.getName()))) continue;
@@ -583,7 +546,7 @@ public final class PreparedDeviceTreeProvider {
     }
 
     private static <T extends FactValue> FactEntry<T> typedCandidateEntry(FactQuery<T> query, T value,
-            List<CandidateEvidence> evidence, SourceAttempt source, ViewProvenance.SingleSourcePath provenance) {
+                                                                          List<CandidateEvidence> evidence, SourceAttempt source, ViewProvenance.SingleSourcePath provenance) {
         ValueCandidate<T> candidate = new ValueCandidate<>(value, VerificationLevel.SINGLE_SOURCE,
                 true, evidence);
         return new FactEntry<>(query, new FactResult<>(FactState.VALUE, true, List.of(candidate),
@@ -592,8 +555,8 @@ public final class PreparedDeviceTreeProvider {
     }
 
     private static FactEntry<?> deviceTreeEntry(FactQuery<?> query,
-            FdtParser.Tree tree, String parseFailure, SourceAttempt source, FdtSpan span,
-            ViewProvenance.SingleSourcePath provenance) {
+                                                FdtParser.Tree tree, String parseFailure, SourceAttempt source, FdtSpan span,
+                                                ViewProvenance.SingleSourcePath provenance) {
         if (parseFailure != null) return failedEntry(query, source, parseFailure, provenance);
         if (query instanceof FactQuery.DeviceTreeNode node) {
             FdtParser.Node found = tree.getNodes().stream().filter(item -> item.getPath().equals(node.path()))
@@ -614,7 +577,7 @@ public final class PreparedDeviceTreeProvider {
                     && item.getName().equals(exact.propertyName())).findFirst().orElse(null);
             if (property == null) return miss(exact, source, "fdt.property.absent", provenance);
             return candidate(exact, new FactValue.DeviceTreePropertyValue(path,
-                    property.getName(), property.getBytes()), source,
+                            property.getName(), property.getBytes()), source,
                     leafLocation(span, property.getOffset(), property.getBytes().length, provenance, source), provenance);
         }
         if (query instanceof FactQuery.DeviceTreeCompatible compatible) {
@@ -624,7 +587,7 @@ public final class PreparedDeviceTreeProvider {
             if (property == null) return miss(compatible, source, "fdt.compatible.absent", provenance);
             try {
                 return candidate(compatible, new FactValue.DeviceTreeCompatibleValue(path,
-                        FdtValues.INSTANCE.compatible(property.getBytes())), source,
+                                FdtValues.INSTANCE.compatible(property.getBytes())), source,
                         leafLocation(span, property.getOffset(), property.getBytes().length, provenance, source), provenance);
             } catch (FdtParser.Malformed malformed) {
                 StableCode reason = new StableCode(malformed.getMessage());
@@ -637,7 +600,7 @@ public final class PreparedDeviceTreeProvider {
     }
 
     private static <T extends FactValue> FactEntry<T> failedEntry(FactQuery<T> query,
-            SourceAttempt source, String reason, ViewProvenance.SingleSourcePath path) {
+                                                                  SourceAttempt source, String reason, ViewProvenance.SingleSourcePath path) {
         StableCode failure = new StableCode(reason);
         return new FactEntry<>(query, new FactResult<>(FactState.FAILED, false, List.of(),
                 List.of(new FactAttempt.FromSource(query, source, FactAttempt.State.FAILED, failure,
@@ -645,14 +608,14 @@ public final class PreparedDeviceTreeProvider {
     }
 
     private static <T extends FactValue> FactEntry<T> miss(FactQuery<T> query,
-            SourceAttempt source, String reason, ViewProvenance.SingleSourcePath path) {
+                                                           SourceAttempt source, String reason, ViewProvenance.SingleSourcePath path) {
         return new FactEntry<>(query, new FactResult<>(FactState.NO_CANDIDATE, true, List.of(),
                 List.of(new FactAttempt.FromSource(query, source, FactAttempt.State.MISS,
                         new StableCode(reason), java.util.Optional.of(path))), List.of()));
     }
 
     private static <T extends FactValue> FactEntry<T> candidate(FactQuery<T> query, T value,
-            SourceAttempt source, EvidenceLocation location, ViewProvenance.SingleSourcePath path) {
+                                                                SourceAttempt source, EvidenceLocation location, ViewProvenance.SingleSourcePath path) {
         EvidenceMethod method = EvidenceMethod.forQuery(ProviderKind.DEVICE_TREE, query);
         CandidateEvidence evidence = new CandidateEvidence(query.factKind(), method, source,
                 location, List.of());
@@ -660,8 +623,9 @@ public final class PreparedDeviceTreeProvider {
                 true, List.of(evidence));
         return new FactEntry<>(query, new FactResult<>(FactState.VALUE, true,
                 List.of(candidate), List.of(new FactAttempt.FromSource(query, source,
-                        FactAttempt.State.CANDIDATE, new StableCode("none"), java.util.Optional.of(path))), List.of()));
+                FactAttempt.State.CANDIDATE, new StableCode("none"), java.util.Optional.of(path))), List.of()));
     }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static FactEntry<?> entry(FactQuery query, FactResult result) {
         return new FactEntry(query, result);
@@ -670,5 +634,38 @@ public final class PreparedDeviceTreeProvider {
     @SuppressWarnings("unchecked")
     private static <T extends FactValue> FactQuery<T> castQuery(FactQuery<?> query) {
         return (FactQuery<T>) query;
+    }
+
+    private static final class PreparedBaseGroup {
+        final DeviceTreeView.Base view;
+        final DeviceTreeChild child;
+        final FactScope scope;
+        final ArrayList<FactQuery<?>> queries = new ArrayList<>();
+
+        PreparedBaseGroup(DeviceTreeView.Base view, FactScope scope) {
+            this.view = view;
+            this.child = view.baseChild();
+            this.scope = scope;
+        }
+    }
+
+    private static final class PreparedOverlayGroup {
+        final DeviceTreeView.Overlay view;
+        final FactScope scope;
+        final ArrayList<FactQuery<?>> queries = new ArrayList<>();
+
+        PreparedOverlayGroup(DeviceTreeView.Overlay view, FactScope scope) {
+            this.view = view;
+            this.scope = scope;
+        }
+    }
+
+    private record PreparedOverlayChild(DeviceTreeChild child, FdtBlob blob, OverlayChildMaterial material) {
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+
+    private record OverlayChildMaterial(DeviceTreeChild child, FdtSpan span, FdtParser.Tree tree,
+                                        String rootFailure, String failure, SourceState state) {
     }
 }

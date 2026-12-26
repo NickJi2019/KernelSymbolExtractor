@@ -110,7 +110,8 @@ internal class MemoryMapParser(private val checkpoint: OperationCheckpoint) {
 
     private fun parseHex(field: String): Long {
         if (field.length !in 3..18 || !field.startsWith("0x") ||
-            field.substring(2).any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' })
+            field.substring(2).any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' }
+        )
             invalid("physical_layout.memory_map_line")
         return try {
             java.lang.Long.parseUnsignedLong(field.substring(2), 16)
@@ -129,8 +130,8 @@ internal class MemoryMapParser(private val checkpoint: OperationCheckpoint) {
     }
 
     private fun isToken(value: String): Boolean = value.isNotEmpty() &&
-        (value[0] in 'A'..'Z' || value[0] in 'a'..'z') &&
-        value.drop(1).all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' }
+            (value[0] in 'A'..'Z' || value[0] in 'a'..'z') &&
+            value.drop(1).all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' }
 
     private fun validateRange(base: Long, size: Long) {
         if (size == 0L) invalid("physical_layout.memory_map_line")

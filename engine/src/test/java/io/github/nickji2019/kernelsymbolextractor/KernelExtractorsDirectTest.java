@@ -1,45 +1,82 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
-import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
-import io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionCancelledException;
-import io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionException;
-import io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionPhase;
-import io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionTerminalKind;
-import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
+import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelEvidenceProvider;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderCall;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import org.junit.jupiter.api.Test;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class KernelExtractorsDirectTest {
-    @Test void directSingleSourceClosesItsLeaseBeforeReturningMaterializedReport() {
+    private static ArtifactSource countedSource(byte[] bytes, AtomicInteger opens,
+                                                AtomicInteger closes, java.io.IOException closeFailure) {
+        return () -> {
+            opens.incrementAndGet();
+            return new ArtifactSource.ReadLease() {
+                @Override
+                public long size() {
+                    return bytes.length;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                    if (offset < 0 || length < 1 || offset > bytes.length || length > bytes.length - offset)
+                        throw new java.io.IOException("range");
+                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes, (int) offset, length)
+                            .slice().asReadOnlyBuffer());
+                }
+
+                @Override
+                public void close() throws java.io.IOException {
+                    closes.incrementAndGet();
+                    if (closeFailure != null) throw closeFailure;
+                }
+            };
+        };
+    }
+
+    private static byte[] tinyBtf() {
+        byte[] strings = new byte[]{0, 'i', 'n', 't', 0};
+        ByteBuffer output = ByteBuffer.allocate(24 + 16 + strings.length).order(ByteOrder.LITTLE_ENDIAN);
+        output.putShort((short) 0xeb9f).put((byte) 1).put((byte) 0);
+        output.putInt(24).putInt(0).putInt(16).putInt(16).putInt(strings.length);
+        output.putInt(1).putInt(1 << 24).putInt(4).putInt(32).put(strings);
+        return output.array();
+    }
+
+    @Test
+    void directSingleSourceClosesItsLeaseBeforeReturningMaterializedReport() {
         AtomicInteger opens = new AtomicInteger();
         AtomicInteger closes = new AtomicInteger();
         byte[] btf = tinyBtf();
         ArtifactSource source = () -> {
             opens.incrementAndGet();
             return new ArtifactSource.ReadLease() {
-                @Override public long size() { return btf.length; }
-                @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                @Override
+                public long size() {
+                    return btf.length;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) throws java.io.IOException {
                     if (offset < 0 || length < 1 || offset > btf.length || length > btf.length - offset)
                         throw new java.io.IOException("range");
                     return ByteChunk.copyOf(ByteBuffer.wrap(btf, (int) offset, length).slice().asReadOnlyBuffer());
                 }
-                @Override public void close() { closes.incrementAndGet(); }
+
+                @Override
+                public void close() {
+                    closes.incrementAndGet();
+                }
             };
         };
         FactQuery.TypeSize query = FactQuery.typeSize("int");
@@ -53,20 +90,30 @@ final class KernelExtractorsDirectTest {
         assertEquals(4, report.result(query).candidates().get(0).value().value().toBits());
     }
 
-    @Test void directMultiSourceDeduplicatesOnlyRepeatedSourceObjectAndClosesEarlierOwnerOnFailure() {
+    @Test
+    void directMultiSourceDeduplicatesOnlyRepeatedSourceObjectAndClosesEarlierOwnerOnFailure() {
         AtomicInteger opens = new AtomicInteger();
         AtomicInteger closes = new AtomicInteger();
         byte[] btf = tinyBtf();
         ArtifactSource source = () -> {
             opens.incrementAndGet();
             return new ArtifactSource.ReadLease() {
-                @Override public long size() { return btf.length; }
-                @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                @Override
+                public long size() {
+                    return btf.length;
+                }
+
+                @Override
+                public ByteChunk readFully(long offset, int length) throws java.io.IOException {
                     if (offset < 0 || length < 1 || offset > btf.length || length > btf.length - offset)
                         throw new java.io.IOException("range");
                     return ByteChunk.copyOf(ByteBuffer.wrap(btf, (int) offset, length).slice().asReadOnlyBuffer());
                 }
-                @Override public void close() { closes.incrementAndGet(); }
+
+                @Override
+                public void close() {
+                    closes.incrementAndGet();
+                }
             };
         };
         KernelSource root = KernelSource.rawBtf(source, BtfTarget.AARCH64_LE);
@@ -78,15 +125,26 @@ final class KernelExtractorsDirectTest {
 
         AtomicInteger firstClosed = new AtomicInteger();
         ArtifactSource first = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return btf.length; }
-            @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+            @Override
+            public long size() {
+                return btf.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) throws java.io.IOException {
                 if (offset < 0 || length < 1 || offset > btf.length || length > btf.length - offset)
                     throw new java.io.IOException("range");
                 return ByteChunk.copyOf(ByteBuffer.wrap(btf, (int) offset, length).slice().asReadOnlyBuffer());
             }
-            @Override public void close() { firstClosed.incrementAndGet(); }
+
+            @Override
+            public void close() {
+                firstClosed.incrementAndGet();
+            }
         };
-        ArtifactSource secondFails = () -> { throw new java.io.IOException("open failed"); };
+        ArtifactSource secondFails = () -> {
+            throw new java.io.IOException("open failed");
+        };
         KernelExtractionException failure = assertThrows(KernelExtractionException.class,
                 () -> KernelExtractors.extract(java.util.List.of(
                         KernelSource.rawBtf(first, BtfTarget.AARCH64_LE),
@@ -95,9 +153,13 @@ final class KernelExtractorsDirectTest {
         assertEquals(1, firstClosed.get());
     }
 
-    @Test void directInputValidationHappensBeforeOpeningSources() {
+    @Test
+    void directInputValidationHappensBeforeOpeningSources() {
         AtomicInteger opens = new AtomicInteger();
-        ArtifactSource source = () -> { opens.incrementAndGet(); throw new java.io.IOException(); };
+        ArtifactSource source = () -> {
+            opens.incrementAndGet();
+            throw new java.io.IOException();
+        };
         assertThrows(ModelConstructionException.class, () -> KernelExtractors.extract(
                 KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)));
         assertThrows(ModelConstructionException.class, () -> KernelExtractors.extract(
@@ -105,7 +167,8 @@ final class KernelExtractorsDirectTest {
         assertEquals(0, opens.get());
     }
 
-    @Test void everyInvalidRequestIsCheckedBeforeAnyRootOpens() {
+    @Test
+    void everyInvalidRequestIsCheckedBeforeAnyRootOpens() {
         AtomicInteger opens = new AtomicInteger();
         KernelSource root = KernelSource.rawBtf(() -> {
             opens.incrementAndGet();
@@ -127,7 +190,8 @@ final class KernelExtractorsDirectTest {
         assertEquals(0, opens.get());
     }
 
-    @Test void preInterruptedCallPreservesFlagAndNeverOpens() {
+    @Test
+    void preInterruptedCallPreservesFlagAndNeverOpens() {
         AtomicInteger opens = new AtomicInteger();
         KernelSource root = KernelSource.rawBtf(() -> {
             opens.incrementAndGet();
@@ -141,10 +205,13 @@ final class KernelExtractorsDirectTest {
             assertEquals(CancellationReason.CALLER_REQUEST, cancelled.reason());
             assertTrue(Thread.currentThread().isInterrupted());
             assertEquals(0, opens.get());
-        } finally { Thread.interrupted(); }
+        } finally {
+            Thread.interrupted();
+        }
     }
 
-    @Test void separateRootsAndRepeatedCallsAcquireIndependentLeases() {
+    @Test
+    void separateRootsAndRepeatedCallsAcquireIndependentLeases() {
         AtomicInteger opens = new AtomicInteger();
         AtomicInteger closes = new AtomicInteger();
         ArtifactSource source = countedSource(tinyBtf(), opens, closes, null);
@@ -161,7 +228,8 @@ final class KernelExtractorsDirectTest {
         assertEquals(3, closes.get());
     }
 
-    @Test void successfulAnalysisCannotReturnReportWhenCleanupFailsAndAllOwnersClose() {
+    @Test
+    void successfulAnalysisCannotReturnReportWhenCleanupFailsAndAllOwnersClose() {
         AtomicInteger opens = new AtomicInteger();
         AtomicInteger closes = new AtomicInteger();
         var first = KernelSource.rawBtf(countedSource(tinyBtf(), opens, closes,
@@ -179,11 +247,14 @@ final class KernelExtractorsDirectTest {
         assertEquals(2, closes.get());
     }
 
-    @Test void cleanupFailureTakesPriorityOverSecondRootFailure() {
+    @Test
+    void cleanupFailureTakesPriorityOverSecondRootFailure() {
         AtomicInteger closes = new AtomicInteger();
         var first = KernelSource.rawBtf(countedSource(tinyBtf(), new AtomicInteger(), closes,
                 new java.io.IOException("close failed")), BtfTarget.AARCH64_LE);
-        var second = KernelSource.rawBtf(() -> { throw new java.io.IOException("open failed"); },
+        var second = KernelSource.rawBtf(() -> {
+                    throw new java.io.IOException("open failed");
+                },
                 BtfTarget.AARCH64_LE);
         var failure = assertThrows(KernelExtractionException.class, () -> KernelExtractors.extract(
                 java.util.List.of(first, second), FactQuery.typeSize("int")));
@@ -194,18 +265,22 @@ final class KernelExtractorsDirectTest {
         assertEquals(1, closes.get());
     }
 
-    @Test void vmErrorFromLaterRootIsNotConvertedAndEarlierOwnerCloses() {
+    @Test
+    void vmErrorFromLaterRootIsNotConvertedAndEarlierOwnerCloses() {
         AtomicInteger closes = new AtomicInteger();
         var first = KernelSource.rawBtf(countedSource(tinyBtf(), new AtomicInteger(), closes, null),
                 BtfTarget.AARCH64_LE);
         InternalError fatal = new InternalError("injected VM error");
-        var second = KernelSource.rawBtf(() -> { throw fatal; }, BtfTarget.AARCH64_LE);
+        var second = KernelSource.rawBtf(() -> {
+            throw fatal;
+        }, BtfTarget.AARCH64_LE);
         assertSame(fatal, assertThrows(InternalError.class, () -> KernelExtractors.extract(
                 java.util.List.of(first, second), FactQuery.typeSize("int"))));
         assertEquals(1, closes.get());
     }
 
-    @Test void emptyReadySourceRetainsItsAttemptWithoutThrowing() {
+    @Test
+    void emptyReadySourceRetainsItsAttemptWithoutThrowing() {
         AtomicInteger closes = new AtomicInteger();
         var query = FactQuery.typeSize("int", ProviderKind.BTF);
         var report = KernelExtractors.extract(KernelSource.rawBtf(countedSource(new byte[0],
@@ -217,11 +292,12 @@ final class KernelExtractorsDirectTest {
         assertEquals(1, closes.get());
     }
 
-    @Test void sameFactWithDifferentSelectionsKeepsResultsAndEvidenceSeparate() {
+    @Test
+    void sameFactWithDifferentSelectionsKeepsResultsAndEvidenceSeparate() {
         var btf = FactQuery.typeSize("int", ProviderKind.BTF);
         var symbols = FactQuery.typeSize("int", ProviderKind.SYMBOL);
         var report = KernelExtractors.extract(KernelSource.rawBtf(countedSource(tinyBtf(),
-                new AtomicInteger(), new AtomicInteger(), null), BtfTarget.AARCH64_LE),
+                        new AtomicInteger(), new AtomicInteger(), null), BtfTarget.AARCH64_LE),
                 btf, symbols, btf);
         assertEquals(java.util.List.of(btf, symbols), report.request().queries());
         assertTrue(report.result(btf).usable());
@@ -232,32 +308,49 @@ final class KernelExtractorsDirectTest {
         assertFalse(report.result(symbols).usable());
     }
 
-    @Test void fatalClosePreservesIdentityAndClosesAllEarlierOwners() {
+    @Test
+    void fatalClosePreservesIdentityAndClosesAllEarlierOwners() {
         InternalError fatal = new InternalError("close fatal");
         AtomicInteger firstCloses = new AtomicInteger();
         AtomicInteger fatalCloses = new AtomicInteger();
         byte[] bytes = tinyBtf();
         ArtifactSource fatalSource = () -> new ArtifactSource.ReadLease() {
-            public long size() { return bytes.length; }
+            public long size() {
+                return bytes.length;
+            }
+
             public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, (int) offset, length).slice().asReadOnlyBuffer());
             }
-            public void close() { fatalCloses.incrementAndGet(); throw fatal; }
+
+            public void close() {
+                fatalCloses.incrementAndGet();
+                throw fatal;
+            }
         };
         InternalError actual = assertThrows(InternalError.class, () -> KernelExtractors.extract(
                 java.util.List.of(KernelSource.rawBtf(countedSource(bytes, new AtomicInteger(),
-                        firstCloses, null), BtfTarget.AARCH64_LE),
+                                firstCloses, null), BtfTarget.AARCH64_LE),
                         KernelSource.rawBtf(fatalSource, BtfTarget.AARCH64_LE)), FactQuery.typeSize("int")));
         assertSame(fatal, actual);
         assertEquals(1, fatalCloses.get());
         assertEquals(1, firstCloses.get());
     }
 
-    @Test void preparationReportedCleanupFailureMapsToCleanupPhase() {
+    @Test
+    void preparationReportedCleanupFailureMapsToCleanupPhase() {
         ArtifactSource broken = () -> new ArtifactSource.ReadLease() {
-            public long size() { return 64; }
-            public ByteChunk readFully(long offset, int length) throws java.io.IOException { throw new java.io.IOException("read"); }
-            public void close() throws java.io.IOException { throw new java.io.IOException("close"); }
+            public long size() {
+                return 64;
+            }
+
+            public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                throw new java.io.IOException("read");
+            }
+
+            public void close() throws java.io.IOException {
+                throw new java.io.IOException("close");
+            }
         };
         KernelExtractionException actual = assertThrows(KernelExtractionException.class,
                 () -> KernelExtractors.extract(KernelSource.rawBtf(broken, BtfTarget.AARCH64_LE),
@@ -266,64 +359,58 @@ final class KernelExtractorsDirectTest {
         assertEquals(FailureStage.CLEANUP.name(), actual.stage());
     }
 
-    @Test void readFailureWithFatalPreReadyClosePreservesTheFatalIdentity() {
+    @Test
+    void readFailureWithFatalPreReadyClosePreservesTheFatalIdentity() {
         InternalError fatal = new InternalError("close VM error");
         AtomicInteger closes = new AtomicInteger();
         ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return 128; }
-            @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+            @Override
+            public long size() {
+                return 128;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) throws java.io.IOException {
                 throw new java.io.IOException("read failure");
             }
-            @Override public void close() { closes.incrementAndGet(); throw fatal; }
+
+            @Override
+            public void close() {
+                closes.incrementAndGet();
+                throw fatal;
+            }
         };
         assertSame(fatal, assertThrows(InternalError.class, () -> KernelExtractors.extract(
                 KernelSource.rawBtf(source, BtfTarget.AARCH64_LE), FactQuery.typeSize("int"))));
         assertEquals(1, closes.get());
     }
 
-    @Test void sameFatalCloseObjectFromTwoOwnersDoesNotPreventEitherClose() {
+    @Test
+    void sameFatalCloseObjectFromTwoOwnersDoesNotPreventEitherClose() {
         InternalError fatal = new InternalError("shared close VM error");
         AtomicInteger closes = new AtomicInteger();
         ArtifactSource source = () -> new ArtifactSource.ReadLease() {
             private final byte[] bytes = tinyBtf();
-            @Override public long size() { return bytes.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
+
+            @Override
+            public long size() {
+                return bytes.length;
+            }
+
+            @Override
+            public ByteChunk readFully(long offset, int length) {
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes, (int) offset, length).slice().asReadOnlyBuffer());
             }
-            @Override public void close() { closes.incrementAndGet(); throw fatal; }
+
+            @Override
+            public void close() {
+                closes.incrementAndGet();
+                throw fatal;
+            }
         };
         assertSame(fatal, assertThrows(InternalError.class, () -> KernelExtractors.extract(
                 java.util.List.of(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE),
                         KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)), FactQuery.typeSize("int"))));
         assertEquals(2, closes.get());
-    }
-
-    private static ArtifactSource countedSource(byte[] bytes, AtomicInteger opens,
-            AtomicInteger closes, java.io.IOException closeFailure) {
-        return () -> {
-            opens.incrementAndGet();
-            return new ArtifactSource.ReadLease() {
-                @Override public long size() { return bytes.length; }
-                @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
-                    if (offset < 0 || length < 1 || offset > bytes.length || length > bytes.length - offset)
-                        throw new java.io.IOException("range");
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes, (int) offset, length)
-                            .slice().asReadOnlyBuffer());
-                }
-                @Override public void close() throws java.io.IOException {
-                    closes.incrementAndGet();
-                    if (closeFailure != null) throw closeFailure;
-                }
-            };
-        };
-    }
-
-    private static byte[] tinyBtf() {
-        byte[] strings = new byte[] {0, 'i', 'n', 't', 0};
-        ByteBuffer output = ByteBuffer.allocate(24 + 16 + strings.length).order(ByteOrder.LITTLE_ENDIAN);
-        output.putShort((short) 0xeb9f).put((byte) 1).put((byte) 0);
-        output.putInt(24).putInt(0).putInt(16).putInt(16).putInt(strings.length);
-        output.putInt(1).putInt(1 << 24).putInt(4).putInt(32).put(strings);
-        return output.array();
     }
 }

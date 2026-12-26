@@ -1,15 +1,19 @@
 package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
+
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Same-version construction validation shared by API packages.
+/**
+ * Same-version construction validation shared by API packages.
+ *
  * @hidden
  */
 public final class ModelSupport {
-    private ModelSupport() {}
+    private ModelSupport() {
+    }
 
     public static <T> T require(T value, String fieldName) {
         if (value == null) {

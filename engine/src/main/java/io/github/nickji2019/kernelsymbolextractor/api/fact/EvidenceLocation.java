@@ -5,12 +5,28 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 
-/** Location of an observation in a source view, with direct leaf provenance where needed. */
+/**
+ * Location of an observation in a source view, with direct leaf provenance where needed.
+ */
 public sealed interface EvidenceLocation permits EvidenceLocation.ArtifactByteRange,
         EvidenceLocation.FunctionOffset, EvidenceLocation.LiveRecord, EvidenceLocation.Derived,
         EvidenceLocation.InitializedObject, EvidenceLocation.ViewAndLeaf {
+    private static boolean containsSource(ViewProvenance provenance, SourceAttempt source) {
+        if (provenance instanceof ViewProvenance.SingleSourcePath path)
+            return path.source() == source;
+        ViewProvenance.CompositeView composite = (ViewProvenance.CompositeView) provenance;
+        for (ViewProvenance.Contribution contribution : composite.contributions())
+            if (contribution.source().isPresent() && contribution.source().get() == source
+                    || containsSource(contribution.inputProvenance(), source)) return true;
+        return false;
+    }
+
+    private static void invalid(String field) {
+        throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, field);
+    }
+
     record ViewAndLeaf(EvidenceLocation viewLocation, EvidenceLocation leafLocation,
-            ViewProvenance provenance, SourceAttempt source) implements EvidenceLocation {
+                       ViewProvenance provenance, SourceAttempt source) implements EvidenceLocation {
         public ViewAndLeaf {
             ModelSupport.require(viewLocation, "viewLocation");
             ModelSupport.require(leafLocation, "leafLocation");
@@ -22,6 +38,7 @@ public sealed interface EvidenceLocation permits EvidenceLocation.ArtifactByteRa
             validateRange(viewLocation, "viewLocation");
             validateRange(leafLocation, "leafLocation");
         }
+
         private static void validateRange(EvidenceLocation location, String field) {
             if (location instanceof ArtifactByteRange range) {
                 java.math.BigInteger end = new java.math.BigInteger(range.offset().toUnsignedString())
@@ -33,8 +50,8 @@ public sealed interface EvidenceLocation permits EvidenceLocation.ArtifactByteRa
     }
 
     record InitializedObject(String symbolName, String typeName, UInt64 symbolTextOffset,
-            UInt64 textImageOffset, UInt64 imageByteOffset, UInt64 effectiveImageByteCount,
-            UInt64 objectByteSize) implements EvidenceLocation {
+                             UInt64 textImageOffset, UInt64 imageByteOffset, UInt64 effectiveImageByteCount,
+                             UInt64 objectByteSize) implements EvidenceLocation {
         public InitializedObject {
             ModelSupport.requireString(symbolName, "symbolName");
             ModelSupport.requireString(typeName, "typeName");
@@ -54,7 +71,7 @@ public sealed interface EvidenceLocation permits EvidenceLocation.ArtifactByteRa
     }
 
     record FunctionOffset(String symbolName, UInt64 functionStart, AddressSpace addressSpace,
-            UInt64 instructionOffset, int byteLength) implements EvidenceLocation {
+                          UInt64 instructionOffset, int byteLength) implements EvidenceLocation {
         public FunctionOffset {
             ModelSupport.requireString(symbolName, "symbolName");
             ModelSupport.require(functionStart, "functionStart");
@@ -65,24 +82,14 @@ public sealed interface EvidenceLocation permits EvidenceLocation.ArtifactByteRa
     }
 
     record LiveRecord(UInt64 recordIndex) implements EvidenceLocation {
-        public LiveRecord { ModelSupport.require(recordIndex, "recordIndex"); }
+        public LiveRecord {
+            ModelSupport.require(recordIndex, "recordIndex");
+        }
     }
 
     record Derived(String key) implements EvidenceLocation {
-        public Derived { ModelSupport.requireFactKey(key, "key"); }
-    }
-
-    private static boolean containsSource(ViewProvenance provenance, SourceAttempt source) {
-        if (provenance instanceof ViewProvenance.SingleSourcePath path)
-            return path.source() == source;
-        ViewProvenance.CompositeView composite = (ViewProvenance.CompositeView) provenance;
-        for (ViewProvenance.Contribution contribution : composite.contributions())
-            if (contribution.source().isPresent() && contribution.source().get() == source
-                    || containsSource(contribution.inputProvenance(), source)) return true;
-        return false;
-    }
-
-    private static void invalid(String field) {
-        throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, field);
+        public Derived {
+            ModelSupport.requireFactKey(key, "key");
+        }
     }
 }

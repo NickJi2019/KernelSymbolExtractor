@@ -4,50 +4,67 @@ import com.sun.jdi.Bootstrap;
 import com.sun.jdi.VirtualMachine;
 import com.sun.jdi.connect.Connector;
 import com.sun.jdi.connect.LaunchingConnector;
-import com.sun.jdi.event.ClassPrepareEvent;
-import com.sun.jdi.event.Event;
-import com.sun.jdi.event.EventSet;
-import com.sun.jdi.event.MethodEntryEvent;
-import com.sun.jdi.event.VMDeathEvent;
-import com.sun.jdi.event.VMDisconnectEvent;
+import com.sun.jdi.event.*;
 import com.sun.jdi.request.ClassPrepareRequest;
 import com.sun.jdi.request.MethodEntryRequest;
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
-import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason;
-import io.github.nickji2019.kernelsymbolextractor.api.DistributionKind;
-import io.github.nickji2019.kernelsymbolextractor.api.EngineFactReportFixtures;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
-import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
-import io.github.nickji2019.kernelsymbolextractor.api.SourceTreeState;
-import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
+import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
+import org.junit.jupiter.api.Test;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
-import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class TypedMergeCancellationTest {
     private static final ExtractorBuildIdentity PRODUCER = new ExtractorBuildIdentity(
             DistributionKind.LOCAL, "test:extractor", "0.1.0", null, SourceTreeState.UNKNOWN);
 
-    private record Fixture(AnalysisRequest request, ProviderFactReport report) {}
+    private static String childClasspath() throws Exception {
+        return List.of(TypedMergeCancellationDebuggee.class, KernelExtractors.class,
+                        AnalysisRequestAdapter.class, Class.forName("kotlin.Unit"))
+                .stream()
+                .map(type -> type.getProtectionDomain().getCodeSource().getLocation())
+                .map(location -> {
+                    try {
+                        return java.nio.file.Path.of(location.toURI()).toString();
+                    } catch (Exception failure) {
+                        throw new IllegalStateException(failure);
+                    }
+                })
+                .distinct()
+                .collect(Collectors.joining(java.io.File.pathSeparator));
+    }
 
-    @Test void publicMergeRejectsDeterminedNullInputs() {
+    private static String quote(String value) {
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+
+    private static Fixture fixture(int count) {
+        List<FactQuery<?>> queries = new ArrayList<>(count);
+        VerificationPolicy policy = new VerificationPolicy.RequireIndependentFamilies(1);
+        for (int index = 0; index < count; index++) {
+            String type = "type" + index;
+            queries.add(FactQuery.memberOffset(type, List.of("member"), policy));
+        }
+        AnalysisRequest request = new AnalysisRequest(queries);
+        ProviderFactReport report = EngineFactReportFixtures.report(request, PRODUCER, ProviderKind.BTF,
+                SourceKind.RAW_BTF, DetectedFormat.RAW_BTF, query -> {
+                    int index = request.queries().indexOf(query);
+                    return new FactValue.OffsetValue(UInt64.fromBits(index + 1L), OffsetBase.STRUCT_MEMBER);
+                });
+        return new Fixture(request, report);
+    }
+
+    @Test
+    void publicMergeRejectsDeterminedNullInputs() {
         Fixture fixture = fixture(1);
         Thread.currentThread().interrupt();
         try {
@@ -64,7 +81,8 @@ final class TypedMergeCancellationTest {
         }
     }
 
-    @Test void publicMergeCancelsPreinterruptedOldLimitPlusOneRequestWithoutPartialReport() {
+    @Test
+    void publicMergeCancelsPreinterruptedOldLimitPlusOneRequestWithoutPartialReport() {
         Fixture fixture = fixture(1_025);
         Thread.currentThread().interrupt();
         try {
@@ -81,7 +99,8 @@ final class TypedMergeCancellationTest {
                 KernelExtractors.merge(fixture.request(), List.of(fixture.report())));
     }
 
-    @Test void interruptibleAdapterCancelsAtDeterministicQueryCheckpoint() {
+    @Test
+    void interruptibleAdapterCancelsAtDeterministicQueryCheckpoint() {
         Fixture fixture = fixture(1_025);
         AtomicInteger visited = new AtomicInteger();
         try {
@@ -97,7 +116,8 @@ final class TypedMergeCancellationTest {
         assertEquals(1_025, AnalysisRequestAdapter.toLegacyInterruptibly(fixture.request()).facts().size());
     }
 
-    @Test void publicMergeCancelsAtTypedMergeCheckpointThroughJdiEvent() throws Exception {
+    @Test
+    void publicMergeCancelsAtTypedMergeCheckpointThroughJdiEvent() throws Exception {
         LaunchingConnector connector = Bootstrap.virtualMachineManager().defaultConnector();
         Map<String, Connector.Argument> arguments = connector.defaultArguments();
         arguments.get("main").setValue(TypedMergeCancellationDebuggee.class.getName());
@@ -165,7 +185,9 @@ final class TypedMergeCancellationTest {
             capture.join(TimeUnit.SECONDS.toMillis(2));
             assertEquals(0, process.exitValue(), "debuggee failed; output=" + output);
             String actual;
-            synchronized (output) { actual = output.toString(); }
+            synchronized (output) {
+                actual = output.toString();
+            }
             assertTrue(actual.contains("RESULT_CANCELLED=true"), actual);
             assertTrue(actual.contains("RESULT_INTERRUPT=true"), actual);
             assertTrue(actual.contains("RESULT_HAS_REPORT=false"), actual);
@@ -174,12 +196,16 @@ final class TypedMergeCancellationTest {
             assertEquals(3, checkpointEntries, "interrupt must target the pre-aggregation typed merge checkpoint");
         } finally {
             if (process.isAlive()) process.destroyForcibly();
-            try { vm.dispose(); } catch (RuntimeException ignored) {}
+            try {
+                vm.dispose();
+            } catch (RuntimeException ignored) {
+            }
             capture.join(TimeUnit.SECONDS.toMillis(2));
         }
     }
 
-    @Test void publicMergeCancelsDuringLargeTypedFactScanThroughJdiEvent() throws Exception {
+    @Test
+    void publicMergeCancelsDuringLargeTypedFactScanThroughJdiEvent() throws Exception {
         LaunchingConnector connector = Bootstrap.virtualMachineManager().defaultConnector();
         Map<String, Connector.Argument> arguments = connector.defaultArguments();
         arguments.get("main").setValue(StaticDataMergeCancellationDebuggee.class.getName());
@@ -261,7 +287,9 @@ final class TypedMergeCancellationTest {
             capture.join(TimeUnit.SECONDS.toMillis(2));
             assertEquals(0, process.exitValue(), "debuggee failed; output=" + output);
             String actual;
-            synchronized (output) { actual = output.toString(); }
+            synchronized (output) {
+                actual = output.toString();
+            }
             assertTrue(actual.contains("RESULT_CANCELLED=true"), actual);
             assertTrue(actual.contains("RESULT_INTERRUPT=true"), actual);
             assertTrue(actual.contains("RESULT_HAS_REPORT=false"), actual);
@@ -272,46 +300,17 @@ final class TypedMergeCancellationTest {
             assertEquals(2, scanCheckpointHits, "interrupt must target the second typed fact result checkpoint");
         } finally {
             if (process.isAlive()) process.destroyForcibly();
-            try { vm.dispose(); } catch (RuntimeException ignored) {}
+            try {
+                vm.dispose();
+            } catch (RuntimeException ignored) {
+            }
             capture.join(TimeUnit.SECONDS.toMillis(2));
             errors.join(TimeUnit.SECONDS.toMillis(2));
         }
     }
 
-    private static String childClasspath() throws Exception {
-        return List.of(TypedMergeCancellationDebuggee.class, KernelExtractors.class,
-                        AnalysisRequestAdapter.class, Class.forName("kotlin.Unit"))
-                .stream()
-                .map(type -> type.getProtectionDomain().getCodeSource().getLocation())
-                .map(location -> {
-                    try { return java.nio.file.Path.of(location.toURI()).toString(); }
-                    catch (Exception failure) { throw new IllegalStateException(failure); }
-                })
-                .distinct()
-                .collect(Collectors.joining(java.io.File.pathSeparator));
-    }
-
-    private static String quote(String value) {
-        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
-    }
-
-    private static Fixture fixture(int count) {
-        List<FactQuery<?>> queries = new ArrayList<>(count);
-        VerificationPolicy policy = new VerificationPolicy.RequireIndependentFamilies(1);
-        for (int index = 0; index < count; index++) {
-            String type = "type" + index;
-            queries.add(FactQuery.memberOffset(type, List.of("member"), policy));
-        }
-        AnalysisRequest request = new AnalysisRequest(queries);
-        ProviderFactReport report = EngineFactReportFixtures.report(request, PRODUCER, ProviderKind.BTF,
-                SourceKind.RAW_BTF, DetectedFormat.RAW_BTF, query -> {
-                    int index = request.queries().indexOf(query);
-                    return new FactValue.OffsetValue(UInt64.fromBits(index + 1L), OffsetBase.STRUCT_MEMBER);
-                });
-        return new Fixture(request, report);
-    }
-
-    @Test void publicTypedMergeAcceptsOldFactLimitPlusOneWithOrderedValues() {
+    @Test
+    void publicTypedMergeAcceptsOldFactLimitPlusOneWithOrderedValues() {
         int count = 1_025;
         List<FactQuery<?>> queries = new ArrayList<>(count);
         VerificationPolicy policy = new VerificationPolicy.RequireIndependentFamilies(1);
@@ -337,5 +336,8 @@ final class TypedMergeCancellationTest {
         FactResult<FactValue.OffsetValue> last = report.result((FactQuery.TypeSize) queries.get(count - 1));
         assertEquals(FactState.VALUE, last.state());
         assertEquals(UInt64.fromBits(count), last.candidates().get(0).value().value());
+    }
+
+    private record Fixture(AnalysisRequest request, ProviderFactReport report) {
     }
 }

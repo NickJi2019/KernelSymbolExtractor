@@ -2,12 +2,15 @@ package io.github.nickji2019.kernelsymbolextractor.api.fact;
 
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
-import java.util.List;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 final class ProviderSelectionContractTest {
-    @Test void emptySelectionMeansAllAndOrderAndDuplicatesDoNotChangeIdentity() {
+    @Test
+    void emptySelectionMeansAllAndOrderAndDuplicatesDoNotChangeIdentity() {
         assertEquals(ProviderSelection.allApplicable(), ProviderSelection.of());
         for (ProviderKind kind : ProviderKind.values())
             assertTrue(ProviderSelection.of().allows(kind));
@@ -18,8 +21,9 @@ final class ProviderSelectionContractTest {
         assertFalse(one.allows(ProviderKind.ARM64_DISASSEMBLY));
     }
 
-    @Test void selectionSnapshotsItsArrayAndExposesAnImmutableSet() {
-        ProviderKind[] kinds = { ProviderKind.BTF };
+    @Test
+    void selectionSnapshotsItsArrayAndExposesAnImmutableSet() {
+        ProviderKind[] kinds = {ProviderKind.BTF};
         var selection = ProviderSelection.of(kinds);
         kinds[0] = ProviderKind.SYMBOL;
         assertTrue(selection.allows(ProviderKind.BTF));
@@ -32,7 +36,8 @@ final class ProviderSelectionContractTest {
                 () -> ProviderSelection.of(ProviderKind.BTF, null));
     }
 
-    @Test void selectionIsPartOfQueryIdentityWhileLegacyConstructionDefaultsToAll() {
+    @Test
+    void selectionIsPartOfQueryIdentityWhileLegacyConstructionDefaultsToAll() {
         var defaultQuery = FactQuery.typeSize("node");
         var legacy = new FactQuery.TypeSize(defaultQuery.scope(), "node", defaultQuery.verification());
         var restricted = FactQuery.typeSize("node", ProviderKind.BTF);
@@ -46,7 +51,8 @@ final class ProviderSelectionContractTest {
                 defaultQuery.scope(), "node", defaultQuery.verification(), null));
     }
 
-    @Test void providerConvenienceFactoriesRetainTheirSelection() {
+    @Test
+    void providerConvenienceFactoriesRetainTheirSelection() {
         List<FactQuery<?>> queries = List.of(
                 FactQuery.memberOffset("node", "length", ProviderKind.BTF),
                 FactQuery.typeSize("node", ProviderKind.BTF),

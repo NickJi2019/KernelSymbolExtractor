@@ -6,7 +6,9 @@ import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 
-/** One immutable node, property, or raw reg-tuple event in a tentative scan. */
+/**
+ * One immutable node, property, or raw reg-tuple event in a tentative scan.
+ */
 public sealed interface DeviceTreeRecord permits DeviceTreeRecord.Node,
         DeviceTreeRecord.PropertyBegin, DeviceTreeRecord.PropertyChunk,
         DeviceTreeRecord.RegTupleBegin, DeviceTreeRecord.RegTupleChunk,
@@ -20,7 +22,7 @@ public sealed interface DeviceTreeRecord permits DeviceTreeRecord.Node,
     }
 
     record PropertyBegin(String path, String name, UInt64 byteLength,
-            DeviceTreeLocation location) implements DeviceTreeRecord {
+                         DeviceTreeLocation location) implements DeviceTreeRecord {
         public PropertyBegin {
             ModelSupport.require(path, "path");
             ModelSupport.require(name, "name");
@@ -30,7 +32,7 @@ public sealed interface DeviceTreeRecord permits DeviceTreeRecord.Node,
     }
 
     record PropertyChunk(String path, String name, UInt64 propertyOffset,
-            ByteChunk bytes) implements DeviceTreeRecord {
+                         ByteChunk bytes) implements DeviceTreeRecord {
         public PropertyChunk {
             ModelSupport.require(path, "path");
             ModelSupport.require(name, "name");
@@ -40,7 +42,7 @@ public sealed interface DeviceTreeRecord permits DeviceTreeRecord.Node,
     }
 
     record RegTupleBegin(String path, UInt64 tupleIndex, long addressCells, long sizeCells,
-            UInt64 byteLength, DeviceTreeLocation location) implements DeviceTreeRecord {
+                         UInt64 byteLength, DeviceTreeLocation location) implements DeviceTreeRecord {
         public RegTupleBegin {
             ModelSupport.require(path, "path");
             ModelSupport.require(tupleIndex, "tupleIndex");
@@ -51,9 +53,11 @@ public sealed interface DeviceTreeRecord permits DeviceTreeRecord.Node,
         }
     }
 
-    /** The raw reg property is available, but its bytes cannot be split into tuples. */
+    /**
+     * The raw reg property is available, but its bytes cannot be split into tuples.
+     */
     record RegTupleUnavailable(String path, StableCode reason,
-            DeviceTreeLocation location) implements DeviceTreeRecord {
+                               DeviceTreeLocation location) implements DeviceTreeRecord {
         public RegTupleUnavailable {
             ModelSupport.require(path, "path");
             ModelSupport.require(reason, "reason");
@@ -65,7 +69,7 @@ public sealed interface DeviceTreeRecord permits DeviceTreeRecord.Node,
     }
 
     record RegTupleChunk(String path, UInt64 tupleIndex, UInt64 tupleOffset,
-            ByteChunk bytes) implements DeviceTreeRecord {
+                         ByteChunk bytes) implements DeviceTreeRecord {
         public RegTupleChunk {
             ModelSupport.require(path, "path");
             ModelSupport.require(tupleIndex, "tupleIndex");

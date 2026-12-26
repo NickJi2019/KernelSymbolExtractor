@@ -7,14 +7,12 @@ It never reads rendered p-code, disassembly text, case labels, or expected answe
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
+import pypcode
 import struct
 import sys
+from dataclasses import dataclass
 from typing import Any
-
-import pypcode
-
 
 LANGUAGE = "AARCH64:LE:64:v8A"
 
@@ -151,19 +149,19 @@ NORMAL_PRIO_RULE = Rule(
         EventPattern("load", PatternExpr("load", (PatternExpr("add", (
             PatternExpr("input", value=("argument", 0)),
             PatternVar("baseline_delta", width=64, constant=True))),),
-            width=32), capture="baseline"),
+                                         width=32), capture="baseline"),
         EventPattern("load", PatternExpr("load", (PatternExpr("add", (
             PatternExpr("input", value=("argument", 0)),
             PatternVar("peer_delta", width=64, constant=True))),),
-            width=32), capture="peer"),
+                                         width=32), capture="peer"),
         EventPattern("branch", PatternExpr("eq", (PatternExpr("sub", (
             PatternVar("peer_value"), PatternVar("baseline_value"))),
-            PatternConst(value=0, width=32))), capture="guard", attributes=(
-                ("target", PatternVar("skip_pc")),)),
+                                                  PatternConst(value=0, width=32))), capture="guard", attributes=(
+            ("target", PatternVar("skip_pc")),)),
         EventPattern("store", PatternVar("baseline_value"), capture="write", attributes=(
             ("address", PatternExpr("add", (PatternExpr("input", value=("argument", 0)),
-                                               PatternVar("peer_delta", width=64,
-                                                          constant=True)))),
+                                            PatternVar("peer_delta", width=64,
+                                                       constant=True)))),
             ("order", PatternLiteral("plain")))),
         EventPattern("return", PatternVar("return_value"), capture="exit"),
     ),
@@ -179,10 +177,10 @@ CRED_RULE = Rule(
         EventPattern("load", PatternExpr("load", (PatternExpr("add", (
             PatternExpr("input", value=("system_register", "SP_EL0")),
             PatternVar("member_delta", width=64, constant=True))),), width=64),
-            scope=0, capture="commit_load", attributes=(
+                     scope=0, capture="commit_load", attributes=(
                 ("order", PatternLiteral("plain")),)),
         EventPattern("store", PatternVar("published_value"), scope=0,
-            capture="commit_store", attributes=(
+                     capture="commit_store", attributes=(
                 ("address", PatternExpr("add", (
                     PatternExpr("input", value=("system_register", "SP_EL0")),
                     PatternVar("member_delta", width=64, constant=True)))),
@@ -190,7 +188,7 @@ CRED_RULE = Rule(
         EventPattern("load", PatternExpr("load", (PatternExpr("add", (
             PatternExpr("input", value=("system_register", "SP_EL0")),
             PatternVar("member_delta", width=64, constant=True))),), width=64),
-            scope=1, capture="prepare_load", attributes=(
+                     scope=1, capture="prepare_load", attributes=(
                 ("order", PatternLiteral("plain")),)),
     ),
     constraints=(DistinctPhysicalEvents(("commit_load", "commit_store", "prepare_load")),),
@@ -436,7 +434,7 @@ def lift_program(words: tuple[int, ...], start_pc: int = 0x40,
             status_name = f"w{sidefacts['status_register']}"
             status = context.registers[status_name]
             regs[(status.offset, 64)] = Expr("zext", 64,
-                (Expr("exclusive_status", 32, value=pc, site=pc),), site=pc)
+                                             (Expr("exclusive_status", 32, value=pc, site=pc),), site=pc)
 
     for pc in instruction_pcs:
         if pc not in terminal_pcs and pc not in unconditional_branch_pcs:
@@ -854,7 +852,7 @@ def verify_prio() -> dict[str, Any]:
     run("existing_positive", base, 0x84)
     run("changed_offset", (0xB9408808, 0x51019100, 0xD65F03C0), 0x88)
     run("register_renamed_and_nop", (0xB940840D, 0xD503201F, 0x510191A0,
-                                    0xD503201F, 0xD65F03C0), 0x84)
+                                     0xD503201F, 0xD65F03C0), 0x84)
     run("defuse_broken", (0xB9408408, 0x51019120, 0xD65F03C0), None)
     run("base_changed", (0xB9408428, 0x51019100, 0xD65F03C0), None)
     skipped = (0x14000002, 0xB9408408, 0x51019100, 0xD65F03C0)

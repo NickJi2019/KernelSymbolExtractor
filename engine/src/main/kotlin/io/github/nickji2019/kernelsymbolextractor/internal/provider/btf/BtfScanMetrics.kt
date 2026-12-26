@@ -1,7 +1,6 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.btf
 
 
-
 /** Internal deterministic capacity evidence for parser tests; never exposed to callers. */
 internal class BtfScanMetrics {
     var maxReadBytes = 0
@@ -51,7 +50,9 @@ internal class BtfScanMetrics {
 
     fun sample() {
         val runtime = Runtime.getRuntime()
-        heapHighWaterBytes = maxOf(heapHighWaterBytes,
-            runtime.totalMemory() - runtime.freeMemory())
+        heapHighWaterBytes = maxOf(
+            heapHighWaterBytes,
+            runtime.totalMemory() - runtime.freeMemory()
+        )
     }
 }

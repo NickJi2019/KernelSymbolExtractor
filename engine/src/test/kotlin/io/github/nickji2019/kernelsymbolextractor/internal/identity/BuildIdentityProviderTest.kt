@@ -2,12 +2,12 @@ package io.github.nickji2019.kernelsymbolextractor.internal.identity
 
 import io.github.nickji2019.kernelsymbolextractor.api.DistributionKind
 import io.github.nickji2019.kernelsymbolextractor.api.SourceTreeState
-import java.io.ByteArrayInputStream
-import java.nio.charset.StandardCharsets
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayInputStream
+import java.nio.charset.StandardCharsets
 
-final class BuildIdentityProviderTest {
+class BuildIdentityProviderTest {
     private companion object {
         const val MAIN_IDENTITY =
             "META-INF/kernel-symbol-extractor/kernel-symbol-extractor/build-identity.json"

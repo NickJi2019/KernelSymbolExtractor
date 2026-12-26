@@ -8,7 +8,10 @@ import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 
 public final class AnalyzerOutcomeException extends RuntimeException {
     public final ExtractionOutcome<?> outcome;
-    public AnalyzerOutcomeException(ExtractionOutcome<?> outcome) { this.outcome = outcome; }
+
+    public AnalyzerOutcomeException(ExtractionOutcome<?> outcome) {
+        this.outcome = outcome;
+    }
 
     public static AnalyzerOutcomeException preparedResourceFailure(String reason) {
         return new AnalyzerOutcomeException(new ExtractionOutcome.Failed<>(FailureStage.RESOURCE,

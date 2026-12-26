@@ -1,24 +1,17 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentEffect;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentGrade;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentRegister;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentSiteState;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentTerminal;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.DiagnosticSeverity;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceFamily;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderTerminalState;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionOperation;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+import io.github.nickji2019.kernelsymbolextractor.api.code.*;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import org.junit.jupiter.api.Test;
+
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 
 final class EnumVocabularyTest {
+    private static void assertNames(Enum<?>[] values, String... expected) {
+        assertArrayEquals(expected, java.util.Arrays.stream(values).map(Enum::name).toArray(String[]::new));
+    }
+
     @Test
     void currentObjectVocabulariesRemainClosed() {
         assertNames(AddressSpace.values(), "RUNTIME_VIRTUAL", "STATIC_VIRTUAL", "IMAGE_RELATIVE", "TEXT_RELATIVE", "PHYSICAL", "SECTION_RELATIVE");
@@ -53,9 +46,5 @@ final class EnumVocabularyTest {
         assertNames(CodeCallArgumentGrade.values(), "SITE_LOCAL_CONSTANT");
         assertNames(CodeCallArgumentSiteState.values(), "UNRESOLVED");
         assertNames(CodeCallArgumentTerminal.values(), "COMPLETE", "PARTIAL");
-    }
-
-    private static void assertNames(Enum<?>[] values, String... expected) {
-        assertArrayEquals(expected, java.util.Arrays.stream(values).map(Enum::name).toArray(String[]::new));
     }
 }
