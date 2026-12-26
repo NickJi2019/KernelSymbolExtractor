@@ -26,7 +26,7 @@
 
 同一个工作流依次运行两个任务。
 
-1. `publish` 向 Central 提交签名制品，输出版本号，并将本次构建的核心库 JAR 和 Android AAR 保存为 `release-assets`。
+1. `publish` 向 Central 提交签名制品，输出版本号，直接从两个模块的 `build/nmcp/m2` 目录选取当前版本的核心库 JAR 和 Android AAR，保存为 `release-assets`。本地运行 `./gradlew nmcpZipAggregation` 即可查看这些文件，无需上传。
 2. `release` 从同次运行下载 `release-assets`，使用 [softprops/action-gh-release](https://github.com/softprops/action-gh-release) 将 JAR 和 AAR 发布到 `v<version>`。发布说明包含两个 Maven 坐标、中英文文档链接和 GitHub 自动生成的变更记录。只有这个任务有仓库内容写权限。
 
 缺少标签时，GitHub 为本次构建的提交创建标签。已有标签的指向保持不变。重跑时，softprops 可以发布草稿、更新发布说明和补齐缺失的附件，已有同名附件不会被覆盖。

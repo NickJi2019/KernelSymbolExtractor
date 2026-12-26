@@ -38,15 +38,17 @@ flowchart TD
 
 ## Maven 与 GitHub Release
 
-按用户要求，在 [Publish Maven Central](../../.github/workflows/publish-maven-central.yml) 中使用两个 job。Maven 触发条件、坐标、签名、上传任务和权限保持不变。
+按用户要求，在 [Publish Maven Central](../../.github/workflows/publish-maven-central.yml) 中使用两个 job。保留 Maven 坐标、签名、上传任务和权限。
 
+- `publish` 用 job 条件限定 `main` 或标签。读取 `VERSION_NAME` 后仅检查标签是否匹配，删除版本正则与 Secrets 预检。签名和认证交给 Gradle 与 Central。
+- 按 [nmcp 1.6.2 的模块仓库布局](https://github.com/GradleUp/nmcp/blob/v1.6.2/nmcp/src/main/kotlin/nmcp/internal/DefaultNmcpExtension.kt#L17) 从各模块 `build/nmcp/m2` 直接选择当前版本主 JAR、AAR，省去复制和改名。[upload-artifact 保留公共根以下的目录](https://github.com/actions/upload-artifact#upload-using-a-wildcard-pattern)，softprops 递归匹配两个确切文件名。升级插件时用 `nmcpZipAggregation` 核对路径和聚合包内容。
 - 按 GitHub Actions 的[同次运行制品传递](https://docs.github.com/en/actions/how-tos/writing-workflows/choosing-what-your-workflow-does/storing-and-sharing-data-from-a-workflow)和[单独重跑 job](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)机制，`publish` 输出版本号、保存 JAR 和 AAR，`release` 通过 `needs` 取得版本和成功状态，下载本次制品。取消跨工作流触发、运行编号输入和运行身份查询。
 - 仅 `release` 获得仓库内容写权限。按用户要求采用 [softprops/action-gh-release v3.1.1](https://github.com/softprops/action-gh-release/blob/v3.1.1/action.yml)，固定提交。由 Action 创建缺失标签、生成变更说明并上传本次构建的两个指定文件。正文保留 Maven 坐标、中英文文档和运行链接，取消手写摘要。缺文件失败，同名附件不覆盖。无需等待 Central 同步。
 - 按用户要求删除标签和 Release 预检及跳过条件。`release` 只下载制品并调用 softprops。[已有标签的目标提交由 GitHub 保持不变](https://docs.github.com/en/rest/releases/releases#create-a-release)。Action 可复用草稿、更新正文并补齐缺失附件。GitHub 发布失败时只重跑 `release`。本地验证不上传，完整链路待下次正式发布验证。
 
 ```mermaid
 flowchart TD
-    Publish[publish · 提交到 Maven Central] --> Artifacts[输出版本并保存 JAR 和 AAR]
+    Publish[publish · 提交到 Maven Central] --> Artifacts[输出版本并直接保存 nmcp 主 JAR 和 AAR]
     Artifacts --> Release[release · 下载本次制品]
     Release --> Attach[softprops · 发布说明和两个附件]
 ```

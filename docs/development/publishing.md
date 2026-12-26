@@ -45,7 +45,9 @@ Its SDK package name is `platforms;android-37.0` (not `platforms;android-37`).
 The same workflow runs two jobs in order.
 
 1. `publish` submits the signed artifacts to Central, outputs the version and
-   saves the engine JAR and Android AAR from this build as `release-assets`.
+   saves the engine JAR and Android AAR as `release-assets`. It selects the
+   versioned binaries directly from each module’s `build/nmcp/m2` repository.
+   To inspect these files locally without uploading, run `./gradlew nmcpZipAggregation`.
 2. `release` downloads `release-assets` from the same run. It uses
    [softprops/action-gh-release](https://github.com/softprops/action-gh-release)
    to publish the JAR and AAR under `v<version>`. The release notes include both

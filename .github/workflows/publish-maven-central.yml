@@ -11,12 +11,23 @@ permissions:
 
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
-      version: ${{ steps.release.outputs.version }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Read version and check release tag
+        id: version
+        run: |
+          version="$(sed -n 's/^VERSION_NAME=//p' gradle.properties)"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected tag v$version, got $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v6
         with:
@@ -28,43 +39,6 @@ jobs:
       - name: Install Android compile SDK
         run: sdkmanager "platforms;android-37.0"
 
-      - name: Check release reference and required secrets
-        id: release
-        shell: bash
-        env:
-          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-        run: |
-          set -euo pipefail
-          version="$(sed -n 's/^VERSION_NAME=//p' gradle.properties)"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]; then
-            echo "Missing or invalid VERSION_NAME in gradle.properties" >&2
-            exit 1
-          fi
-
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            if [[ "$GITHUB_REF_NAME" != "v${version}" ]]; then
-              echo "Release tag $GITHUB_REF_NAME does not match project version $version" >&2
-              exit 1
-            fi
-          elif [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ]]; then
-            echo "Run this workflow from main or from the matching v${version} tag" >&2
-            exit 1
-          fi
-
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          missing=()
-          for name in MAVEN_CENTRAL_USERNAME MAVEN_CENTRAL_PASSWORD SIGNING_KEY; do
-            if [[ -z "${!name}" ]]; then
-              missing+=("$name")
-            fi
-          done
-          if (( ${#missing[@]} > 0 )); then
-            printf 'Missing GitHub Actions secrets: %s\n' "${missing[*]}" >&2
-            exit 1
-          fi
-
       - name: Publish signed artifacts to Maven Central
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
@@ -75,18 +49,12 @@ jobs:
           ./gradlew --no-daemon -PreleaseSigning=true
           publishAggregationToCentralPortal
 
-      - name: Collect the published binaries
-        env:
-          VERSION: ${{ steps.release.outputs.version }}
-        run: |
-          mkdir release
-          cp "engine/build/libs/engine-$VERSION.jar" "release/kernel-symbol-extractor-$VERSION.jar"
-          cp android/build/outputs/aar/android-release.aar "release/kernel-symbol-extractor-android-$VERSION.aar"
-
       - uses: actions/upload-artifact@v7
         with:
           name: release-assets
-          path: release/
+          path: |
+            engine/build/nmcp/m2/**/kernel-symbol-extractor-${{ steps.version.outputs.version }}.jar
+            android/build/nmcp/m2/**/kernel-symbol-extractor-android-${{ steps.version.outputs.version }}.aar
           if-no-files-found: error
 
   release:
@@ -114,8 +82,8 @@ jobs:
           overwrite_files: false
           fail_on_unmatched_files: true
           files: |
-            release/${{ env.JAR }}
-            release/${{ env.AAR }}
+            release/**/${{ env.JAR }}
+            release/**/${{ env.AAR }}
           body: |
             ## Maven Central
 
