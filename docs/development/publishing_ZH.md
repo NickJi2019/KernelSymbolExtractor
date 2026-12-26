@@ -1,8 +1,8 @@
-# 发布到 Maven Central
+# 发布到 Maven Central 和 GitHub Packages
 
 [English](publishing.md) · **简体中文**
 
-`Publish Maven Central` GitHub Actions 工作流可从 `main` 手动运行，也可通过推送与 `gradle.properties` 中 `VERSION_NAME` 匹配的 `v<version>` 标签来触发。GradleUp nmcp 会将已签名的核心库和 Android 发布内容汇总为一次 Central Portal 部署，并提交以自动发布。`publish` 任务成功结束时状态可能为 `PUBLISHING`。请在 Portal 中确认状态为 `PUBLISHED`，并在宣布可用前检查公开下载。
+`Publish to Maven Central and GitHub Packages` GitHub Actions 工作流可从 `main` 手动运行，也可通过推送与 `gradle.properties` 中 `VERSION_NAME` 匹配的 `v<version>` 标签来触发。GradleUp nmcp 会将已签名的核心库和 Android 发布内容汇总为一次 Central Portal 部署，并提交以自动发布。`publish` 任务成功结束时状态可能为 `PUBLISHING`。请在 Portal 中确认状态为 `PUBLISHED`，并在宣布可用前检查公开下载。
 
 运行工作流前，请配置以下仓库 Actions secrets：
 
@@ -22,11 +22,25 @@
 工作流定义于 [GitHub Actions](../../.github/workflows/publish-maven-central.yml)。
 其 SDK 包名称为 `platforms;android-37.0`（不是 `platforms;android-37`）。
 
+## GitHub Packages
+
+两个仓库共用同一次 Gradle 构建、同一版本和签名。GitHub Packages 的 Maven 地址是
+`https://maven.pkg.github.com/nickji2019/KernelSymbolExtractor`。
+只有 `publish` 任务获得 `packages: write`，使用运行人的用户名和内置 `GITHUB_TOKEN`，无需新增 Secret。
+在[仓库的 Packages 页面](https://github.com/NickJi2019/KernelSymbolExtractor/packages)确认两个模块的版本。
+从 GitHub Packages 安装需要[配置读取凭据](https://docs.github.com/zh/packages/working-with-a-github-packages-registry/working-with-the-gradle-registry)，公开示例继续使用 Maven Central。
+
+两个仓库独立接收上传。若发布中断，先核对 Central Portal 和 GitHub Packages，避免重复上传已接受的版本。
+只有 GitHub Packages 缺少两个模块时，使用原发布提交、签名配置和写入凭据运行
+`./gradlew -PreleaseSigning=true publishAllPublicationsToGitHubPackagesRepository`。
+若只缺一个模块，给任务名加 `:engine:` 或 `:android:` 前缀。
+在 Actions 外，Gradle 从 `GitHubPackagesUsername` 和 `GitHubPackagesPassword` 读取凭据，请放在用户级 Gradle 配置中。
+
 ## GitHub Release
 
 同一个工作流依次运行两个任务。
 
-1. `publish` 向 Central 提交签名制品，输出版本号，直接从两个模块的 `build/nmcp/m2` 目录选取当前版本的核心库 JAR 和 Android AAR，保存为 `release-assets`。本地运行 `./gradlew nmcpZipAggregation` 即可查看这些文件，无需上传。
+1. `publish` 向两个仓库提交签名制品，输出版本号，直接从两个模块的 `build/nmcp/m2` 目录选取当前版本的核心库 JAR 和 Android AAR，保存为 `release-assets`。本地运行 `./gradlew nmcpZipAggregation` 即可查看这些文件，无需上传。
 2. `release` 从同次运行下载 `release-assets`，使用 [softprops/action-gh-release](https://github.com/softprops/action-gh-release) 将 JAR 和 AAR 发布到 `v<version>`。发布说明包含两个 Maven 坐标、中英文文档链接和 GitHub 自动生成的变更记录。只有这个任务有仓库内容写权限。
 
 缺少标签时，GitHub 为本次构建的提交创建标签。已有标签的指向保持不变。重跑时，softprops 可以发布草稿、更新发布说明和补齐缺失的附件，已有同名附件不会被覆盖。

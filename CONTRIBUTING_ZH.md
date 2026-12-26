@@ -28,7 +28,7 @@
 
 ## 维护者文档
 
-- [发布到 Maven Central](docs/development/publishing_ZH.md)：凭据、工作流和可用性检查。
+- [发布到 Maven Central 和 GitHub Packages](docs/development/publishing_ZH.md)：凭据、工作流和可用性检查。
 - [模块边界](docs/development/module-boundaries_ZH.md)：代码应放置的位置和允许的依赖。
 - [当前计划](docs/plan/MASTER-PLAN.md)和[历史工作](docs/plan/history.md)。
 - [工程标准](docs/development/engineering-standards.md)和

@@ -1,8 +1,8 @@
-# Publish to Maven Central
+# Publish to Maven Central and GitHub Packages
 
 **English** · [简体中文](publishing_ZH.md)
 
-The `Publish Maven Central` GitHub Actions workflow can be run manually from
+The `Publish to Maven Central and GitHub Packages` GitHub Actions workflow can be run manually from
 `main` or by pushing a `v<version>` tag that matches `VERSION_NAME` in
 `gradle.properties`. GradleUp nmcp aggregates the signed engine and Android
 publications into one Central Portal deployment and submits it for automatic publication. The `publish` job can finish at
@@ -40,11 +40,31 @@ The workflow is defined in
 [GitHub Actions](../../.github/workflows/publish-maven-central.yml).
 Its SDK package name is `platforms;android-37.0` (not `platforms;android-37`).
 
+## GitHub Packages
+
+Both registries use the same Gradle build, version and signatures. GitHub
+Packages hosts the Maven repository at
+`https://maven.pkg.github.com/nickji2019/KernelSymbolExtractor`. Only the
+`publish` job receives `packages: write`. It uses the actor's username and
+the built-in `GITHUB_TOKEN`, so no additional secret is needed.
+Check both module versions on the [Packages page](https://github.com/NickJi2019/KernelSymbolExtractor/packages).
+Downloading from GitHub Packages requires [read credentials](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-gradle-registry).
+The public examples continue to use Maven Central.
+
+The registries accept uploads independently. After a failure, check both
+Central Portal and GitHub Packages before retrying. Avoid resubmitting an
+accepted version. If only GitHub Packages is missing both modules, use the
+original release commit, signing configuration and write credentials to run
+`./gradlew -PreleaseSigning=true publishAllPublicationsToGitHubPackagesRepository`.
+For a single missing module, prefix the task with `:engine:` or `:android:`.
+Outside Actions, supply `GitHubPackagesUsername` and `GitHubPackagesPassword`
+in your user-level Gradle configuration.
+
 ## GitHub Release
 
 The same workflow runs two jobs in order.
 
-1. `publish` submits the signed artifacts to Central, outputs the version and
+1. `publish` submits the signed artifacts to both registries, outputs the version and
    saves the engine JAR and Android AAR as `release-assets`. It selects the
    versioned binaries directly from each module’s `build/nmcp/m2` repository.
    To inspect these files locally without uploading, run `./gradlew nmcpZipAggregation`.
