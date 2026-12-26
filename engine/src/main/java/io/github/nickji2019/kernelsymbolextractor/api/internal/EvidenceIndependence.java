@@ -36,6 +36,11 @@ public final class EvidenceIndependence {
     }
 
     private static int groups(List<? extends FactEvidence> evidence) {
+        return partition(evidence).size();
+    }
+
+    /** Shared conservative partition; evidence from competing values must be supplied together. */
+    public static List<List<FactEvidence>> partition(List<? extends FactEvidence> evidence) {
         int[] parent = new int[evidence.size()];
         for (int i = 0; i < parent.length; i++) parent[i] = i;
         for (int i = 0; i < parent.length; i++)
@@ -45,9 +50,11 @@ public final class EvidenceIndependence {
                         ? !separateCode(a,b) : a.method().recipeCode().equals(b.method().recipeCode())))
                     parent[root(parent, i)] = root(parent, j);
             }
-        int count = 0;
-        for (int i = 0; i < parent.length; i++) if (root(parent, i) == i) count++;
-        return count;
+        java.util.LinkedHashMap<Integer, List<FactEvidence>> grouped = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < parent.length; i++) grouped.computeIfAbsent(root(parent, i), ignored -> new ArrayList<>()).add(evidence.get(i));
+        ArrayList<List<FactEvidence>> result = new ArrayList<>(grouped.size());
+        for (List<FactEvidence> group : grouped.values()) result.add(List.copyOf(group));
+        return List.copyOf(result);
     }
 
     private static int root(int[] parent, int index) {
@@ -71,10 +78,13 @@ public final class EvidenceIndependence {
     private static Set<Long> codeSites(CandidateEvidence evidence) {
         Set<Long> result=new HashSet<>();
         var observation=evidence.codeRule().orElseThrow();
-        var output=((MemberOffsetRule)observation.rule()).output();
-        for(int index:evidence.codeSelection().orElseThrow().witnessIndexes())
-            for(var pc:observation.semanticProof().orElseThrow().witnesses().get(index).offsetBindingSites().get(output))
+        for(int index:evidence.codeSelection().orElseThrow().witnessIndexes()) {
+            var witness=observation.semanticProof().orElseThrow().witnesses().get(index);
+            var sites=observation.rule() instanceof MemberOffsetRule member
+                    ?witness.offsetBindingSites().get(member.output()):witness.physicalSites();
+            for(var pc:sites)
                 for(var word:observation.instructions()) if(word.textRelativePc().equals(pc)) result.add(word.imageOffset().toBits());
+        }
         return result;
     }
 }

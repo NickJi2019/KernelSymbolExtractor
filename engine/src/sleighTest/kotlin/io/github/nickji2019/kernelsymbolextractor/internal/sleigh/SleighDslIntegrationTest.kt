@@ -12,6 +12,23 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class SleighDslIntegrationTest {
+    @Test fun predicateDslUsesActualReadAndClosedAbsence() {
+        val rules=codeRules {
+            val relation=inFunction("remove_waiter") { exists(systemRegisterRead(SP_EL0)) }
+            codePredicate("remove_waiter.reads_sp_el0",where=relation)
+        }
+        val query=FactQuery.codePredicate("remove_waiter.reads_sp_el0")
+        for (present in listOf(false,true)) {
+            val image=ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN)
+            image.putLong(16,512).putInt(56,0x644d5241)
+            image.putInt(256,if(present) 0xd5384108.toInt() else 0xd503201f.toInt()).putInt(260,0xd65f03c0.toInt())
+            val symbols="ffff000000000000 T _text\nffff000000000100 T remove_waiter\n"
+            val result=KernelExtractors.withCodeRules(rules).extract(listOf(KernelSource.arm64Image(source(image.array())),
+                KernelSource.systemMap(source(symbols.toByteArray(Charsets.US_ASCII)))),query).result(query)
+            assertTrue(result.usable(),result.toString())
+            assertEquals(present,result.candidates().single().value().value())
+        }
+    }
     private fun source(bytes: ByteArray) = ArtifactSource {
         object : ArtifactSource.ReadLease {
             override fun size() = bytes.size.toLong()
@@ -56,6 +73,6 @@ class SleighDslIntegrationTest {
             assertTrue(result.usable(), result.toString())
             assertEquals(expected, result.candidates().single().value().value().toBits())
         }
-        assertEquals(0, FaultInjectingSleighFactory.liveNative())
+        assertEquals(0, FaultInjectingSleighFactory.liveOwners())
     }
 }

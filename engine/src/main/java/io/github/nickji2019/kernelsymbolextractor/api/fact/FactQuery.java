@@ -18,7 +18,23 @@ public sealed interface FactQuery<T extends FactValue> permits FactQuery.MemberO
         FactQuery.SymbolNeighbor, FactQuery.InitializedObject, FactQuery.DeviceTreeNode,
         FactQuery.DeviceTreeProperty, FactQuery.DeviceTreeCompatible, FactQuery.DeviceTreeMemory,
         FactQuery.DeviceTreeReservedMemory, FactQuery.PhysicalRegion,
-        FactQuery.KernelPhysicalLoad, FactQuery.KernelPhysicalOffset {
+        FactQuery.KernelPhysicalLoad, FactQuery.KernelPhysicalOffset, FactQuery.CodePredicate {
+    static CodePredicate codePredicate(String key) {
+        return new CodePredicate(FactScope.kernelImage(), key, defaults());
+    }
+
+    static CodePredicate codePredicate(String key, VerificationPolicy policy) {
+        return new CodePredicate(FactScope.kernelImage(), key, policy);
+    }
+
+    static CodePredicate codePredicate(String key, ProviderKind... providers) {
+        return new CodePredicate(FactScope.kernelImage(), key, defaults(), ProviderSelection.of(providers));
+    }
+
+    static CodePredicate codePredicate(FactScope scope, String key, VerificationPolicy policy) {
+        return new CodePredicate(scope, key, policy);
+    }
+
     static MemberOffset memberOffset(String typeName, String memberName) {
         return memberOffset(FactScope.kernelImage(), typeName, List.of(memberName), defaults());
     }
@@ -235,6 +251,7 @@ public sealed interface FactQuery<T extends FactValue> permits FactQuery.MemberO
     Class<T> valueClass();
 
     default FactKind factKind() {
+        if (this instanceof CodePredicate) return FactKind.CODE_PREDICATE;
         if (this instanceof MemberOffset) return FactKind.MEMBER_OFFSET;
         if (this instanceof TypeSize) return FactKind.TYPE_SIZE;
         if (this instanceof StructLayout) return FactKind.STRUCT_LAYOUT;
@@ -250,6 +267,22 @@ public sealed interface FactQuery<T extends FactValue> permits FactQuery.MemberO
         if (this instanceof PhysicalRegion) return FactKind.PHYSICAL_REGION;
         if (this instanceof KernelPhysicalLoad) return FactKind.KERNEL_PHYSICAL_LOAD;
         return FactKind.KERNEL_PHYSICAL_OFFSET;
+    }
+
+    /** Boolean observation of a caller-declared code relation; no candidate means unknown or unavailable. */
+    record CodePredicate(FactScope scope, String key, VerificationPolicy verification,
+                         ProviderSelection providers) implements FactQuery<FactValue.FlagValue> {
+        public CodePredicate(FactScope scope, String key, VerificationPolicy verification) {
+            this(scope, key, verification, ProviderSelection.allApplicable());
+        }
+        public CodePredicate {
+            ModelSupport.require(scope, "scope");
+            ModelSupport.requireString(key, "key");
+            if(key.isEmpty()) throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE,"key");
+            ModelSupport.require(verification, "verification");
+            ModelSupport.require(providers, "providers");
+        }
+        @Override public Class<FactValue.FlagValue> valueClass() { return FactValue.FlagValue.class; }
     }
 
     record MemberOffset(FactScope scope, String typeName, List<String> memberPath,

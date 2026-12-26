@@ -9,7 +9,7 @@ import java.util.Properties;
 
 /** One load attempt per defining classloader. Native contexts remain call-owned. */
 final class SleighLibrary {
-    static final String ROOT = "/META-INF/kernel-symbol-extractor/sleigh/";
+    static final String ROOT = "/META-INF/kse-oracle/sleigh/";
     private static boolean attempted;
     private static Failure failure;
     private static byte[] language;

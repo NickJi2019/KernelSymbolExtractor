@@ -4,7 +4,7 @@
 
 ## 当前实施批次
 
-M4正式后端批次已完成，取代M2/M3的“仅隔离适配器”实施范围；共享SLEIGH进入正式JVM JAR与Android AAR，三条规则及关系语义未扩展，没有发布。M4实际平台、计数及产物身份见下文；M1–M3的下列计数为上一批历史结果。
+正式后端由 [MASTER-PLAN 的 J2](MASTER-PLAN.md) 完成 Java SLEIGH 替换；P1已实施下文G2B的通用predicate扩展，平台门状态以唯一计划为准。下文M1–M4为当时的实施沿革，其中predicate未开放和JNI平台限制不再描述当前实现。G2/G2A/G2B仍保存语义设计，当前执行批次只由MASTER-PLAN维护。所有批次均未在此工作中发布。
 
 用户已授权在新基线上按已审设计分批实施统一规则、Java AST／Kotlin DSL与SLEIGH provider，仅复用PRIO、PID/TGID关系验收。本节取代迁移阶段及下方历史记录中的暂停／仅文档授权；不改变G2/G2A语义，不推导新规则，不提交或发布。
 
@@ -67,6 +67,11 @@ M2a结果：Gradle整体exit0，真实JNI适配13项通过/0失败/0错误/0跳�
 ## 当前基线与授权
 
 ### M4 正式后端装载与平台打包
+
+**历史 JNI 实施记录，正式后端已由 J2 取代。**
+
+> 正式后端当前使用 Java runtime，来源、隔离、owner、打包和验收以 [MASTER-PLAN J2](MASTER-PLAN.md) 为唯一入口。以下 M4 native 装载、平台矩阵与 wire 条目保留为差分 oracle 的沿革，不再定义正式后端；本文件 AST／DSL／中性 SPI 合同不变。
+
 
 用户已授权继续正式JVM/Android接入，仅已有PRIO、PID/TGID验证，禁止新增规则和发布。属于JNI/native、资源owner、平台及artifact内容的L级增量；两个现有Maven坐标不变、不增加module/classifier，不执行publishToMavenLocal、远程发布、commit或push。旧研究树保持只读。
 
@@ -242,7 +247,7 @@ flowchart TD
   P --> C[CodeRuleCoordinator: bind resources symbols and domains]
   C --> R[Per-call resource-scoped byte and lift ledger]
   R --> A[Aarch64Decoder liftWindow SPI]
-  A --> S[Production SLEIGH adapter and shared JNI]
+  A --> S[Production SLEIGH adapter and private Java runtime]
   JVM[Bundled JVM library] --> S
   Android[AAR ABI library] --> S
   S --> N[Immutable neutral instruction semantics]
@@ -250,7 +255,7 @@ flowchart TD
   E --> O[CodeRuleObservation: full proof and witness selections]
   O --> B[ObservationBatch]
   B --> F[Existing reconciliation and FactReport]
-  E --> Z[Join users and close native state before releasing borrow]
+  E --> Z[Join users and close decoder before releasing borrow]
 ```
 
 - **Preparation/依赖 owner：** 现有 `PreparedResources`、`FactDependencyGraph` 负责字节租约和 Symbol 查询。Code 只消费依赖终态；符号冲突、缺失或不完整保留原证据，不能任选地址。基于Arm64Image及拟新增的AArch64 LE ElfCodeRegion有界视图建立Code坐标绑定；ElfCodeRegion不属于当前main。raw Image 的 text 起点与 ELF section virtual/file offset 分别检查有符号/无符号溢出，不凭下一符号地址断言函数结束。
@@ -683,7 +688,7 @@ caller可沿 `result.candidates()[i].evidence()` → `CandidateEvidence.codeRule
 
 ### G2B 代码形态判定
 
-**状态：L 级增量设计已通过非作者审查，阻断0；调用者体验定点复核通过。未实施、未编译。** 用户要求旧 Rust 提取器的格式／代码形态识别与修复特征判断也能由统一 AST 承载。本节只映射已经存在的旧检测条件，不推导新的字段或新的修复算法，不运行旧 CLI 或任何设备操作。
+**状态：既有L级设计已审；用户现授权按本节实施，当前进度以MASTER-PLAN P1为准。本轮独立审查按用户指示豁免。** 用户要求旧 Rust 提取器的格式／代码形态识别与修复特征判断也能由统一 AST 承载。本节只映射已经存在的旧检测条件，不推导新的字段或新的修复算法，不运行旧 CLI 或任何设备操作。
 
 #### 已核对的旧行为与能力缺口
 

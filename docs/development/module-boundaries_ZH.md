@@ -2,18 +2,22 @@
 
 [English](module-boundaries.md) · **简体中文**
 
-此仓库包含两个 Gradle 模块。`:engine` 包含 Java API 和
+此仓库包含三个 Gradle 模块。`:engine` 包含 Java API 和
 Kotlin/JVM 实现。`:android` 提供面向 Android 的入口，并依赖于
-`:engine`。
+`:engine`。`:cli` 是独立 Java 17 application，单向依赖 engine 与固定 Jackson Core；它拥有 JSON 文档、文件绑定和快照，不进入 AAR，也不新增 Maven 发布坐标。
 
 ```mermaid
 flowchart TD
     Android[Android application] --> Facade[Android facade]
     Facade --> Engine[Engine]
     JVM[Java or Kotlin/JVM application] --> Engine
+    CLI[CLI JSON and file owner] --> Engine
     Engine --> Prepare[Prepare source views]
     Prepare --> Providers[Read metadata]
     Providers --> Report[Typed report]
+    Report --> Select[Optional output selection]
+    Report --> CLI
+    Select --> CLI
 ```
 
 | 职责 | 入口或模块 |
@@ -46,10 +50,18 @@ flowchart TD
 `internal.provider.code` 拥有统一关系求值与每次调用的读字／lift 缓存，依赖中性 `internal.bridge.Aarch64Decoder`。
 Code 输出进入既有 `ObservationBatch`、`FactGraph` 与 reconciliation；独立性仍由 `EvidenceIndependence` 判断。
 
-SLEIGH 正式适配器位于 `engine/internal/sleigh`，JNI 位于 `engine/src/main/cpp`；`engine/sleigh.gradle.kts` 统一固定来源、SLA、host native 和 service 打包。Android AAR 从同一 JNI 构建 arm64-v8a native，复用 engine service；没有新 Gradle module 或第二适配器。`sleighTest` 只装饰正式实现注入故障。native context 在资源 borrow 释放前关闭，VM library 由 classloader 拥有。
-完整调用链图及后续平台边界维护在[唯一 Code 设计](../plan/code-provider-design.md#m4-正式后端装载与平台打包)，
+SLEIGH 正式适配器位于 `engine/internal/sleigh`，使用私有 Java runtime。`engine/sleigh.gradle.kts` 管固定源码与 SLA，`engine/sleigh-java.gradle.kts` 负责编译、裁剪、包名隔离并嵌入普通 engine JAR。Android 通过同版本 Maven 依赖复用该 JAR；运行时不需要 native 库、NDK 或 ABI filter。每个 decoder 独占线程约束的 Java runtime，在释放输入 borrow 前关闭。`src/sleighOracle` 仅是显式 JNI 差分测试对照，不进入发布物。
+正式替换的边界与验收结果见[唯一计划 J2](../plan/MASTER-PLAN.md)。
 编写与验证入口见[规则指南](../guides/code-rules_ZH.md)。
+
+`FactReport.output` 是默认关闭的纯输出投影；`OutputSelector` 复用同一独立性分组，只选择原正常候选。原report状态和可用性不变，冲突选择用独立`FactOutputState.CONFLICT_WITH_USABLE_VALUE`表示。CLI codec只用白名单公共record/accessor，不读取engine internal，也不重新投票；详见[CLI与输出指南](../guides/cli_ZH.md)。
 
 ## API 兼容性
 
-对于 `0.x` 版本，请使用文档说明的公共入口，并在升级时重新编译。即使 Java 可见性允许访问，也应将包含 `internal` 的包视为实现细节。不同 `0.x` 版本之间不保证二进制兼容性。
+1.0.0 基线覆盖文档支持的 Java 入口、不可变模型和 Kotlin DSL 公开使用方法，包括 `ScopedExpr` 与 builder。包含 `internal` 的包、`@InternalEngineApi`、`@hidden` 内部桥以及 Kotlin `internal` 生成入口均排除在外，即使 JVM 可见性允许访问。
+
+1.x 保持源码／二进制兼容和已有语义。record 组件及构造器描述符、sealed 允许子类、enum 集合、公共构造接受范围和拒绝语义均属于合同。改变 record 形状，或增加会破坏调用者穷举分派的节点／枚举，需要新的 major；兼容重载、工厂和新目标规则可按 minor 推进。不能静默收紧构造限制，使原本合法的手写 AST 或 report 对象变为非法。
+
+运行时搜索预算、后端细节和缓存是实现细节。预算耗尽必须保持具名不完整结果，不能伪成功。report 是进程内对象，不是持久化协议；不保证不同版本 proof 列表逐字节相同，但文档约定的语义和完整性保持稳定。序列化和来源一致性由调用者负责。
+
+从 0.1.0 升级的变化见 [1.0.0 说明](../release-notes/1.0.0_ZH.md)。历史 0.x 版本之间不保证二进制兼容性。

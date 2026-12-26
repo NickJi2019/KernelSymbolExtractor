@@ -23,7 +23,9 @@ public record EvidenceMethod(ProviderKind providerKind, EvidenceFamily family,
     public static EvidenceMethod forQuery(ProviderKind provider, FactQuery<?> query) {
         ModelSupport.require(provider, "provider");
         ModelSupport.require(query, "query");
-        String recipe = provider==ProviderKind.ARM64_DISASSEMBLY ? "code.caller.member_offset" : switch (query.factKind()) {
+        String recipe = provider==ProviderKind.ARM64_DISASSEMBLY
+                ? (query instanceof FactQuery.CodePredicate ? "code.caller.predicate" : "code.caller.member_offset") : switch (query.factKind()) {
+            case CODE_PREDICATE -> "code.caller.predicate";
             case MEMBER_OFFSET -> "btf.member_offset";
             case TYPE_SIZE -> "btf.type_size";
             case STRUCT_LAYOUT -> "btf.struct_layout";

@@ -54,11 +54,11 @@ flowchart LR
   coordinate/version；解析预算为库内部实现约束，不作为report字段。不同来源是否同核由caller保证，库不作来源身份核对。caller自有serialization／持久化真实性由caller验证。
 - production consumer 禁用动态版本、version range、changing module、同版本多仓覆盖和自动本地 substitution。
 - 发布前用空白 Gradle 缓存验证 Java 与 Android 样例各自的发布坐标、同版本传递依赖、public API 和 licenses。Android 发布门还验证
-  native load 与最小 extraction flow。样例禁止 project dependency、composite 和本地替换。
+  正式 backend 装载与最小 extraction flow。样例禁止 project dependency、composite 和本地替换。
 
 ## 5. 构建与发布
 
-- Gradle KTS 是 repository 的构建、测试与发布配置入口。当前项目包含 `:engine` 和 `:android`，默认生成物写入 module
+- Gradle KTS 是 repository 的构建、测试与发布配置入口。当前项目包含发布模块 `:engine`、`:android` 和不发布Maven的独立应用 `:cli`，默认生成物写入 module
   `build/`。
 - 两个模块使用标准 `maven-publish` 配置。`publishToMavenLocal` 将对应模块安装到当前用户的 Maven 本地仓库，不会发布到远程仓库。
 - Engine 与 Android artifacts 使用同一 release version。发布物应包含 POM、Gradle Module Metadata、sources、API docs 和

@@ -15,7 +15,7 @@ import java.util.function.Consumer;
 public final class CodeRuleCoordinator {
     private CodeRuleCoordinator() {}
     public static boolean requested(AnalysisRequest request,CodeRuleSet rules) {
-        return request.queries().stream().anyMatch(query->onlyCode(query)
+        return request.queries().stream().anyMatch(query->onlyCode(query) || query instanceof FactQuery.CodePredicate
                 || rules.rules().stream().anyMatch(rule->applies(query,rule)));
     }
     private static boolean onlyCode(FactQuery<?> query) { return query.providers().kinds().equals(Set.of(ProviderKind.ARM64_DISASSEMBLY)); }
@@ -43,6 +43,7 @@ public final class CodeRuleCoordinator {
             CodeScope scope;CodeRoot root;
             if(leaf instanceof RulePattern.Returns r) { scope=r.scope();root=r.root(); }
             else if(leaf instanceof RulePattern.CallArgument c) { scope=c.scope();root=c.root();result.add(symbol(c.callee())); }
+            else if(leaf instanceof RulePattern.Exists e) { scope=e.scope();root=null; }
             else { var at=(RulePattern.ValueAt)leaf;scope=at.scope();root=at.root(); }
             result.add(symbol(scope.function()));scope.callees().forEach(name->result.add(symbol(name)));
             while(root instanceof CodeRoot.PointerLoad pointer) root=pointer.parent();
@@ -59,12 +60,12 @@ public final class CodeRuleCoordinator {
             for(var query:request.queries()) {
                 if(!query.providers().allows(ProviderKind.ARM64_DISASSEMBLY)) continue;
                 List<CodeRule> applicable=rules.rules().stream().filter(rule->applies(query,rule)).collect(java.util.stream.Collectors.toList());
-                if(applicable.isEmpty()) { if(onlyCode(query)) batches.add(unsupported(query,dependencies.producer()));continue; }
+                if(applicable.isEmpty()) { if(onlyCode(query) || query instanceof FactQuery.CodePredicate) batches.add(unsupported(query,dependencies.producer()));continue; }
                 for(var rule:applicable) {
                     List<Arm64Image> images=resources.stream().filter(r->r instanceof Arm64Image).map(r->(Arm64Image)r).collect(java.util.stream.Collectors.toList());
                     if(images.isEmpty()) { batches.add(noInput(query,rule,dependencies.producer()));continue; }
                     if(factory==null) factory=Aarch64DecoderDiscovery.discover();
-                    for(var image:images) batches.add(execute(query,(MemberOffsetRule)rule,image,dependencies,factory,session));
+                    for(var image:images) batches.add(execute(query,rule,image,dependencies,factory,session));
                 }
             }
             return batches;
@@ -90,7 +91,7 @@ public final class CodeRuleCoordinator {
     }
     @SuppressWarnings({"rawtypes","unchecked"})
     private static SupportingFact<?> support(FactQuery query,FactReport report) { return new SupportingFact(query,report.result(query)); }
-    private static ObservationBatch execute(FactQuery<?> query,MemberOffsetRule rule,Arm64Image image,FactReport dependencies,
+    private static ObservationBatch execute(FactQuery<?> query,CodeRule rule,Arm64Image image,FactReport dependencies,
                                             Aarch64Decoder.Factory factory,SemanticCodeSession session) {
         List<SupportingFact<?>> supports=new ArrayList<>();Map<String,Long> symbols=new LinkedHashMap<>();Set<String> missing=new HashSet<>();
         boolean aligned=false;
@@ -111,12 +112,16 @@ public final class CodeRuleCoordinator {
         else evaluated=new SemanticPatternRuntime(image,factory,session,symbols,missing,aligned).evaluate(rule);
         var proof=evaluated.proof();
         boolean complete=proof.coverageClosed() && supports.stream().allMatch(s->s.result().complete());
-        if(complete!=proof.coverageClosed()) proof=new CodeSemanticProof(proof.witnesses().isEmpty()?CodeSemanticProof.Status.UNKNOWN:CodeSemanticProof.Status.SATISFIED,
-                new StableCode("code.symbol_dependency_unavailable"),proof.byteOffset(),proof.returnSites(),false,proof.witnesses(),proof.obligations());
+        if(complete!=proof.coverageClosed()) {
+            var retained=proof.witnesses().stream().filter(w->!w.predicateValue().equals(Optional.of(false))).collect(java.util.stream.Collectors.toList());
+            proof=new CodeSemanticProof(retained.isEmpty()?CodeSemanticProof.Status.UNKNOWN:CodeSemanticProof.Status.SATISFIED,
+                    new StableCode("code.symbol_dependency_unavailable"),retained.isEmpty()?Optional.empty():proof.byteOffset(),
+                    proof.returnSites(),false,retained,proof.obligations());
+        }
         return observation(query,rule,image,dependencies.producer(),evaluated.instructions(),supports,proof,evaluated.failed());
     }
     @SuppressWarnings({"rawtypes","unchecked"})
-    private static ObservationBatch observation(FactQuery query,MemberOffsetRule rule,Arm64Image image,ExtractorBuildIdentity producer,
+    private static ObservationBatch observation(FactQuery query,CodeRule rule,Arm64Image image,ExtractorBuildIdentity producer,
             List<CodeWordRecord> instructions,List<SupportingFact<?>> supports,CodeSemanticProof proof,boolean failed) {
         var provider=new ProviderAttempt(ProviderKind.ARM64_DISASSEMBLY,failed?ProviderTerminalState.FAILED:ProviderTerminalState.COMPLETED,
                 proof.reason(),producer,List.of());
@@ -126,15 +131,20 @@ public final class CodeRuleCoordinator {
                 :proof.coverageClosed()?CodeRuleObservation.Terminal.NO_MATCH:CodeRuleObservation.Terminal.INCOMPLETE;
         var observation=new CodeRuleObservation(rule,terminal,proof.coverageClosed(),instructions,supports,
                 Optional.of(new CodeAddressMapping.LinuxImage(origin,UInt64.fromBits(image.size()))),Optional.of(proof));
-        Map<UInt64,List<Integer>> selections=new LinkedHashMap<>();
-        for(int i=0;i<proof.witnesses().size();i++) selections.computeIfAbsent(proof.witnesses().get(i).offsetBindings().get(rule.output()),
-                ignored->new ArrayList<>()).add(i);
-        List<ValueCandidate<FactValue.OffsetValue>> candidates=new ArrayList<>();
+        Map<FactValue,List<Integer>> selections=new LinkedHashMap<>();
+        for(int i=0;i<proof.witnesses().size();i++) {
+            var witness=proof.witnesses().get(i);
+            FactValue value=rule instanceof MemberOffsetRule member
+                    ?new FactValue.OffsetValue(witness.offsetBindings().get(member.output()),OffsetBase.STRUCT_MEMBER)
+                    :new FactValue.FlagValue(witness.predicateValue().orElseThrow());
+            selections.computeIfAbsent(value,ignored->new ArrayList<>()).add(i);
+        }
+        List<ValueCandidate<FactValue>> candidates=new ArrayList<>();
         var method=EvidenceMethod.forQuery(ProviderKind.ARM64_DISASSEMBLY,query);
         for(var selection:selections.entrySet()) {
-            List<FactEvidence> evidence=List.of(new CandidateEvidence(FactKind.MEMBER_OFFSET,method,source,
-                    new EvidenceLocation.Derived("code.member_offset"),List.of(),Optional.of(observation),Optional.of(new CodeWitnessSelection(selection.getValue()))));
-            candidates.add(new ValueCandidate<>(new FactValue.OffsetValue(selection.getKey(),OffsetBase.STRUCT_MEMBER),VerificationLevel.SINGLE_SOURCE,
+            List<FactEvidence> evidence=List.of(new CandidateEvidence(query.factKind(),method,source,
+                    new EvidenceLocation.Derived(rule instanceof CodePredicateRule?"code.predicate":"code.member_offset"),List.of(),Optional.of(observation),Optional.of(new CodeWitnessSelection(selection.getValue()))));
+            candidates.add(new ValueCandidate<>(selection.getKey(),VerificationLevel.SINGLE_SOURCE,
                     EvidenceIndependence.satisfies(query,evidence),evidence));
         }
         var state=failed?FactState.FAILED:candidates.size()>1?FactState.CONFLICT:candidates.isEmpty()?FactState.NO_CANDIDATE:FactState.VALUE;

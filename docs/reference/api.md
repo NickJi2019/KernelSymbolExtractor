@@ -22,8 +22,10 @@ index to find the class responsible for each step.
 Unreleased source adds `KernelExtractors.withCodeRules`, `KernelExtractor`, the `api.code`
 Java AST/factories and `api.code.dsl.codeRules` for Kotlin authoring. See the
 [structured rule guide](../guides/code-rules.md). `CodeRuleObservation`, `CodeSemanticProof`
-and `CodeWitnessSelection` integrate with existing reports; [unreleased notes](../release-notes/unreleased.md)
+and `CodeWitnessSelection` integrate with existing reports; [1.0.0 notes](../release-notes/1.0.0.md)
 describe record and enum compatibility changes. The 0.1.0 Javadoc below does not contain these APIs.
+
+New `FactReport.output(query)` / `output(query, autoSelect)`, `FactOutput`, `FactOutputState` and `OutputSelection` provide optional selection, disabled by default. Existing `result(query)` semantics remain unchanged. The caller-owned JSON/CLI application and output contracts are documented in the [CLI guide](../guides/cli.md).
 
 Download the 0.1.0 Javadoc for the
 [engine](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/0.1.0/kernel-symbol-extractor-0.1.0-javadoc.jar)
@@ -54,4 +56,4 @@ exact signatures and contracts:
 - [AndroidKernelExtractors](../../android/src/main/java/io/github/nickji2019/kernelsymbolextractor/android/AndroidKernelExtractors.java)
 
 Packages containing `internal` are implementation details, even when their
-classes are visible to Java. See [0.x compatibility](../development/module-boundaries.md#api-compatibility).
+classes are visible to Java. See [API compatibility](../development/module-boundaries.md#api-compatibility).

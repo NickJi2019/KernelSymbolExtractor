@@ -1,4 +1,4 @@
-# Backend/JNI retention must come from the AAR.
+# Backend service retention must come from the library artifacts.
 -keep class io.github.nickji2019.kernelsymbolextractor.sample.android.CodeBackendSmoke {
     public static void verify();
 }

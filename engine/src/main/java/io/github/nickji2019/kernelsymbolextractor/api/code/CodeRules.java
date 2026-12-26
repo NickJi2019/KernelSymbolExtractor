@@ -7,6 +7,9 @@ import java.util.Optional;
 /** Factories for immutable member rules. Built-in rules use the same AST as caller rules. */
 public final class CodeRules {
     private CodeRules() {}
+    public static CodePredicateRule codePredicate(String key, RulePattern pattern) {
+        return new CodePredicateRule(new PredicateTarget(key), pattern, Optional.empty());
+    }
     /** Existing PRIO and packed PID/TGID relations, represented by ordinary caller-visible AST nodes. */
     public static CodeRuleSet builtin() {
         var prio = CodePatterns.offset("prio");

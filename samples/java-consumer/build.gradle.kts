@@ -1,3 +1,6 @@
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import java.security.MessageDigest
+import java.util.Properties
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.tasks.Delete
 import org.gradle.api.tasks.compile.JavaCompile
@@ -145,7 +148,7 @@ dependencies {
 
 java {
     toolchain {
-        languageVersion.set(JavaLanguageVersion.of(21))
+        languageVersion.set(JavaLanguageVersion.of(17))
     }
 }
 
@@ -155,6 +158,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.register("verifyResolvedKseArtifacts") {
     group = "verification"
+    notCompatibleWithConfigurationCache("Compares resolved binaries with this staging manifest")
     doLast {
         val actual =
             configurations.runtimeClasspath.get().incoming.resolutionResult.allComponents
@@ -165,6 +169,19 @@ tasks.register("verifyResolvedKseArtifacts") {
             "kernel-symbol-extractor" to kseVersion,
         )
         check(actual == expected) { "Resolved KSE artifacts are $actual, expected $expected" }
+        val runtime = configurations.runtimeClasspath.get()
+        val rootId = runtime.incoming.resolutionResult.rootComponent.get().id
+        check(runtime.incoming.resolutionResult.allComponents.none { it.id is ProjectComponentIdentifier && it.id != rootId }) {
+            "Project substitutions are not permitted in this consumer"
+        }
+        val manifest = Properties().apply {
+            file(providers.gradleProperty("stagedRepository").get()).resolve("current-build.properties").inputStream().use { load(it) }
+        }
+        val artifact = runtime.resolvedConfiguration.resolvedArtifacts.single { it.moduleVersion.id.group == "io.github.nickji2019" }
+        val id = artifact.moduleVersion.id
+        check(manifest.getProperty("${id.name}.gav") == "${id.group}:${id.name}:${id.version}")
+        val digest = MessageDigest.getInstance("SHA-256").digest(artifact.file.readBytes()).joinToString("") { "%02x".format(it) }
+        check(manifest.getProperty("${id.name}.sha256") == digest) { "Resolved artifact differs from this build" }
     }
 }
 

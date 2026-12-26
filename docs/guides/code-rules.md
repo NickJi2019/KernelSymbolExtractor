@@ -4,7 +4,7 @@
 
 [Documentation](../README.md) · [API](../reference/api.md) · [Compatibility changes](../release-notes/unreleased.md)
 
-This page describes the current source branch, **not Maven 0.1.0**. The Java AST, Kotlin DSL, evaluator and production SLEIGH provider are connected. The JAR contains the macOS arm64 native library, pinned SLA and one backend service. The Android AAR supplies arm64-v8a native code and uses the same engine adapter and SLA. Callers provide no backend paths. Unsupported JVM platforms or missing libraries produce `code.decoder_native_unavailable`; applicable rules without an Image produce `code.no_input`. There is no fallback.
+This page describes the current, unreleased source branch, **not Maven 0.1.0**. The Java AST, Kotlin DSL, evaluator and production Java SLEIGH provider are connected. The ordinary engine JAR embeds the private Java runtime, pinned SLA and sole backend service; the Android AAR reuses that engine through its same-version dependency. No native installation, backend path or ABI-specific library is needed. Invalid SLA identity produces `code.decoder_version_mismatch`; missing/unreadable SLA produces `code.decoder_open_failed`; applicable rules without an Image produce `code.no_input`. There is no fallback.
 
 The built-in set currently contains three ordinary rules: `task_struct.prio`, `pid` and `tgid`. Tests use the existing instruction vectors. Platform execution and packaging are tracked separately in the [current plan](../plan/code-provider-design.md#m4-正式后端装载与平台打包); these vectors do not establish support for arbitrary kernels. Code analysis currently consumes prepared `Arm64Image` resources; ELF Code views remain pending. Existing preparation owns boot/compression parsing and resource lifetime.
 
@@ -56,7 +56,37 @@ See [SleighDslIntegrationTest](../../engine/src/sleighTest/kotlin/io/github/nick
 | `differentOffsets` | A bound-variable filter, never a source of bindings |
 | `memberOffset` | Target declaration plus the variable to project |
 
-`inFunction` returns a relation; only `memberOffset` registers a rule. Each function block must declare exactly one terminal relation. Builders close on normal and exceptional exits, captured expressions cannot cross function scopes, and the resulting rule set is deeply immutable. Construction performs validation without input I/O. Field names are the rule author's semantic declarations; they do not select specialized algorithms.
+`inFunction` returns a relation; `memberOffset` or `codePredicate` registers a rule. Each function block must declare exactly one terminal relation. Builders close on normal and exceptional exits, captured expressions cannot cross function scopes, and the resulting rule set is deeply immutable. Construction performs validation without input I/O. Field names are the rule author's semantic declarations; they do not select specialized algorithms.
+
+## Boolean observations
+
+Predicate keys belong to the caller and never select a special algorithm. This example observes an actual SP_EL0 read on a feasible path; it adds no built-in rule:
+
+```java
+var relation = exists(scope("remove_waiter"), systemRegisterRead(CodeRoot.SystemRegister.SP_EL0));
+var rule = CodeRules.codePredicate("remove_waiter.reads_sp_el0", relation);
+var query = FactQuery.codePredicate("remove_waiter.reads_sp_el0");
+var report = KernelExtractors.withCodeRules(new CodeRuleSet(java.util.List.of(rule))).extract(sources, query);
+var result = report.result(query);
+if (result.usable()) {
+    boolean observed = result.candidates().get(0).value().value();
+}
+```
+
+Kotlin builds the same AST:
+
+```kotlin
+val rules = codeRules {
+    val relation = inFunction("remove_waiter") { exists(systemRegisterRead(SP_EL0)) }
+    codePredicate("remove_waiter.reads_sp_el0", where = relation)
+}
+```
+
+`Exists` examines validated neutral instruction inputs, not an assembly string or an initialized root. True has feasible-path witnesses; false requires a nonempty, closed domain and full absence support. Missing or conflicting symbols, truncation, unknown instructions and exhausted budgets do not become false. A proven stable finite-state cycle may close the event search; growing state remains bounded and unknown. Only explicitly admitted callees are expanded.
+
+Predicates may also wrap Returns, CallArgument, ValueAt, All and Any. Joins/unions contain positive tuples; false is projected only from a closed final empty relation. True witnesses can retain offset bindings while the result is a `FlagValue`. A constant-return predicate can use `returnsAll(argument(0), u32(0))` and still needs an actual feasible normal return to be true.
+
+Predicate witnesses carry `predicateValue()` and have no projected `byteOffset()`. False witnesses cover the entire inspected domain. Candidate selections include all witnesses of their boolean value. Opposing rules with the same key remain a conflict; missing evidence is not false. A predicate is a code observation, not a product or patch-status verdict.
 
 ## Cross-check callers
 
@@ -95,12 +125,12 @@ Each witness exposes per-variable `offsetBindingSites()`; observation `instructi
 ./gradlew :engine:test --tests '*Code*Test' :engine:sleighTest :engine:packagedSleighTest
 ```
 
-Building currently requires macOS arm64, JDK 21, Homebrew CMake/Ninja and an existing clean Ghidra checkout at revision `8ca9077040cc43cd790babcfccf19475622a3e9a`. Select it with `-Pkse.ghidraSource=/absolute/path/to/ghidra`; the default retains the local research location. The build never downloads a substitute. [backend.properties](../../engine/src/main/sleigh/backend.properties) owns the source and SLA identity; [engine/sleigh.gradle.kts](../../engine/sleigh.gradle.kts) owns build and packaging. Runtime loading uses bundled resources only. The provenance/packaging tasks explicitly opt out of Gradle configuration caching, so Gradle discards that cache entry.
+Maintainer builds require JDK 21 for Gradle, JDK 25 to compile upstream sources with Java 17 output, JDK 17 for validation, CMake/Ninja/C++ to generate the pinned SLA, and Android build-tools 37.0.0 for R8. `:engine:prepareSleighSource` explicitly prepares the fixed clean Ghidra checkout; `-Pkse.ghidraSource=/absolute/path/to/ghidra` selects an existing checkout. The fixed official distribution is downloaded and verified as a build-only compilation reference. [backend.properties](../../engine/src/main/sleigh/backend.properties) owns identities; [sleigh-java.gradle.kts](../../engine/sleigh-java.gradle.kts) owns trimming and relocation. Consumers only need Java 17+ or Android API 31+. `javaSleighDifferentialTest` additionally builds the test-only JNI oracle on macOS arm64.
 
-On the JVM, verified native bytes are extracted into a private directory and loaded; the owned file and directory are immediately deleted. SLA bytes enter JNI directly from memory. Identity, length or digest mismatches reject loading, and cleanup failures remain distinct. Each resource analysis owns its decoder and closes it before returning; the classloader owns the VM-loaded library.
+The decoder reads the bounded SLA resource from memory and verifies its fixed digest. Each open owns a Java runtime, per-window context and bounded identity ledger; close releases these references before resource borrows end. No library extraction, temporary files or `System.load` occurs in production. Ghidra and Guava runtime classes are relocated into a private KSE namespace and do not add consumer dependencies.
 
-Android requires API 31+ and arm64-v8a. Builds use SDK 37, NDK `28.2.13676358` and CMake `3.22.1`; set `ANDROID_HOME` and run `:android:assembleRelease`. Consumer keep rules are included in the AAR. Android uses `System.loadLibrary` without a caller `Context` or path. Default entry points still use an empty rule set.
+Android requires API 31+. Set SDK 37 and `ANDROID_HOME`, then run `:android:assembleRelease`. The AAR includes consumer keep rules and depends on the same-version Java engine. Production execution uses no NDK, ABI filter or `System.loadLibrary`. Default entry points still use an empty rule set.
 
-For local consumer verification, run `stageCodeConsumerArtifacts`, then run `verifyResolvedKseArtifacts assembleRelease assembleReleaseAndroidTest` in `samples/android-consumer` with fixed `kseVersion=0.1.0` and the generated `stagedRepository`. Staging compares the current JAR/AAR by digest and never runs publish; it does not alter published 0.1.0. Release instrumentation retains the shared Kotlin stdlib for its test framework. KSE itself is shrunk by R8, with backend/JNI retention supplied by the AAR.
+Run `verifyReleaseJavaConsumer verifyReleaseAndroidConsumer` for fresh-cache, fixed-Maven local consumers. They verify current JAR/AAR digests and never upload. To run the minified APK on owned read-only emulators from installed API31/google_apis and API35/google_apis_ps16k arm64 system images, use `verifyReleaseAndroidConsumerDevices`. The APK uses library-supplied service keep rules; the sample only retains its own callable smoke entry and shared test-framework Kotlin names. Results and current limitations are recorded in [J2](../plan/MASTER-PLAN.md).
 
 These gates establish synthetic-vector behavior, loading and lifecycle, not real kernel or physical-device support.

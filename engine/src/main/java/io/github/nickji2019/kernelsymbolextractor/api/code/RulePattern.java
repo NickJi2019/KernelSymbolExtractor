@@ -6,7 +6,7 @@ import java.util.*;
 
 /** Immutable relations. All joins bindings; Any unions them. Neither counts independent evidence. */
 public sealed interface RulePattern permits RulePattern.Returns, RulePattern.CallArgument,
-        RulePattern.ValueAt, RulePattern.All, RulePattern.Any, RulePattern.DifferentOffsets {
+        RulePattern.ValueAt, RulePattern.Exists, RulePattern.All, RulePattern.Any, RulePattern.DifferentOffsets {
     enum Guard { ALWAYS, ROOT_ZERO, ROOT_NONZERO }
     enum UseKind { SUBTRACT_RESULT, BIT_OR_RESULT, STORE_VALUE }
 
@@ -52,6 +52,14 @@ public sealed interface RulePattern permits RulePattern.Returns, RulePattern.Cal
         }
     }
 
+    /** At least one feasible instruction in the declared scope exhibits this event. */
+    record Exists(CodeScope scope, CodeEventPattern event) implements RulePattern {
+        public Exists {
+            ModelSupport.require(scope, "scope");
+            ModelSupport.require(event, "event");
+        }
+    }
+
     record All(List<RulePattern> children) implements RulePattern {
         public All { children = RulePattern.children(children); }
     }
@@ -84,9 +92,14 @@ public sealed interface RulePattern permits RulePattern.Returns, RulePattern.Cal
 
     /** Validates a complete member rule after contextual binding information is available. */
     static void validate(RulePattern pattern, OffsetVariable output) {
-        ModelSupport.require(pattern, "pattern"); ModelSupport.require(output, "output");
-        inspect(pattern, 0, new int[1], new LinkedHashSet<>());
+        validate(pattern); ModelSupport.require(output, "output");
         if (!boundVariables(pattern).contains(output)) invalid();
+    }
+
+    /** Validates a predicate relation without requiring an offset projection. */
+    static void validate(RulePattern pattern) {
+        ModelSupport.require(pattern, "pattern");
+        inspect(pattern, 0, new int[1], new LinkedHashSet<>());
         filters(pattern, Set.of());
     }
 

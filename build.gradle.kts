@@ -9,6 +9,7 @@ allprojects {
 }
 
 apply(from = "code-consumer-verification.gradle.kts")
+apply(from = "android-consumer-runtime.gradle.kts")
 
 subprojects {
     pluginManager.withPlugin("maven-publish") {

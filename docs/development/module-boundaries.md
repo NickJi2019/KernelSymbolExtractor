@@ -2,18 +2,22 @@
 
 **English** · [简体中文](module-boundaries_ZH.md)
 
-The repository has two Gradle modules. `:engine` contains the Java API and
+The repository has three Gradle modules. `:engine` contains the Java API and
 Kotlin/JVM implementation. `:android` supplies Android-facing entry points and
-depends on `:engine`.
+depends on `:engine`. The standalone Java 17 `:cli` application depends on engine and fixed Jackson Core. It owns JSON documents, file bindings and snapshots; it adds no Maven coordinates and is not included in the AAR.
 
 ```mermaid
 flowchart TD
     Android[Android application] --> Facade[Android facade]
     Facade --> Engine[Engine]
     JVM[Java or Kotlin/JVM application] --> Engine
+    CLI[CLI JSON and file owner] --> Engine
     Engine --> Prepare[Prepare source views]
     Prepare --> Providers[Read metadata]
     Providers --> Report[Typed report]
+    Report --> Select[Optional output selection]
+    Report --> CLI
+    Select --> CLI
 ```
 
 | Responsibility                          | Entry point or module                              |
@@ -51,17 +55,23 @@ prepare/borrow/ledger flow. `internal.provider.code` owns relation evaluation an
 depending only on the neutral `internal.bridge.Aarch64Decoder` SPI. Observations enter the existing
 `ObservationBatch`, `FactGraph` and reconciliation flow; `EvidenceIndependence` owns support grouping.
 
-The production SLEIGH adapter lives in `engine/internal/sleigh`, with JNI in `engine/src/main/cpp`.
-`engine/sleigh.gradle.kts` owns the fixed source, SLA, host native and service packaging. The Android
-AAR builds arm64-v8a native code from the same JNI and reuses the engine service. There is no new
-module or second adapter; `sleighTest` only decorates production code for fault injection. Native contexts
-close before resource borrows end; the VM library belongs to the classloader. The authoritative diagram
-and platform boundary remain in the [Code design](../plan/code-provider-design.md#m4-正式后端装载与平台打包).
+The production SLEIGH adapter lives in `engine/internal/sleigh` and uses a private Java runtime.
+`engine/sleigh.gradle.kts` owns the fixed source and SLA; `engine/sleigh-java.gradle.kts` compiles,
+shrinks and relocates the runtime into the ordinary engine JAR. Android reuses that JAR through its
+same-version Maven dependency. No runtime native library, NDK or ABI filter is required.
+Every decoder owns one thread-confined Java runtime, closed before its borrowed input is released.
+`src/sleighOracle` is an explicit JNI differential-test oracle, excluded from published artifacts.
+The current packaging and acceptance boundary is [J2 in the master plan](../plan/MASTER-PLAN.md).
 See the [rule guide](../guides/code-rules.md) for authoring and verification.
+
+`FactReport.output` is an opt-in pure projection. `OutputSelector` shares the existing independence grouping owner and only selects original ordinary candidates. It preserves the raw report and uses the separate `CONFLICT_WITH_USABLE_VALUE` output state. The CLI uses allowlisted public accessors without importing engine internals or repeating the voting algorithm. See the [CLI/output guide](../guides/cli.md).
 
 ## API compatibility
 
-For `0.x` versions, use documented public entry points and recompile when
-upgrading. Treat packages containing `internal` as implementation details even
-when Java visibility permits access. Binary compatibility across `0.x`
-versions is not guaranteed.
+The 1.0.0 baseline covers documented Java entry points, immutable object models and Kotlin DSL public methods, including `ScopedExpr` and builders. Packages containing `internal`, `@InternalEngineApi`, `@hidden` internal bridges and generated Kotlin `internal` entry points are excluded, even when JVM visibility permits access.
+
+Within 1.x, preserve source/binary compatibility and existing semantics. Record components and constructor descriptors, sealed permitted subclasses, enum sets, public constructor acceptance ranges and rejection semantics are part of this contract. Changing a record shape or adding a node/enum that breaks exhaustive caller dispatch requires a new major version. Compatible overloads, factories and new target rules can be minor releases. Previously valid handwritten ASTs or report objects must not become invalid through a silent tightening of constructor bounds.
+
+Runtime search budgets, backend details and caches are implementation details. Budget exhaustion must remain a named incomplete outcome, never a false success. Reports are in-process objects, not a persistence protocol: proof lists need not be byte-identical across versions, but their documented meaning and completeness remain stable. Callers own serialization and source consistency.
+
+The [1.0.0 notes](../release-notes/1.0.0.md) describe the migration from 0.1.0. Binary compatibility across historical 0.x versions was not guaranteed.

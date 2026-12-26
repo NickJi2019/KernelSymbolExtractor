@@ -35,7 +35,9 @@ public record CandidateEvidence(FactKind factKind, EvidenceMethod method, Source
             throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE,"codeEvidence");
         if(code) {
             var observation=codeRule.get();
-            if(factKind!=FactKind.MEMBER_OFFSET || observation.terminal()!=CodeRuleObservation.Terminal.MATCH
+            FactKind expected=observation.rule() instanceof io.github.nickji2019.kernelsymbolextractor.api.code.CodePredicateRule
+                    ?FactKind.CODE_PREDICATE:FactKind.MEMBER_OFFSET;
+            if(factKind!=expected || observation.terminal()!=CodeRuleObservation.Terminal.MATCH
                     || observation.semanticProof().isEmpty()
                     || codeSelection.get().witnessIndexes().stream().anyMatch(i->i>=observation.semanticProof().get().witnesses().size()))
                 throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE,"codeEvidence");

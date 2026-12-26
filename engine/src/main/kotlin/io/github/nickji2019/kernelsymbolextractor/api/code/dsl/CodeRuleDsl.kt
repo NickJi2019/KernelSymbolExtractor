@@ -86,6 +86,10 @@ class FunctionRulesBuilder internal constructor(private val scope: CodeScope) {
     fun systemRegister(register: CodeRoot.SystemRegister): ScopedRoot {
         token.check(); return ScopedRoot(token, CodePatterns.systemRegister(register))
     }
+    fun systemRegisterRead(register: CodeRoot.SystemRegister): CodeEventPattern.SystemRegisterRead {
+        token.check(); return CodePatterns.systemRegisterRead(register)
+    }
+    fun exists(event: CodeEventPattern) { register(CodePatterns.exists(scope, event)) }
     fun globalAddress(symbol: String): ScopedRoot { token.check(); return ScopedRoot(token, CodePatterns.globalAddress(symbol)) }
     fun pointerLoad(parent: ScopedRoot, displacement: Long = 0): ScopedRoot {
         token.check(parent.token)
@@ -118,6 +122,11 @@ class FunctionRulesBuilder internal constructor(private val scope: CodeScope) {
         terminal = pattern
     }
     fun returnsAll(value: ScopedExpr) { register(CodePatterns.returnsAll(scope, root(value), value.value)) }
+    fun returnsAll(root: ScopedRoot, value: ScopedExpr) {
+        token.check(root.token); token.check(value.token)
+        if (value.roots.any { it != root.root }) invalid()
+        register(CodePatterns.returnsAll(scope, root.root, value.value))
+    }
     fun returnsAll(block: ReturnCasesBuilder.() -> Unit) {
         token.check()
         val builder = ReturnCasesBuilder(token, this)
@@ -158,6 +167,9 @@ class CodeRulesBuilder internal constructor() {
     }
     fun memberOffset(type: String, member: String, offset: OffsetVariable, where: RulePattern) {
         lifetime.check(); rules += CodeRules.memberOffset(type, member, offset, where)
+    }
+    fun codePredicate(key: String, where: RulePattern) {
+        lifetime.check(); rules += CodeRules.codePredicate(key, where)
     }
     fun memberOffset(type: String, memberPath: List<String>, offset: OffsetVariable, where: RulePattern) {
         lifetime.check(); rules += CodeRules.memberOffset(type, memberPath, offset, where)

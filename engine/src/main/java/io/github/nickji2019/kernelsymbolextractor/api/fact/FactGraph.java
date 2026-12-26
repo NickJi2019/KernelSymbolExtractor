@@ -40,13 +40,19 @@ final class FactGraph {
             for(FactEvidence evidence:candidate.evidence()) if(evidence instanceof CandidateEvidence ordinary
                     && ordinary.codeRule().isPresent()) {
                 var observation=ordinary.codeRule().get();
-                if(!observation.rule().target().matches(query) || !(candidate.value() instanceof FactValue.OffsetValue)) invalid("codeTarget");
-                var value=(FactValue.OffsetValue)candidate.value();
-                if(value.offsetBase()!=OffsetBase.STRUCT_MEMBER) invalid("codeOffsetBase");
-                var output=((MemberOffsetRule)observation.rule()).output();
+                if(!observation.rule().target().matches(query)) invalid("codeTarget");
                 var witnesses=observation.semanticProof().orElseThrow().witnesses();
                 List<Integer> selected=new ArrayList<>();
-                for(int i=0;i<witnesses.size();i++) if(value.value().equals(witnesses.get(i).offsetBindings().get(output))) selected.add(i);
+                if(observation.rule() instanceof MemberOffsetRule member) {
+                    if(!(candidate.value() instanceof FactValue.OffsetValue)) invalid("codeTarget");
+                    var value=(FactValue.OffsetValue)candidate.value();
+                    if(value.offsetBase()!=OffsetBase.STRUCT_MEMBER) invalid("codeOffsetBase");
+                    for(int i=0;i<witnesses.size();i++) if(value.value().equals(witnesses.get(i).offsetBindings().get(member.output()))) selected.add(i);
+                } else {
+                    if(!(candidate.value() instanceof FactValue.FlagValue)) invalid("codeTarget");
+                    var value=(FactValue.FlagValue)candidate.value();
+                    for(int i=0;i<witnesses.size();i++) if(witnesses.get(i).predicateValue().equals(Optional.of(value.value()))) selected.add(i);
+                }
                 if(!ordinary.codeSelection().orElseThrow().witnessIndexes().equals(selected)
                         || !codeDependenciesPresent(observation,result)
                         || result.attempts().stream().noneMatch(a->a instanceof FactAttempt.FromSource from

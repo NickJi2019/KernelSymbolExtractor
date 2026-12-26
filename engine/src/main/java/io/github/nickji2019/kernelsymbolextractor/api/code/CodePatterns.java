@@ -13,6 +13,12 @@ public final class CodePatterns {
         return new CodeScope(function, list(callees));
     }
     public static CodeRoot.Argument argument(int index) { return new CodeRoot.Argument(index); }
+    public static CodeEventPattern.SystemRegisterRead systemRegisterRead(CodeRoot.SystemRegister register) {
+        return new CodeEventPattern.SystemRegisterRead(register);
+    }
+    public static RulePattern.Exists exists(CodeScope scope, CodeEventPattern event) {
+        return new RulePattern.Exists(scope, event);
+    }
     public static CodeRoot.SystemRegister systemRegister(CodeRoot.SystemRegister register) {
         return ModelSupport.require(register, "register");
     }

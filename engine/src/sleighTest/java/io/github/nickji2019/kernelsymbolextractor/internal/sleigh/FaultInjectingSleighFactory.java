@@ -4,18 +4,14 @@ import io.github.nickji2019.kernelsymbolextractor.internal.bridge.Aarch64Decoder
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Test-only decorator: all successful work uses the production adapter and wire parser. */
+/** Test-only decorator: all successful work uses the production Java adapter. */
 public final class FaultInjectingSleighFactory implements Aarch64Decoder.Factory {
     static final AtomicInteger opens = new AtomicInteger(), closes = new AtomicInteger(), lifts = new AtomicInteger();
     enum Fault { NONE, OPEN, TRANSLATE, CLOSE, INTERRUPT, VERSION, HANDOFF }
     static Fault fault = Fault.NONE;
     static long failAtPc = Long.MIN_VALUE;
     static final InternalError HANDOFF_ERROR = new InternalError("test decorator owner handoff");
-    static int liveNative() {
-        if (SleighLibrary.ensureLoaded() != null) return 0;
-        return NativeBindings.liveNative();
-    }
-    static Aarch64Decoder.LiftResult parse(long[] wire, long pc, int word) { return SleighDecoderFactory.parse(wire, pc, word); }
+    static int liveOwners() { return opens.get() - closes.get(); }
     @Override public Aarch64Decoder.OpenResult open() {
         if (fault == Fault.OPEN) return new Aarch64Decoder.OpenResult.Failed(Aarch64Decoder.Failure.OPEN_FAILED);
         if (fault == Fault.VERSION) return new Aarch64Decoder.OpenResult.Failed(Aarch64Decoder.Failure.VERSION_MISMATCH);
@@ -38,8 +34,8 @@ public final class FaultInjectingSleighFactory implements Aarch64Decoder.Factory
         private Failure poisoned;
         private boolean closed;
         Decoder(SleighDecoderFactory.Decoder delegate) { this.delegate = delegate; }
-        public LiftResult liftWindow(List<Integer> words, long pc) { return lift(words, pc, 256); }
-        LiftResult lift(List<Integer> words, long pc, int budget) {
+        public LiftResult liftWindow(List<Integer> words, long pc) { return lift(words, pc); }
+        LiftResult lift(List<Integer> words, long pc) {
             if (Thread.currentThread() != owner) return new LiftResult.Failed(Failure.THREAD_VIOLATION);
             if (closed) return new LiftResult.Failed(Failure.CLOSED);
             if (poisoned != null) return new LiftResult.Failed(poisoned);
@@ -48,7 +44,7 @@ public final class FaultInjectingSleighFactory implements Aarch64Decoder.Factory
                 poisoned = Failure.TRANSLATE_FAILED;
                 return new LiftResult.Failed(poisoned);
             }
-            var result = delegate.lift(words, pc, budget);
+            var result = delegate.liftWindow(words, pc);
             if (fault == Fault.INTERRUPT) Thread.currentThread().interrupt();
             return result;
         }

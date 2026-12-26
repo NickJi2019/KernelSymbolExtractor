@@ -21,7 +21,9 @@
 当前未发布源码新增 `KernelExtractors.withCodeRules`、`KernelExtractor`、`api.code` Java AST／工厂及
 `api.code.dsl.codeRules` Kotlin 编写入口，详见[结构化规则指南](../guides/code-rules_ZH.md)。
 `CodeRuleObservation`、`CodeSemanticProof` 和 `CodeWitnessSelection` 接入既有报告；
-record／枚举兼容变化见[未发布说明](../release-notes/unreleased_ZH.md)。以下 0.1.0 Javadoc 不包含这些新增接口。
+record／枚举兼容变化见[未发布说明](../release-notes/1.0.0_ZH.md)。以下 0.1.0 Javadoc 不包含这些新增接口。
+
+新增 `FactReport.output(query)`／`output(query, autoSelect)`、`FactOutput`、`FactOutputState` 和 `OutputSelection`，默认关闭自动选择，原 `result(query)` 不变。JSON 请求／报告与独立CLI属于caller模块，使用与输出语义见[CLI指南](../guides/cli_ZH.md)。
 
 下载 0.1.0 版 Javadoc：[核心库](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/0.1.0/kernel-symbol-extractor-0.1.0-javadoc.jar)
 或 [Android 封装](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor-android/0.1.0/kernel-symbol-extractor-android-0.1.0-javadoc.jar)。

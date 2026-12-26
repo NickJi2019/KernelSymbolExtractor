@@ -9,6 +9,24 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class CodeRuleDslTest {
+    @Test fun predicateDslFreezesSameEventAndConstantAstAsJava() {
+        val rules=codeRules {
+            val read=inFunction("remove_waiter") { exists(systemRegisterRead(SP_EL0)) }
+            codePredicate("remove_waiter.reads_sp_el0",where=read)
+            val constant=inFunction("f") { returnsAll(argument(0),u32(0)) }
+            codePredicate("constant",where=constant)
+        }
+        assertEquals(CodeRuleSet(listOf(
+            CodeRules.codePredicate("remove_waiter.reads_sp_el0",CodePatterns.exists(CodePatterns.scope("remove_waiter"),CodePatterns.systemRegisterRead(SP_EL0))),
+            CodeRules.codePredicate("constant",CodePatterns.returnsAll(CodePatterns.scope("f"),CodePatterns.argument(0),CodePatterns.u32(0)))
+        )),rules)
+        assertThrows(ModelConstructionException::class.java) {
+            codeRules { inFunction("f") { exists(systemRegisterRead(SP_EL0));exists(systemRegisterRead(SP_EL0)) } }
+        }
+        lateinit var escaped: FunctionRulesBuilder
+        codeRules { inFunction("f") { escaped=this;exists(systemRegisterRead(SP_EL0)) } }
+        assertThrows(ModelConstructionException::class.java) { escaped.exists(CodePatterns.systemRegisterRead(SP_EL0)) }
+    }
     @Test fun prioPidTgidMatchJavaAst() {
         val rules = codeRules {
             val prio = offset("prio")

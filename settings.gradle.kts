@@ -31,4 +31,5 @@ rootProject.name = "KernelSymbolExtractor"
 include(
     ":engine",
     ":android",
+    ":cli",
 )

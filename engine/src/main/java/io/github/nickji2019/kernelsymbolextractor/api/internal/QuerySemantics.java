@@ -20,6 +20,7 @@ public final class QuerySemantics {
     }
 
     private static List<?> identity(FactQuery<?> query) {
+        if (query instanceof FactQuery.CodePredicate q) return List.of(q.key());
         if (query instanceof FactQuery.MemberOffset q) return List.of(q.typeName(), q.memberPath());
         if (query instanceof FactQuery.TypeSize q) return List.of(q.typeName());
         if (query instanceof FactQuery.StructLayout q) return List.of(q.typeName());
@@ -40,6 +41,7 @@ public final class QuerySemantics {
     }
 
     public static VerificationPolicy verification(FactQuery<?> query) {
+        if (query instanceof FactQuery.CodePredicate q) return q.verification();
         if (query instanceof FactQuery.MemberOffset q) return q.verification();
         if (query instanceof FactQuery.TypeSize q) return q.verification();
         if (query instanceof FactQuery.StructLayout q) return q.verification();

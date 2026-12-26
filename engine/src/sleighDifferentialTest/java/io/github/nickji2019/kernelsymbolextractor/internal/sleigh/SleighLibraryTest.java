@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class SleighLibraryTest {
     @Test void malformedManifestIsTypedAndFailureRemainsTerminal() throws Exception {
         URL classes = SleighLibrary.class.getProtectionDomain().getCodeSource().getLocation();
-        try (var loader = new URLClassLoader(new URL[]{classes},ClassLoader.getPlatformClassLoader()) {
+        try (var loader = new URLClassLoader(new URL[]{classes, io.github.nickji2019.kernelsymbolextractor.internal.bridge.Aarch64Decoder.class.getProtectionDomain().getCodeSource().getLocation()},ClassLoader.getPlatformClassLoader()) {
             @Override public InputStream getResourceAsStream(String name) {
                 if (name.equals(SleighLibrary.ROOT.substring(1)+"backend.properties"))
                     return new ByteArrayInputStream(new byte[]{'k','=','\\','u','X','X','X','X'});
@@ -38,7 +38,7 @@ class SleighLibraryTest {
     }
     @Test void bundledIdentityAndMemoryDecodeAgree() {
         assertNull(SleighLibrary.ensureLoaded());
-        var result = new SleighDecoderFactory().open();
+        var result = new JniSleighDecoderFactory().open();
         var ready = assertInstanceOf(io.github.nickji2019.kernelsymbolextractor.internal.bridge.Aarch64Decoder.OpenResult.Ready.class,result);
         ready.decoder().close();
         assertEquals(0,NativeBindings.liveNative());

@@ -6,30 +6,14 @@ plugins {
 
 evaluationDependsOn(":engine")
 val sleighEngine = project(":engine")
-val backendSource = sleighEngine.extra["sleighSource"] as File
-val backendIdentity = sleighEngine.extra["sleighIdentity"] as String
 
 android {
     namespace = "io.github.nickji2019.kernelsymbolextractor.android"
     compileSdk = 37
-    ndkVersion = "28.2.13676358"
     defaultConfig {
         minSdk = 31
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        consumerProguardFiles("consumer-rules.pro")
-        ndk { abiFilters += "arm64-v8a" }
-        externalNativeBuild {
-            cmake {
-                arguments += listOf("-DGHIDRA_SOURCE=$backendSource", "-DKSE_BACKEND_IDENTITY=$backendIdentity", "-DANDROID_STL=c++_static")
-                targets += "kse_sleigh"
-            }
-        }
-    }
-    externalNativeBuild {
-        cmake {
-            path = file("../engine/src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
+        consumerProguardFiles("../engine/src/main/resources/META-INF/proguard/kse-sleigh.pro")
     }
 
     compileOptions {
@@ -52,8 +36,7 @@ abstract class SleighLegalCopy : Copy() {
 val backendLegal = tasks.register<SleighLegalCopy>("stageSleighLegal") {
     dependsOn(sleighEngine.tasks.named("bundleSleighBackend"))
     into("META-INF/kernel-symbol-extractor/android/sleigh/legal") {
-        from(sleighEngine.layout.buildDirectory.dir("sleigh/resources/META-INF/kernel-symbol-extractor/sleigh/legal"))
-        from(androidComponents.sdkComponents.ndkDirectory) { include("NOTICE", "NOTICE.toolchain"); into("ndk") }
+        from(sleighEngine.layout.buildDirectory.dir("sleigh/java-resources/META-INF/kernel-symbol-extractor/sleigh/legal"))
     }
     generatedDirectory.set(layout.buildDirectory.dir("generated/sleigh-legal"))
 }
@@ -61,7 +44,6 @@ androidComponents.onVariants { variant ->
     variant.sources.resources?.addGeneratedSourceDirectory(backendLegal, SleighLegalCopy::generatedDirectory)
 }
 tasks.configureEach {
-    if (name.startsWith("configureCMake")) dependsOn(sleighEngine.tasks.named("verifySleighProvenance"))
     if (name == "preBuild") dependsOn(backendLegal)
 }
 val linkageClasses = tasks.register<JavaCompile>("compileJvmLinkageTestJava") {
@@ -124,11 +106,4 @@ publishing {
     }
 }
 
-signing {
-    useInMemoryPgpKeys(
-        providers.gradleProperty("signingKey").orNull,
-        providers.gradleProperty("signingPassword").orNull ?: "",
-    )
-    setRequired(providers.gradleProperty("releaseSigning").orNull == "true")
-    sign(publishing.publications)
-}
+apply(from = rootProject.file("release-signing.gradle.kts"))

@@ -28,9 +28,9 @@ final class SemanticPatternRuntime {
             values.putAll(other.values);other.sites.forEach((k,v)->sites.put(k,new LinkedHashSet<>(v)));
             physical.addAll(other.physical);filters.addAll(other.filters);
         }
-        CodeSemanticProof.Witness witness() {
+        CodeSemanticProof.Witness witness(Optional<Boolean> predicate) {
             Map<OffsetVariable,List<UInt64>> support=new LinkedHashMap<>();sites.forEach((k,v)->support.put(k,List.copyOf(v)));
-            return new CodeSemanticProof.Witness(values,List.copyOf(physical),support);
+            return new CodeSemanticProof.Witness(values,List.copyOf(physical),support,predicate);
         }
     }
     private record Relation(List<Tuple> tuples,boolean closed) {}
@@ -47,6 +47,7 @@ final class SemanticPatternRuntime {
     private final List<CodeSemanticProof.Obligation> obligations=new ArrayList<>();
     private String reason="none";
     private boolean failed;
+    private boolean predicate;
     private long identity;
 
     SemanticPatternRuntime(Arm64Image image,Aarch64Decoder.Factory factory,SemanticCodeSession session,
@@ -56,22 +57,31 @@ final class SemanticPatternRuntime {
         long declared=image.declaredImageSize().toBits();
         this.end=declared==0?image.size():Math.min(image.size(),declared);
     }
-    Result evaluate(MemberOffsetRule rule) {
+    Result evaluate(CodeRule rule) {
+        predicate=rule instanceof CodePredicateRule;
         Relation result;
         try { result=relation(rule.pattern()); }
         catch(SemanticCodeSession.Stop stop) { stopped(stop);result=new Relation(List.of(),false); }
         if(failed) result=new Relation(List.of(),false);
         List<CodeSemanticProof.Witness> witnesses=new ArrayList<>();
         for(Tuple tuple:result.tuples) {
-            if(!tuple.values.containsKey(rule.output())) continue;
+            if(rule instanceof MemberOffsetRule member && !tuple.values.containsKey(member.output())) continue;
             if(tuple.filters.stream().anyMatch(filter->!tuple.values.containsKey(filter.left())
                     || !tuple.values.containsKey(filter.right()) || tuple.values.get(filter.left()).equals(tuple.values.get(filter.right())))) continue;
-            var witness=tuple.witness(); if(!witnesses.contains(witness)) witnesses.add(witness);
+            var witness=tuple.witness(predicate?Optional.of(true):Optional.empty());
+            if(!witnesses.contains(witness)) witnesses.add(witness);
         }
         boolean closed=result.closed && !failed;
+        if(predicate && closed && (words.isEmpty() || obligations.isEmpty())) {
+            unknown("code.domain_unproven");closed=false;
+        }
         var status=!witnesses.isEmpty()?CodeSemanticProof.Status.SATISFIED:closed?CodeSemanticProof.Status.REFUTED:CodeSemanticProof.Status.UNKNOWN;
-        Set<UInt64> values=new LinkedHashSet<>();witnesses.forEach(w->values.add(w.offsetBindings().get(rule.output())));
-        var proof=new CodeSemanticProof(status,new StableCode(reason.equals("none") && witnesses.isEmpty()?"code.no_match":reason),
+        if(predicate && status==CodeSemanticProof.Status.REFUTED)
+            witnesses.add(new CodeSemanticProof.Witness(Map.of(),words.keySet().stream().map(UInt64::fromBits)
+                    .collect(java.util.stream.Collectors.toList()),Map.of(),Optional.of(false)));
+        Set<UInt64> values=new LinkedHashSet<>();
+        if(rule instanceof MemberOffsetRule member) witnesses.forEach(w->values.add(w.offsetBindings().get(member.output())));
+        var proof=new CodeSemanticProof(status,new StableCode(reason.equals("none") && status!=CodeSemanticProof.Status.SATISFIED?"code.no_match":reason),
                 values.size()==1?Optional.of(values.iterator().next()):Optional.empty(),List.copyOf(returnSites),closed,witnesses,obligations);
         return new Result(List.copyOf(words.values()),proof,failed);
     }
@@ -131,9 +141,11 @@ final class SemanticPatternRuntime {
         return result;
     }
     private static CodeScope scope(RulePattern p) {
+        if(p instanceof RulePattern.Exists e) return e.scope();
         return p instanceof RulePattern.Returns r?r.scope():p instanceof RulePattern.CallArgument c?c.scope():((RulePattern.ValueAt)p).scope();
     }
     private static CodeRoot root(RulePattern p) {
+        if(p instanceof RulePattern.Exists) return null;
         return p instanceof RulePattern.Returns r?r.root():p instanceof RulePattern.CallArgument c?c.root():((RulePattern.ValueAt)p).root();
     }
     private static CodeExpression expression(RulePattern p) {
@@ -274,7 +286,7 @@ final class SemanticPatternRuntime {
     private Relation leaf(RulePattern pattern) {
         CodeScope scope=scope(pattern);CodeRoot root=root(pattern);
         Long start=symbols.get(scope.function());
-        if(start==null) { if(missing.contains(scope.function())) return new Relation(List.of(),true);
+        if(start==null) { if(!predicate && !(pattern instanceof RulePattern.Exists) && missing.contains(scope.function())) return new Relation(List.of(),true);
             unknown("code.symbol_dependency_unavailable");return new Relation(List.of(),false); }
         if(start<0 || (start&3)!=0 || start>=end) { unknown("code.mapping_unproven");return new Relation(List.of(),false); }
         if(hasGlobal(root) && !globalAligned) { unknown("code.global_mapping_unproven");return new Relation(List.of(),false); }
@@ -291,7 +303,9 @@ final class SemanticPatternRuntime {
         while(!pending.isEmpty()) {
             State state=pending.removeFirst();
             if(!visited.add(new Visit(state.pc,state.registers,state.conditions,state.stack,state.frames))) {
-                if(state.path.contains(state.pc)) { unknown("code.loop_unproven");closed=false; }
+                if(!predicate && !(pattern instanceof RulePattern.Exists) && state.path.contains(state.pc)) {
+                    unknown("code.loop_unproven");closed=false;
+                }
                 continue;
             }
             session.stateChange();
@@ -308,8 +322,12 @@ final class SemanticPatternRuntime {
             List<Value> regs=new ArrayList<>(state.registers);regs.set(36,constant(8,state.pc));
             Map<Long,Value> temps=new HashMap<>();Map<Long,Slot> stack=new HashMap<>(state.stack);
             Set<Long> path=new LinkedHashSet<>(state.path);path.add(state.pc);
+            var operations=((Aarch64Decoder.LiftResult.Lifted)site.result()).semantics().operations();
+            if(pattern instanceof RulePattern.Exists exists && eventMatches(exists.event(),operations)) {
+                Tuple tuple=new Tuple();path.forEach(pc->tuple.physical.add(UInt64.fromBits(pc)));hits.add(tuple);
+            }
             boolean ended=false;
-            for(var op:((Aarch64Decoder.LiftResult.Lifted)site.result()).semantics().operations()) {
+            for(var op:operations) {
                 if(ended) throw new SemanticCodeSession.Stop("code.control_tail",true);
                 if(op.kind()==InstructionSemantics.Kind.BRANCH) {
                     enqueue(pending,op.inputs().get(0).id(),regs,state.conditions,stack,state.frames,path);ended=true;
@@ -427,7 +445,13 @@ final class SemanticPatternRuntime {
             returned.path.forEach(pc->tuple.physical.add(UInt64.fromBits(pc)));
             Tuple joined=join(binding,tuple);if(joined==null) matches=false;else binding=joined;
         }
-        return new Relation(closed && matches && !binding.values.isEmpty()?List.of(binding):List.of(),closed);
+        return new Relation(closed && matches && (predicate || !binding.values.isEmpty())?List.of(binding):List.of(),closed);
+    }
+    private static boolean eventMatches(CodeEventPattern event,List<InstructionSemantics.Operation> operations) {
+        return event instanceof CodeEventPattern.SystemRegisterRead read
+                && read.register()==CodeRoot.SystemRegister.SP_EL0
+                && operations.stream().flatMap(op->op.inputs().stream()).anyMatch(node->
+                node.space()==InstructionSemantics.Space.REGISTER && node.id()==37 && node.byteOffset()==0 && node.size()==8);
     }
     private static boolean hasGlobal(CodeRoot root) {
         return root instanceof CodeRoot.GlobalAddress || root instanceof CodeRoot.PointerLoad p && hasGlobal(p.parent());

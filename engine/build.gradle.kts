@@ -6,7 +6,9 @@ plugins {
 }
 
 apply(from = "sleigh.gradle.kts")
+apply(from = "sleigh-java.gradle.kts")
 apply(from = "sleigh-test.gradle.kts")
+apply(from = "sleigh-oracle.gradle.kts")
 
 kotlin {
     compilerOptions {
@@ -107,11 +109,4 @@ publishing {
     }
 }
 
-signing {
-    useInMemoryPgpKeys(
-        providers.gradleProperty("signingKey").orNull,
-        providers.gradleProperty("signingPassword").orNull ?: "",
-    )
-    setRequired(providers.gradleProperty("releaseSigning").orNull == "true")
-    sign(publishing.publications)
-}
+apply(from = rootProject.file("release-signing.gradle.kts"))

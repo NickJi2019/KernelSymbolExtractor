@@ -40,6 +40,20 @@ public sealed interface FactReport permits ProviderFactReport, CombinedFactRepor
      */
     <T extends FactValue> FactResult<T> result(FactQuery<T> query);
 
+    /** Returns the ordinary output without automatic conflict or gap selection. */
+    default <T extends FactValue> FactOutput<T> output(FactQuery<T> query) {
+        return output(query, false);
+    }
+
+    /**
+     * Returns an immutable output projection. The switch defaults to false via {@link #output(FactQuery)}.
+     * Explicit selection preserves the original report, all opposing candidates and incomplete coverage.
+     * A selected conflict is labelled CONFLICT_WITH_USABLE_VALUE; agreement is not a probability.
+     */
+    default <T extends FactValue> FactOutput<T> output(FactQuery<T> query, boolean autoSelect) {
+        return io.github.nickji2019.kernelsymbolextractor.api.internal.OutputSelector.select(query, result(query), autoSelect);
+    }
+
     /**
      * @return provider invocations recorded across the report
      */

@@ -137,7 +137,7 @@ final class FactReportMergeContractTest {
                 FactQuery.deviceTreeProperty(view, "/soc", "model"), FactQuery.deviceTreeCompatible(view, "/"),
                 FactQuery.deviceTreeMemory(view), FactQuery.deviceTreeReservedMemory(view),
                 FactQuery.physicalRegion(view, "Example"), FactQuery.kernelPhysicalLoad(view),
-                FactQuery.kernelPhysicalOffset(view))) {
+                FactQuery.kernelPhysicalOffset(view), FactQuery.codePredicate("event"))) {
             kinds.add(query.factKind());
             assertFalse(ProviderFactReport.policySatisfied(query, List.of()), query.factKind().name());
         }

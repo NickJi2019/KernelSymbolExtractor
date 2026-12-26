@@ -10,6 +10,18 @@ import static io.github.nickji2019.kernelsymbolextractor.api.code.RulePattern.Gu
 import static org.junit.jupiter.api.Assertions.*;
 
 class CodeRuleModelTest {
+    @Test void predicateUsesOrdinaryRelationsWithoutRequiringOffsetBinding() {
+        var event=exists(scope("remove_waiter"),systemRegisterRead(CodeRoot.SystemRegister.SP_EL0));
+        var rule=codePredicate("remove_waiter.reads_sp_el0",event);
+        assertTrue(rule.target().matches(io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery.codePredicate("remove_waiter.reads_sp_el0")));
+        assertFalse(rule.target().matches(io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery.codePredicate("other")));
+        assertEquals(Set.of(),RulePattern.boundVariables(event));
+        assertThrows(ModelConstructionException.class,()->memberOffset("t","x",offset("x"),event));
+        assertDoesNotThrow(()->codePredicate("constant",returnsAll(scope("f"),argument(0),u32(0))));
+        assertThrows(ModelConstructionException.class,()->codePredicate("filter",differentOffsets(offset("a"),offset("b"))));
+        assertThrows(ModelConstructionException.class,()->codePredicate("",event));
+        assertThrows(ModelConstructionException.class,()->systemRegisterRead(null));
+    }
     static CodeRuleSet existingRules() {
         var prio = offset("prio"); var pid = offset("pid"); var tgid = offset("tgid");
         var packed = bitOr(signExtend64(load32(pid)), shiftLeft(zeroExtend64(load32(tgid)),32));

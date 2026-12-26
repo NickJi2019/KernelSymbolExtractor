@@ -16,7 +16,7 @@ class SleighAdapterTest {
     @AfterEach void close() {
         Thread.interrupted(); FaultInjectingSleighFactory.fault=FaultInjectingSleighFactory.Fault.NONE;
         for(var decoder:owners) assertInstanceOf(Aarch64Decoder.CloseResult.Closed.class,decoder.close());
-        assertEquals(0,FaultInjectingSleighFactory.liveNative());
+        assertEquals(0,FaultInjectingSleighFactory.liveOwners());
         assertEquals(FaultInjectingSleighFactory.opens.get(),FaultInjectingSleighFactory.closes.get());
     }
     private Aarch64Decoder open() {
@@ -54,10 +54,11 @@ class SleighAdapterTest {
         assertInstanceOf(Aarch64Decoder.LiftResult.Failed.class,first.liftWindow(window(0x51019000),64));
         assertInstanceOf(Aarch64Decoder.LiftResult.Lifted.class,open().liftWindow(window(0x51019000),64));
     }
-    @Test void inputShapeAndNativeOpBudgetAreBounded() {
+    @Test void inputShapeAndWindowLedgerAreBounded() {
         var decoder=(FaultInjectingSleighFactory.Decoder)open();
         assertInstanceOf(Aarch64Decoder.LiftResult.Failed.class,decoder.liftWindow(List.of(1),64));
-        var limited=assertInstanceOf(Aarch64Decoder.LiftResult.Unknown.class,decoder.lift(window(0xb9408400),64,0));
+        for (int i=0;i<1024;i++) assertInstanceOf(Aarch64Decoder.LiftResult.Lifted.class, decoder.liftWindow(window(0xb9408400),64+i*4L));
+        var limited=assertInstanceOf(Aarch64Decoder.LiftResult.Unknown.class,decoder.liftWindow(window(0xb9408400),8192));
         assertEquals(Aarch64Decoder.SemanticUnknown.BUDGET_EXHAUSTED,limited.reason());
     }
     @Test void unsupportedEffectsDoNotFallBackToDisassembly() {
@@ -85,29 +86,19 @@ class SleighAdapterTest {
         Thread thread=new Thread(()->result.set(decoder.close()));thread.start();thread.join();
         assertEquals(Aarch64Decoder.Failure.THREAD_VIOLATION,
                 assertInstanceOf(Aarch64Decoder.CloseResult.Failed.class,result.get()).failure());
-        assertEquals(1,FaultInjectingSleighFactory.liveNative());
+        assertEquals(1,FaultInjectingSleighFactory.liveOwners());
     }
     @Test void interruptAndCleanupFaultsRemainObservableWithoutLeaks() {
         var decoder=open();FaultInjectingSleighFactory.fault=FaultInjectingSleighFactory.Fault.INTERRUPT;
         decoder.liftWindow(window(0xb9408400),64);assertTrue(Thread.currentThread().isInterrupted());Thread.interrupted();
         FaultInjectingSleighFactory.fault=FaultInjectingSleighFactory.Fault.CLOSE;
-        assertInstanceOf(Aarch64Decoder.CloseResult.Failed.class,decoder.close());assertEquals(0,FaultInjectingSleighFactory.liveNative());
+        assertInstanceOf(Aarch64Decoder.CloseResult.Failed.class,decoder.close());assertEquals(0,FaultInjectingSleighFactory.liveOwners());
     }
-    @Test void preexistingInterruptIsPreservedThroughSynchronousAdapterAndClose() {
+    @Test void preexistingInterruptIsPreservedAndOpenDoesNotAcquireAnOwner() {
         Thread.currentThread().interrupt();
-        var decoder=open();
-        decoder.liftWindow(window(0xb9408400),64);
-        decoder.close();
+        assertThrows(io.github.nickji2019.kernelsymbolextractor.internal.session.OperationStop.class,
+                () -> new FaultInjectingSleighFactory().open());
         assertTrue(Thread.currentThread().isInterrupted());
-        assertEquals(0,FaultInjectingSleighFactory.liveNative());
-    }
-    @Test void malformedWireIsRejectedCompletely() {
-        assertEquals(Aarch64Decoder.Failure.ALLOCATION_FAILED,
-                assertInstanceOf(Aarch64Decoder.LiftResult.Failed.class,
-                        FaultInjectingSleighFactory.parse(new long[]{3,5,0,0},64,0)).failure());
-        for(long[] wire:List.of(new long[]{2,0,4,0},new long[]{3,0,4,0,99},new long[]{3,0,4,257},
-                new long[]{3,99,0,0},new long[]{3,0,4,1,1,2,0,Long.MAX_VALUE,8,1,1,0,0,8},
-                new long[]{3,0,4,1,15,0,0,0,0,1,1,64,0,8}))
-            assertInstanceOf(Aarch64Decoder.LiftResult.Failed.class,FaultInjectingSleighFactory.parse(wire,64,0));
+        assertEquals(0,FaultInjectingSleighFactory.liveOwners());
     }
 }

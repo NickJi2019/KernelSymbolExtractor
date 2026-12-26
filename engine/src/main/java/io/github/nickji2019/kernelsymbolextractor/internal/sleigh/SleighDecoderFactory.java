@@ -1,115 +1,176 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.sleigh;
 
-import io.github.nickji2019.kernelsymbolextractor.internal.bridge.Aarch64Decoder;
-import io.github.nickji2019.kernelsymbolextractor.internal.bridge.InstructionSemantics;
+import io.github.nickji2019.kernelsymbolextractor.internal.sleigh.shaded.ghidra.program.model.address.AddressSpace;
+import io.github.nickji2019.kernelsymbolextractor.internal.sleigh.shaded.ghidra.program.model.pcode.*;
+import io.github.nickji2019.kernelsymbolextractor.internal.sleigh.runtime.*;
+import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason;
+import io.github.nickji2019.kernelsymbolextractor.internal.bridge.*;
+import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationStop;
+import java.io.*;
 import java.util.*;
 
-/** The single platform-neutral SLEIGH adapter, discovered through the decoder SPI. */
+/** Sole production service. Each successful open transfers one thread-confined Java runtime. */
 public final class SleighDecoderFactory implements Aarch64Decoder.Factory {
+    @FunctionalInterface interface Input { byte[] read() throws IOException; }
+    private final Input input;
+    public SleighDecoderFactory() { this(SleighDecoderFactory::language); }
+    SleighDecoderFactory(Input input) { this.input = input; }
+    private static byte[] language() throws IOException {
+        try (var input = SleighDecoderFactory.class.getResourceAsStream("/META-INF/kernel-symbol-extractor/sleigh/AARCH64.sla")) {
+            if (input == null) throw new FileNotFoundException("SLEIGH language resource");
+            var bytes = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            while (true) {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                int count = input.read(buffer,0,Math.min(buffer.length,2*1024*1024+1-bytes.size()));
+                if(count<0) return bytes.toByteArray();
+                if(count==0) throw new IOException("No language read progress");
+                bytes.write(buffer,0,count);
+                if(bytes.size()>2*1024*1024) throw new LanguageIdentityException();
+            }
+        }
+    }
+    private static OperationStop cancelled() {
+        Thread.currentThread().interrupt();
+        return new OperationStop(CancellationReason.CALLER_REQUEST);
+    }
     @Override public Aarch64Decoder.OpenResult open() {
-        var failure = SleighLibrary.ensureLoaded();
-        if (failure != null) return new Aarch64Decoder.OpenResult.Failed(failure);
-        long[] result = NativeBindings.openNative(SleighLibrary.language());
-        if (result == null || result.length != 3 || result[0] != 3 || result[1] != 0 || result[2] == 0)
-            return new Aarch64Decoder.OpenResult.Failed(result != null && result.length == 3 && result[1] == 5
-                    ? Aarch64Decoder.Failure.ALLOCATION_FAILED : Aarch64Decoder.Failure.OPEN_FAILED);
+        RawSleighRuntime owned = null;
         boolean transferred = false;
         try {
-            var ready = new Aarch64Decoder.OpenResult.Ready(new Decoder(result[2]));
+            if (Thread.currentThread().isInterrupted()) throw cancelled();
+            owned = new RawSleighRuntime(input.read());
+            var decoder = new Decoder(owned);
+            var ready = new Aarch64Decoder.OpenResult.Ready(decoder);
             transferred = true;
             return ready;
-        } finally {
-            if (!transferred) NativeBindings.closeNative(result[2]);
-        }
+        } catch (LanguageIdentityException mismatch) {
+            return new Aarch64Decoder.OpenResult.Failed(Aarch64Decoder.Failure.VERSION_MISMATCH);
+        } catch (OperationStop stop) { throw stop;
+        } catch (InterruptedIOException stop) { throw cancelled();
+        } catch (RuntimeFault fault) {
+            if (fault.code == RuntimeFault.Code.CANCELLED) throw cancelled();
+            return new Aarch64Decoder.OpenResult.Failed(Aarch64Decoder.Failure.OPEN_FAILED);
+        } catch (Exception failure) {
+            return new Aarch64Decoder.OpenResult.Failed(Aarch64Decoder.Failure.OPEN_FAILED);
+        } finally { if (owned != null && !transferred) owned.close(); }
     }
-    static final class Decoder implements Aarch64Decoder {
-        private final Thread thread = Thread.currentThread();
-        private long pointer;
+    private record RegisterRange(int space, long offset, int size) { }
+    private static final class Unsupported extends RuntimeException { }
+    public static final class Decoder implements Aarch64Decoder {
+        private final Thread owner = Thread.currentThread();
+        private RawSleighRuntime runtime;
         private Failure poisoned;
-        Decoder(long pointer) { this.pointer = pointer; }
-        @Override public LiftResult liftWindow(List<Integer> words, long pc) { return lift(words, pc, 256); }
-        LiftResult lift(List<Integer> words, long pc, int budget) {
-            if (Thread.currentThread() != thread) return new LiftResult.Failed(Failure.THREAD_VIOLATION);
-            if (pointer == 0) return new LiftResult.Failed(Failure.CLOSED);
-            if (poisoned != null) return new LiftResult.Failed(poisoned);
-            if (words == null || words.size() != 4 || words.stream().anyMatch(Objects::isNull))
+        private final RegisterRange[] registers = new RegisterRange[43];
+        private final int codeSpace, dataSpace;
+        Decoder(RawSleighRuntime runtime) throws Exception {
+            this.runtime = runtime;
+            codeSpace = runtime.codeSpaceId(); dataSpace = runtime.dataSpaceId();
+            List<String> names = new ArrayList<>();
+            for (int i=0; i<31; i++) names.add("x"+i);
+            names.addAll(List.of("sp","NG","ZR","CY","OV","pc","sp_el0","tmpCY","tmpOV","tmpNG","tmpZR","shift_carry"));
+            for (int i=0; i<names.size(); i++) {
+                var reg = Objects.requireNonNull(runtime.register(names.get(i)));
+                registers[i] = new RegisterRange(reg.getAddress().getAddressSpace().getSpaceID(),
+                    reg.getAddress().getOffset(),reg.getMinimumByteSize());
+            }
+        }
+        @Override public LiftResult liftWindow(List<Integer> words, long pc) {
+            if (Thread.currentThread()!=owner) return new LiftResult.Failed(Failure.THREAD_VIOLATION);
+            if (runtime==null) return new LiftResult.Failed(Failure.CLOSED);
+            if (poisoned!=null) return new LiftResult.Failed(poisoned);
+            if (words==null || words.size()!=4 || words.stream().anyMatch(Objects::isNull))
                 return new LiftResult.Failed(Failure.SEMANTIC_CONTRACT);
-            LiftResult result = parse(NativeBindings.liftNative(pointer, words.stream().mapToInt(Integer::intValue).toArray(), pc, budget), pc, words.get(0));
-            if (result instanceof LiftResult.Failed failed) poisoned = failed.failure();
-            return result;
+            try {
+                var ops = runtime.lift(words.stream().mapToInt(Integer::intValue).toArray(),pc);
+                var temporary = new LinkedHashMap<Long,Integer>();
+                List<InstructionSemantics.Operation> result = new ArrayList<>();
+                for (var op : ops) {
+                    if (Thread.currentThread().isInterrupted()) throw cancelled();
+                    var kind = kind(op.getOpcode());
+                    var out = op.getOutput()==null ? null : node(op.getOutput(),temporary);
+                    int begin=0, count=op.getNumInputs();
+                    if (count<1 || count>3) throw new IllegalArgumentException();
+                    if (kind==InstructionSemantics.Kind.LOAD || kind==InstructionSemantics.Kind.STORE) {
+                        var space=op.getInput(0);
+                        if(count!=(kind==InstructionSemantics.Kind.LOAD?2:3) ||
+                            space.getAddress().getAddressSpace().getType()!=AddressSpace.TYPE_CONSTANT || space.getOffset()!=dataSpace)
+                            throw new Unsupported();
+                        begin=1;
+                    }
+                    List<InstructionSemantics.Node> inputs = new ArrayList<>();
+                    for(int i=begin;i<count;i++) {
+                        var value=op.getInput(i);
+                        if(i==0 && (kind==InstructionSemantics.Kind.BRANCH || kind==InstructionSemantics.Kind.CONDITIONAL_BRANCH || kind==InstructionSemantics.Kind.CALL)) {
+                            if(value.getAddress().getAddressSpace().getSpaceID()!=codeSpace || value.getSize()!=8 || (value.getOffset()&3)!=0)
+                                throw new Unsupported();
+                            inputs.add(new InstructionSemantics.Node(InstructionSemantics.Space.MACHINE_ADDRESS,value.getOffset(),0,8));
+                        } else inputs.add(node(value,temporary));
+                    }
+                    result.add(new InstructionSemantics.Operation(kind,out,inputs));
+                }
+                return new LiftResult.Lifted(new InstructionSemantics(pc,words.get(0),result));
+            } catch (OperationStop stop) { throw stop;
+            } catch (InterruptedIOException stop) { throw cancelled();
+            } catch (Unsupported unsupported) { return new LiftResult.Unknown(SemanticUnknown.UNSUPPORTED_EFFECT);
+            } catch (RuntimeFault fault) {
+                if(fault.code==RuntimeFault.Code.CANCELLED) throw cancelled();
+                if(fault.code==RuntimeFault.Code.BUDGET) return new LiftResult.Unknown(SemanticUnknown.BUDGET_EXHAUSTED);
+                return fail(Failure.TRANSLATE_FAILED);
+            } catch (IllegalArgumentException | IllegalStateException failure) { return fail(Failure.SEMANTIC_CONTRACT);
+            } catch (Exception failure) { return fail(Failure.TRANSLATE_FAILED); }
+        }
+        private LiftResult fail(Failure failure) { poisoned=failure; return new LiftResult.Failed(failure); }
+        private InstructionSemantics.Node node(Varnode value,Map<Long,Integer> temps) {
+            int size=value.getSize();
+            if(size!=1 && size!=2 && size!=4 && size!=8) throw new Unsupported();
+            int type=value.getAddress().getAddressSpace().getType();
+            long offset=value.getOffset();
+            if(type==AddressSpace.TYPE_CONSTANT) return new InstructionSemantics.Node(InstructionSemantics.Space.CONSTANT,offset,0,size);
+            if(type==AddressSpace.TYPE_UNIQUE) {
+                Integer id=temps.get(offset);
+                if(id==null) {
+                    if(temps.size()==1024) throw new RuntimeFault(RuntimeFault.Code.BUDGET);
+                    id=temps.size(); temps.put(offset,id);
+                }
+                return new InstructionSemantics.Node(InstructionSemantics.Space.TEMPORARY,id,0,size);
+            }
+            for(int i=0;i<registers.length;i++) {
+                var reg=registers[i];
+                if(value.getAddress().getAddressSpace().getSpaceID()==reg.space && offset>=reg.offset &&
+                    offset-reg.offset<=reg.size && size<=reg.size-(offset-reg.offset))
+                    return new InstructionSemantics.Node(InstructionSemantics.Space.REGISTER,i,(int)(offset-reg.offset),size);
+            }
+            throw new Unsupported();
         }
         @Override public CloseResult close() {
-            if (Thread.currentThread() != thread) return new CloseResult.Failed(Failure.THREAD_VIOLATION);
-            if (pointer != 0) { long owned = pointer; pointer = 0; NativeBindings.closeNative(owned); }
-            return new CloseResult.Closed();
+            if(Thread.currentThread()!=owner) return new CloseResult.Failed(Failure.THREAD_VIOLATION);
+            if(runtime==null) return new CloseResult.Closed();
+            var owned=runtime; runtime=null;
+            try { owned.close(); return new CloseResult.Closed(); }
+            catch(RuntimeException failure) { return new CloseResult.Failed(Failure.CLEANUP_FAILED); }
         }
     }
-    private static InstructionSemantics.Node node(long[] wire, int at, boolean output) {
-        int space = Math.toIntExact(wire[at]);
-        if (output && space == 0) {
-            if (wire[at+1] != 0 || wire[at+2] != 0 || wire[at+3] != 0) throw new IllegalArgumentException();
-            return null;
-        }
-        InstructionSemantics.Space kind = switch (space) {
-            case 1 -> InstructionSemantics.Space.CONSTANT;
-            case 2 -> InstructionSemantics.Space.REGISTER;
-            case 3 -> InstructionSemantics.Space.TEMPORARY;
-            case 4 -> InstructionSemantics.Space.MACHINE_ADDRESS;
-            default -> throw new IllegalArgumentException();
+    private static InstructionSemantics.Kind kind(int op) {
+        return switch(op) {
+            case PcodeOp.COPY -> InstructionSemantics.Kind.COPY;
+            case PcodeOp.LOAD -> InstructionSemantics.Kind.LOAD;
+            case PcodeOp.STORE -> InstructionSemantics.Kind.STORE;
+            case PcodeOp.INT_ADD -> InstructionSemantics.Kind.ADD;
+            case PcodeOp.INT_SUB -> InstructionSemantics.Kind.SUBTRACT;
+            case PcodeOp.INT_ZEXT -> InstructionSemantics.Kind.ZERO_EXTEND;
+            case PcodeOp.INT_SEXT -> InstructionSemantics.Kind.SIGN_EXTEND;
+            case PcodeOp.SUBPIECE -> InstructionSemantics.Kind.SUBPIECE;
+            case PcodeOp.INT_EQUAL -> InstructionSemantics.Kind.EQUAL;
+            case PcodeOp.INT_NOTEQUAL -> InstructionSemantics.Kind.NOT_EQUAL;
+            case PcodeOp.BRANCH -> InstructionSemantics.Kind.BRANCH;
+            case PcodeOp.CBRANCH -> InstructionSemantics.Kind.CONDITIONAL_BRANCH;
+            case PcodeOp.CALL -> InstructionSemantics.Kind.CALL;
+            case PcodeOp.RETURN -> InstructionSemantics.Kind.RETURN;
+            case PcodeOp.INT_LEFT -> InstructionSemantics.Kind.SHIFT_LEFT;
+            case PcodeOp.INT_OR -> InstructionSemantics.Kind.BIT_OR;
+            case PcodeOp.INT_CARRY, PcodeOp.INT_SCARRY, PcodeOp.INT_SLESS -> InstructionSemantics.Kind.OPAQUE_BOOLEAN;
+            default -> throw new Unsupported();
         };
-        return new InstructionSemantics.Node(kind, wire[at+1], Math.toIntExact(wire[at+2]), Math.toIntExact(wire[at+3]));
-    }
-    static Aarch64Decoder.LiftResult parse(long[] wire, long pc, int word) {
-        try {
-            if (wire == null || wire.length < 4 || wire.length > 4612 || wire[0] != 3)
-                throw new IllegalArgumentException();
-            if (wire[1] != 0) {
-                if (wire.length != 4 || wire[2] != 0 || wire[3] != 0) throw new IllegalArgumentException();
-                return switch (Math.toIntExact(wire[1])) {
-                    case 1 -> new Aarch64Decoder.LiftResult.Unknown(Aarch64Decoder.SemanticUnknown.UNSUPPORTED_EFFECT);
-                    case 2 -> new Aarch64Decoder.LiftResult.Unknown(Aarch64Decoder.SemanticUnknown.BUDGET_EXHAUSTED);
-                    case 3 -> new Aarch64Decoder.LiftResult.Failed(Aarch64Decoder.Failure.TRANSLATE_FAILED);
-                    case 4 -> new Aarch64Decoder.LiftResult.Failed(Aarch64Decoder.Failure.SEMANTIC_CONTRACT);
-                    case 5 -> new Aarch64Decoder.LiftResult.Failed(Aarch64Decoder.Failure.ALLOCATION_FAILED);
-                    default -> throw new IllegalArgumentException();
-                };
-            }
-            if (wire[2] != 4 || wire[3] < 0 || wire[3] > 256) throw new IllegalArgumentException();
-            List<InstructionSemantics.Operation> operations = new ArrayList<>();
-            int at = 4;
-            for (int i = 0; i < wire[3]; i++) {
-                if (at > wire.length - 6) throw new IllegalArgumentException();
-                InstructionSemantics.Kind kind = switch (Math.toIntExact(wire[at++])) {
-                    case 1 -> InstructionSemantics.Kind.COPY;
-                    case 2 -> InstructionSemantics.Kind.LOAD;
-                    case 3 -> InstructionSemantics.Kind.ADD;
-                    case 4 -> InstructionSemantics.Kind.SUBTRACT;
-                    case 5 -> InstructionSemantics.Kind.ZERO_EXTEND;
-                    case 6 -> InstructionSemantics.Kind.SUBPIECE;
-                    case 7 -> InstructionSemantics.Kind.EQUAL;
-                    case 8 -> InstructionSemantics.Kind.NOT_EQUAL;
-                    case 9 -> InstructionSemantics.Kind.BRANCH;
-                    case 10 -> InstructionSemantics.Kind.CONDITIONAL_BRANCH;
-                    case 11 -> InstructionSemantics.Kind.RETURN;
-                    case 12 -> InstructionSemantics.Kind.SIGN_EXTEND;
-                    case 13 -> InstructionSemantics.Kind.SHIFT_LEFT;
-                    case 14 -> InstructionSemantics.Kind.BIT_OR;
-                    case 15 -> InstructionSemantics.Kind.CALL;
-                    case 16 -> InstructionSemantics.Kind.STORE;
-                    case 17 -> InstructionSemantics.Kind.OPAQUE_BOOLEAN;
-                    default -> throw new IllegalArgumentException();
-                };
-                InstructionSemantics.Node output = node(wire, at, true); at += 4;
-                int count = Math.toIntExact(wire[at++]);
-                if (count < 1 || count > 3 || at > wire.length - count * 4) throw new IllegalArgumentException();
-                List<InstructionSemantics.Node> inputs = new ArrayList<>();
-                for (int j = 0; j < count; j++) { inputs.add(node(wire, at, false)); at += 4; }
-                operations.add(new InstructionSemantics.Operation(kind, output, inputs));
-            }
-            if (at != wire.length) throw new IllegalArgumentException();
-            return new Aarch64Decoder.LiftResult.Lifted(new InstructionSemantics(pc, word, operations));
-        } catch (IllegalArgumentException | IndexOutOfBoundsException | ArithmeticException failure) {
-            return new Aarch64Decoder.LiftResult.Failed(Aarch64Decoder.Failure.SEMANTIC_CONTRACT);
-        }
     }
 }

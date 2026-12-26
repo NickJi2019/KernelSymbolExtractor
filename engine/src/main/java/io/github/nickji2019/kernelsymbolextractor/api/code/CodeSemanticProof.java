@@ -11,14 +11,21 @@ public record CodeSemanticProof(Status status, StableCode reason, Optional<UInt6
         List<UInt64> returnSites, boolean coverageClosed, List<Witness> witnesses, List<Obligation> obligations) {
     public enum Status { SATISFIED, REFUTED, UNKNOWN }
     public record Witness(Map<OffsetVariable,UInt64> offsetBindings, List<UInt64> physicalSites,
-                          Map<OffsetVariable,List<UInt64>> offsetBindingSites) {
+                          Map<OffsetVariable,List<UInt64>> offsetBindingSites, Optional<Boolean> predicateValue) {
+        public Witness(Map<OffsetVariable,UInt64> offsetBindings, List<UInt64> physicalSites,
+                       Map<OffsetVariable,List<UInt64>> offsetBindingSites) {
+            this(offsetBindings, physicalSites, offsetBindingSites, Optional.empty());
+        }
         public Witness {
             ModelSupport.require(offsetBindings,"offsetBindings");ModelSupport.require(offsetBindingSites,"offsetBindingSites");
+            ModelSupport.require(predicateValue,"predicateValue");
             LinkedHashMap<OffsetVariable,UInt64> bindings=new LinkedHashMap<>();
             offsetBindings.forEach((key,value)->bindings.put(ModelSupport.require(key,"variable"),ModelSupport.require(value,"binding")));
             offsetBindings=Collections.unmodifiableMap(bindings);
             physicalSites=sites(physicalSites);
-            if(bindings.isEmpty() || bindings.size()>16 || physicalSites.isEmpty()
+            if(predicateValue.isEmpty() && bindings.isEmpty()
+                    || predicateValue.equals(Optional.of(false)) && !bindings.isEmpty()
+                    || bindings.size()>16 || physicalSites.isEmpty()
                     || !offsetBindingSites.keySet().equals(bindings.keySet())) invalid();
             LinkedHashMap<OffsetVariable,List<UInt64>> supports=new LinkedHashMap<>();
             for(var item:offsetBindingSites.entrySet()) {
@@ -41,9 +48,16 @@ public record CodeSemanticProof(Status status, StableCode reason, Optional<UInt6
         returnSites=sites(returnSites);witnesses=ModelSupport.copyList(witnesses,"witnesses");
         obligations=ModelSupport.copyList(obligations,"obligations");
         if(witnesses.size()>128 || obligations.size()>32 || status==Status.SATISFIED && witnesses.isEmpty()
-                || status!=Status.SATISFIED && !witnesses.isEmpty() || status==Status.REFUTED && !coverageClosed
+                || status==Status.UNKNOWN && !witnesses.isEmpty() || status==Status.REFUTED && !coverageClosed
                 || status==Status.UNKNOWN && coverageClosed || byteOffset.isPresent() && witnesses.isEmpty()
                 || coverageClosed && obligations.stream().anyMatch(o->!o.domainClosed())) invalid();
+        if(!witnesses.isEmpty()) {
+            Optional<Boolean> kind=witnesses.get(0).predicateValue();
+            if(witnesses.stream().anyMatch(w->!w.predicateValue().equals(kind))
+                    || status==Status.REFUTED && !kind.equals(Optional.of(false))
+                    || status==Status.SATISFIED && kind.equals(Optional.of(false))
+                    || kind.isPresent() && byteOffset.isPresent()) invalid();
+        }
     }
     private static List<UInt64> sites(List<UInt64> sites) {
         List<UInt64> copy=ModelSupport.copyList(sites,"sites");

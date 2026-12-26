@@ -19,6 +19,176 @@ class SleighRulesIntegrationTest {
     private static final FactQuery.MemberOffset PID=FactQuery.memberOffset("task_struct","pid",ProviderKind.ARM64_DISASSEMBLY);
     private static final FactQuery.MemberOffset TGID=FactQuery.memberOffset("task_struct","tgid",ProviderKind.ARM64_DISASSEMBLY);
     private static final String SYMBOLS="ffff000000000000 T _text\nffff000000000100 T task_prio\n";
+    private static final String PREDICATE_SYMBOLS=SYMBOLS.replace("task_prio","remove_waiter");
+    private static final FactQuery.CodePredicate READ=FactQuery.codePredicate("remove_waiter.reads_sp_el0");
+    @Test void outputSelectionUsesIndependentExistingPrioCallersAndKeepsRawConflict() {
+        byte[] bytes=image(1024);StringBuilder symbols=new StringBuilder("ffff000000000000 T _text\n");
+        List<CodeRule> rules=new ArrayList<>();
+        for(int i=0;i<4;i++) {
+            int pc=256+64*i,value=i==3?136:132;
+            put(bytes,pc,0xb9400000|(value/4<<10),0x51019000,RET);
+            symbols.append(String.format("ffff00000000%04x T caller%d%n",pc,i));
+            var o=offset("prio");rules.add(CodeRules.memberOffset("task_struct","prio",o,
+                    returnsAll(scope("caller"+i),argument(0),subtract(load32(o),u32(100)))));
+        }
+        var report=extract(bytes,symbols.toString(),new CodeRuleSet(rules),PRIO);
+        assertEquals(FactState.CONFLICT,report.result(PRIO).state());
+        assertFalse(report.output(PRIO).outputUsable());assertEquals(report.output(PRIO),report.output(PRIO,false));
+        var output=report.output(PRIO,true);assertTrue(output.outputUsable());
+        assertEquals(FactOutputState.CONFLICT_WITH_USABLE_VALUE,output.state());
+        assertEquals(132,output.selectedCandidate().orElseThrow().value().value().toBits());
+        assertSame(report.result(PRIO),output.rawResult());assertFalse(output.rawResult().usable());
+        assertEquals(4,output.selection().groups().size());
+    }
+    @Test void outputSelectionDistinguishesMissingPredicateScopesFromFalseAndOpenCode() {
+        byte[] bytes=image(768,0xd5384108,RET);put(bytes,0x180,0xd5384108,RET);
+        String symbols=PREDICATE_SYMBOLS+"ffff000000000180 T second\n";
+        var rules=new CodeRuleSet(List.of(CodeRules.codePredicate(READ.key(),read("remove_waiter")),
+                CodeRules.codePredicate(READ.key(),read("second")),CodeRules.codePredicate(READ.key(),read("missing"))));
+        var report=extract(bytes,symbols,rules,READ);assertFalse(report.result(READ).usable());
+        var selected=report.output(READ,true);assertTrue(selected.outputUsable(),selected.selection().toString());
+        assertEquals(OutputSelection.Reason.CONSISTENT_WITH_GAPS,selected.selection().reason());
+        assertTrue(selected.selectedCandidate().orElseThrow().value().value());
+        assertEquals(2,selected.selection().valueRoutes());assertEquals(3,selected.selection().attemptedRoutes());
+        put(bytes,0x180,NOP,RET);
+        report=extract(bytes,symbols,rules,READ);assertEquals(FactState.CONFLICT,report.result(READ).state());
+        assertFalse(report.output(READ,true).outputUsable());
+        put(bytes,0x180,0xc8027c23,RET);
+        report=extract(bytes,symbols,rules,READ);assertFalse(report.output(READ,true).outputUsable());
+        assertEquals(OutputSelection.Reason.BLOCKED,report.output(READ,true).selection().reason());
+    }
+    @Test void outputSelectionDoesNotPromoteAnIncompleteAnyOrDependencyConflict() {
+        byte[] bytes=image(768,0xd5384108,RET);put(bytes,0x180,0xd5384108,RET);
+        var rules=new CodeRuleSet(List.of(CodeRules.codePredicate(READ.key(),read("remove_waiter")),
+                CodeRules.codePredicate(READ.key(),read("second")),CodeRules.codePredicate(READ.key(),anyOf(read("second"),read("missing")))));
+        String symbols=PREDICATE_SYMBOLS+"ffff000000000180 T second\n";
+        var report=extract(bytes,symbols,rules,READ);
+        assertFalse(report.output(READ,true).outputUsable());
+        assertTrue(report.output(READ,true).selection().excludedEvidence().stream().anyMatch(e->e.reason().value().equals("selection.proof_not_closed")));
+        report=extract(bytes,symbols+"ffff000000000180 T remove_waiter\n",predicate(read("remove_waiter")),READ);
+        assertEquals(FactState.CONFLICT,report.result(READ).state());assertFalse(report.output(READ,true).outputUsable());
+    }
+    private static RulePattern read(String function) { return exists(scope(function),systemRegisterRead(CodeRoot.SystemRegister.SP_EL0)); }
+    private static CodeRuleSet predicate(RulePattern relation) { return new CodeRuleSet(List.of(CodeRules.codePredicate(READ.key(),relation))); }
+    private FactResult<FactValue.FlagValue> predicate(int... words) {
+        return extract(image(512,words),PREDICATE_SYMBOLS,predicate(read("remove_waiter")),READ).result(READ);
+    }
+    private static void flag(FactResult<FactValue.FlagValue> result,boolean expected) {
+        assertTrue(result.usable(),result.toString());
+        assertEquals(expected,result.candidates().get(0).value().value());
+        var obs=observation(result);var proof=obs.semanticProof().orElseThrow();
+        assertEquals(CodeRuleObservation.Terminal.MATCH,obs.terminal());
+        assertEquals(expected?CodeSemanticProof.Status.SATISFIED:CodeSemanticProof.Status.REFUTED,proof.status());
+        assertTrue(proof.byteOffset().isEmpty());
+        assertTrue(proof.witnesses().stream().allMatch(w->w.predicateValue().equals(Optional.of(expected))));
+        if(!expected) assertTrue(proof.witnesses().get(0).physicalSites().containsAll(obs.instructions().stream().map(CodeWordRecord::textRelativePc).toList()));
+    }
+    @Test void actualSystemRegisterReadAndClosedAbsenceUseSameRuntime() {
+        flag(predicate(0xd5384108,RET),true);
+        flag(predicate(NOP,RET),false);
+        flag(predicate(0x14000002,0xd5384108,RET),false); // unreachable read
+        flag(predicate(0x14000000),false); // finite stable state cycle, not an empty domain
+        flag(predicate(0xd5384108,0x14000000),true);
+    }
+    @Test void predicateMissingOrConflictingScopeIsNeverFalse() {
+        var missing=extract(image(512,RET),SYMBOLS,predicate(read("remove_waiter")),READ).result(READ);
+        assertFalse(missing.complete());assertTrue(missing.candidates().isEmpty());
+        var conflict=extract(image(512,RET),PREDICATE_SYMBOLS+"ffff000000000180 T remove_waiter\n",predicate(read("remove_waiter")),READ).result(READ);
+        assertEquals(FactState.CONFLICT,conflict.state());assertTrue(conflict.candidates().isEmpty());
+    }
+    @Test void unknownDifferentRegisterTruncationAndGrowingLoopDoNotProveAbsence() {
+        for(int[] code:List.of(new int[]{0xc8027c23,RET},new int[]{0xd538d088,RET},new int[]{0xb9408401,0x17ffffff})) {
+            var result=predicate(code);assertFalse(result.complete(),result.toString());assertTrue(result.candidates().isEmpty());
+        }
+        var truncated=extract(image(260,NOP),PREDICATE_SYMBOLS,predicate(read("remove_waiter")),READ).result(READ);
+        assertFalse(truncated.complete());assertTrue(truncated.candidates().isEmpty());
+        var positive=predicate(0xd5384108,0xc8027c23);
+        assertFalse(positive.complete());assertEquals(true,positive.candidates().get(0).value().value());
+    }
+    @Test void predicateRelationsUnionPositiveTuplesAndDoNotJoinFalseTuples() {
+        var bytes=image(768,RET);put(bytes,0x180,0xd5384108,RET);put(bytes,0x200,0xc8027c23);
+        var symbols=PREDICATE_SYMBOLS+"ffff000000000180 T reads\nffff000000000200 T unknown\n";
+        flag(extract(bytes,symbols,predicate(anyOf(read("remove_waiter"),read("reads"))),READ).result(READ),true);
+        flag(extract(bytes,symbols,predicate(allOf(read("remove_waiter"),read("reads"))),READ).result(READ),false);
+        var unknown=extract(bytes,symbols,predicate(anyOf(read("remove_waiter"),read("unknown"))),READ).result(READ);
+        assertFalse(unknown.complete());assertTrue(unknown.candidates().isEmpty());
+        var partial=extract(bytes,symbols,predicate(anyOf(read("reads"),read("unknown"))),READ).result(READ);
+        assertFalse(partial.complete());assertEquals(true,partial.candidates().get(0).value().value());
+    }
+    @Test void predicateProjectsExistingPrioRelationAndConstantReturns() {
+        var prio=(MemberOffsetRule)CodeRules.builtin().rules().get(0);
+        var result=extract(image(512,0xb9408400,0x51019000,RET),SYMBOLS,predicate(prio.pattern()),READ).result(READ);
+        flag(result,true);assertFalse(observation(result).semanticProof().orElseThrow().witnesses().get(0).offsetBindings().isEmpty());
+        var constant=returnsAll(scope("remove_waiter"),argument(0),u32(0));
+        flag(extract(image(512,0x52800000,RET),PREDICATE_SYMBOLS,predicate(constant),READ).result(READ),true);
+        flag(extract(image(512,0x14000000),PREDICATE_SYMBOLS,predicate(constant),READ).result(READ),false);
+    }
+    @Test void predicateTrueAndFalseRulesRemainConflictAndSurvivePureMerge() {
+        var bytes=image(768,RET);put(bytes,0x180,0xd5384108,RET);
+        var rules=new CodeRuleSet(List.of(CodeRules.codePredicate(READ.key(),read("remove_waiter")),CodeRules.codePredicate(READ.key(),read("reads"))));
+        var report=extract(bytes,PREDICATE_SYMBOLS+"ffff000000000180 T reads\n",rules,READ);
+        var result=report.result(READ);assertEquals(FactState.CONFLICT,result.state());assertEquals(2,result.candidates().size());
+        var merged=CombinedFactReport.merge(report.request(),report.producer(),List.of(report,report));
+        assertEquals(FactState.CONFLICT,merged.result(READ).state());assertEquals(2,merged.result(READ).candidates().size());
+        var other=FactQuery.codePredicate("other.key");
+        assertNotEquals(READ,other);
+    }
+    @Test void predicateFailureClearsEarlierEventWitness() {
+        FaultInjectingSleighFactory.failAtPc=0x104;
+        var result=predicate(0xd5384108,RET);
+        assertEquals(FactState.FAILED,result.state());assertTrue(result.candidates().isEmpty());
+    }
+    @Test void predicateAliasesDoNotVoteTwiceButSeparateSitesDo() {
+        var q=FactQuery.codePredicate(READ.key(),new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.CODE_ANALYSIS,2));
+        var bytes=image(768,0xd5384108,RET);put(bytes,0x180,0xd5384108,RET);
+        var symbols=PREDICATE_SYMBOLS+"ffff000000000100 T alias\nffff000000000180 T other\n";
+        var rules=new ArrayList<CodeRule>(List.of(CodeRules.codePredicate(READ.key(),read("remove_waiter")),CodeRules.codePredicate(READ.key(),read("alias"))));
+        var duplicate=extract(bytes,symbols,new CodeRuleSet(rules),q).result(q);
+        assertTrue(duplicate.complete());assertFalse(duplicate.usable());
+        rules.add(CodeRules.codePredicate(READ.key(),read("other")));
+        flag(extract(bytes,symbols,new CodeRuleSet(rules),q).result(q),true);
+    }
+    @Test void predicateReadsAdmittedCalleeButDoesNotAssumeUnknownCalls() {
+        var bytes=image(768,0xa9bf7bfd,0x910003fd,0x9400001e,0xa8c17bfd,RET);
+        put(bytes,0x180,0xd5384108,RET);
+        var symbols=PREDICATE_SYMBOLS+"ffff000000000180 T helper\n";
+        var admitted=exists(scope("remove_waiter","helper"),systemRegisterRead(CodeRoot.SystemRegister.SP_EL0));
+        flag(extract(bytes,symbols,predicate(admitted),READ).result(READ),true);
+        var excluded=extract(bytes,symbols,predicate(read("remove_waiter")),READ).result(READ);
+        assertFalse(excluded.complete());assertTrue(excluded.candidates().isEmpty());
+    }
+    private static byte[] packedImage(byte[] raw,int compression) throws java.io.IOException {
+        if(compression==0) return raw;
+        var buffer=new java.io.ByteArrayOutputStream();
+        if(compression==1) {
+            try(var gzip=new java.util.zip.GZIPOutputStream(buffer)) { gzip.write(raw); }
+        } else {
+            var literal=new java.io.ByteArrayOutputStream();literal.write(0xf0);
+            int remaining=raw.length-15;
+            while(remaining>=255) { literal.write(255);remaining-=255; }
+            literal.write(remaining);literal.write(raw);
+            buffer.write(new byte[]{2,0x21,0x4c,0x18});
+            buffer.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(literal.size()).array());
+            literal.writeTo(buffer);buffer.write(new byte[4]);
+        }
+        return buffer.toByteArray();
+    }
+    @Test void samePredicateTraversesRawBootGzipAndLegacyLz4Preparation() throws Exception {
+        for(boolean expected:List.of(false,true)) for(int version:new int[]{0,3,4}) for(int compression=0;compression<3;compression++) {
+            byte[] bytes=packedImage(image(512,expected?0xd5384108:NOP,RET),compression);
+            KernelSource input;
+            if(version==0) input=KernelSource.arm64Image(source(bytes,true));
+            else {
+                var boot=ByteBuffer.allocate(4096+bytes.length).order(ByteOrder.LITTLE_ENDIAN);
+                boot.put("ANDROID!".getBytes(StandardCharsets.US_ASCII));
+                boot.putInt(8,bytes.length).putInt(20,version==3?1580:1584).putInt(40,version);
+                boot.position(4096);boot.put(bytes);input=KernelSource.androidBoot(source(boot.array(),true));
+            }
+            var report=KernelExtractors.withCodeRules(predicate(read("remove_waiter"))).extract(List.of(input,
+                    KernelSource.systemMap(source(PREDICATE_SYMBOLS.getBytes(StandardCharsets.US_ASCII),false))),READ);
+            flag(report.result(READ),expected);
+        }
+    }
     private final AtomicInteger opens=new AtomicInteger(),closes=new AtomicInteger();
     private final Map<Long,Integer> reads=new HashMap<>();
     private boolean closedBeforeNative;
@@ -31,7 +201,7 @@ class SleighRulesIntegrationTest {
         FaultInjectingSleighFactory.failAtPc=Long.MIN_VALUE;
         Thread.interrupted();FaultInjectingSleighFactory.fault=FaultInjectingSleighFactory.Fault.NONE;
         assertEquals(opens.get(),closes.get());assertFalse(closedBeforeNative);
-        assertEquals(0,FaultInjectingSleighFactory.liveNative());
+        assertEquals(0,FaultInjectingSleighFactory.liveOwners());
         assertEquals(FaultInjectingSleighFactory.opens.get(),FaultInjectingSleighFactory.closes.get());
     }
     private ArtifactSource source(byte[] bytes,boolean code) {
@@ -41,7 +211,7 @@ class SleighRulesIntegrationTest {
                 if(code && length==4 && offset>=256) reads.merge(offset,1,Integer::sum);
                 return ByteChunk.copyOf(ByteBuffer.wrap(bytes,Math.toIntExact(offset),length).slice().asReadOnlyBuffer());
             }
-            public void close() { closedBeforeNative|=FaultInjectingSleighFactory.liveNative()!=0;closes.incrementAndGet(); }
+            public void close() { closedBeforeNative|=FaultInjectingSleighFactory.liveOwners()!=0;closes.incrementAndGet(); }
         };};
     }
     private static byte[] image(int size,int... words) {

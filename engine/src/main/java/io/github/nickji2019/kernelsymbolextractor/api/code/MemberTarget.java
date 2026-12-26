@@ -7,7 +7,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import java.util.List;
 
 /** C member identity declared by the rule author, independent of execution/provider choice. */
-public record MemberTarget(String typeName, List<String> memberPath) {
+public record MemberTarget(String typeName, List<String> memberPath) implements CodeTarget {
     public MemberTarget {
         ModelSupport.requireString(typeName, "typeName");
         memberPath = ModelSupport.copyList(memberPath, "memberPath");

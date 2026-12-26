@@ -21,6 +21,7 @@ tasks.register<Test>("sleighTest") {
     description = "Exercises the production SLEIGH adapter through a test-only fault decorator."
     dependsOn(filtered, tasks.named(sleigh.classesTaskName))
     testClassesDirs = sleigh.output.classesDirs
-    classpath = sleigh.output + main.output.classesDirs + files(filtered) + configurations[sleigh.runtimeClasspathConfigurationName]
+    classpath = sleigh.output + main.output.classesDirs + files(filtered) + configurations[sleigh.runtimeClasspathConfigurationName] + configurations.getByName("runtimeClasspath")
+    javaLauncher.set(project.extensions.getByType<JavaToolchainService>().launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) })
     useJUnitPlatform()
 }

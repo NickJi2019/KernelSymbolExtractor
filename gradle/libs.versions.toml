@@ -2,8 +2,10 @@
 androidGradlePlugin = "9.4.1"
 junit = "6.0.0"
 kotlin = "2.4.21"
+jackson-core = "2.23.1"
 
 [libraries]
+jackson-core = { module = "com.fasterxml.jackson.core:jackson-core", version.ref = "jackson-core" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junit" }
 

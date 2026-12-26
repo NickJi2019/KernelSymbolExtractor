@@ -25,16 +25,27 @@ public record CodeRuleObservation(CodeRule rule, Terminal terminal, boolean comp
             var proof=semanticProof.get();
             if(mapping.isEmpty() || !pcs.containsAll(proof.returnSites()) || complete!=proof.coverageClosed()
                     || proof.status()==CodeSemanticProof.Status.SATISFIED && terminal!=Terminal.MATCH
-                    || proof.status()==CodeSemanticProof.Status.REFUTED && terminal!=Terminal.NO_MATCH
+                    || proof.status()==CodeSemanticProof.Status.REFUTED
+                    && terminal!=(rule instanceof CodePredicateRule?Terminal.MATCH:Terminal.NO_MATCH)
                     || proof.status()==CodeSemanticProof.Status.UNKNOWN && terminal!=Terminal.INCOMPLETE && terminal!=Terminal.FAILED) invalid();
-            var output=((MemberOffsetRule)rule).output();
-            Set<UInt64> values=new LinkedHashSet<>();
-            for(var witness:proof.witnesses()) {
-                if(!pcs.containsAll(witness.physicalSites()) || !witness.offsetBindings().containsKey(output)) invalid();
-                values.add(witness.offsetBindings().get(output));
+            if(rule instanceof MemberOffsetRule member) {
+                Set<UInt64> values=new LinkedHashSet<>();
+                for(var witness:proof.witnesses()) {
+                    if(!pcs.containsAll(witness.physicalSites()) || witness.predicateValue().isPresent()
+                            || !witness.offsetBindings().containsKey(member.output())) invalid();
+                    values.add(witness.offsetBindings().get(member.output()));
+                }
+                Optional<UInt64> projected=values.size()==1?Optional.of(values.iterator().next()):Optional.empty();
+                if(!proof.byteOffset().equals(projected)) invalid();
+            } else {
+                if(proof.byteOffset().isPresent()) invalid();
+                if(proof.status()==CodeSemanticProof.Status.REFUTED
+                        && (proof.witnesses().isEmpty() || instructions.isEmpty() || proof.obligations().isEmpty())) invalid();
+                for(var witness:proof.witnesses()) {
+                    if(!pcs.containsAll(witness.physicalSites()) || witness.predicateValue().isEmpty()) invalid();
+                    if(!witness.predicateValue().get() && (!complete || !witness.physicalSites().containsAll(pcs))) invalid();
+                }
             }
-            Optional<UInt64> projected=values.size()==1?Optional.of(values.iterator().next()):Optional.empty();
-            if(!proof.byteOffset().equals(projected)) invalid();
         } else if(terminal==Terminal.MATCH || terminal==Terminal.NO_MATCH) invalid();
     }
     private static void invalid() {
