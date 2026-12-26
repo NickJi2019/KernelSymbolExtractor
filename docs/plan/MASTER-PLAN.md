@@ -8,8 +8,8 @@
 |---|---|
 | Java SLEIGH、统一AST／DSL、predicate | 已实现并完成适用本地门；见下方J2、P1记录及[规则指南](../guides/code-rules_ZH.md) |
 | 请求／报告JSON、CLI、自动输出选择 | 已完成；见C1／C2及[CLI指南](../guides/cli_ZH.md) |
-| 1.0.0发布收尾 | 未发布；远端CI未运行，实际签名／上传尚待执行。T1已删除自定义验签门并接入CLI标准测试；旧工具失败保留为历史，不据删除检查标PASS |
-| 当前实施 | T9 builtin 入口与 CLI 开关保留，目录为空；Android 5.10 ARM64 三规则仅留 samples，相关 39 项通过，未发布。 |
+| 1.0.0发布收尾 | 两库已发布；T14 已按原 d463c44 补齐 GitHub Release 和四附件，未重复 Maven 上传。 |
+| 当前实施 | 1.0.0 Release 恢复完成；builtin 为空，三规则仅留 samples。发布身份和四附件见 T14。 |
 
 整理沿革 T1-20261226-01：用户要求“先代码和文档整理”。按M级文档结构整理、S级机械代码排版实施：范围为CLI生产Java、输出投影与独立性分组Java、双语CONTRIBUTING／模块边界／发布及规则指南、工程规范和本计划。动机是新增代码密集语句不易阅读，旧两模块／无SDK／0.1.0本地consumer说明与实现不符，历史R1暂停容易误读。沿既有文档规范的读者路径分工：CONTRIBUTING拥有构建和验证导航，模块边界拥有结构图，规则／CLI指南拥有使用合同，计划拥有状态与实际证据；只复用既有机制，不新增库或抽象。代码仅格式化，不优化imports或重写算法；验证Java token一致、diff与内部链接，语义token有差异即先定位。发布、签名修复、CI改动、新规则和独立审查不在本批；不自动commit或push。
 
@@ -18,6 +18,21 @@
 整理纠正 T1-GRADLE-01：用户指出新增Gradle存在大量不必要验证并要求删除，立即暂停排版，取代T1“构建任务不变”的范围限制。删除code-consumer-verification.gradle.kts的手写publication staging／manifest重复哈希／GPG再验签／嵌套Gradle空缓存包装，删除android-consumer-runtime.gradle.kts的自建AVD流程，删除CLI固定依赖重复扫描、普通打包前runtime反射／jdeps扫描及sample重复manifest检查。标准maven-publish拥有本地Consumer仓库输出，Gradle signing拥有签名，consumer直接用标准test／assembleRelease／connectedReleaseAndroidTest；不增加第二层包装，不改变坐标、版本、签名身份和实际测试。沿既有Gradle插件机制收敛owner，保留固定SLEIGH输入、适配锚点、许可、运行时边界和外置clean保护。旧verifySignedReleaseArtifacts失败记录保留为历史，不再作为已删除工具的发布阻断；实际签名及远端发布仍须成功，不能由删除检查得出PASS。同步workflow与双语维护者入口；只验证受影响配置、任务图和标准本地产物／consumer路径，不重复设备全量测试，不发布。
 
 整理纠正 T2-VENDOR-01：用户删除SLEIGH相关和engine／android／cli构建脚本，要求先思考直接引入源码，取代T1继续构建／文档收尾入口。保留已暂存删除和其它改动，停止后续consumer任务；删除前T1组合构建已退出0，不代表删除后的工作树可构建。当前仅评估固定Java runtime源码纳入KSE内部源目录、源码层消除宿主依赖、标准Java17编译及固定SLA资源；尚未批准或实施导入。官方独立库[提议3652](https://github.com/NationalSecurityAgency/ghidra/issues/3652)仍为Future，[SoftwareModeling构建](https://github.com/NationalSecurityAgency/ghidra/blob/master/Ghidra/Framework/SoftwareModeling/build.gradle)带Project／Graph依赖。已有固定源码清单186文件、37614行，是调查起点而非独立编译闭包。缓存官方AARCH64.sla为495266 bytes／SHA256 `7d48076e27f5cd81d24be3dbbf21ea2e5cc3b84f9559e03e6446908d19f804c5`，不同于旧已验证资源495279 bytes／`4413de530fd253a480416a1e10a7b503dcc868fbfdff6a7a6f42035d306486df`；不得静默互换或移用旧语义PASS。
+
+## T14 · 补齐原提交的 1.0.0 GitHub Release（已完成）
+
+T14-APPROVAL-01：用户明确授权按原发布提交 d463c443c19e5adc32ceef719c8a9aecb54af452 补 GitHub Release、上传四附件；禁止重复 Maven 上传或新增流程。Central 两库 1.0.0 已公开可下载，JAR／AAR 直接下载原始发布 bytes 并与仓库 checksum 对应。CLI ZIP 使用 detached release worktree 的原提交，仅执行 :cli:distZip :cli-android:distZip，exit0；无测试或 Maven task。Release notes 明示 CLI 重新构建，不宣称与原 CI 临时 ZIP 字节相同。
+
+实际 Release：https://github.com/NickJi2019/KernelSymbolExtractor/releases/tag/v1.0.0 ，正式 published、非 draft／prerelease；v1.0.0 tag 指向原 d463c44。四附件 state=uploaded，GitHub 返回的 SHA256：
+
+| 附件 | SHA256 |
+|---|---|
+| kernel-symbol-extractor-1.0.0.jar | da430a0e09d52f6b3d18eca282412ca86ec2cc15e44f59d2aa72386dddec52d5 |
+| kernel-symbol-extractor-android-1.0.0.aar | 683a32e10216bdff60a2c3fd643ac6b4f41ad51ee5aeeed10027a7056fa39c29 |
+| kse-1.0.0.zip | dec869879791f2e1b40cae0ee40a67837c9dda33957fc34c9cd5c1f4ffb133e1 |
+| kse-android-1.0.0.zip | 4717daf13937f6407b548054cf207ededabfa67f2f18f9cf628cba176942d89d |
+
+建 tag 自动触发原提交的 push workflow 52010647667，立即取消；job 160811957325 确认在 setup-android 阶段 cancelled，Maven 上传步骤 skipped，未重复上传。恢复工作没有增加任何 workflow 或构建验证流程。Release worktree 保留于 /Users/nickji/.codex/worktrees/kse-release-1.0.0/KernelSymbolExtractor，主工作树代码未变。
 
 ## T13 · Release 403 的标签时机修正（已实施）
 
