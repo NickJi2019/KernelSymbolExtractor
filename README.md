@@ -4,15 +4,26 @@ Look up Linux kernel symbols, inspect BTF types and read device trees from Java,
 Kotlin or Android. KSE reads the bytes you supply. You can start with a saved
 text file, without a running device or a kernel build.
 
-**First release preview.** This guide covers the planned non-Code 0.1.0 API.
-The examples use local builds. Central availability has not been confirmed.
+**Development snapshot.** This checkout still contains the experimental Code
+API and native decoder modules. The planned 0.1.0 release excludes those
+features. The instructions below use a local snapshot. They do not assume
+that a release is available on Maven Central.
 
 ## Consumer requirements
 
-Use Java 17 or newer. Choose one dependency in your module's Gradle Kotlin
-build file. The examples assume you have staged the snapshot locally. From the KSE
-checkout, run `./gradlew publishAllPublicationsToStagingRepository` to
-generate the repository under `build/staging-deploy`.
+Use Java 17 or newer. If you have a staged repository, skip the source build.
+Otherwise, from the KSE checkout with JDK 21 and Android SDK 37 configured,
+stage only the main library for the Java tutorial.
+
+```sh
+./gradlew :engine:publishAllPublicationsToStagingRepository
+```
+
+For Android, also stage `:android:publishAllPublicationsToStagingRepository`
+with NDK 30.0.16248370 and CMake 3.22.1 installed. The [full build](CONTRIBUTING.md) also
+builds a macOS arm64 decoder. Java consumers can skip that step.
+
+Add the following dependency in your application's `build.gradle.kts`.
 
 ```kotlin
 dependencies {
@@ -38,6 +49,19 @@ dependencyResolutionManagement {
     }
 }
 ```
+
+## Try the included examples
+
+After staging the corresponding artifacts, run these from the checkout.
+
+```sh
+./gradlew -q -p samples/first-symbol/java run
+./gradlew -p samples/first-symbol/android assembleDebug
+```
+
+The Java example prints `0x1020`. The Android command builds a debug APK.
+[Install and open the sample](docs/tutorials/android.md#run-the-bundled-app)
+to see the same result.
 
 ## Direct extraction
 
@@ -70,8 +94,8 @@ A candidate may be present even when the answer is incomplete or disputed.
 | System.map or saved kallsyms | Symbol addresses | [Choose an address space](docs/reference/inputs.md#symbol-text) |
 | A BTF snapshot | Type sizes, member offsets or layouts | [Query several facts](docs/guides/reading-results.md#query-several-facts) |
 | boot.img, an ARM64 Image or ELF vmlinux | Embedded symbols or BTF, when present | [Image contents](docs/reference/inputs.md#kernel-images) |
-| An Image and matching layout and symbol information | Initialized data | [Supply a mapping](docs/guides/prepared-resources.md#supply-initialized-object-mappings) |
-| DTB, DTBO, vendor_boot or ELF containing FDT | Nodes and properties | [Select a tree](docs/guides/prepared-resources.md#prepare-and-scan-device-trees) |
+| An Image and matching layout and symbol information | Initialized data | [Supply a mapping](docs/guides/initialized-data.md) |
+| DTB, DTBO, vendor_boot or ELF containing FDT | Nodes and properties | [Select a tree](docs/guides/device-trees.md) |
 | A selected firmware tree | A named memory region | [Physical layout](docs/reference/physical-layout.md) |
 
 ## Prepared resources

@@ -4,6 +4,24 @@ Use the [Android dependency](../../README.md#consumer-requirements). This
 example reads a small app asset and displays a static address. It needs no
 device kernel access or storage permission.
 
+## Run the bundled app
+
+Stage both the main and Android artifacts as described in the
+[setup instructions](../../README.md#consumer-requirements). From the
+repository root, build the [sample app](../../samples/first-symbol/android).
+
+```sh
+./gradlew -p samples/first-symbol/android assembleDebug
+```
+
+With one arm64 Android device (API 31 or later) connected, run
+`./gradlew -p samples/first-symbol/android installDebug` and open **First Symbol**.
+The activity should display `0x1020`. The example shares its
+[lookup class](../../samples/first-symbol/common/example/FirstSymbol.java)
+and [input](../../samples/first-symbol/shared/System.map) with the Java sample.
+
+## Add the lookup to an existing activity
+
 1. Copy the two lines from [the Java example](first-symbol.md) into
    `app/src/main/assets/System.map`.
 2. Put `FirstSymbol.java` from that example in the same package as your
@@ -27,6 +45,10 @@ void showSymbol(java.util.concurrent.Executor worker, android.widget.TextView vi
             var source = FirstSymbol.snapshot(out.toByteArray());
             String answer = FirstSymbol.lookup(source, "example_start");
             view.post(() -> view.setText(answer));
+        } catch (io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionCancelledException cancelled) {
+            return;
+        } catch (io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionException error) {
+            view.post(() -> view.setText("Symbol analysis failed"));
         } catch (java.io.IOException error) {
             view.post(() -> view.setText("Cannot read System.map"));
         }

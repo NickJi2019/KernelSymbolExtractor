@@ -26,6 +26,15 @@ and records disagreements. Applications decide whether to use and store a
 result. Keep format parsing in the relevant provider and share container
 handling through resource preparation.
 
+## Source tree in this snapshot
+
+Both `:android` and `:jvm` depend on `:engine`. The main JAR contains the
+public Java types and Kotlin implementation. Keep platform loading and
+packaging in the respective wrappers. Both wrappers use native sources
+under `decoder-shared/`, which is a source directory, not a Gradle project.
+The JVM wrapper is needed for the experimental desktop decoder only.
+See [platform build requirements](../../CONTRIBUTING.md#platform-builds-in-this-checkout).
+
 Direct extraction manages temporary resources. Callers who explicitly prepare
 resources own their lifetime. [Examples](../guides/prepared-resources.md) show
 where to close them.

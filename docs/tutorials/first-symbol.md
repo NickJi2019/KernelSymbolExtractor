@@ -1,5 +1,17 @@
 # Read your first symbol
 
+## Run the bundled example
+
+After [staging the main library](../../README.md#consumer-requirements), run
+this command from the repository root. The [Java project](../../samples/first-symbol/java)
+loads the bundled file and prints `0x1020`.
+
+```sh
+./gradlew -q -p samples/first-symbol/java run
+```
+
+## Add the lookup to your own project
+
 Start with a Java 17 project that has the [main dependency](../../README.md#consumer-requirements).
 This example uses invented symbols and a small, local text file.
 
@@ -61,7 +73,20 @@ public class FirstSymbol {
 }
 ```
 
-Run `FirstSymbol.main` with the directory containing `System.map` as the
+For a standalone Gradle project, use the repositories from the
+[setup instructions](../../README.md#consumer-requirements) in
+`settings.gradle.kts`. Put the Java file under `src/main/java/` and
+`System.map` beside this `build.gradle.kts`.
+
+```kotlin
+plugins { application }
+dependencies {
+    implementation("io.github.nickji2019:kernel-symbol-extractor:0.1.0-SNAPSHOT")
+}
+application { mainClass.set("FirstSymbol") }
+```
+
+Run `./gradlew -q run` with the application's wrapper, or run `FirstSymbol.main` with the directory containing `System.map` as the
 working directory. Expect `0x1020`, the static virtual address in the second
 row. The first `value()` unwraps the candidate into a typed address.
 The second gives its unsigned number. Change the name to `example_missing`
@@ -79,3 +104,63 @@ of copying the whole file. Read the full requested range or throw
 available for as long as your application needs it.
 
 Next, [query several facts and inspect conflicts](../guides/reading-results.md).
+
+## Read a large file without copying it
+
+Add this method to `FirstSymbol`. Replace the two statements in `main` with
+`System.out.println(lookup(file(Path.of("System.map")), "example_start"));`.
+Use a private, immutable copy of the input on disk. Opening a channel fixes
+neither the file contents nor the path across leases.
+
+```java
+static ArtifactSource file(Path path) {
+    return () -> {
+        var channel = java.nio.channels.FileChannel.open(path);
+        final long size;
+        try {
+            size = channel.size();
+        } catch (IOException failure) {
+            try { channel.close(); } catch (IOException close) { failure.addSuppressed(close); }
+            throw failure;
+        }
+        return new ArtifactSource.ReadLease() {
+            public long size() { return size; }
+
+            public ByteChunk readFully(long offset, int length) throws IOException {
+                if (offset < 0 || length < 1 || length > ByteChunk.MAX_BYTES
+                        || offset > size - length) {
+                    throw new IOException("Invalid read range");
+                }
+                var buffer = ByteBuffer.allocate(length);
+                while (buffer.hasRemaining()) {
+                    if (channel.read(buffer, offset + buffer.position()) <= 0) {
+                        throw new IOException("Incomplete file read");
+                    }
+                }
+                return ByteChunk.copyOf(buffer.flip().asReadOnlyBuffer());
+            }
+
+            public void close() throws IOException { channel.close(); }
+        };
+    };
+}
+```
+
+## See a conflict
+
+Replace the body of `main` with the following. The second snapshot deliberately
+disagrees with the first. Expect `CONFLICT` followed by two addresses in
+unspecified order. Preserve both for diagnosis.
+
+```java
+var first = snapshot(Files.readAllBytes(Path.of("System.map")));
+var second = snapshot("0000000000001030 T example_start\n"
+        .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+var query = FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
+var result = KernelExtractors.extract(java.util.List.of(
+        KernelSource.systemMap(first), KernelSource.systemMap(second)), query).result(query);
+System.out.println(result.state());
+for (var candidate : result.candidates()) {
+    System.out.println("0x" + Long.toUnsignedString(candidate.value().value().toBits(), 16));
+}
+```

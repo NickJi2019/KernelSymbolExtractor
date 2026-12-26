@@ -29,14 +29,14 @@ A recognized image can lack either table. A standalone BTF snapshot is
 different from the ELF file sometimes also named vmlinux. Supply the BTF
 target for the kernel that produced the bytes.
 
-For initialized data, [supply the Image mapping](../guides/prepared-resources.md#supply-initialized-object-mappings).
+For initialized data, [supply the Image mapping](../guides/initialized-data.md).
 A virtual address cannot be used directly as a byte index.
 
 ## Device trees
 
 Use `rawFdt` for a single blob, `vendorBoot` for a vendor boot container,
 `dtbo` for an overlay table and `elfWithDeviceTrees` for embedded trees.
-[Select the base and overlays](../guides/prepared-resources.md#prepare-and-scan-device-trees)
+[Select the base and overlays](../guides/device-trees.md)
 in the order intended for the device. A container can hold several choices.
 
 A [named physical region](physical-layout.md) describes a firmware declaration.

@@ -44,7 +44,7 @@ flowchart LR
 
 ## 4. Maven 与版本
 
-- 首发坐标以[构建配置](../../build.gradle.kts) 为准。发布集使用同一 release version 和 build identity。Android 调用者直接声明 Android facade，由它传递同版本 API 与 engine。只处理 Java 对象的调用者可直接引用 API JAR。
+- 首发坐标以[构建配置](../../build.gradle.kts) 为准。发布集使用同一 release version 和 build identity。Android 调用者直接声明 Android facade，由它传递同版本 API 与 engine。Java 调用者可直接引用包含公开 API 的主库 JAR。
 - `groupId`、SCM、developer/copyright identity 必须来自真实发布账号；示例值只能留在计划的待裁定项。
 - 同一 release version 不可变。任何 byte、POM、metadata、notice 或 transitive graph 变化都必须升版本。
 - Maven release/build identity标识生成report的库版本；request/report是进程内Java对象，不带公开revision或摘要，不定义wire或canonical bytes。不兼容API变更由Maven版本和release notes说明。report保留完整request与外层、各provider的producer coordinate/version；解析预算为库内部实现约束，不作为report字段。不同来源是否同核由caller保证，库不作来源身份核对。caller自有serialization／持久化真实性由caller验证。

@@ -23,7 +23,7 @@ uses checked unsigned arithmetic for its exclusive end.
 The evidence method identifies a firmware declaration. Candidate evidence
 points to the complete matching text row and its source provenance. The result's
 `supportingFacts()` contains the typed `DeviceTreeProperty` result for the
-property used by the provider, including its exact bytes and F1 source evidence.
+property used by the provider, including its exact bytes and device-tree source evidence.
 Callers should retain the report and inspect the fact state, `complete` flag,
 all candidates, attempts, diagnostics, evidence method, source and location.
 Equal rows can share one value candidate while retaining separate row evidence;
@@ -44,7 +44,12 @@ device's memory layout. The library does not select a winner or interpret
 results under a caller-owned schema. A caller that uses a unique usable load or
 offset candidate must make that decision and retain the report evidence.
 
-## Blocking caller shape
+## Select the matching tree
+
+Supply the file offset and total size as `UInt64` values from your selected
+ELF tree. Use the same source object throughout. If you do not know the
+coordinates yet, inspect each prepared blob's origin and size before
+choosing a tree. An empty or ambiguous match stops this example.
 
 ```java
 KernelInput.ElfWithDeviceTrees input = (KernelInput.ElfWithDeviceTrees)
@@ -58,7 +63,17 @@ FactQuery.KernelPhysicalOffset offset = FactQuery.kernelPhysicalOffset(view);
 PreparationOutcome preparation = KernelResources.prepare(KernelSource.elfWithDeviceTrees(source));
 if (preparation instanceof PreparationOutcome.Ready ready) {
     try (PreparedResources owner = ready.resources()) {
-        FdtBlob blob = (FdtBlob) owner.resources().get(0);
+        var matches = owner.resources().stream()
+                .filter(FdtBlob.class::isInstance)
+                .map(FdtBlob.class::cast)
+                .filter(b -> b.origin().root() == source)
+                .filter(b -> b.origin().sourceOffset().equals(childOffset))
+                .filter(b -> b.size() == childTotalSize.toBits())
+                .toList();
+        if (matches.size() != 1) {
+            throw new IllegalArgumentException("Expected one matching ELF tree");
+        }
+        FdtBlob blob = matches.get(0);
         var outcome = KernelExtractors.analyzer().analyzePrepared(
             AnalysisRequest.of(region, load, offset), List.of(), java.util.Map.of(),
             java.util.Map.of(child, blob), List.of());

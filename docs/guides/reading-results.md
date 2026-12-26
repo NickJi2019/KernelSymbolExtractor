@@ -3,6 +3,19 @@
 Keep the query you passed to `extract`. Use `report.result(query)` to
 retrieve its typed answer. Test `usable()` separately for each query.
 
+## Did the call return a report?
+
+| Entry point | Outcome | What to do |
+|---|---|---|
+| Direct `extract` | `ModelConstructionException` during argument validation | Correct the request, for example an empty query list. |
+| Direct `extract` | `KernelExtractionCancelledException` | Stop the operation. An already interrupted thread can take this path. |
+| Direct `extract` | `KernelExtractionException` | Inspect the phase and failure details. Cleanup failure takes priority and can carry an earlier failure as a suppressed exception. |
+| `analyzePrepared` | `Rejected`, `Failed` or `Cancelled` | Handle the terminal outcome without reading a report. Close the resources you prepared even on cancellation. |
+| Direct return or analyzer `Completed` | Report available | Check each query separately using the table below. |
+
+An input read failure can appear in a report. Catching exceptions alone will
+miss these failures. Conversely, a direct call that throws has no report.
+
 ## Query several facts
 
 This method body assumes `btf` is an AArch64 little-endian BTF snapshot

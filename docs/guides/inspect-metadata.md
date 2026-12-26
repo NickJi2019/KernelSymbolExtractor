@@ -1,0 +1,76 @@
+# Inspect metadata before querying it
+
+Choose the section for your input. The examples take an `ArtifactSource`
+and inspect a bounded view. They show the ready path. Handle other
+[preparation outcomes](prepared-resources.md#who-closes-what) in your caller.
+
+## Check a standalone BTF header
+
+Use `btfSource` for a raw AArch64 little-endian table. For a sysfs snapshot
+use `KernelSource.sysfsBtf` with the same target. Select a `BtfTable` for
+prepared analysis. A conversion result from `KernelBtfConversions` is a
+different type and cannot be passed to `KernelExtractors.btf()`.
+
+```java
+PreparationOutcome outcome = KernelResources.prepare(
+    KernelSource.rawBtf(btfSource, BtfTarget.AARCH64_LE));
+if (outcome instanceof PreparationOutcome.Ready ready) {
+    try (PreparedResources prepared = ready.resources()) {
+        BtfTable table = prepared.resources().stream()
+                .filter(BtfTable.class::isInstance).map(BtfTable.class::cast)
+                .findFirst().orElse(null);
+        if (table == null) {
+            // Inspect prepared.attempts(); Ready may contain no matching resource.
+            return;
+        }
+        ByteChunk header = table.readFully(0, 24);
+    }
+}
+```
+
+## Preview a symbol file
+
+Use `systemMapSource` for the [tutorial file](../tutorials/first-symbol.md).
+For other formats, [choose the correct source](../reference/inputs.md#symbol-text).
+The prefix can end in the middle of a record. Preparation checks the first
+complete record only. Run a symbol query to inspect the rest.
+
+```java
+PreparationOutcome symbols = KernelResources.prepare(
+    KernelSource.systemMap(systemMapSource));
+if (symbols instanceof PreparationOutcome.Ready ready) {
+    try (PreparedResources prepared = ready.resources()) {
+        SymbolText text = prepared.resources().stream()
+                .filter(SymbolText.class::isInstance).map(SymbolText.class::cast)
+                .findFirst().orElse(null);
+        if (text == null) {
+            // Inspect prepared.attempts(); Ready may contain no matching resource.
+            return;
+        }
+        int length = (int) Math.min(64L, text.size());
+        if (length > 0) {
+            ByteChunk prefix = text.readFully(0, length);
+        }
+    }
+}
+```
+
+## Find symbol sections in vmlinux
+
+Supply the ELF as `vmlinux`. Each symbol table exposes its section index and
+address space. Keep the owner open if you use BTF or data sections alongside it.
+
+```java
+PreparationOutcome outcome = KernelResources.prepare(KernelSource.elfVmlinux(vmlinux));
+if (outcome instanceof PreparationOutcome.Ready ready) {
+    try (PreparedResources prepared = ready.resources()) {
+        for (KernelResource resource : prepared.resources()) {
+            if (resource instanceof ElfSymbolTable symbols) {
+                System.out.println(symbols.sectionName());
+                int sectionIndex = symbols.sectionIndex();
+                AddressSpace space = symbols.addressSpace(); // STATIC_VIRTUAL
+            }
+        }
+    }
+}
+```
