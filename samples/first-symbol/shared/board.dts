@@ -1,0 +1,31 @@
+/dts-v1/;
+
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+    compatible = "example,board";
+    model = "Example Board";
+
+    memory@1000 {
+        device_type = "memory";
+        reg = <0x1000 0x4000>;
+    };
+
+    reserved-memory {
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges;
+
+        pool@1000 {
+            reg = <0x1000 0x200>;
+        };
+    };
+
+    sw {
+        uefi {
+            uefiplat {
+                payload = "[MemoryMap]\n0x2000, 0x100, \"DemoPool\", A, B, C, D, E\n";
+            };
+        };
+    };
+};

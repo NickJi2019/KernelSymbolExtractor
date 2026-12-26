@@ -1,5 +1,11 @@
 # Inspect metadata before querying it
 
+**English** · [简体中文](inspect-metadata_ZH.md)
+
+[Documentation home](../README.md) · [API entry points](../reference/api.md)
+
+To extract values immediately, use the [runnable examples](../tutorials/extraction.md).
+
 Choose the section for your input. The examples take an `ArtifactSource`
 and inspect a bounded view. They show the ready path. Handle other
 [preparation outcomes](prepared-resources.md#who-closes-what) in your caller.

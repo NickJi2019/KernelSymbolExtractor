@@ -1,5 +1,15 @@
 # Map an Image for initialized data
 
+**English** · [简体中文](initialized-data_ZH.md)
+
+[Documentation home](../README.md) · [API entry points](../reference/api.md)
+
+Start with the [runnable boot image and System.map example](../tutorials/extraction.md#initialized-data).
+It reads `sample_default.counter` and prints `90`. The variant below uses a
+single Image that must contain both the BTF layout and the symbol table.
+
+## Use an Image with embedded symbols
+
 See [ImageQueries.java](../../samples/first-symbol/common/example/ImageQueries.java) for the complete `inspectObject`
 method.
 Inside the [open Image owner](reuse-image.md), immediately after selecting

@@ -1,28 +1,48 @@
 # Kernel Symbol Extractor documentation
 
-## Start here
+**English** · [简体中文](README_ZH.md)
 
-- [Install the library](../README.md#installation)
-- [Java: read a symbol from a two-line file](tutorials/first-symbol.md)
-- [Android: read the same file from assets](tutorials/android.md)
-- [How a source becomes a result](explanation/extraction-model.md)
+KSE answers questions about kernel metadata supplied by your application.
+Start with one symbol lookup, then reuse the same source/query/report model
+for BTF types, initialized data, device trees and physical layout.
+These pages cover [version 0.1.0](release-notes/0.1.0.md) on Maven Central.
 
-## Work with your data
+## Get started
 
-- [Choose an input and address space](reference/inputs.md)
-- [Query several facts, inspect candidates and diagnose missing answers](guides/reading-results.md)
-- [Understand evidence levels and verification policies](reference/evidence-and-verification.md)
-- [Decide when to prepare resources](guides/prepared-resources.md)
-- [Run two requests over one boot image](guides/reuse-image.md)
-- [Inspect BTF, symbol text or ELF sections](guides/inspect-metadata.md)
-- [Select a device tree and read properties](guides/device-trees.md)
-- [Map an Image for initialized data](guides/initialized-data.md)
-- [Read a firmware memory region](reference/physical-layout.md)
+1. [Install the JVM or Android dependency](guides/installation.md).
+2. [Run a Java lookup](tutorials/first-symbol.md) or [display the same result in Android](tutorials/android.md).
+3. [Run all five extraction examples](tutorials/extraction.md) with the supplied files.
+4. [Interpret candidates, failures and conflicts](guides/reading-results.md).
 
-## Maintain the library
+## Start with your file
 
-- [Build and test a change](../CONTRIBUTING.md)
-- [How the modules fit together](reference/module-boundaries.md)
-- [Release notes](release-notes/unreleased-0.x.md)
-- [Current work](plan/MASTER-PLAN.md)
-- [Engineering practices](development/engineering-standards.md)
+| Input | Complete example | Further reading |
+|---|---|---|
+| `System.map` | [Look up symbols](tutorials/extraction.md#symbols) | [Address spaces](reference/inputs.md#symbol-text) |
+| Raw BTF | [Inspect a type and enum](tutorials/extraction.md#btf-types) | [Preview the header](guides/inspect-metadata.md#check-a-standalone-btf-header) |
+| `boot.img` | [Query symbols and types together](tutorials/extraction.md#boot-image) | [Reuse a prepared Image](guides/reuse-image.md) |
+| Boot image and symbol map | [Read an object's integer member](tutorials/extraction.md#initialized-data) | [Image mapping](guides/initialized-data.md) |
+| DTB | [Read properties and memory](tutorials/extraction.md#device-tree) | [Containers and overlays](guides/device-trees.md) |
+| DTB with a firmware memory map | [Read a named region](tutorials/extraction.md#physical-layout) | [Evidence limits](reference/physical-layout.md#evidence-limits) |
+
+[Scan records as they arrive](tutorials/extraction.md#streaming-scans) or
+[learn how sources, providers and reports fit together](explanation/extraction-model.md).
+
+For other inputs, [check format support](reference/inputs.md),
+[inspect metadata](guides/inspect-metadata.md) or
+[prepare and reuse resources](guides/prepared-resources.md).
+
+## Look up a contract
+
+- [API entry points](reference/api.md): which class to use and where to find its API documentation.
+- [Input support](reference/inputs.md): source families, compression and format boundaries.
+- [Evidence and verification](reference/evidence-and-verification.md): what agreement and evidence levels mean.
+- [Physical layout](reference/physical-layout.md): region queries and limits of firmware evidence.
+- [Android compatibility](tutorials/android.md#android-compatibility): compile SDK, Java APIs and sample baseline.
+- [Release notes](release-notes/0.1.0.md): version scope and compatibility changes.
+
+## Develop KSE
+
+[CONTRIBUTING](../CONTRIBUTING.md) is the maintainer entry point for builds,
+tests, module boundaries, publishing and engineering practices. Internal plans
+and historical research are linked there; callers do not need them to use the library.

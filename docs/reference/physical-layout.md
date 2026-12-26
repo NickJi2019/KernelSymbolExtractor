@@ -1,5 +1,12 @@
 # PhysicalLayout API reference
 
+**English** · [简体中文](physical-layout_ZH.md)
+
+[Documentation home](../README.md) · [API entry points](../reference/api.md)
+
+Run the [complete physical region example](../tutorials/extraction.md#physical-layout)
+with the bundled DTB before adapting the ELF selection below.
+
 ## Scope
 
 `FactQuery.physicalRegion(view, label)`,

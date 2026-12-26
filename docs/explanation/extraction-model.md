@@ -1,5 +1,9 @@
 # How a source becomes a result
 
+**English** · [简体中文](extraction-model_ZH.md)
+
+[Documentation home](../README.md) · [API entry points](../reference/api.md)
+
 Imagine you want the size of a type in a kernel image. You know which
 file to read and what question to ask. The same file might contain a symbol
 table and type metadata, or neither.

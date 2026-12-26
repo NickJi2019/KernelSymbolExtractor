@@ -1,6 +1,10 @@
 # Look up a symbol on Android
 
-Use the [Android dependency](../../README.md#installation). This
+**English** · [简体中文](android_ZH.md)
+
+[Documentation home](../README.md) · [API entry points](../reference/api.md)
+
+Use the [Android dependency](../guides/installation.md). This
 example reads a small app asset and displays a static address. It needs no
 device kernel access or storage permission.
 
@@ -18,9 +22,9 @@ device or emulator regardless of the architecture of the kernel file.
 
 ## Run the bundled app
 
-Install both the main and Android artifacts as described in the
-[README](../../README.md#use-a-local-build). From the repository root, build
-the [sample app](../../samples/first-symbol/android).
+With JDK 21 and Android SDK Platform 37 installed, build the
+[sample app](../../samples/first-symbol/android) from the repository root.
+It resolves the Android AAR and its engine dependency from Maven Central.
 
 ```sh
 ./gradlew -p samples/first-symbol/android assembleDebug
@@ -34,12 +38,11 @@ and [input](../../samples/first-symbol/shared/System.map) with the Java sample.
 
 ## Add the lookup to an existing activity
 
-1. Copy the two lines from [the Java example](first-symbol.md) into
-   `app/src/main/assets/System.map`.
-2. Put `FirstSymbol.java` from that example in the same package as your
-   activity. Add the package declaration. Copy just the methods
-   `snapshot` and `lookup` with their enclosing class and imports. Omit
-   `main`, `Files` and `Path`.
+1. Copy [System.map](../../samples/first-symbol/shared/System.map) into
+   `app/src/main/assets/`.
+2. Copy [FirstSymbol.java](../../samples/first-symbol/common/example/FirstSymbol.java)
+   into the app's Java source directory under `example/`. Import `example.FirstSymbol`
+   in the activity.
 3. Add this method to the activity. Pass an application-managed background
    executor and a text view. Invoke it once after the view is created.
 
@@ -71,3 +74,37 @@ The view should display `0x1020`. In an app with navigation, deliver the
 result through the screen's lifecycle-aware state holder so a finished
 request cannot update an obsolete view. For large images, use a stable
 random-access source instead of this in-memory adapter.
+
+## Which API should I call?
+
+The shared lookup calls `KernelExtractors.extract` from the engine. The
+Android facade exposes `AndroidKernelExtractors.analyzer()` and
+`AndroidKernelExtractors.scanDeviceTree(...)` for prepared analysis and
+tree scans. There is no `AndroidKernelExtractors.extract` overload.
+
+## Reuse the other queries
+
+The JVM and Android examples compile the same
+[Examples.java](../../samples/first-symbol/common/example/Examples.java)
+and [FirstSymbol.java](../../samples/first-symbol/common/example/FirstSymbol.java).
+The app launches the symbol lookup. To try the [BTF example](extraction.md#btf-types)
+instead, copy `Examples.java` into the same `example` package, import
+`example.Examples` and add [types.btf](../../samples/first-symbol/shared/types.btf)
+to `app/src/main/assets/`. In the worker above, open `types.btf` in place of
+`System.map`, keep the `source` assignment and replace the lookup and view
+update with the following call.
+
+```java
+Examples.types(source,
+        io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget.AARCH64_LE,
+        "sample", "counter", "Mode", "ACTIVE");
+```
+
+The shared methods print results to standard output, visible in Logcat.
+Expect `sizeof(sample) = 8` and `counter offset = 4` among the lines.
+Use the report directly to render values in your own UI. For the other
+queries, pass the corresponding `ArtifactSource` objects on the worker.
+The desktop launcher and its file paths are JVM-only. The shared code
+avoids `Path.of` and `Stream.toList` on the API 31 sample baseline.
+
+Next, [read candidates and conflicts](../guides/reading-results.md).

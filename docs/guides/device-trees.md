@@ -1,5 +1,13 @@
 # Select and scan a device tree
 
+**English** · [简体中文](device-trees_ZH.md)
+
+[Documentation home](../README.md) · [API entry points](../reference/api.md)
+
+For one DTB, start with the [runnable tree queries](../tutorials/extraction.md#device-tree)
+and [node counter](../tutorials/extraction.md#streaming-scans). Use the steps below
+when the input contains multiple trees or overlays.
+
 ## List the available trees
 
 Use `KernelSource.rawFdt` for one tree, `vendorBoot` for an ordered DTB list,
@@ -52,8 +60,9 @@ if (outcome instanceof PreparationOutcome.Ready ready) {
 }
 ```
 
-Treat sink events as provisional until completion. Discard provisional output
-on failure or cancellation. For overlays, call
+Keep sink events provisional. On completion, check provider terminals and
+source states in the [scan summary](../tutorials/extraction.md#streaming-scans)
+before using a count. Discard provisional output on failure or cancellation. For overlays, call
 `KernelExtractors.scanDeviceTree(base, orderedOverlays, sink)` with your
 selected blobs in application order. Keep every owner open until it returns.
 

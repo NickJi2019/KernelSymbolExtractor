@@ -1,5 +1,9 @@
 # Can I use this candidate?
 
+**English** · [简体中文](evidence-and-verification_ZH.md)
+
+[Documentation home](../README.md) · [API entry points](../reference/api.md)
+
 Start with `result.usable()`. It requires a complete `VALUE` result whose
 candidate satisfies the query's verification policy. A candidate's
 `evidenceLevel()` describes how it was supported. Its `policySatisfied()`

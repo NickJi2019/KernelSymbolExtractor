@@ -1,18 +1,27 @@
 # Kernel Symbol Extractor 文档规范
 
-## 1. 类型与位置
+## 1. 读者路径与内容归属
 
-| 类型             | 目的                                                  | 位置                                       |
-|------------------|-------------------------------------------------------|--------------------------------------------|
-| README／快速开始 | 让 consumer 完成一次依赖与调用，并按任务导航          | `README.md`                                |
-| 操作指南         | 准备／复用资源等具体 caller 任务                      | `docs/guides/`                             |
-| API／格式参考    | request、report、limits、版本、错误语义和现行模块边界 | `docs/reference/`、生成 API docs           |
-| 解释／ADR        | 为什么选择某架构或依赖                                | `docs/analysis/adr/`                       |
-| L 级计划         | 实现前的目标、范围、门和进度                          | `docs/plan/`，由 `MASTER-PLAN.md` 唯一索引 |
-| 发布说明         | 每个不可变版本的行为、兼容与已知限制                  | GitHub release + repository release notes  |
-| 原始验证记录     | 真实 image/device 的可重放条件与结果                  | `docs/analysis/gates/`                     |
+文档组织以 [SQLAlchemy 的文档首页](https://docs.sqlalchemy.org/en/20/)
+和 [Unified Tutorial](https://docs.sqlalchemy.org/en/20/tutorial/index.html) 为具体参考：
+统一入门路径，按用户任务查找指南，参考文档负责精确合同，版本变化单独呈现。
+沿用 Diátaxis 的教程／指南／参考／解释分类，不复制数据库领域结构或引入网站构建系统。
 
-同一内容只定义一处，其余链接。迁移时旧路径只留日期、原因和新权威入口，不复制计划正文。
+| 入口／目录 | 唯一职责 |
+|---|---|
+| `README.md` | 项目用途、简短调用、进入文档；不承载维护者发布流程 |
+| `docs/README.md` | 调用者的统一导航：入门顺序、任务索引、参考入口 |
+| `docs/tutorials/` | 完整可运行的第一次调用与预期结果 |
+| `docs/guides/` | 安装、结果读取、资源复用等具体任务 |
+| `docs/reference/` | API 索引、支持范围、输入和证据合同；方法签名以 Javadoc 为准 |
+| `docs/explanation/` | 来源到结果的概念及设计原因 |
+| `CONTRIBUTING.md` | 维护者入口：构建、测试、贡献流程及发布文档链接 |
+| `docs/development/` | 内部模块边界、发布操作和工程规范 |
+| `docs/release-notes/` | 版本内容、兼容性及已知限制 |
+| `docs/plan/`、`docs/analysis/` | 当前计划与历史研究，不混入调用者入门路径 |
+
+同一操作只写一处，其余链接。教程和指南保留回到文档首页及 API 索引的导航。
+仅导航的页面不复制实现合同；不为分类而建立大量只有一个文件的目录。
 
 ## 2. 写作
 

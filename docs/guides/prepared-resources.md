@@ -1,7 +1,11 @@
 # When to prepare resources yourself
 
-For one request, including several queries over one input, use
-[direct extraction](../../README.md#quick-start). It closes its own views.
+**English** · [简体中文](prepared-resources_ZH.md)
+
+[Documentation home](../README.md) · [API entry points](../reference/api.md)
+
+For one request over symbols or BTF, use
+[direct extraction](../tutorials/extraction.md#boot-image). It closes its own views.
 
 Prepare explicitly when you need to select a child, inspect bytes or reuse
 a decoded image across calls.

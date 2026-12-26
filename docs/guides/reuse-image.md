@@ -1,5 +1,11 @@
 # Run two requests over one boot image
 
+**English** · [简体中文](reuse-image_ZH.md)
+
+[Documentation home](../README.md) · [API entry points](../reference/api.md)
+
+For a single call, use [the direct boot image example](../tutorials/extraction.md#boot-image).
+
 Use this when the second request is decided separately from the first.
 For a known batch, use [one direct request](reading-results.md#query-several-facts).
 

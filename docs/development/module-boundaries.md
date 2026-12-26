@@ -1,5 +1,7 @@
 # Module boundaries
 
+**English** · [简体中文](module-boundaries_ZH.md)
+
 The repository has two Gradle modules. `:engine` contains the Java API and
 Kotlin/JVM implementation. `:android` supplies Android-facing entry points and
 depends on `:engine`.

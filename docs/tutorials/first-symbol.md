@@ -1,19 +1,33 @@
 # Read your first symbol
 
+**English** · [简体中文](first-symbol_ZH.md)
+
+[Documentation home](../README.md) · [API entry points](../reference/api.md)
+
 ## Run the bundled example
 
-After installing the main library in your local Maven repository as shown in
-the [README](../../README.md#use-a-local-build), run
-this command from the repository root. The [Java project](../../samples/first-symbol/java)
-loads the bundled file and prints `0x1020`.
+Use JDK 21 for the repository wrapper and run this command from the
+repository root. The [Java project](../../samples/first-symbol/java)
+resolves KSE 0.1.0 from Maven Central, loads the bundled file and prints `0x1020`.
 
 ```sh
 ./gradlew -q -p samples/first-symbol/java run
 ```
 
+To use your own map, replace the file path and symbol name in this command.
+Gradle runs the sample in `samples/first-symbol/java`. Absolute paths also work.
+
+```sh
+./gradlew -q -p samples/first-symbol/java run --args='map ../shared/System.map example_start'
+```
+
 ## Add the lookup to your own project
 
-Start with a Java 17 project that has the [main dependency](../../README.md#installation).
+This standalone version includes the adapter, lookup and `main` in one file.
+It uses the default package. The repository examples put the same helper
+in package `example` and keep the launcher separate. Choose one layout.
+
+Start with a Java 17 project that has the [main dependency](../guides/installation.md).
 This example uses invented symbols and a small, local text file.
 
 Create `System.map` in your working directory with these two lines.
@@ -29,9 +43,11 @@ Save the following as `FirstSymbol.java` in your Java source directory.
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
@@ -41,7 +57,9 @@ public class FirstSymbol {
     public static ArtifactSource snapshot(byte[] input) {
         byte[] bytes = input.clone();
         return () -> new ArtifactSource.ReadLease() {
-            public long size() { return bytes.length; }
+            public long size() {
+                return bytes.length;
+            }
 
             public ByteChunk readFully(long offset, int length) throws IOException {
                 if (offset < 0 || length < 1 || length > ByteChunk.MAX_BYTES
@@ -52,7 +70,8 @@ public class FirstSymbol {
                 return ByteChunk.copyOf(window.asReadOnlyBuffer());
             }
 
-            public void close() { }
+            public void close() {
+            }
         };
     }
 
@@ -61,38 +80,71 @@ public class FirstSymbol {
         var report = KernelExtractors.extract(KernelSource.systemMap(source), query);
         var result = report.result(query);
         if (!result.usable()) {
-            return result.state() + " (complete=" + result.complete() + ")";
+            var message = new StringBuilder(explain(result));
+            for (var candidate : result.candidates()) {
+                long bits = candidate.value().value().toBits();
+                message.append("\n  candidate = 0x").append(Long.toUnsignedString(bits, 16));
+            }
+            return message.toString();
         }
         var address = result.candidates().get(0).value();
         return "0x" + Long.toUnsignedString(address.value().toBits(), 16);
     }
 
-    static void main(String[] args) throws IOException {
+    /** Explain an unusable result without guessing which candidate to trust. */
+    public static String explain(FactResult<?> result) {
+        var message = new StringBuilder()
+                .append(result.state()).append(" (complete=").append(result.complete()).append(")");
+        for (var attempt : result.attempts()) {
+            message.append("\n  ").append(attempt.state());
+            if (!"none".equals(attempt.reason().value())) {
+                message.append(" ").append(attempt.reason());
+            }
+        }
+        for (var diagnostic : result.diagnostics()) {
+            message.append("\n  diagnostic = ").append(diagnostic);
+        }
+        if (!result.candidates().isEmpty() || !result.recoveredCandidates().isEmpty()) {
+            message.append("\n  candidates = ").append(result.candidates().size())
+                    .append(", recovered = ").append(result.recoveredCandidates().size());
+        }
+        return message.toString();
+    }
+
+    public static void main(String[] args) throws IOException {
         byte[] bytes = Files.readAllBytes(Path.of("System.map"));
         System.out.println(lookup(snapshot(bytes), "example_start"));
     }
 }
 ```
 
-For a standalone Gradle project, add `mavenLocal()` to the dependency
-repositories in `settings.gradle.kts`, as shown in the
-[README](../../README.md#use-a-local-build). Put the Java file under `src/main/java/` and
-`System.map` beside this `build.gradle.kts`.
+For a standalone Gradle project, put `FirstSymbol.java` under `src/main/java/`
+and `System.map` beside this `build.gradle.kts`.
 
 ```kotlin
 plugins { application }
+repositories { mavenCentral() }
 dependencies {
     implementation("io.github.nickji2019:kernel-symbol-extractor:0.1.0")
 }
 application { mainClass.set("FirstSymbol") }
 ```
 
-Run `./gradlew -q run` with the application's wrapper, or run `FirstSymbol.main` with the directory containing
-`System.map` as the
-working directory. Expect `0x1020`, the static virtual address in the second
-row. The first `value()` unwraps the candidate into a typed address.
-The second gives its unsigned number. Change the name to `example_missing`
-to see `NO_CANDIDATE (complete=true)`.
+Run `./gradlew -q run` using the application's wrapper, or run `FirstSymbol.main`
+with the directory containing `System.map` as the working directory.
+Expect `0x1020`, the static virtual address in the second row. The first
+`value()` unwraps the candidate into a typed address. The second gives its
+unsigned number. Change only the queried name to `example_missing` to see
+the difference between an absent name and an unreadable file.
+
+```text
+NO_CANDIDATE (complete=true)
+  MISS symbol.not_found
+```
+
+If the file cannot be read, `Files.readAllBytes` throws `IOException` before
+KSE receives any input. The [file-backed adapter](#read-a-large-file-without-copying-it)
+opens the file inside KSE and can instead produce `resource.open_failed`.
 
 ## Why the adapter?
 
@@ -105,7 +157,8 @@ of copying the whole file. Read the full requested range or throw
 `IOException`. Each lease should close its own handle. Keep the source itself
 available for as long as your application needs it.
 
-Next, [query several facts and inspect conflicts](../guides/reading-results.md).
+Next, [try a boot image or another input](extraction.md) or
+[learn to handle partial results](../guides/reading-results.md).
 
 ## Read a large file without copying it
 

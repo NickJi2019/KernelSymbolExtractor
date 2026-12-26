@@ -1,15 +1,37 @@
 # KSE 首版计划
 
 首版向 Java 和 Android 调用者提供内核元数据查询。范围见
-[发布说明](../release-notes/unreleased-0.x.md)，输入条件见
+[发布说明](../release-notes/0.1.0.md)，输入条件见
 [格式参考](../reference/inputs.md)。
 
-## 发布前待确认
+## 0.1.0 发布与示例验证
 
-- 主库和 Android 包装的制品与文档一致，范围限于本计划列出的元数据查询能力。
-- 用候选制品编译和运行 Java 与 Android 示例，确认坐标和平台要求。
-- 核对签名、依赖元数据和发布状态，再更新首页安装方式。
+两个制品已可从 Maven Central 下载。用户要求安装和示例直接使用已发布版本。
+按首次阅读审查意见，补齐五类能力的[输入、调用和结果](../tutorials/extraction.md)，
+保留贡献者单独验证本地制品的路径。JVM 示例使用合成文件，Android 示例验证构建和 lint。
+第二轮初读复审后，按用户要求把示例文件和查询逻辑移到 JVM 与 Android 的共享目录。
+示例区分查询未命中、输入不可用和文件打开失败。独立 Java 工程用公开制品验证首页、
+入门和完整调用，Android 构建与 lint 覆盖共享示例源码。
+这些检查不覆盖真机运行或特定内核，发布记录见[版本说明](../release-notes/0.1.0.md)。
 
 本计划仅跟踪元数据查询首版；其它研究不属于本次发布范围。
 
 [历史索引](history.md) 保留拆分前的计划、旧接口说明和审计数据入口。
+
+## 文档入口整理（2026-12-26）
+
+按用户要求参考 SQLAlchemy 的统一教程与任务导航，整理现有首版文档。
+README 负责项目入口；docs/README 负责调用者阅读路径；CONTRIBUTING 负责维护者入口。
+安装与发布操作分别集中，模块边界归维护者文档，API 索引指向现有源码和 Javadoc。
+未改变公共 API、制品或发布状态，未将未来／历史研究混入当前使用指南。
+
+```mermaid
+flowchart TD
+    Readme[README] --> Docs[调用者文档首页]
+    Docs --> Learn[安装与第一次调用]
+    Docs --> Tasks[按任务查指南]
+    Docs --> Reference[API 与格式参考]
+    Readme --> Contribute[CONTRIBUTING]
+    Contribute --> Development[构建、模块与发布]
+    Contribute --> Plan[当前计划与历史]
+```

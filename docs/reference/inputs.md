@@ -1,5 +1,9 @@
 # Choose a source
 
+**English** · [简体中文](inputs_ZH.md)
+
+[Documentation home](../README.md) · [API entry points](../reference/api.md)
+
 Pass an [ArtifactSource](../tutorials/first-symbol.md#why-the-adapter) to a
 `KernelSource` factory. Select the factory from the source's contents.
 The same filename can refer to different formats.
@@ -14,6 +18,12 @@ The same filename can refer to different formats.
 
 A build address and a runtime address can differ. If a snapshot hides
 addresses, a symbol name alone cannot restore the missing value.
+
+Use `STATIC_VIRTUAL` for the native addresses in a build map, ELF vmlinux
+or an Image (including one inside a boot container). `TEXT_RELATIVE` asks for
+the distance from `_text` in the same source. It requires a usable, unambiguous
+nonzero base at or below the symbol. In the [example](../tutorials/extraction.md#symbols),
+`0x1020 - 0x1000 = 0x20`. That difference alone does not locate a byte in a file.
 
 ## Kernel images
 

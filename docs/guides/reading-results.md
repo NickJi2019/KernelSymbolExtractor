@@ -1,5 +1,9 @@
 # Read a report
 
+**English** · [简体中文](reading-results_ZH.md)
+
+[Documentation home](../README.md) · [API entry points](../reference/api.md)
+
 Keep the query you passed to `extract`. Use `report.result(query)` to
 retrieve its typed answer. Test `usable()` separately for each query.
 
@@ -15,6 +19,36 @@ retrieve its typed answer. Test `usable()` separately for each query.
 
 An input read failure can appear in a report. Catching exceptions alone will
 miss these failures. Conversely, a direct call that throws has no report.
+
+## Why did I get NO_CANDIDATE?
+
+Check `complete()` and `attempts()` even when `diagnostics()` is empty.
+Run both commands from the checkout. The first deliberately passes a DTB
+to the boot reader. The second queries missing names in a valid boot file.
+
+```sh
+./gradlew -q -p samples/first-symbol/java run --args='boot ../shared/board.dtb other missing'
+./gradlew -q -p samples/first-symbol/java run --args='boot ../shared/boot.img other missing'
+```
+
+Both reports contain two `NO_CANDIDATE` results. The reasons tell you
+what to do next.
+
+| Input and query | Complete | Attempt and reason | Action |
+|---|---|---|---|
+| DTB as boot, either query | false | `NO_INPUT input.boot_corrupt` | Check the file and input factory. |
+| Boot, symbol `other` | false | `UNAVAILABLE symbol.no_table` | Supply a matching symbol map. |
+| Boot, type `missing` | true | `MISS btf.not_found` | Check the type name in this build. |
+| System.map, absent name | true | `MISS symbol.not_found` | Check the spelling and selected map. |
+
+If the file cannot be opened, the file-backed example reports
+`PREPARATION resource.open_failed` and exits with an error. Check the
+resolved path and read access. No report is available in that case.
+
+For a returned result, [FirstSymbol.explain](../../samples/first-symbol/common/example/FirstSymbol.java)
+formats the attempts. Use `attempt.state()` and `attempt.reason().value()`
+for decisions in code. A missing answer for one query does not invalidate
+the others.
 
 ## Query several facts
 
@@ -49,7 +83,7 @@ before combining them. KSE does not check that relationship.
 | `usable()`                       | One complete answer satisfies the query's verification policy.                                                            |
 | `VALUE` with `usable() == false` | Inspect completeness and the candidate's policy result.                                                                   |
 | `CONFLICT`                       | Check supporting facts too. A dependency can conflict even with zero or one direct candidate. Order does not rank values. |
-| `NO_CANDIDATE`                   | Check the name, input contents and address space. Do not substitute zero.                                                 |
+| `NO_CANDIDATE`                   | Check [attempt reasons](#why-did-i-get-no_candidate) and completeness. Do not substitute zero.                                                 |
 | `UNSUPPORTED`                    | Check the [source and query pairing](../reference/inputs.md).                                                             |
 | `PARTIAL`                        | The ordinary candidate list is empty. Inspect recovered observations and damage details.                                  |
 | `complete() == false`            | Coverage is incomplete for the query or a dependency. Check this independently of state.                                  |
