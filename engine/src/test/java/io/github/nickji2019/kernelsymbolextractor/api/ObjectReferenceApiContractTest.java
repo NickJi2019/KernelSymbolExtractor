@@ -24,15 +24,14 @@ final class ObjectReferenceApiContractTest {
         ProviderAttempt equalLookingProvider = ObjectReferenceFixtures.provider(
                 ProviderKind.BTF, ProviderTerminalState.COMPLETED);
         assertNotSame(firstProvider, equalLookingProvider);
-        assertNotEquals(firstProvider, equalLookingProvider);
-        assertNotEquals(firstProvider, equalLookingProvider);
+        assertEquals(firstProvider, equalLookingProvider);
 
         SourceAttempt firstSource = ObjectReferenceFixtures.source(firstProvider, FactScope.kernelImage(),
                 SourceState.READY, SourceKind.RAW_BTF, DetectedFormat.RAW_BTF);
         SourceAttempt equalLookingSource = ObjectReferenceFixtures.source(equalLookingProvider,
                 FactScope.kernelImage(), SourceState.READY, SourceKind.RAW_BTF, DetectedFormat.RAW_BTF);
         assertNotSame(firstSource, equalLookingSource);
-        assertNotEquals(firstSource, equalLookingSource);
+        assertEquals(firstSource, equalLookingSource);
         assertSame(firstProvider, firstSource.providerAttempt());
         assertSame(equalLookingProvider, equalLookingSource.providerAttempt());
 

@@ -73,9 +73,8 @@ final class PublicApiReflectionAbiTest {
                 .getMethod("elfVmlinux", ArtifactSource.class).getModifiers()));
         assertEquals(OptionalInt.class, BtfTable.class.getMethod("sectionIndex").getReturnType());
         assertEquals(AddressSpace.class, ElfSymbolTable.class.getMethod("addressSpace").getReturnType());
-        assertEquals(UInt64.class, ElfCodeRegion.class.getMethod("sectionVirtualAddress").getReturnType());
         assertEquals(UInt64.class, ElfDataRegion.class.getMethod("sectionVirtualAddress").getReturnType());
-        for (Class<?> resource : java.util.List.of(ElfSymbolTable.class, ElfCodeRegion.class,
+        for (Class<?> resource : java.util.List.of(ElfSymbolTable.class,
                 ElfDataRegion.class)) {
             assertTrue(java.lang.reflect.Modifier.isFinal(resource.getModifiers()));
             assertEquals(0, resource.getConstructors().length);

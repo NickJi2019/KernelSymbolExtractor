@@ -46,9 +46,8 @@ final class PreparedQueryCountTest {
                 if (type.equals(INDEX + "$Companion") && name.equals("parse")
                         && method.argumentTypeNames().get(0).endsWith(".BtfByteReader")) parses++;
                 if (type.equals(INDEX) && name.equals("typeSizesTo")) matches++;
-                // Count constructed observations once; the retained five-argument constructor delegates.
                 if (type.equals(CandidateEvidence.class.getName()) && method.isConstructor()
-                        && method.argumentTypeNames().size() == 6) evidence++;
+                        && method.argumentTypeNames().size() == CandidateEvidence.class.getRecordComponents().length) evidence++;
                 if (type.equals(GRAPH) && name.equals("mergeNode")) projections++;
                 if (type.equals(Workload.class.getName()) && (name.equals("prepared") || name.equals("analyzed"))) {
                     counts.add(name + " " + parses + " " + matches + " " + evidence + " " + projections);

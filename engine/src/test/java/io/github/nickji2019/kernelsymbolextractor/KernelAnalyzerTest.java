@@ -29,6 +29,9 @@ import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -4485,40 +4488,40 @@ final class KernelAnalyzerTest {
         assertFalse(report.result(second).complete());
     }
 
-//    @Test void emptyProviderSelectionHasExplicitNoInputResult() {
-//        ExtractionOutcome<CombinedFactReport> outcome = KernelExtractors.analyzer()
-//                .analyzePrepared(request(), List.of());
-//        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
-//        assertUnsupportedCodeAttempt(report);
-//        assertEquals(FactState.UNSUPPORTED, report.result(memberQuery()).state());
-//        assertEquals(1, report.result(memberQuery()).attempts().size());
-//        assertEquals(FactAttempt.State.UNAVAILABLE, report.result(memberQuery()).attempts().get(0).state());
-//        assertFalse(report.result(memberQuery()).usable());
-//    }
+    @Test void emptyProviderSelectionHasExplicitNoInputResult() {
+        ExtractionOutcome<CombinedFactReport> outcome = KernelExtractors.analyzer()
+                .analyzePrepared(request(), List.of());
+        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
+        var result = report.result(memberQuery());
+        assertEquals(FactState.NO_CANDIDATE, result.state());
+        assertEquals(1, result.attempts().size());
+        assertEquals(FactAttempt.State.NO_INPUT, result.attempts().get(0).state());
+        assertEquals("analysis.no_input", result.attempts().get(0).reason().value());
+        assertFalse(report.result(memberQuery()).usable());
+    }
 
-//    @Test void failedProviderCallsRemainOrderedObservations() {
-//        KernelEvidenceProvider<String> unavailable = new KernelEvidenceProvider<>() {
-//            @Override public ProviderKind kind() { return ProviderKind.BTF; }
-//            @Override public boolean supports(FactQuery<?> query, String input) {
-//                return query instanceof FactQuery.MemberOffset;
-//            }
-//            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
-//                return new ExtractionOutcome.Rejected<>(RejectionStage.INPUT_ACQUISITION,
-//                        new ExtractionFailure(new StableCode("source.unavailable"),
-//                                new StableCode("source.test")));
-//            }
-//        };
-//        ExtractionOutcome<CombinedFactReport> outcome = PreparedAnalyzerTestSupport.analyze(request(),
-//                List.of(), List.of(new ProviderCall<>(unavailable, "first"),
-//                        new ProviderCall<>(unavailable, "second")));
-//        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
-//        assertUnsupportedCodeAttempt(report);
-//            assertEquals(2, nonCodeAttempts(report).size());
-//        assertNotSame(nonCodeAttempts(report).get(0), nonCodeAttempts(report).get(1));
-//        assertEquals(ProviderTerminalState.FAILED, nonCodeAttempts(report).get(0).terminal());
-//        assertEquals(ProviderTerminalState.FAILED, nonCodeAttempts(report).get(1).terminal());
-//        assertEquals(FactState.FAILED, report.result(memberQuery()).state());
-//    }
+    @Test void failedProviderCallsRemainOrderedObservations() {
+        KernelEvidenceProvider<String> unavailable = new KernelEvidenceProvider<>() {
+            @Override public ProviderKind kind() { return ProviderKind.BTF; }
+            @Override public boolean supports(FactQuery<?> query, String input) {
+                return query instanceof FactQuery.MemberOffset;
+            }
+            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
+                return new ExtractionOutcome.Rejected<>(RejectionStage.INPUT_ACQUISITION,
+                        new ExtractionFailure(new StableCode("source.unavailable"),
+                                new StableCode("source.test")));
+            }
+        };
+        ExtractionOutcome<CombinedFactReport> outcome = PreparedAnalyzerTestSupport.analyze(request(),
+                List.of(), List.of(new ProviderCall<>(unavailable, "first"),
+                        new ProviderCall<>(unavailable, "second")));
+        CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
+            assertEquals(2, report.attempts().size());
+        assertNotSame(report.attempts().get(0), report.attempts().get(1));
+        assertEquals(ProviderTerminalState.FAILED, report.attempts().get(0).terminal());
+        assertEquals(ProviderTerminalState.FAILED, report.attempts().get(1).terminal());
+        assertEquals(FactState.FAILED, report.result(memberQuery()).state());
+    }
 
     @Test
     void externalStaticProviderExceptionHasNoPartialReport() {
@@ -4555,80 +4558,79 @@ final class KernelAnalyzerTest {
         assertTrue(report.sources().isEmpty());
     }
 
-//    @Test void rawBtfAndSymbolCallsSharingOneSourceHaveSequentialLeases() throws Exception {
-//        byte[] btf = tinyBtf();
-//        byte[] systemMap = "ffffffc000000000 T _text\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-//        AtomicInteger opens = new AtomicInteger();
-//        AtomicInteger active = new AtomicInteger();
-//        AtomicInteger maximum = new AtomicInteger();
-//        List<String> events = Collections.synchronizedList(new ArrayList<>());
-//        CountDownLatch firstRead = new CountDownLatch(1);
-//        CountDownLatch releaseRead = new CountDownLatch(1);
-//        CountDownLatch secondOpen = new CountDownLatch(1);
-//        ArtifactSource source = () -> {
-//            int ordinal = opens.incrementAndGet();
-//            if (ordinal == 2) secondOpen.countDown();
-//            byte[] bytes = ordinal == 1 ? btf : systemMap;
-//            events.add("open:" + ordinal);
-//            int current = active.incrementAndGet();
-//            maximum.accumulateAndGet(current, Math::max);
-//            return new ArtifactSource.ReadLease() {
-//                @Override public long size() { return bytes.length; }
-//                @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
-//                    if (ordinal == 1) {
-//                        firstRead.countDown();
-//                        try { releaseRead.await(); }
-//                        catch (InterruptedException stopped) {
-//                            Thread.currentThread().interrupt();
-//                            throw new java.io.IOException(stopped);
-//                        }
-//                    }
-//                    if (offset < 0 || length < 1 || offset > bytes.length
-//                            || length > bytes.length - offset)
-//                        throw new java.io.IOException("range");
-//                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes, (int) offset, length)
-//                            .slice().asReadOnlyBuffer());
-//                }
-//                @Override public void close() {
-//                    events.add("close:" + ordinal);
-//                    active.decrementAndGet();
-//                }
-//            };
-//        };
-//        var policy = new VerificationPolicy.RequireIndependentFamilies(1);
-//        var offsetQuery = FactQuery.memberOffset("foo", List.of("bar"), policy);
-//        var textQuery = FactQuery.symbol("_text", AddressSpace.STATIC_VIRTUAL, policy);
-//        AnalysisRequest request = AnalysisRequest.of(offsetQuery, textQuery);
-//        var calls = List.of(
-//                new ProviderCall<>(io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(), new BtfInput.Raw(source, BtfTarget.AARCH64_LE)),
-//                new ProviderCall<>(LegacySymbolOracle.symbols(), new SymbolInput.SystemMap(source)));
-//        AtomicReference<ExtractionOutcome<CombinedFactReport>> result = new AtomicReference<>();
-//        Thread runner = new Thread(() -> result.set(PreparedAnalyzerTestSupport.analyze(request, List.of(), calls)));
-//        runner.start();
-//        try {
-//            assertTrue(firstRead.await(5, TimeUnit.SECONDS), "first source lease did not read");
-//            assertFalse(secondOpen.await(300, TimeUnit.MILLISECONDS),
-//                    "analyzer opened the shared source before the first lease closed");
-//        } finally {
-//            releaseRead.countDown();
-//            runner.join(5_000);
-//        }
-//        assertFalse(runner.isAlive(), "analyzer worker did not finish");
-//        assertInstanceOf(ExtractionOutcome.Completed.class, result.get());
-//        CombinedFactReport report =
-//                ((ExtractionOutcome.Completed<CombinedFactReport>) result.get()).report();
-//        assertEquals(List.of("open:1", "close:1", "open:2", "close:2"), events);
-//        assertEquals(1, maximum.get());
-//        assertUnsupportedCodeAttempt(report);
-//            assertEquals(2, nonCodeAttempts(report).size());
-//        assertNotSame(nonCodeAttempts(report).get(0), nonCodeAttempts(report).get(1));
-//        assertSame(nonCodeAttempts(report).get(0), report.sources().get(0).providerAttempt());
-//        assertSame(nonCodeAttempts(report).get(1), report.sources().get(1).providerAttempt());
-//        assertEquals(SourceState.READY, report.sources().get(0).state());
-//        assertEquals(SourceState.READY, report.sources().get(1).state());
-//        assertTrue(report.result(offsetQuery).usable(), report.result(offsetQuery).toString());
-//        assertTrue(report.result(textQuery).usable());
-//    }
+    @Test void rawBtfAndSymbolCallsSharingOneSourceHaveSequentialLeases() throws Exception {
+        byte[] btf = tinyBtf();
+        byte[] systemMap = "ffffffc000000000 T _text\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        AtomicInteger opens = new AtomicInteger();
+        AtomicInteger active = new AtomicInteger();
+        AtomicInteger maximum = new AtomicInteger();
+        List<String> events = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch firstRead = new CountDownLatch(1);
+        CountDownLatch releaseRead = new CountDownLatch(1);
+        CountDownLatch secondOpen = new CountDownLatch(1);
+        ArtifactSource source = () -> {
+            int ordinal = opens.incrementAndGet();
+            if (ordinal == 2) secondOpen.countDown();
+            byte[] bytes = ordinal == 1 ? btf : systemMap;
+            events.add("open:" + ordinal);
+            int current = active.incrementAndGet();
+            maximum.accumulateAndGet(current, Math::max);
+            return new ArtifactSource.ReadLease() {
+                @Override public long size() { return bytes.length; }
+                @Override public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                    if (ordinal == 1) {
+                        firstRead.countDown();
+                        try { releaseRead.await(); }
+                        catch (InterruptedException stopped) {
+                            Thread.currentThread().interrupt();
+                            throw new java.io.IOException(stopped);
+                        }
+                    }
+                    if (offset < 0 || length < 1 || offset > bytes.length
+                            || length > bytes.length - offset)
+                        throw new java.io.IOException("range");
+                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes, (int) offset, length)
+                            .slice().asReadOnlyBuffer());
+                }
+                @Override public void close() {
+                    events.add("close:" + ordinal);
+                    active.decrementAndGet();
+                }
+            };
+        };
+        var policy = new VerificationPolicy.RequireIndependentFamilies(1);
+        var offsetQuery = FactQuery.memberOffset("foo", List.of("bar"), policy);
+        var textQuery = FactQuery.symbol("_text", AddressSpace.STATIC_VIRTUAL, policy);
+        AnalysisRequest request = AnalysisRequest.of(offsetQuery, textQuery);
+        var calls = List.of(
+                new ProviderCall<>(io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(), new BtfInput.Raw(source, BtfTarget.AARCH64_LE)),
+                new ProviderCall<>(LegacySymbolOracle.symbols(), new SymbolInput.SystemMap(source)));
+        AtomicReference<ExtractionOutcome<CombinedFactReport>> result = new AtomicReference<>();
+        Thread runner = new Thread(() -> result.set(PreparedAnalyzerTestSupport.analyze(request, List.of(), calls)));
+        runner.start();
+        try {
+            assertTrue(firstRead.await(5, TimeUnit.SECONDS), "first source lease did not read");
+            assertFalse(secondOpen.await(300, TimeUnit.MILLISECONDS),
+                    "analyzer opened the shared source before the first lease closed");
+        } finally {
+            releaseRead.countDown();
+            runner.join(5_000);
+        }
+        assertFalse(runner.isAlive(), "analyzer worker did not finish");
+        assertInstanceOf(ExtractionOutcome.Completed.class, result.get());
+        CombinedFactReport report =
+                ((ExtractionOutcome.Completed<CombinedFactReport>) result.get()).report();
+        assertEquals(List.of("open:1", "close:1", "open:2", "close:2"), events);
+        assertEquals(1, maximum.get());
+            assertEquals(2, report.attempts().size());
+        assertNotSame(report.attempts().get(0), report.attempts().get(1));
+        assertSame(report.attempts().get(0), report.sources().get(0).providerAttempt());
+        assertSame(report.attempts().get(1), report.sources().get(1).providerAttempt());
+        assertEquals(SourceState.READY, report.sources().get(0).state());
+        assertEquals(SourceState.READY, report.sources().get(1).state());
+        assertTrue(report.result(offsetQuery).usable(), report.result(offsetQuery).toString());
+        assertTrue(report.result(textQuery).usable());
+    }
 
     @Test
     void callsSharingOneSourceAreSerialized() {
@@ -4959,14 +4961,5 @@ final class KernelAnalyzerTest {
 
     private record FdtNodeSpec(String name, Map<String, byte[]> properties, List<FdtNodeSpec> children) {
     }
-//    private static List<ProviderAttempt> nonCodeAttempts(FactReport report) {
-//        return report.attempts().stream().filter(attempt -> attempt.kind() != ProviderKind.ARM64_DISASSEMBLY).toList();
-//    }
-//    private static void assertUnsupportedCodeAttempt(FactReport report) {
-//        var code = report.attempts().stream().filter(attempt -> attempt.kind() == ProviderKind.ARM64_DISASSEMBLY).toList();
-//        assertEquals(1, code.size());
-//        assertEquals(ProviderTerminalState.NOT_APPLICABLE, code.get(0).terminal());
-//        assertEquals("code.rule_unsupported", code.get(0).reason().value());
-//    }
 
 }

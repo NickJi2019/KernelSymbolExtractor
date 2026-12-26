@@ -1,10 +1,6 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial;
-import io.github.nickji2019.kernelsymbolextractor.api.code.Aarch64Instruction;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeInput;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRange;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeWordRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceFamily;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValueType;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec;
@@ -28,37 +24,6 @@ final class ModelConstructionTest {
         return new FactRequirement(key, new FactValueType.OffsetType(OffsetBase.STRUCT_MEMBER),
                 true, List.of(new ProbeSpec.BtfMemberOffset("foo", List.of("bar"))),
                 List.of(), new VerificationPolicy.RequireIndependentFamilies(1));
-    }
-
-    @Test
-    void codeRangeAndImageMappingRejectUnalignedOrWrappedValues() {
-        ArtifactSource source = () -> {
-            throw new java.io.IOException("unused");
-        };
-        assertThrows(ModelConstructionException.class,
-                () -> new CodeInput.Arm64Image(source, UInt64.fromBits(1)));
-        assertThrows(ModelConstructionException.class,
-                () -> new CodeRange(UInt64.fromBits(4), UInt64.fromBits(4)));
-        assertThrows(ModelConstructionException.class,
-                () -> new CodeRange(UInt64.fromBits(1), UInt64.fromBits(8)));
-        assertEquals(1, new CodeRange(UInt64.fromBits(64), UInt64.fromBits(68)).wordCount());
-    }
-
-    @Test
-    void publicCodeDtoRejectsBadRegisterMemoryAndInstructionPc() {
-        Aarch64Instruction.Register base = new Aarch64Instruction.Register(0,
-                Aarch64Instruction.Width.X64, Aarch64Instruction.Role.GENERAL,
-                Aarch64Instruction.Shift.none(), Aarch64Instruction.Extend.none());
-        assertThrows(ModelConstructionException.class, () -> new Aarch64Instruction.Register(31,
-                Aarch64Instruction.Width.X64, Aarch64Instruction.Role.GENERAL,
-                Aarch64Instruction.Shift.none(), Aarch64Instruction.Extend.none()));
-        assertThrows(ModelConstructionException.class, () -> new Aarch64Instruction.Memory(base,
-                java.util.Optional.empty(), 0, Aarch64Instruction.Addressing.OFFSET, true));
-        Aarch64Instruction instruction = new Aarch64Instruction(UInt64.fromBits(64),
-                Aarch64Instruction.Mnemonic.MRS, List.of(base));
-        assertThrows(ModelConstructionException.class, () -> new CodeWordRecord(UInt64.fromBits(68),
-                UInt64.fromBits(68), 0xd5384100,
-                new CodeWordRecord.Decode.Recognized(instruction)));
     }
 
     @Test

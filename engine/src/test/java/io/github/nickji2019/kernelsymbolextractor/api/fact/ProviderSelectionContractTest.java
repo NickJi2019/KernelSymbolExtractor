@@ -18,7 +18,7 @@ final class ProviderSelectionContractTest {
         var two = ProviderSelection.of(ProviderKind.SYMBOL, ProviderKind.BTF);
         assertEquals(one, two);
         assertEquals(one.hashCode(), two.hashCode());
-        assertFalse(one.allows(ProviderKind.ARM64_DISASSEMBLY));
+        assertFalse(one.allows(ProviderKind.STATIC_DATA));
     }
 
     @Test

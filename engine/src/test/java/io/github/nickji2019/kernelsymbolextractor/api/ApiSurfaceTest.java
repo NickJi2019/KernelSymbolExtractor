@@ -3,7 +3,6 @@ package io.github.nickji2019.kernelsymbolextractor.api;
 import io.github.nickji2019.kernelsymbolextractor.KernelAnalyzer;
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.KernelScan;
-import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordSink;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
@@ -73,13 +72,7 @@ final class ApiSurfaceTest {
                 FactEntry.class, FactResult.class, ValueCandidate.class, CandidateEvidence.class,
                 ProviderAttempt.class, SourceAttempt.class, FactAttempt.class, ViewProvenance.class,
                 EvidenceLocation.class, SupportingFact.class, KernelRecord.class, ProviderReport.class,
-                SourceReport.class, CodeMemberRelationQuery.class, CodeSymbolBinding.class,
-                CodeFunctionWindow.class, CodeMemberRelationReport.class, CodeMemberRelationResult.class,
-                CodeMemberRelationCandidate.class, CodeNumericProof.class, CodeAccessObservation.class,
-                CodeRelationSymbolEvidence.class,
-                CodeRelationDiagnostic.class, CodeCallArgumentQuery.class, CodeCallSymbolBinding.class,
-                CodeCallFunctionWindow.class, CodeCallArgumentCandidate.class, CodeCallArgumentSite.class,
-                CodeCallArgumentReport.class, CodeCallArgumentDiagnostic.class)) {
+                SourceReport.class)) {
             for (var field : type.getDeclaredFields()) {
                 if (!Modifier.isStatic(field.getModifiers())) assertTrue(Modifier.isFinal(field.getModifiers()),
                         type.getName() + "." + field.getName());
@@ -87,24 +80,6 @@ final class ApiSurfaceTest {
             for (var method : type.getDeclaredMethods()) {
                 assertFalse(Modifier.isPublic(method.getModifiers()) && method.getName().startsWith("set"),
                         type.getName() + "." + method.getName());
-                String returnType = method.getReturnType().getName();
-                assertFalse(returnType.startsWith("android.") || returnType.startsWith("kotlin.")
-                        || returnType.toLowerCase(java.util.Locale.ROOT).contains("capstone"), returnType);
-            }
-        }
-    }
-
-    @Test
-    void codeRelationApiTypesAreJavaOnlyAndUseTheFrozenVerificationChannel() {
-        assertEquals("CODE_INFERRED", CodeRelationVerification.CODE_INFERRED.name());
-        assertEquals(15, CodeMemberRelationId.values().length);
-        for (Class<?> type : List.of(CodeMemberRelationQuery.class, CodeSymbolBinding.class,
-                CodeFunctionWindow.class, CodeMemberRelationReport.class,
-                CodeMemberRelationResult.class, CodeMemberRelationCandidate.class,
-                CodeNumericProof.class, CodeAccessObservation.class, CodeRelationSymbolEvidence.class,
-                CodeRelationDiagnostic.class)) {
-            assertTrue(type.isRecord(), type.getName());
-            for (var method : type.getDeclaredMethods()) {
                 String returnType = method.getReturnType().getName();
                 assertFalse(returnType.startsWith("android.") || returnType.startsWith("kotlin.")
                         || returnType.toLowerCase(java.util.Locale.ROOT).contains("capstone"), returnType);
@@ -124,9 +99,9 @@ final class ApiSurfaceTest {
     @Test
     void elfViewsAreClosedResourcesAndDoNotExposeCompanionBuilders() {
         assertArrayEquals(new Class<?>[]{Arm64Image.class, BtfTable.class, SymbolText.class,
-                        ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class},
+                        ElfSymbolTable.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class},
                 KernelResource.class.getPermittedSubclasses());
-        for (Class<?> type : List.of(ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class)) {
+        for (Class<?> type : List.of(ElfSymbolTable.class, ElfDataRegion.class)) {
             assertTrue(Modifier.isFinal(type.getModifiers()));
             assertEquals(0, type.getConstructors().length);
             assertTrue(java.util.Arrays.stream(type.getDeclaredMethods()).noneMatch(method ->
@@ -179,26 +154,6 @@ final class ApiSurfaceTest {
                 .noneMatch(candidate -> candidate.getName().equals("extractStaticData")
                         && java.util.Arrays.equals(candidate.getParameterTypes(),
                         new Class<?>[]{AnalysisRequest.class, StaticDataInput.class})));
-    }
-
-    @Test
-    void publicInstructionVocabularyAppendsTheRequiredControlAtomicAndMoveWideOperations() {
-        assertArrayEquals(new String[]{"MRS", "BL", "STP", "SUB", "ADD", "CMP", "ADRP",
-                        "LDR", "STR", "STLR", "MOV", "B", "B_COND", "CBZ", "CBNZ",
-                        "TBZ", "TBNZ", "BR", "BLR", "RET", "CASA", "STSET", "STCLR",
-                        "MOVZ", "MOVN", "MOVK", "PACIASP", "AUTIASP", "BRK", "PRFM",
-                        "LDXR", "STXR", "DMB", "LDP", "BICS", "ORR", "STLXR", "LDRSW", "AND",
-                        "BTI", "LDAR"},
-                java.util.Arrays.stream(Aarch64Instruction.Mnemonic.values())
-                        .map(Enum::name).toArray(String[]::new));
-    }
-
-    @Test
-    void codeMemberRelationDispatchIsASeparateSameVersionAndroidBridge() throws Exception {
-        var method = KernelScan.class.getMethod("analyzeCodeMemberRelationsInternal",
-                Arm64Image.class, CodeMemberRelationQuery.class,
-                io.github.nickji2019.kernelsymbolextractor.internal.bridge.Aarch64Decoder.Factory.class);
-        assertEquals(ExtractionOutcome.class, method.getReturnType());
     }
 
     @Test

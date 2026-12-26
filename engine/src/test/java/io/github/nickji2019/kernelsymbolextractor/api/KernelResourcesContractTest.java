@@ -49,7 +49,6 @@ import java.util.zip.GZIPOutputStream;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-//import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfCodeRegion;
 
 class KernelResourcesContractTest {
     private static final String FIRST_READER = "first-resource-reader";
@@ -505,17 +504,17 @@ class KernelResourcesContractTest {
             assertEquals(1, closes.get(), fault);
         }
     }
-//
-//    @Test void apiOnlyExposesExactLibraryCreatedSubtypesAndNoPublicOwnerFactories() {
-//        assertTrue(KernelResource.class.isSealed());
-//        assertArrayEquals(new Class<?>[] { Arm64Image.class, BtfTable.class, SymbolText.class,
-//                        ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class },
-//                KernelResource.class.getPermittedSubclasses());
-//        assertEquals(0, PreparedResources.class.getConstructors().length);
-//        assertEquals(0, Arm64Image.class.getConstructors().length);
-//        assertEquals(0, FdtBlob.class.getConstructors().length);
-//        assertEquals(0, PreparedResources.class.getClasses().length);
-//    }
+
+    @Test void apiOnlyExposesExactLibraryCreatedSubtypesAndNoPublicOwnerFactories() {
+        assertTrue(KernelResource.class.isSealed());
+        assertArrayEquals(new Class<?>[] { Arm64Image.class, BtfTable.class, SymbolText.class,
+                        ElfSymbolTable.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class },
+                KernelResource.class.getPermittedSubclasses());
+        assertEquals(0, PreparedResources.class.getConstructors().length);
+        assertEquals(0, Arm64Image.class.getConstructors().length);
+        assertEquals(0, FdtBlob.class.getConstructors().length);
+        assertEquals(0, PreparedResources.class.getClasses().length);
+    }
 
     @Test
     void preparedModuleOnlySymbolRequestKeepsTheFixedKernelImageSourceScope() throws Exception {

@@ -1,6 +1,5 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
-import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import org.junit.jupiter.api.Test;
@@ -31,20 +30,15 @@ final class EnumVocabularyTest {
                 "ELF_PT_LOAD_FDT_SLICE", "ELF_SECTION_SLICE");
         assertNames(DetectedFormat.values(), "UNKNOWN", "ANDROID_BOOT", "ARM64_IMAGE", "RAW_BTF", "ELF",
                 "GZIP", "LZ4_LEGACY", "SYMBOL_TEXT", "FDT", "VENDOR_BOOT", "DTBO",
-                "ELF_SYMBOL_TABLE", "ELF_CODE_REGION", "ELF_DATA_REGION", "IOMEM_TEXT");
-        assertNames(EvidenceFamily.values(), "TYPE_INFO", "SYMBOL_TABLE", "CODE_ANALYSIS", "RUNTIME_OBSERVATION", "IMAGE_METADATA", "IMAGE_DATA", "DERIVED");
+                "ELF_SYMBOL_TABLE", "ELF_DATA_REGION", "IOMEM_TEXT");
+        assertNames(EvidenceFamily.values(), "TYPE_INFO", "SYMBOL_TABLE", "RUNTIME_OBSERVATION", "IMAGE_METADATA", "IMAGE_DATA", "DERIVED");
         assertNames(ProviderTerminalState.values(), "NOT_APPLICABLE", "COMPLETED", "FAILED");
         assertNames(VerificationLevel.values(), "SINGLE_SOURCE", "SAME_METHOD", "CROSS_METHOD");
         assertNames(DiagnosticSeverity.values(), "INFO", "WARNING", "ERROR");
         assertNames(RejectionStage.values(), "REQUEST_VALIDATION", "INPUT_ACQUISITION");
         assertNames(FailureStage.values(), "NATIVE_INTEGRITY", "NATIVE_INITIALIZATION", "COORDINATION", "RECONCILIATION", "CLEANUP", "RESOURCE", "INTERNAL_INVARIANT");
         assertNames(CancellationReason.values(), "CALLER_REQUEST");
-        assertNames(ProviderKind.values(), "BTF", "SYMBOL", "ARM64_DISASSEMBLY", "STATIC_DATA", "DEVICE_TREE", "PHYSICAL_LAYOUT");
+        assertNames(ProviderKind.values(), "BTF", "SYMBOL", "STATIC_DATA", "DEVICE_TREE", "PHYSICAL_LAYOUT");
         assertNames(ModelConstructionException.Reason.values(), "NULL_FIELD", "NULL_ELEMENT", "COLLECTION_HARD_LIMIT", "INVALID_VALUE", "DUPLICATE_KEY");
-        assertNames(CodeCallArgumentRegister.values(), "X0", "X1", "X2", "X3", "X4", "X5", "X6", "X7");
-        assertNames(CodeCallArgumentEffect.values(), "MOV_REGISTER", "MOVZ", "MOVN", "MOVK");
-        assertNames(CodeCallArgumentGrade.values(), "SITE_LOCAL_CONSTANT");
-        assertNames(CodeCallArgumentSiteState.values(), "UNRESOLVED");
-        assertNames(CodeCallArgumentTerminal.values(), "COMPLETE", "PARTIAL");
     }
 }

@@ -193,27 +193,27 @@ internal class ElfSectionDirectoryTest {
         assertEquals(1, directory.sections.size)
     }
 
-//    @Test fun exactBtfNameWinsSymtabTypeCollisionAndLeavesOtherViewsAvailable() {
-//        val classified = ElfVmlinuxResourceClassifier.classify(Bytes(tinyElf(btfAsSymtab = true)),
-//            OperationCheckpoint())
-//        assertEquals(listOf(ElfResourceSpec.Type.SYMBOLS, ElfResourceSpec.Type.CODE, ElfResourceSpec.Type.DATA),
-//            classified.resources.map { it.type })
-//        val btf = classified.attempts.single { it.child == 2 }
-//        assertEquals(SourceState.FORMAT_UNSUPPORTED, btf.state)
-//        assertEquals("btf.section_unsupported", btf.code)
-//        assertEquals(SourceState.READY, classified.attempts.single { it.child == 3 }.state)
-//        assertEquals(Endianness.LITTLE, classified.endianness)
-//    }
+    @Test fun exactBtfNameWinsSymtabTypeCollisionAndLeavesOtherViewsAvailable() {
+        val classified = ElfVmlinuxResourceClassifier.classify(Bytes(tinyElf(btfAsSymtab = true)),
+            OperationCheckpoint())
+        assertEquals(listOf(ElfResourceSpec.Type.SYMBOLS, ElfResourceSpec.Type.DATA),
+            classified.resources.map { it.type })
+        val btf = classified.attempts.single { it.child == 2 }
+        assertEquals(SourceState.FORMAT_UNSUPPORTED, btf.state)
+        assertEquals("btf.section_unsupported", btf.code)
+        assertEquals(SourceState.READY, classified.attempts.single { it.child == 3 }.state)
+        assertEquals(Endianness.LITTLE, classified.endianness)
+    }
 
-//    @Test fun duplicateSymbolTablesAreAmbiguousWithoutSuppressingCodeAndData() {
-//        val classified = ElfVmlinuxResourceClassifier.classify(Bytes(tinyElf(duplicateSymtab = true)),
-//            OperationCheckpoint())
-//        assertEquals(listOf(ElfResourceSpec.Type.BTF, ElfResourceSpec.Type.CODE, ElfResourceSpec.Type.DATA),
-//            classified.resources.map { it.type })
-//        val symbolAttempts = classified.attempts.filter { it.child == 3 || it.child == 7 }
-//        assertEquals(2, symbolAttempts.size)
-//        assertTrue(symbolAttempts.all { it.state == SourceState.SYMBOL_AMBIGUOUS && it.code == "symbol.ambiguous" })
-//    }
+    @Test fun duplicateSymbolTablesAreAmbiguousWithoutSuppressingBtfAndData() {
+        val classified = ElfVmlinuxResourceClassifier.classify(Bytes(tinyElf(duplicateSymtab = true)),
+            OperationCheckpoint())
+        assertEquals(listOf(ElfResourceSpec.Type.BTF, ElfResourceSpec.Type.DATA),
+            classified.resources.map { it.type })
+        val symbolAttempts = classified.attempts.filter { it.child == 3 || it.child == 7 }
+        assertEquals(2, symbolAttempts.size)
+        assertTrue(symbolAttempts.all { it.state == SourceState.SYMBOL_AMBIGUOUS && it.code == "symbol.ambiguous" })
+    }
 
     @Test
     fun duplicateBtfCandidatesStayAmbiguousWhenOnePayloadIsInvalid() {
@@ -269,37 +269,37 @@ internal class ElfSectionDirectoryTest {
         )
     }
 
-//    @Test fun symbolRangeAndLinkedTypeFailuresPrecedeCompressionAndDoNotHideSiblingRegions() {
-//        val invalidMain = tinyElf().also { bytes ->
-//            val h = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-//            h.putLong(64 + 3 * 64 + 8, 0x800).putLong(64 + 3 * 64 + 24, bytes.size.toLong() + 5)
-//        }
-//        val main = ElfVmlinuxResourceClassifier.classify(Bytes(invalidMain), OperationCheckpoint())
-//        val mainAttempt = main.attempts.single { it.child == 3 }
-//        assertEquals(SourceState.SOURCE_CORRUPT, mainAttempt.state)
-//        assertEquals("symbol.elf_corrupt", mainAttempt.code)
-//        assertTrue(main.resources.any { it.type == ElfResourceSpec.Type.CODE })
-//        assertTrue(main.resources.any { it.type == ElfResourceSpec.Type.DATA })
-//
-//        val invalidLink = tinyElf().also { bytes ->
-//            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(64 + 3 * 64 + 40, 5)
-//        }
-//        val linked = ElfVmlinuxResourceClassifier.classify(Bytes(invalidLink), OperationCheckpoint())
-//        val linkedAttempt = linked.attempts.single { it.child == 3 }
-//        assertEquals(SourceState.SOURCE_CORRUPT, linkedAttempt.state)
-//        assertEquals("symbol.elf_corrupt", linkedAttempt.code)
-//        assertTrue(linked.resources.any { it.section.index == 5 && it.type == ElfResourceSpec.Type.CODE })
-//        assertTrue(linked.resources.any { it.section.index == 6 && it.type == ElfResourceSpec.Type.DATA })
-//
-//        val compressedWrongTypeLink = tinyElf().also { bytes ->
-//            val h = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-//            h.putInt(64 + 4 * 64 + 4, 1).putLong(64 + 4 * 64 + 8, 0x800)
-//        }
-//        val wrongType = ElfVmlinuxResourceClassifier.classify(Bytes(compressedWrongTypeLink), OperationCheckpoint())
-//        val wrongTypeAttempt = wrongType.attempts.single { it.child == 3 }
-//        assertEquals(SourceState.SOURCE_CORRUPT, wrongTypeAttempt.state)
-//        assertEquals("symbol.elf_corrupt", wrongTypeAttempt.code)
-//    }
+    @Test fun symbolRangeAndLinkedTypeFailuresPrecedeCompressionAndDoNotHideSiblingRegions() {
+        val invalidMain = tinyElf().also { bytes ->
+            val h = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            h.putLong(64 + 3 * 64 + 8, 0x800).putLong(64 + 3 * 64 + 24, bytes.size.toLong() + 5)
+        }
+        val main = ElfVmlinuxResourceClassifier.classify(Bytes(invalidMain), OperationCheckpoint())
+        val mainAttempt = main.attempts.single { it.child == 3 }
+        assertEquals(SourceState.SOURCE_CORRUPT, mainAttempt.state)
+        assertEquals("symbol.elf_corrupt", mainAttempt.code)
+        assertTrue(main.resources.none { it.section.index == 5 })
+        assertTrue(main.resources.any { it.type == ElfResourceSpec.Type.DATA })
+
+        val invalidLink = tinyElf().also { bytes ->
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(64 + 3 * 64 + 40, 5)
+        }
+        val linked = ElfVmlinuxResourceClassifier.classify(Bytes(invalidLink), OperationCheckpoint())
+        val linkedAttempt = linked.attempts.single { it.child == 3 }
+        assertEquals(SourceState.SOURCE_CORRUPT, linkedAttempt.state)
+        assertEquals("symbol.elf_corrupt", linkedAttempt.code)
+        assertTrue(linked.resources.none { it.section.index == 5 })
+        assertTrue(linked.resources.any { it.section.index == 6 && it.type == ElfResourceSpec.Type.DATA })
+
+        val compressedWrongTypeLink = tinyElf().also { bytes ->
+            val h = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            h.putInt(64 + 4 * 64 + 4, 1).putLong(64 + 4 * 64 + 8, 0x800)
+        }
+        val wrongType = ElfVmlinuxResourceClassifier.classify(Bytes(compressedWrongTypeLink), OperationCheckpoint())
+        val wrongTypeAttempt = wrongType.attempts.single { it.child == 3 }
+        assertEquals(SourceState.SOURCE_CORRUPT, wrongTypeAttempt.state)
+        assertEquals("symbol.elf_corrupt", wrongTypeAttempt.code)
+    }
 
     @Test
     fun exactBtfSelectorReadsOnlyItsBoundedNameWindow() {
@@ -321,8 +321,9 @@ internal class ElfSectionDirectoryTest {
     @Test
     fun oversizedResourceNameIsAChildFailureAndKeepsValidSibling() {
         val bytes = tinyElf()
-        // Reuse the longer .shstrtab label as the text name; 8 preserves .symtab's 7 chars.
+        // Make section 5 a data sibling with a long name. Keep .symtab within the limit.
         ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            .putLong(64 + 5 * 64 + 8, 2L)
             .putInt(64 + 5 * 64, ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(64 + 1 * 64))
             .putInt(64 + 6 * 64, 0)
         val classified = ElfVmlinuxResourceClassifier.classify(
@@ -354,7 +355,7 @@ internal class ElfSectionDirectoryTest {
         val textHeader = shoff + 5 * 64
         val dataHeader = shoff + 6 * 64
         h.putLong(namesSection + 24, virtualNamesOffset).putLong(namesSection + 32, virtualNamesSize)
-            .putInt(textHeader, 100).putInt(dataHeader, 0)
+            .putLong(textHeader + 8, 2L).putInt(textHeader, 100).putInt(dataHeader, 0)
         var maxRequested = 0
         val source = object : BoundedReader {
             override val size: Long = virtualNamesOffset + virtualNamesSize

@@ -237,13 +237,12 @@ public final class AndroidKernelExtractorsTest {
     }
 
     @Test
-    public void callArgumentEntryIsTheBlockingAndroidFacade() throws Exception {
-        var method = AndroidKernelExtractors.class.getMethod("analyzeCodeCallArgument",
-                Arm64Image.class, CodeCallArgumentQuery.class);
-        assertEquals(ExtractionOutcome.class, method.getReturnType());
+    public void analyzerEntryIsTheBlockingAndroidFacade() throws Exception {
+        var method = AndroidKernelExtractors.class.getMethod("analyzer");
+        assertEquals(io.github.nickji2019.kernelsymbolextractor.KernelAnalyzer.class, method.getReturnType());
         assertTrue(java.lang.reflect.Modifier.isPublic(method.getModifiers()));
         assertTrue(java.lang.reflect.Modifier.isStatic(method.getModifiers()));
-        assertEquals(2, method.getParameterCount());
+        assertEquals(0, method.getParameterCount());
     }
 
 }

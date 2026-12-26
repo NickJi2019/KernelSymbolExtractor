@@ -23,8 +23,6 @@ final class KernelResourcesElfVmlinuxTest {
     private static final String SHA = "7569135032c26cf8035dfaf62993508610d7c996288b42f24bc54787072f357b";
     // Fixed directly from the pinned llvm-readelf -SW output, not from the prepared views.
     private static final List<SectionOracle> GKI_SECTIONS = List.of(
-            section(1, ElfCodeRegion.class, ".head.text", 0x10000, 0x10000, 0xffffffc080000000L, DetectedFormat.ELF_CODE_REGION),
-            section(2, ElfCodeRegion.class, ".text", 0x20000, 0x102c000, 0xffffffc080010000L, DetectedFormat.ELF_CODE_REGION),
             section(3, ElfDataRegion.class, ".rodata", 0x1050000, 0x5cffd4, 0xffffffc081040000L, DetectedFormat.ELF_DATA_REGION),
             section(5, ElfDataRegion.class, ".pci_fixup", 0x161ffe0, 0x2b90, 0xffffffc08160ffe0L, DetectedFormat.ELF_DATA_REGION),
             section(7, ElfDataRegion.class, "__ksymtab", 0x1622b70, 0x91f8, 0xffffffc081612b70L, DetectedFormat.ELF_DATA_REGION),
@@ -40,9 +38,6 @@ final class KernelResourcesElfVmlinuxTest {
             section(19, ElfDataRegion.class, ".hyp.rodata", 0x1c10000, 0x6000, 0xffffffc081c00000L, DetectedFormat.ELF_DATA_REGION),
             section(20, ElfDataRegion.class, ".got", 0x1c16000, 0x68, 0xffffffc081c06000L, DetectedFormat.ELF_DATA_REGION),
             section(21, ElfDataRegion.class, ".rodata.hyp_events", 0x1c16068, 0x288, 0xffffffc081c06068L, DetectedFormat.ELF_DATA_REGION),
-            section(23, ElfCodeRegion.class, ".rodata.text", 0x1c16800, 0x5800, 0xffffffc081c06800L, DetectedFormat.ELF_CODE_REGION),
-            section(24, ElfCodeRegion.class, ".init.text", 0x1c20000, 0x61ad8, 0xffffffc081c10000L, DetectedFormat.ELF_CODE_REGION),
-            section(25, ElfCodeRegion.class, ".exit.text", 0x1c81ad8, 0x6de4, 0xffffffc081c71ad8L, DetectedFormat.ELF_CODE_REGION),
             section(26, ElfDataRegion.class, ".altinstructions", 0x1c888bc, 0x56bc8, 0xffffffc081c788bcL, DetectedFormat.ELF_DATA_REGION),
             section(27, ElfDataRegion.class, ".eh_frame", 0x1cdf488, 0x2ea600, 0xffffffc081ccf488L, DetectedFormat.ELF_DATA_REGION),
             section(28, ElfDataRegion.class, ".init.data", 0x1fd5000, 0x1eee8, 0xffffffc081fc5000L, DetectedFormat.ELF_DATA_REGION),
@@ -58,7 +53,6 @@ final class KernelResourcesElfVmlinuxTest {
             section(54, ElfSymbolTable.class, ".symtab", 0x977bbc8, 0x90e400, 0, DetectedFormat.ELF_SYMBOL_TABLE));
     // Literal first eight bytes for every oracle view, captured from the pinned input independently.
     private static final Map<Integer, String> GKI_FIRST_EIGHT = Map.ofEntries(
-            Map.entry(1, "4d5a40fa192c7014"), Map.entry(2, "226a57f33f2303d5"),
             Map.entry(3, "696e697463616c6c"), Map.entry(5, "8680ffff00020000"),
             Map.entry(7, "588f04ff0ea60400"), Map.entry(8, "50c0c1ffdff80100"),
             Map.entry(9, "4f4b360c7a10c1c7"), Map.entry(10, "6f8c1d23036f4bd9"),
@@ -66,8 +60,7 @@ final class KernelResourcesElfVmlinuxTest {
             Map.entry(14, "1a155681c0ffffff"), Map.entry(15, "183e9bfe183e9bfe"),
             Map.entry(17, "9feb010018000000"), Map.entry(18, "b527000002000000"),
             Map.entry(19, "ffffffffffffffff"), Map.entry(20, "34526681c0ffffff"),
-            Map.entry(21, "6879705f656e7465"), Map.entry(23, "0000000000000000"),
-            Map.entry(24, "ee931d42283000d0"), Map.entry(25, "0c6740a53f2303d5"),
+            Map.entry(21, "6879705f656e7465"),
             Map.entry(26, "98bd39fe28c839fe"), Map.entry(27, "1000000000000000"),
             Map.entry(28, "0000000000000000"), Map.entry(29, "00080180c0ffffff"),
             Map.entry(30, "0000000000000000"), Map.entry(31, "f036c0fffc36c0ff"),
@@ -86,7 +79,6 @@ final class KernelResourcesElfVmlinuxTest {
     private static int sectionIndex(KernelResource resource) {
         if (resource instanceof BtfTable value) return value.sectionIndex().orElseThrow();
         if (resource instanceof ElfSymbolTable value) return value.sectionIndex();
-        if (resource instanceof ElfCodeRegion value) return value.sectionIndex();
         return ((ElfDataRegion) resource).sectionIndex();
     }
 
@@ -149,10 +141,9 @@ final class KernelResourcesElfVmlinuxTest {
         assertTrue(selected.btfTarget().isEmpty());
         assertTrue(selected.addressSpace().isEmpty());
         assertArrayEquals(new Class<?>[]{Arm64Image.class, BtfTable.class, SymbolText.class,
-                        ElfSymbolTable.class, ElfCodeRegion.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class},
+                        ElfSymbolTable.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class},
                 KernelResource.class.getPermittedSubclasses());
         assertEquals(0, ElfSymbolTable.class.getConstructors().length);
-        assertEquals(0, ElfCodeRegion.class.getConstructors().length);
         assertEquals(0, ElfDataRegion.class.getConstructors().length);
     }
 
@@ -166,7 +157,7 @@ final class KernelResourcesElfVmlinuxTest {
     }
 
     @Test
-    void realGkiPreparesAllThirtyThreeViewsAgainstReadelfOracle() throws Exception {
+    void realGkiPreparesSupportedViewsAgainstReadelfOracle() throws Exception {
         Path defaultInputDirectory = Files.isDirectory(Path.of("build/test-input"))
                 ? Path.of("build/test-input") : Path.of("../build/test-input");
         Path directory = Path.of(System.getProperty("kse.test.input.dir", defaultInputDirectory.toString()))
@@ -198,25 +189,21 @@ final class KernelResourcesElfVmlinuxTest {
             assertEquals(1, owner.attempts().get(0).childIndex() == null ? 1 : 0);
             assertEquals(SourceState.READY, owner.attempts().get(0).state());
             assertSame(source, owner.attempts().get(0).root());
-            assertEquals(34, owner.attempts().size()); // root plus 33 independently classified sections
+            assertEquals(29, owner.attempts().size()); // root plus 28 independently classified sections
             List<KernelResource> resources = owner.resources();
-            assertEquals(33, resources.size());
+            assertEquals(28, resources.size());
             assertEquals(1, resources.stream().filter(BtfTable.class::isInstance).count());
             assertEquals(1, resources.stream().filter(ElfSymbolTable.class::isInstance).count());
-            assertEquals(5, resources.stream().filter(ElfCodeRegion.class::isInstance).count());
             assertEquals(26, resources.stream().filter(ElfDataRegion.class::isInstance).count());
-            assertEquals(List.of(1, 2, 23, 24, 25), resources.stream()
-                    .filter(ElfCodeRegion.class::isInstance).map(r -> ((ElfCodeRegion) r).sectionIndex()).toList());
             assertEquals(List.of(3, 5, 7, 8, 9, 10, 11, 13, 14, 15, 18, 19, 20, 21, 26, 27,
                     28, 29, 30, 31, 34, 35, 36, 37, 38, 39), resources.stream()
                     .filter(ElfDataRegion.class::isInstance).map(r -> ((ElfDataRegion) r).sectionIndex()).toList());
             Map<Integer, long[]> fixed = Map.of(
-                    2, new long[]{0x020000L, 0x102c000L, 0xffffffc080010000L},
                     3, new long[]{0x1050000L, 0x5cffd4L, 0xffffffc081040000L},
                     17, new long[]{23_548_552L, 5_870_685L, 0},
                     34, new long[]{0x2020000L, 0x1d3f70L, 0xffffffc082010000L},
                     54, new long[]{0x977bbc8L, 0x90e400L, 0});
-            assertEquals(List.of(2, 3, 17, 34, 54), fixed.keySet().stream().sorted().toList());
+            assertEquals(List.of(3, 17, 34, 54), fixed.keySet().stream().sorted().toList());
             assertEquals(GKI_SECTIONS.stream().map(SectionOracle::index).toList(), resources.stream()
                     .map(KernelResourcesElfVmlinuxTest::sectionIndex).toList());
             assertEquals(GKI_SECTIONS.stream().map(SectionOracle::index).toList(), owner.attempts().stream()
@@ -230,13 +217,10 @@ final class KernelResourcesElfVmlinuxTest {
                 assertEquals(expected.type(), resource.getClass());
                 assertEquals(expected.index(), sectionIndex(resource));
                 String actualName = resource instanceof ElfSymbolTable value ? value.sectionName()
-                        : resource instanceof ElfCodeRegion value ? value.sectionName()
                         : resource instanceof ElfDataRegion value ? value.sectionName() : ".BTF";
                 assertEquals(expected.name(), actualName);
                 assertEquals(expected.offset(), resource.origin().sourceOffset().toBits());
                 assertEquals(expected.size(), resource.origin().sourceLength().toBits());
-                if (resource instanceof ElfCodeRegion value)
-                    assertEquals(expected.address(), value.sectionVirtualAddress().toBits());
                 if (resource instanceof ElfDataRegion value)
                     assertEquals(expected.address(), value.sectionVirtualAddress().toBits());
                 ArtifactConversionStep exactStep = resource.origin().steps().get(0);
@@ -276,10 +260,6 @@ final class KernelResourcesElfVmlinuxTest {
                     assertEquals(183, symbols.elfMachine());
                     assertEquals(AddressSpace.STATIC_VIRTUAL, symbols.addressSpace());
                     assertEquals(".symtab", symbols.sectionName());
-                } else if (resource instanceof ElfCodeRegion code) {
-                    index = code.sectionIndex();
-                    address = code.sectionVirtualAddress().toBits();
-                    assertEquals(183, code.elfMachine());
                 } else {
                     ElfDataRegion data = assertInstanceOf(ElfDataRegion.class, resource);
                     index = data.sectionIndex();

@@ -1,9 +1,6 @@
 package io.github.nickji2019.kernelsymbolextractor.api;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodePatterns;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleObservation;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRules;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
@@ -16,12 +13,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class KernelExtractorsTargetMergeTest {
     private static final FactQuery.TypeSize BTF = FactQuery.typeSize("cred", ProviderKind.BTF);
-    private static final FactQuery.TypeSize CODE = FactQuery.typeSize("cred", ProviderKind.ARM64_DISASSEMBLY);
+    private static final FactQuery.TypeSize SYMBOL = FactQuery.typeSize("cred", ProviderKind.SYMBOL);
 
     private static ProviderFactReport value(FactQuery.TypeSize query, long value) {
         boolean btf = query.providers().allows(ProviderKind.BTF);
         return ObjectReferenceFixtures.valueReport(query, value,
-                btf ? ProviderKind.BTF : ProviderKind.ARM64_DISASSEMBLY,
+                btf ? ProviderKind.BTF : ProviderKind.SYMBOL,
                 btf ? SourceKind.RAW_BTF : SourceKind.ARM64_IMAGE,
                 btf ? DetectedFormat.RAW_BTF : DetectedFormat.ARM64_IMAGE);
     }
@@ -35,7 +32,7 @@ final class KernelExtractorsTargetMergeTest {
     @Test
     void emptyAndIncompatibleEvidenceHaveExplicitIncompleteNoInput() {
         for (List<FactReport> reports : List.of(List.<FactReport>of(), List.<FactReport>of(value(BTF, 8)))) {
-            var result = completed(CODE, reports).result(CODE);
+            var result = completed(SYMBOL, reports).result(SYMBOL);
             assertEquals(FactState.NO_CANDIDATE, result.state());
             assertFalse(result.complete());
             assertTrue(result.candidates().isEmpty());
@@ -46,26 +43,26 @@ final class KernelExtractorsTargetMergeTest {
 
     @Test
     void targetSelectionFiltersValuesAndExcludedFailures() {
-        var failed = ObjectReferenceFixtures.emptyReport(CODE, ProviderKind.ARM64_DISASSEMBLY,
+        var failed = ObjectReferenceFixtures.emptyReport(SYMBOL, ProviderKind.SYMBOL,
                 FactState.FAILED, ProviderTerminalState.FAILED);
-        var reports = List.<FactReport>of(value(BTF, 8), value(CODE, 16), failed);
+        var reports = List.<FactReport>of(value(BTF, 8), value(SYMBOL, 16), failed);
         var btf = completed(BTF, reports).result(BTF);
         assertTrue(btf.usable());
         assertEquals(8, btf.candidates().get(0).value().value().toBits());
         assertTrue(btf.candidates().get(0).evidence().stream().allMatch(e -> e.providerKind() == ProviderKind.BTF));
-        var code = completed(CODE, List.of(value(BTF, 8), value(CODE, 16))).result(CODE);
-        assertTrue(code.usable());
-        assertEquals(16, code.candidates().get(0).value().value().toBits());
+        var symbol = completed(SYMBOL, List.of(value(BTF, 8), value(SYMBOL, 16))).result(SYMBOL);
+        assertTrue(symbol.usable());
+        assertEquals(16, symbol.candidates().get(0).value().value().toBits());
     }
 
     @Test
     void allowedProvidersAggregateEqualValuesAndRetainConflict() {
         var target = FactQuery.typeSize("cred");
-        var same = completed(target, List.of(value(BTF, 8), value(CODE, 8))).result(target);
+        var same = completed(target, List.of(value(BTF, 8), value(SYMBOL, 8))).result(target);
         assertTrue(same.usable());
         assertEquals(1, same.candidates().size());
         assertEquals(2, same.candidates().get(0).evidence().size());
-        var conflict = completed(target, List.of(value(BTF, 8), value(CODE, 16))).result(target);
+        var conflict = completed(target, List.of(value(BTF, 8), value(SYMBOL, 16))).result(target);
         assertEquals(FactState.CONFLICT, conflict.state());
         assertEquals(2, conflict.candidates().size());
         assertFalse(conflict.usable());
@@ -79,7 +76,7 @@ final class KernelExtractorsTargetMergeTest {
         assertTrue(one.complete());
         assertFalse(one.candidates().get(0).policySatisfied());
         assertFalse(one.usable());
-        assertTrue(completed(strict, List.of(value(BTF, 8), value(CODE, 8))).result(strict).usable());
+        assertTrue(completed(strict, List.of(value(BTF, 8), value(SYMBOL, 8))).result(strict).usable());
     }
 
     @Test
@@ -180,13 +177,13 @@ final class KernelExtractorsTargetMergeTest {
     }
 
     @Test
-    void excludingCodeFailureCannotEraseUnattributedBtfDiagnostics() {
+    void excludingSymbolFailureCannotEraseUnattributedBtfDiagnostics() {
         var query = FactQuery.typeSize("cred");
         var own = value(query, 8);
-        var code = ObjectReferenceFixtures.provider(ProviderKind.ARM64_DISASSEMBLY, ProviderTerminalState.FAILED);
+        var symbol = ObjectReferenceFixtures.provider(ProviderKind.SYMBOL, ProviderTerminalState.FAILED);
         var reason = new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode("fixture.btf_invalid");
         var attempts = new java.util.ArrayList<>(own.result(query).attempts());
-        attempts.add(new FactAttempt.FromProvider(query, code, FactAttempt.State.FAILED, code.reason()));
+        attempts.add(new FactAttempt.FromProvider(query, symbol, FactAttempt.State.FAILED, symbol.reason()));
         var invalid = new FactResult<>(FactState.INVALID, false, own.result(query).candidates(), attempts,
                 List.of(reason));
         var report = CombinedFactReportProjectionBridge.project(AnalysisRequest.of(query), own.producer(),
@@ -198,27 +195,7 @@ final class KernelExtractorsTargetMergeTest {
         assertTrue(result.diagnostics().contains(reason));
         assertEquals(1, result.candidates().size());
         assertTrue(result.attempts().stream().noneMatch(attempt -> attempt instanceof FactAttempt.FromProvider from
-                && from.provider().kind() == ProviderKind.ARM64_DISASSEMBLY));
+                && from.provider().kind() == ProviderKind.SYMBOL));
     }
 
-    @Test
-    void providerOnlyCodeObservationClosesOverItsActualDependencyLedger() {
-        var query = FactQuery.memberOffset("task_struct", "fixture", ProviderKind.ARM64_DISASSEMBLY);
-        var dependency = value(BTF, 8);
-        var code = ObjectReferenceFixtures.provider(ProviderKind.ARM64_DISASSEMBLY, ProviderTerminalState.COMPLETED);
-        var rule = CodeRules.memberOffset("task_struct", "fixture", CodePatterns.returnedLoad(
-                "fixture", CodePatterns.argument(0), ScalarWidth.U32));
-        var observation = new CodeRuleObservation(rule, CodeRuleObservation.Terminal.NO_MATCH, true,
-                List.of(), List.of(new SupportingFact<>(BTF, dependency.result(BTF))));
-        var attempt = new FactAttempt.FromProvider(query, code, FactAttempt.State.MISS, code.reason(),
-                java.util.Optional.of(observation));
-        var result = new FactResult<FactValue.OffsetValue>(FactState.NO_CANDIDATE, true, List.of(),
-                List.of(attempt), List.of());
-        var report = CombinedFactReportProjectionBridge.project(AnalysisRequest.of(query), dependency.producer(),
-                java.util.Map.of(query, result), List.of(), List.of());
-        assertTrue(report.sources().containsAll(dependency.sources()));
-        assertTrue(report.attempts().containsAll(dependency.attempts()));
-        var outcome = (ExtractionOutcome.Completed<CombinedFactReport>) KernelExtractors.merge(AnalysisRequest.of(query), List.of(report));
-        assertTrue(outcome.report().sources().containsAll(dependency.sources()));
-    }
 }

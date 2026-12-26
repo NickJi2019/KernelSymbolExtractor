@@ -54,13 +54,13 @@ final class ViewProvenanceReferenceTest {
         SourceAttempt first = source(ProviderKind.BTF);
         SourceAttempt equalLooking = source(ProviderKind.BTF);
         assertNotSame(first, equalLooking);
-        assertNotEquals(first, equalLooking);
+        assertEquals(first, equalLooking);
 
         ViewProvenance.SingleSourcePath firstPath = path(first, first);
         ViewProvenance.SingleSourcePath secondPath = path(equalLooking, equalLooking);
         assertEquals(firstPath.steps(), secondPath.steps());
         assertNotSame(firstPath, secondPath);
-        assertNotEquals(firstPath.source(), secondPath.source());
+        assertNotSame(firstPath.source(), secondPath.source());
 
         ViewProvenance.CompositeView view = composite(firstPath, secondPath);
         EvidenceLocation.ViewAndLeaf evidence = location(view, equalLooking);

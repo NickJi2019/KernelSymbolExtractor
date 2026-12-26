@@ -738,101 +738,98 @@ final class PreparedAnalyzerContractTest {
         assertFalse(result.usable());
     }
 
-//    @Test void preparedBtfResourcesProduceIndependentPerSourceAttempts() throws Exception {
-//        ArtifactSource firstRoot = bytes(tinyBtf(), new AtomicInteger(), new ArrayList<>());
-//        ArtifactSource secondRoot = bytes(tinyBtf(), new AtomicInteger(), new ArrayList<>());
-//        PreparedResources first = assertInstanceOf(PreparationOutcome.Ready.class,
-//                KernelResources.prepare(KernelSource.rawBtf(firstRoot, BtfTarget.AARCH64_LE))).resources();
-//        PreparedResources second = assertInstanceOf(PreparationOutcome.Ready.class,
-//                KernelResources.prepare(KernelSource.rawBtf(secondRoot, BtfTarget.AARCH64_LE))).resources();
-//        try (first; second) {
-//            BtfTable valid = first.resources().stream().filter(BtfTable.class::isInstance)
-//                    .map(BtfTable.class::cast).findFirst().orElseThrow();
-//            BtfTable unsupported = second.resources().stream().filter(BtfTable.class::isInstance)
-//                    .map(BtfTable.class::cast).findFirst().orElseThrow();
-//            FactQuery.MemberOffset query = FactQuery.memberOffset("foo", List.of("bar"),
-//                    new VerificationPolicy.RequireIndependentFamilies(1));
-//            AnalysisRequest request = AnalysisRequest.of(query);
-//            CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>)
-//                    KernelExtractors.analyzer().analyzePrepared(request, List.of(valid, unsupported))).report();
-//            assertUnsupportedCodeAttempt(report);
-//            assertEquals(2, nonCodeAttempts(report).size());
-//            assertEquals(2, report.sources().size());
-//            assertEquals(SourceKind.RAW_BTF, report.sources().get(0).sourceKind());
-//            assertEquals(SourceKind.RAW_BTF, report.sources().get(1).sourceKind());
-//            assertNotSame(report.sources().get(0).providerAttempt(), report.sources().get(1).providerAttempt());
-//            assertEquals(1, report.result(query).candidates().size());
-//            assertFalse(report.result(query).candidates().isEmpty());
-//            assertEquals(FactState.VALUE, report.result(query).state());
-//        }
-//    }
-//
-//    @Test void preparedBtfValidAndMalformedResourcesRetainCandidateInEitherOrder() throws Exception {
-//        byte[] malformedBytes = tinyBtf();
-//        ByteBuffer.wrap(malformedBytes).order(ByteOrder.LITTLE_ENDIAN).putInt(24 + 16 + 4, 0);
-//        for (boolean malformedFirst : List.of(false, true)) {
-//            PreparedResources validOwner = assertInstanceOf(PreparationOutcome.Ready.class,
-//                    KernelResources.prepare(KernelSource.rawBtf(
-//                            bytes(tinyBtf(), new AtomicInteger(), new ArrayList<>()), BtfTarget.AARCH64_LE)))
-//                    .resources();
-//            PreparedResources malformedOwner = assertInstanceOf(PreparationOutcome.Ready.class,
-//                    KernelResources.prepare(KernelSource.rawBtf(
-//                            bytes(malformedBytes, new AtomicInteger(), new ArrayList<>()), BtfTarget.AARCH64_LE)))
-//                    .resources();
-//            try (validOwner; malformedOwner) {
-//                BtfTable valid = validOwner.resources().stream().filter(BtfTable.class::isInstance)
-//                        .map(BtfTable.class::cast).findFirst().orElseThrow();
-//                BtfTable malformed = malformedOwner.resources().stream().filter(BtfTable.class::isInstance)
-//                        .map(BtfTable.class::cast).findFirst().orElseThrow();
-//                List<KernelResource> selected = malformedFirst
-//                        ? List.of(malformed, valid) : List.of(valid, malformed);
-//                FactQuery.MemberOffset query = FactQuery.memberOffset("foo", List.of("bar"),
-//                        new VerificationPolicy.RequireIndependentFamilies(1));
-//                CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>)
-//                        KernelExtractors.analyzer().analyzePrepared(AnalysisRequest.of(query), selected)).report();
-//                assertEquals(FactState.VALUE, report.result(query).state());
-//                assertEquals(1, report.result(query).candidates().size(),
-//                        "valid source evidence survives a malformed independent source");
-//                assertTrue(report.result(query).complete());
-//                assertTrue(report.result(query).usable());
-//                assertUnsupportedCodeAttempt(report);
-//            assertEquals(2, nonCodeAttempts(report).size());
-//                assertEquals(2, report.sources().size());
-//                assertEquals(malformedFirst ? SourceState.PARTIAL : SourceState.READY,
-//                        report.sources().get(0).state());
-//                assertEquals(malformedFirst ? SourceState.READY : SourceState.PARTIAL,
-//                        report.sources().get(1).state());
-//                assertSame(query, report.request().queries().get(0));
-//            }
-//        }
-//    }
+    @Test void preparedBtfResourcesProduceIndependentPerSourceAttempts() throws Exception {
+        ArtifactSource firstRoot = bytes(tinyBtf(), new AtomicInteger(), new ArrayList<>());
+        ArtifactSource secondRoot = bytes(tinyBtf(), new AtomicInteger(), new ArrayList<>());
+        PreparedResources first = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.rawBtf(firstRoot, BtfTarget.AARCH64_LE))).resources();
+        PreparedResources second = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.rawBtf(secondRoot, BtfTarget.AARCH64_LE))).resources();
+        try (first; second) {
+            BtfTable valid = first.resources().stream().filter(BtfTable.class::isInstance)
+                    .map(BtfTable.class::cast).findFirst().orElseThrow();
+            BtfTable unsupported = second.resources().stream().filter(BtfTable.class::isInstance)
+                    .map(BtfTable.class::cast).findFirst().orElseThrow();
+            FactQuery.MemberOffset query = FactQuery.memberOffset("foo", List.of("bar"),
+                    new VerificationPolicy.RequireIndependentFamilies(1));
+            AnalysisRequest request = AnalysisRequest.of(query);
+            CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>)
+                    KernelExtractors.analyzer().analyzePrepared(request, List.of(valid, unsupported))).report();
+            assertEquals(2, report.attempts().size());
+            assertEquals(2, report.sources().size());
+            assertEquals(SourceKind.RAW_BTF, report.sources().get(0).sourceKind());
+            assertEquals(SourceKind.RAW_BTF, report.sources().get(1).sourceKind());
+            assertNotSame(report.sources().get(0).providerAttempt(), report.sources().get(1).providerAttempt());
+            assertEquals(1, report.result(query).candidates().size());
+            assertFalse(report.result(query).candidates().isEmpty());
+            assertEquals(FactState.VALUE, report.result(query).state());
+        }
+    }
 
-//    @Test void preparedBtfConflictingCandidatesRemainPerResourceInsteadOfFirstHardAggregation() throws Exception {
-//        PreparedResources first = assertInstanceOf(PreparationOutcome.Ready.class,
-//                KernelResources.prepare(KernelSource.rawBtf(
-//                        bytes(tinyBtf(16), new AtomicInteger(), new ArrayList<>()), BtfTarget.AARCH64_LE)))
-//                .resources();
-//        PreparedResources second = assertInstanceOf(PreparationOutcome.Ready.class,
-//                KernelResources.prepare(KernelSource.rawBtf(
-//                        bytes(tinyBtf(32), new AtomicInteger(), new ArrayList<>()), BtfTarget.AARCH64_LE)))
-//                .resources();
-//        try (first; second) {
-//            BtfTable firstTable = first.resources().stream().filter(BtfTable.class::isInstance)
-//                    .map(BtfTable.class::cast).findFirst().orElseThrow();
-//            BtfTable secondTable = second.resources().stream().filter(BtfTable.class::isInstance)
-//                    .map(BtfTable.class::cast).findFirst().orElseThrow();
-//            FactQuery.MemberOffset query = FactQuery.memberOffset("foo", List.of("bar"),
-//                    new VerificationPolicy.RequireIndependentFamilies(1));
-//            CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>)
-//                    KernelExtractors.analyzer().analyzePrepared(AnalysisRequest.of(query),
-//                            List.of(firstTable, secondTable))).report();
-//            assertEquals(FactState.CONFLICT, report.result(query).state());
-//            assertEquals(2, report.result(query).candidates().size());
-//            assertEquals(2, report.sources().size());
-//            assertUnsupportedCodeAttempt(report);
-//            assertEquals(2, nonCodeAttempts(report).size());
-//        }
-//    }
+    @Test void preparedBtfValidAndMalformedResourcesRetainCandidateInEitherOrder() throws Exception {
+        byte[] malformedBytes = tinyBtf();
+        ByteBuffer.wrap(malformedBytes).order(ByteOrder.LITTLE_ENDIAN).putInt(24 + 16 + 4, 0);
+        for (boolean malformedFirst : List.of(false, true)) {
+            PreparedResources validOwner = assertInstanceOf(PreparationOutcome.Ready.class,
+                    KernelResources.prepare(KernelSource.rawBtf(
+                            bytes(tinyBtf(), new AtomicInteger(), new ArrayList<>()), BtfTarget.AARCH64_LE)))
+                    .resources();
+            PreparedResources malformedOwner = assertInstanceOf(PreparationOutcome.Ready.class,
+                    KernelResources.prepare(KernelSource.rawBtf(
+                            bytes(malformedBytes, new AtomicInteger(), new ArrayList<>()), BtfTarget.AARCH64_LE)))
+                    .resources();
+            try (validOwner; malformedOwner) {
+                BtfTable valid = validOwner.resources().stream().filter(BtfTable.class::isInstance)
+                        .map(BtfTable.class::cast).findFirst().orElseThrow();
+                BtfTable malformed = malformedOwner.resources().stream().filter(BtfTable.class::isInstance)
+                        .map(BtfTable.class::cast).findFirst().orElseThrow();
+                List<KernelResource> selected = malformedFirst
+                        ? List.of(malformed, valid) : List.of(valid, malformed);
+                FactQuery.MemberOffset query = FactQuery.memberOffset("foo", List.of("bar"),
+                        new VerificationPolicy.RequireIndependentFamilies(1));
+                CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>)
+                        KernelExtractors.analyzer().analyzePrepared(AnalysisRequest.of(query), selected)).report();
+                assertEquals(FactState.VALUE, report.result(query).state());
+                assertEquals(1, report.result(query).candidates().size(),
+                        "valid source evidence survives a malformed independent source");
+                assertTrue(report.result(query).complete());
+                assertTrue(report.result(query).usable());
+            assertEquals(2, report.attempts().size());
+                assertEquals(2, report.sources().size());
+                assertEquals(malformedFirst ? SourceState.PARTIAL : SourceState.READY,
+                        report.sources().get(0).state());
+                assertEquals(malformedFirst ? SourceState.READY : SourceState.PARTIAL,
+                        report.sources().get(1).state());
+                assertSame(query, report.request().queries().get(0));
+            }
+        }
+    }
+
+    @Test void preparedBtfConflictingCandidatesRemainPerResourceInsteadOfFirstHardAggregation() throws Exception {
+        PreparedResources first = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.rawBtf(
+                        bytes(tinyBtf(16), new AtomicInteger(), new ArrayList<>()), BtfTarget.AARCH64_LE)))
+                .resources();
+        PreparedResources second = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.rawBtf(
+                        bytes(tinyBtf(32), new AtomicInteger(), new ArrayList<>()), BtfTarget.AARCH64_LE)))
+                .resources();
+        try (first; second) {
+            BtfTable firstTable = first.resources().stream().filter(BtfTable.class::isInstance)
+                    .map(BtfTable.class::cast).findFirst().orElseThrow();
+            BtfTable secondTable = second.resources().stream().filter(BtfTable.class::isInstance)
+                    .map(BtfTable.class::cast).findFirst().orElseThrow();
+            FactQuery.MemberOffset query = FactQuery.memberOffset("foo", List.of("bar"),
+                    new VerificationPolicy.RequireIndependentFamilies(1));
+            CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>)
+                    KernelExtractors.analyzer().analyzePrepared(AnalysisRequest.of(query),
+                            List.of(firstTable, secondTable))).report();
+            assertEquals(FactState.CONFLICT, report.result(query).state());
+            assertEquals(2, report.result(query).candidates().size());
+            assertEquals(2, report.sources().size());
+            assertEquals(2, report.attempts().size());
+        }
+    }
 
     @Test
     void externalMemberDisagreementPreservesBothValues() throws Exception {
@@ -881,34 +878,33 @@ final class PreparedAnalyzerContractTest {
         }
     }
 
-//    @Test void preparedImageRunsSymbolThenBtfAndReturnsReportUsableAfterOwnerClose() throws Exception {
-//        byte[] content = arm64ImageWithTrailingBtf();
-//        PreparedResources owner = assertInstanceOf(PreparationOutcome.Ready.class,
-//                KernelResources.prepare(KernelSource.arm64Image(
-//                        bytes(content, new AtomicInteger(), new ArrayList<>())))).resources();
-//        CombinedFactReport report;
-//        FactQuery.MemberOffset btfQuery = FactQuery.memberOffset("foo", List.of("bar"),
-//                new VerificationPolicy.RequireIndependentFamilies(1));
-//        FactQuery.SymbolNeighbor symbolQuery = FactQuery.symbolNeighbor(UInt64.fromBits(0xffff_ffc0_0000_0080L),
-//                AddressSpace.STATIC_VIRTUAL, SymbolNeighborDirection.BEFORE);
-//        try (owner) {
-//            Arm64Image image = owner.resources().stream().filter(Arm64Image.class::isInstance)
-//                    .map(Arm64Image.class::cast).findFirst().orElseThrow();
-//            var outcome = KernelExtractors.analyzer().analyzePrepared(
-//                    AnalysisRequest.of(symbolQuery, btfQuery), List.of(image));
-//            report = ((ExtractionOutcome.Completed<CombinedFactReport>) assertInstanceOf(
-//                    ExtractionOutcome.Completed.class, outcome, outcomeDetail(outcome))).report();
-//            assertUnsupportedCodeAttempt(report);
-//            assertEquals(2, nonCodeAttempts(report).size());
-//            assertEquals(ProviderKind.SYMBOL, nonCodeAttempts(report).get(0).kind());
-//            assertEquals(ProviderKind.BTF, nonCodeAttempts(report).get(1).kind());
-//            assertFalse(report.result(btfQuery).candidates().isEmpty());
-//            assertSame(symbolQuery, report.request().queries().get(0));
-//            assertSame(btfQuery, report.request().queries().get(1));
-//        }
-//        assertEquals(FactState.VALUE, report.result(btfQuery).state());
-//        assertSame(btfQuery, report.request().queries().get(1));
-//    }
+    @Test void preparedImageRunsSymbolThenBtfAndReturnsReportUsableAfterOwnerClose() throws Exception {
+        byte[] content = arm64ImageWithTrailingBtf();
+        PreparedResources owner = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(KernelSource.arm64Image(
+                        bytes(content, new AtomicInteger(), new ArrayList<>())))).resources();
+        CombinedFactReport report;
+        FactQuery.MemberOffset btfQuery = FactQuery.memberOffset("foo", List.of("bar"),
+                new VerificationPolicy.RequireIndependentFamilies(1));
+        FactQuery.SymbolNeighbor symbolQuery = FactQuery.symbolNeighbor(UInt64.fromBits(0xffff_ffc0_0000_0080L),
+                AddressSpace.STATIC_VIRTUAL, SymbolNeighborDirection.BEFORE);
+        try (owner) {
+            Arm64Image image = owner.resources().stream().filter(Arm64Image.class::isInstance)
+                    .map(Arm64Image.class::cast).findFirst().orElseThrow();
+            var outcome = KernelExtractors.analyzer().analyzePrepared(
+                    AnalysisRequest.of(symbolQuery, btfQuery), List.of(image));
+            report = ((ExtractionOutcome.Completed<CombinedFactReport>) assertInstanceOf(
+                    ExtractionOutcome.Completed.class, outcome, outcomeDetail(outcome))).report();
+            assertEquals(2, report.attempts().size());
+            assertEquals(ProviderKind.SYMBOL, report.attempts().get(0).kind());
+            assertEquals(ProviderKind.BTF, report.attempts().get(1).kind());
+            assertFalse(report.result(btfQuery).candidates().isEmpty());
+            assertSame(symbolQuery, report.request().queries().get(0));
+            assertSame(btfQuery, report.request().queries().get(1));
+        }
+        assertEquals(FactState.VALUE, report.result(btfQuery).state());
+        assertSame(btfQuery, report.request().queries().get(1));
+    }
 
     @Test
     void preparedAnalyzerPreservesEagerBtfAccessDeniedAsReadFailed() throws Exception {
@@ -1215,14 +1211,5 @@ final class PreparedAnalyzerContractTest {
                     prepared.result(query).candidates().size());
         }
     }
-//    private static List<ProviderAttempt> nonCodeAttempts(FactReport report) {
-//        return report.attempts().stream().filter(attempt -> attempt.kind() != ProviderKind.ARM64_DISASSEMBLY).toList();
-//    }
-//    private static void assertUnsupportedCodeAttempt(FactReport report) {
-//        var code = report.attempts().stream().filter(attempt -> attempt.kind() == ProviderKind.ARM64_DISASSEMBLY).toList();
-//        assertEquals(1, code.size());
-//        assertEquals(ProviderTerminalState.NOT_APPLICABLE, code.get(0).terminal());
-//        assertEquals("code.rule_unsupported", code.get(0).reason().value());
-//    }
 
 }

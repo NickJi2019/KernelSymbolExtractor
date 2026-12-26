@@ -3,7 +3,7 @@ package io.github.nickji2019.kernelsymbolextractor.internal.input.elf
 import io.github.nickji2019.kernelsymbolextractor.KernelResources
 import io.github.nickji2019.kernelsymbolextractor.api.FailureStage
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfCodeRegion
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfDataRegion
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge
 import io.github.nickji2019.kernelsymbolextractor.internal.input.*
 import io.github.nickji2019.kernelsymbolextractor.internal.input.image.*
@@ -81,7 +81,7 @@ internal class ElfVmlinuxPreparationTest {
         val data = tinyElf();
         val reads = AtomicInteger();
         val closes = AtomicInteger()
-        val source = source(data, reads, closes, failOffset = 606)
+        val source = source(data, reads, closes, failOffset = 622)
         val result = KernelResources.prepare(KernelSource.elfVmlinux(source))
         val ready = assertInstanceOf(
             PreparationOutcome.Ready::class.java, result,
@@ -89,8 +89,8 @@ internal class ElfVmlinuxPreparationTest {
         )
         val owner = ready.resources()
         try {
-            val code = owner.resources().filterIsInstance<ElfCodeRegion>().single()
-            val failure = assertThrows(IOException::class.java) { code.readFully(0, 1) }
+            val dataView = owner.resources().filterIsInstance<ElfDataRegion>().single()
+            val failure = assertThrows(IOException::class.java) { dataView.readFully(0, 1) }
             assertEquals("resource.read_failed", failure.message)
         } finally {
             owner.close()

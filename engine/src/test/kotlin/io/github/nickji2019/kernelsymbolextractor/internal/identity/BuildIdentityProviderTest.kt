@@ -19,7 +19,7 @@ class BuildIdentityProviderTest {
     fun `embedded build metadata is the only production identity source`() {
         val identity = BuildIdentityProvider.current()
         assertEquals("io.github.nickji2019:kernel-symbol-extractor", identity.rootCoordinate())
-        assertEquals("0.1.0-SNAPSHOT", identity.version())
+        assertEquals(System.getProperty("kse.test.version"), identity.version())
         assertEquals(DistributionKind.LOCAL, identity.distributionKind())
         assertTrue(identity.sourceTreeState() in SourceTreeState.values())
         identity.sourceCommit()?.let { commit -> assertTrue(commit.length == 40 || commit.length == 64) }
