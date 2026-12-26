@@ -114,17 +114,6 @@ jobs:
           aar="kernel-symbol-extractor-android-$VERSION.aar"
           [[ -s "$jar" && -s "$aar" && ! -L "$jar" && ! -L "$aar" ]] || { echo "::error::Missing release files"; exit 1; }
 
-          central=https://repo.maven.apache.org/maven2/io/github/nickji2019
-          for file in "$jar" "$aar"; do
-            module=${file%-$VERSION.*}
-            base="$central/$module/$VERSION"
-            for url in "$base/$module-$VERSION.pom" "$base/$file.sha1"; do
-              curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 15 \
-                --max-time 15 --retry-max-time 480 "$url" -o "${url##*/}"
-            done
-            echo "$(cat "$file.sha1")  $file" | sha1sum --check -
-          done
-
           refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag")
           if jq -e --arg ref "refs/tags/$tag" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
             echo "Using existing tag $tag"
@@ -143,6 +132,7 @@ jobs:
             exit 0
           fi
 
+          central=https://repo.maven.apache.org/maven2/io/github/nickji2019
           cat > notes.md <<EOF
           ## Maven Central
 

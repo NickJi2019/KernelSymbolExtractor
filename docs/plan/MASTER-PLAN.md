@@ -41,14 +41,13 @@ flowchart TD
 按用户要求，在 [Publish Maven Central](../../.github/workflows/publish-maven-central.yml) 中使用两个 job。Maven 触发条件、坐标、签名、上传任务和权限保持不变。
 
 - 按 GitHub Actions 的[同次运行制品传递](https://docs.github.com/en/actions/how-tos/writing-workflows/choosing-what-your-workflow-does/storing-and-sharing-data-from-a-workflow)和[单独重跑 job](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)机制，`publish` 输出版本号、保存 JAR 和 AAR，`release` 通过 `needs` 取得版本和成功状态，下载本次制品。取消跨工作流触发、运行编号输入和运行身份查询。
-- 仅 `release` 获得仓库内容写权限。它核对 Central 的 POM 和校验值、标签与本次提交，保留完整 Release，拒绝冲突标签、草稿和不完整附件。Central 同步超时或 GitHub 发布失败时只重跑 `release`。本地验证不上传，完整链路待下次正式发布验证。
+- 仅 `release` 获得仓库内容写权限。它直接将同次运行的 JAR 和 AAR 附到 GitHub Release，并在本地计算 SHA-256。按用户要求取消 Central 的 POM 查询、SHA-1 比对和重试，GitHub Release 可能先于 Central 公开下载。保留标签与提交核对，保留完整 Release，拒绝冲突标签、草稿和不完整附件。GitHub 发布失败时只重跑 `release`。本地验证不上传，完整链路待下次正式发布验证。
 
 ```mermaid
 flowchart TD
     Publish[publish · 提交到 Maven Central] --> Artifacts[输出版本并保存 JAR 和 AAR]
     Artifacts --> Release[release · 下载本次制品]
-    Release --> Central[检查 Central 可用性]
-    Central --> Tag[核对版本标签与已有 Release]
+    Release --> Tag[核对版本标签与已有 Release]
     Tag --> Attach[发布 GitHub Release 和附件]
 ```
 

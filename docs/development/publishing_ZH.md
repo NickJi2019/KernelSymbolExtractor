@@ -27,9 +27,9 @@
 同一个工作流依次运行两个任务。
 
 1. `publish` 向 Central 提交签名制品，输出版本号，并将本次构建的核心库 JAR 和 Android AAR 保存为 `release-assets`。
-2. `release` 下载这两个文件，核对 Central 上的 POM 和制品校验值，然后将原文件附到 `v<version>` 对应的 GitHub Release。只有这个任务有仓库内容写权限。缺少标签时，它会为本次提交创建标签。
+2. `release` 从同次运行下载 `release-assets`，直接把 JAR 和 AAR 附到 `v<version>` 对应的 GitHub Release，并在本地计算两个文件的 SHA-256，写入发布说明。只有这个任务有仓库内容写权限。缺少标签时，它会为本次提交创建标签。
 
-如果 `publish` 已成功，只有 `release` 失败，请在原运行中**单独重跑 `release`**。如果 Central 仍在同步，请等到文件可下载。遇到标签指向冲突、草稿或附件缺失时，请先人工核对。不要重跑整个工作流，以免重复上传同一版本。
+GitHub Release 可能在 Maven Central 完成发布前就已上线。如果 `publish` 已成功，只有 `release` 失败，请在原运行中**单独重跑 `release`**。遇到标签指向冲突、草稿或附件缺失时，请先人工核对。不要重跑整个工作流，以免重复上传同一版本。
 
 ## 故障排查
 

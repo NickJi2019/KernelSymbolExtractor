@@ -46,15 +46,15 @@ The same workflow runs two jobs in order.
 
 1. `publish` submits the signed artifacts to Central, outputs the version and
    saves the engine JAR and Android AAR from this build as `release-assets`.
-2. `release` downloads both files, checks Central's POMs and published checksums,
-   then attaches the original files to the GitHub Release for `v<version>`.
-   Only this job can write repository contents. It creates a missing tag at
-   the commit used for this run.
+2. `release` downloads `release-assets` from the same run and attaches the JAR
+   and AAR directly to the GitHub Release for `v<version>`. It computes their
+   SHA-256 checksums locally for the release notes. Only this job can write
+   repository contents. It creates a missing tag at the commit used for this run.
 
+The GitHub Release can appear before Maven Central finishes publishing.
 If `publish` succeeded and `release` failed, **rerun only the `release` job**
-in the original run. Wait for public downloads if Central is still distributing
-the files. Inspect conflicting tags, drafts or incomplete releases first.
-Rerunning the entire workflow would repeat the Maven upload.
+in the original run. Inspect conflicting tags, drafts or incomplete releases
+first. Rerunning the entire workflow would repeat the Maven upload.
 
 ## Troubleshooting
 
