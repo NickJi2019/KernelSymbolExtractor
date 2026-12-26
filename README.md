@@ -1,29 +1,109 @@
 # Kernel Symbol Extractor
 
-Kernel Symbol Extractor provides Java object APIs for extracting kernel type,
-symbol, initialized object, device-tree, and physical-layout evidence from
-kernel artifacts and metadata.
+Kernel Symbol Extractor is a Java library for reading kernel symbols, BTF
+types, initialized data, device trees, and physical layout from files and
+metadata supplied by the application. It reads the bytes you provide and does
+not require a running device or a kernel build.
 
-The first public release is `0.1.0`. It contains two artifacts:
+The first release version is `0.1.0`. The repository contains two artifacts:
 
 | Artifact | Maven coordinate | Use |
 | --- | --- | --- |
-| Engine | `io.github.nickji2019:kernel-symbol-extractor:0.1.0` | Java API and Kotlin/JVM implementation for BTF, symbols, initialized objects, device tree, and physical layout. |
-| Android facade | `io.github.nickji2019:kernel-symbol-extractor-android:0.1.0` | Android-facing Java APIs; depends on the engine artifact. |
+| Engine | `io.github.nickji2019:kernel-symbol-extractor:0.1.0` | Java API and Kotlin/JVM implementation for symbols, BTF, initialized data, device trees, and physical layout. |
+| Android facade | `io.github.nickji2019:kernel-symbol-extractor-android:0.1.0` | Android-facing APIs; depends on the engine artifact. |
 
-The engine targets Java 17 bytecode. The Android artifact has a minimum Android
-API level of 31. Both artifacts are published under the Apache License 2.0.
+The engine targets Java 17 bytecode. The Android artifact requires Android API
+31 or later. Both artifacts use the Apache License 2.0. This checkout does not
+establish whether a release is available from a public Maven repository.
 
-This is the first public `0.x` release. Public APIs may change between `0.x`
-versions. Instruction decoding and Code analysis are not part of this release;
-the research work remains on the `codex/code-research-preserved` branch.
+## Use a local build
 
-## Examples
+With JDK 21, install the engine in your local Maven repository:
 
-- [Java consumer](samples/java-consumer/src/main/java/io/github/nickji2019/kernelsymbolextractor/sample/JavaConsumerSmoke.java)
-- [Android consumer](samples/android-consumer/src/main/java/io/github/nickji2019/kernelsymbolextractor/sample/android/AndroidConsumerSmoke.java)
+```sh
+./gradlew :engine:publishToMavenLocal
+```
 
-## Build
+For Android, install both modules:
 
-Use JDK 21 to build the repository. The published engine bytecode targets Java
-17 for consumers.
+```sh
+./gradlew :engine:publishToMavenLocal :android:publishToMavenLocal
+```
+
+These commands use Gradle's standard local Maven publication. They do not
+upload artifacts to a remote repository. In a consumer's `settings.gradle.kts`,
+add `mavenLocal()` before `mavenCentral()` while resolving the locally
+installed coordinates.
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        mavenLocal()
+        google()
+        mavenCentral()
+    }
+}
+```
+
+Use the main artifact in Java or Kotlin/JVM applications:
+
+```kotlin
+dependencies {
+    implementation("io.github.nickji2019:kernel-symbol-extractor:0.1.0")
+}
+```
+
+Android applications can use
+`io.github.nickji2019:kernel-symbol-extractor-android:0.1.0` instead. Set
+`compileSdk` to 37 or later and `minSdk` to at least 31.
+
+## Try the examples
+
+After installing the corresponding local artifact, run the Java example or
+build the Android sample:
+
+```sh
+./gradlew -q -p samples/first-symbol/java run
+./gradlew -p samples/first-symbol/android assembleDebug
+```
+
+The Java example prints `0x1020`. To install the Android sample on a device,
+follow [the Android tutorial](docs/tutorials/android.md#run-the-bundled-app).
+
+## Look up a symbol
+
+The [Java tutorial](docs/tutorials/first-symbol.md) shows a complete example
+using a small System.map file. The same lookup runs in the
+[Android tutorial](docs/tutorials/android.md).
+
+```java
+var query = FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
+var report = KernelExtractors.extract(KernelSource.systemMap(source), query);
+var result = report.result(query);
+if (result.usable()) {
+    var address = result.candidates().get(0).value();
+    System.out.println("0x" + Long.toUnsignedString(address.value().toBits(), 16));
+} else {
+    System.out.println(result.state());
+}
+```
+
+Extraction blocks the calling thread. Each query has its own result. A
+candidate can be present even when the answer is incomplete or disputed;
+[read the report](docs/guides/reading-results.md) before choosing a value.
+
+## What can I read?
+
+| Input | Information | Guide |
+|---|---|---|
+| System.map or saved kallsyms | Symbol addresses | [Choose an address space](docs/reference/inputs.md#symbol-text) |
+| BTF snapshot | Type sizes, member offsets, or layouts | [Inspect results](docs/guides/reading-results.md#query-several-facts) |
+| boot.img, ARM64 Image, or ELF vmlinux | Embedded symbols or BTF, when present | [Image contents](docs/reference/inputs.md#kernel-images) |
+| Image with matching layout and symbol information | Initialized data | [Supply a mapping](docs/guides/initialized-data.md) |
+| DTB, DTBO, vendor_boot, or ELF containing FDT | Nodes and properties | [Select a tree](docs/guides/device-trees.md) |
+| Selected firmware tree | Named memory region | [Physical layout](docs/reference/physical-layout.md) |
+
+For repeated reads from the same input, [prepare the resource once](docs/guides/prepared-resources.md)
+and keep it open until the last scan finishes.
+
+[Documentation](docs/README.md) · [Release notes](docs/release-notes/unreleased-0.x.md) · [Apache 2.0](LICENSE)

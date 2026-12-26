@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">First Symbol</string>
+    <string name="analysis_failed">Symbol analysis failed</string>
+    <string name="read_failed">Cannot read System.map</string>
+</resources>
