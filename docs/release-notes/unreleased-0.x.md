@@ -11,7 +11,8 @@ and [consumer requirements](../../README.md#consumer-requirements) for setup.
 
 Applications using early development snapshots should update imports and
 recompile. Sources live in `api.resource`, queries and reports in `api.fact`.
-See [the full Java example](../tutorials/first-symbol.md).
+See [API compatibility](../reference/module-boundaries.md#api-compatibility)
+and [the full Java example](../tutorials/first-symbol.md).
 
 ## Known limitations
 

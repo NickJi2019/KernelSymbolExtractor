@@ -48,6 +48,8 @@ where to close them.
 | Format interpretation | Engine provider for that format | Consume prepared views and return evidence. |
 | Platform loading and packaging | Android or JVM wrapper | Wrappers depend on the engine. The engine must build without either wrapper. |
 
+## API compatibility
+
 For 0.x snapshots, use documented public entry points and recompile when
 upgrading. Treat packages containing `internal` as implementation details
 even when Java visibility permits access. This preview makes no binary

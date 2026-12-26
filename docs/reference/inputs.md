@@ -32,6 +32,21 @@ target for the kernel that produced the bytes.
 For initialized data, [supply the Image mapping](../guides/initialized-data.md).
 A virtual address cannot be used directly as a byte index.
 
+## Format boundaries
+
+- **Boot and Image.** The Android boot reader expects header version 3 or 4
+  and a kernel payload. A ramdisk-only image cannot supply an Image.
+  The ARM64 decoder accepts raw bytes, one gzip member or one legacy LZ4
+  frame. Modern LZ4 frames and concatenated compressed streams are unsupported.
+- **ELF vmlinux.** Section preparation expects ELF64 AArch64, version 1,
+  little- or big-endian, with type `ET_EXEC` or `ET_DYN`. A relocatable
+  module (`ET_REL`) is outside this path. Look for an ordinary symbol table
+  with its linked strings and a separate BTF section. A stripped file can
+  lack either.
+- **Standalone BTF.** Declare `BtfTarget.AARCH64_LE` or
+  `BtfTarget.AARCH64_BE` for the producing kernel. The target is independent
+  of the machine running the Java application.
+
 ## Device trees
 
 Use `rawFdt` for a single blob, `vendorBoot` for a vendor boot container,

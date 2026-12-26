@@ -40,6 +40,11 @@ After staging the modules you changed, run the relevant checks from the root.
 | Android sample or shared adapter | `./gradlew -p samples/first-symbol/android lintDebug assembleDebug` checks API usage and builds the APK. |
 | Public Java documentation | `./gradlew :engine:javadoc` generates local API documentation under `engine/build/docs/javadoc/` in a built checkout. |
 
+Both builds compile [ImageQueries.java](samples/first-symbol/common/example/ImageQueries.java).
+Keep its methods in sync with the Image reuse and initialized data guides.
+The launcher only runs First Symbol. Compiling these methods checks signatures,
+not the contents of an arbitrary boot image.
+
 Lint checks API availability against the sample's minimum SDK. It cannot
 establish behavior on a device. For runtime checks, follow the
 [installation steps](docs/tutorials/android.md#run-the-bundled-app).

@@ -55,6 +55,9 @@ before combining them. KSE does not check that relationship.
 | `complete() == false` | Coverage is incomplete for the query or a dependency. Check this independently of state. |
 | `FAILED` or `INVALID` | Review the report diagnostics and input before retrying. |
 
+If a unique answer fails the policy, check [how evidence is counted](../reference/evidence-and-verification.md)
+before requesting more sources.
+
 ## Diagnose a result
 
 Continue with `answer` from the type-size example. A damaged source can

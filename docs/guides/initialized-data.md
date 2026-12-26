@@ -1,15 +1,20 @@
 # Map an Image for initialized data
 
-Start inside the [open Image owner](reuse-image.md). Supply a `UInt64 textImageOffset`
+See [ImageQueries.java](../../samples/first-symbol/common/example/ImageQueries.java) for the complete `inspectObject` method.
+Inside the [open Image owner](reuse-image.md), immediately after selecting
+`image`, replace the type queries with the block below. The object lookup
+does not depend on the example's `timespec64` lookup.
+
+Supply a `UInt64 textImageOffset`
 giving the byte position of `_text` in the decoded Image. A virtual address
 or an offset into the compressed boot container uses a different coordinate
 system. Obtain the mapping from independently known image layout information.
 
 ```java
 var object = FactQuery.initializedObject("init_smoke", "smoke");
-var layout = FactQuery.structLayout("smoke");
+var objectLayout = FactQuery.structLayout("smoke");
 var symbol = FactQuery.symbol("init_smoke", AddressSpace.TEXT_RELATIVE);
-var request = AnalysisRequest.of(layout, symbol, object);
+var request = AnalysisRequest.of(objectLayout, symbol, object);
 var offsets = new java.util.IdentityHashMap<Arm64Image, UInt64>();
 offsets.put(image, textImageOffset);
 var outcome = KernelExtractors.analyzer().analyzePrepared(

@@ -5,13 +5,13 @@
 - [Install the library](../README.md#consumer-requirements)
 - [Java: read a symbol from a two-line file](tutorials/first-symbol.md)
 - [Android: read the same file from assets](tutorials/android.md)
+- [How a source becomes a result](explanation/extraction-model.md)
 
 ## Work with your data
 
-- [How a source becomes a result](explanation/extraction-model.md)
-
 - [Choose an input and address space](reference/inputs.md)
 - [Query several facts, inspect candidates and diagnose missing answers](guides/reading-results.md)
+- [Understand evidence levels and verification policies](reference/evidence-and-verification.md)
 - [Decide when to prepare resources](guides/prepared-resources.md)
 - [Run two requests over one boot image](guides/reuse-image.md)
 - [Inspect BTF, symbol text or ELF sections](guides/inspect-metadata.md)
