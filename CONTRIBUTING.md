@@ -30,15 +30,16 @@ does not publish them remotely.
 
 The `Publish Maven Central` GitHub Actions workflow can be run manually from
 `main` or by pushing a `v<version>` tag that matches `VERSION_NAME` in
-`gradle.properties`. It signs both publications, uploads them to the Central
-Portal API, and waits for the deployment to reach `PUBLISHED`.
+`gradle.properties`. GradleUp nmcp aggregates the signed engine and Android
+publications into one Central Portal deployment and waits for publication.
 
 Configure these repository Actions secrets before running the workflow:
 
 - `MAVEN_CENTRAL_USERNAME` and `MAVEN_CENTRAL_PASSWORD`: a Central Portal user
   token's username and password.
 - `SIGNING_KEY`: the ASCII-armored OpenPGP private key.
-- `SIGNING_PASSWORD`: the private key's passphrase.
+- `SIGNING_PASSWORD`: the private key's passphrase, if it has one. Leave this
+  secret unset for a key with an empty passphrase.
 
 Publish the matching public key to a key server supported by Central before
 the first deployment, such as `keyserver.ubuntu.com`, `keys.openpgp.org`, or
@@ -46,7 +47,10 @@ the first deployment, such as `keyserver.ubuntu.com`, `keys.openpgp.org`, or
 
 Normal local builds and `publishToMavenLocal` do not require signing
 credentials. CI sets `releaseSigning=true`, so the workflow fails if signing
-cannot be completed.
+cannot be completed. The equivalent local Portal task is
+`./gradlew -PreleaseSigning=true publishAggregationToCentralPortal`, with the
+Central Portal credentials, signing key, and optional passphrase supplied
+through a protected Gradle environment.
 
 ## Examples
 

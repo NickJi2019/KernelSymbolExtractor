@@ -32,7 +32,6 @@ jobs:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           set -euo pipefail
           version="$(sed -n 's/^VERSION_NAME=//p' gradle.properties)"
@@ -52,7 +51,7 @@ jobs:
           fi
 
           missing=()
-          for name in MAVEN_CENTRAL_USERNAME MAVEN_CENTRAL_PASSWORD SIGNING_KEY SIGNING_PASSWORD; do
+          for name in MAVEN_CENTRAL_USERNAME MAVEN_CENTRAL_PASSWORD SIGNING_KEY; do
             if [[ -z "${!name}" ]]; then
               missing+=("$name")
             fi
@@ -62,69 +61,12 @@ jobs:
             exit 1
           fi
 
-      - name: Publish signed artifacts to a Maven layout
+      - name: Publish signed artifacts to Maven Central
         env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           ORG_GRADLE_PROJECT_signingKey: ${{ secrets.SIGNING_KEY }}
           ORG_GRADLE_PROJECT_signingPassword: ${{ secrets.SIGNING_PASSWORD }}
         run: >-
           ./gradlew --no-daemon -PreleaseSigning=true
-          :engine:publishMavenJavaPublicationToCentralRepository
-          :android:publishReleasePublicationToCentralRepository
-
-      - name: Upload and confirm Central deployment
-        shell: bash
-        env:
-          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
-        run: |
-          set -euo pipefail
-          version="$(sed -n 's/^VERSION_NAME=//p' gradle.properties)"
-          repository="build/maven-central-repository/io/github/nickji2019"
-          bundle="build/maven-central-bundle-${version}.zip"
-
-          test -f "$repository/kernel-symbol-extractor/$version/kernel-symbol-extractor-${version}.pom"
-          test -f "$repository/kernel-symbol-extractor-android/$version/kernel-symbol-extractor-android-${version}.pom"
-          (
-            cd build/maven-central-repository
-            zip -q -r "../maven-central-bundle-${version}.zip" \
-              "io/github/nickji2019/kernel-symbol-extractor/${version}" \
-              "io/github/nickji2019/kernel-symbol-extractor-android/${version}"
-          )
-
-          token="$(printf '%s:%s' "$MAVEN_CENTRAL_USERNAME" "$MAVEN_CENTRAL_PASSWORD" | base64 | tr -d '\n')"
-          deployment_id="$(curl --fail-with-body --silent --show-error \
-            --request POST \
-            --header "Authorization: Bearer ${token}" \
-            --form "bundle=@${bundle};type=application/octet-stream" \
-            "https://central.sonatype.com/api/v1/publisher/upload?publishingType=AUTOMATIC&name=kernel-symbol-extractor-${version}")"
-          echo "Central deployment ID: ${deployment_id}"
-
-          for attempt in $(seq 1 60); do
-            status="$(curl --fail-with-body --silent --show-error \
-              --request POST \
-              --header "Authorization: Bearer ${token}" \
-              "https://central.sonatype.com/api/v1/publisher/status?id=${deployment_id}")"
-            state="$(jq -r '.deploymentState // empty' <<<"$status")"
-            echo "Central deployment state: ${state:-unknown}"
-
-            case "$state" in
-              PUBLISHED)
-                exit 0
-                ;;
-              FAILED)
-                jq '{deploymentState, errors}' <<<"$status" >&2
-                exit 1
-                ;;
-              PENDING|VALIDATING|VALIDATED|PUBLISHING)
-                sleep 10
-                ;;
-              *)
-                echo "Unexpected Central deployment state: ${state:-empty}" >&2
-                jq . <<<"$status" >&2
-                exit 1
-                ;;
-            esac
-          done
-
-          echo "Central deployment did not reach PUBLISHED within 10 minutes" >&2
-          exit 1
+          publishAggregationToCentralPortal

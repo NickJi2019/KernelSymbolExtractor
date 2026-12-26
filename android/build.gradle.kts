@@ -64,18 +64,12 @@ publishing {
             }
         }
     }
-    repositories {
-        maven {
-            name = "central"
-            url = uri(rootProject.layout.buildDirectory.dir("maven-central-repository"))
-        }
-    }
 }
 
 signing {
     useInMemoryPgpKeys(
         providers.gradleProperty("signingKey").orNull,
-        providers.gradleProperty("signingPassword").orNull,
+        providers.gradleProperty("signingPassword").orNull ?: "",
     )
     setRequired(providers.gradleProperty("releaseSigning").orNull == "true")
     sign(publishing.publications)
