@@ -44,20 +44,6 @@ jobs:
           ' <<< "$run" >/dev/null
           sha=$(jq -r .head_sha <<< "$run")
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          # One-time recovery for the last Maven run before Actions artifacts were retained.
-          if [[ "$RUN_ID" == 51882538745 && "$sha" == 46de83f2b3cc0cddb9737cc138fa42de0d06f13d ]]; then
-            mkdir release
-            cd release
-            echo 0.1.0 > version.txt
-            central=https://repo.maven.apache.org/maven2/io/github/nickji2019
-            curl -fsSO "$central/kernel-symbol-extractor/0.1.0/kernel-symbol-extractor-0.1.0.jar"
-            curl -fsSO "$central/kernel-symbol-extractor-android/0.1.0/kernel-symbol-extractor-android-0.1.0.aar"
-            sha256sum -c <<'EOF'
-          da17ca819ffd86a2e52d1783e712cf93bf6ca7221a77f57b02cdc645c44a89c1  kernel-symbol-extractor-0.1.0.jar
-          d9c0127f616919c5a822afe597b49d5abdf0a200bdb3a50e8cfa9f496f0e68f7  kernel-symbol-extractor-android-0.1.0.aar
-          EOF
-            exit 0
-          fi
           gh run download "$RUN_ID" --name release-assets --dir release
 
       - name: Publish the matching GitHub Release
@@ -72,6 +58,17 @@ jobs:
           jar="kernel-symbol-extractor-$version.jar"
           aar="kernel-symbol-extractor-android-$version.aar"
           [[ -s "$jar" && -s "$aar" && ! -L "$jar" && ! -L "$aar" ]] || { echo "::error::Missing release files"; exit 1; }
+
+          central=https://repo.maven.apache.org/maven2/io/github/nickji2019
+          for file in "$jar" "$aar"; do
+            module=${file%-$version.*}
+            base="$central/$module/$version"
+            for url in "$base/$module-$version.pom" "$base/$file.sha1"; do
+              curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 15 \
+                --max-time 15 --retry-max-time 480 "$url" -o "${url##*/}"
+            done
+            echo "$(cat "$file.sha1")  $file" | sha1sum --check -
+          done
 
           refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag")
           if jq -e --arg ref "refs/tags/$tag" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
@@ -90,17 +87,6 @@ jobs:
             echo "Release $tag already exists"
             exit 0
           fi
-
-          central=https://repo.maven.apache.org/maven2/io/github/nickji2019
-          for file in "$jar" "$aar"; do
-            module=${file%-$version.*}
-            base="$central/$module/$version"
-            for url in "$base/$module-$version.pom" "$base/$file.sha1"; do
-              curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 15 \
-                --max-time 15 --retry-max-time 480 "$url" -o "${url##*/}"
-            done
-            echo "$(cat "$file.sha1")  $file" | sha1sum --check -
-          done
 
           cat > notes.md <<EOF
           ## Maven Central
