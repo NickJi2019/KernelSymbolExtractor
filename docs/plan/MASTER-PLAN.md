@@ -19,6 +19,12 @@
 
 整理纠正 T2-VENDOR-01：用户删除SLEIGH相关和engine／android／cli构建脚本，要求先思考直接引入源码，取代T1继续构建／文档收尾入口。保留已暂存删除和其它改动，停止后续consumer任务；删除前T1组合构建已退出0，不代表删除后的工作树可构建。当前仅评估固定Java runtime源码纳入KSE内部源目录、源码层消除宿主依赖、标准Java17编译及固定SLA资源；尚未批准或实施导入。官方独立库[提议3652](https://github.com/NationalSecurityAgency/ghidra/issues/3652)仍为Future，[SoftwareModeling构建](https://github.com/NationalSecurityAgency/ghidra/blob/master/Ghidra/Framework/SoftwareModeling/build.gradle)带Project／Graph依赖。已有固定源码清单186文件、37614行，是调查起点而非独立编译闭包。缓存官方AARCH64.sla为495266 bytes／SHA256 `7d48076e27f5cd81d24be3dbbf21ea2e5cc3b84f9559e03e6446908d19f804c5`，不同于旧已验证资源495279 bytes／`4413de530fd253a480416a1e10a7b503dcc868fbfdff6a7a6f42035d306486df`；不得静默互换或移用旧语义PASS。
 
+## T13 · Release 403 的标签时机修正（已实施）
+
+T13-ERROR-01：用户报告发布错误。只读查看 run 52008985283（d463c44）：CLI 构建成功，库签名／Central 与 GitHub Packages 上传步骤成功；Central 部署 83071b27-5249-4c55-b0f9-6a0c196f80d2 已接收、状态 publishing，最终 softprops 创建 v1.0.0 Release 返回 403 Resource not accessible by integration。日志明确 GITHUB_TOKEN 有 Contents:write／Packages:write，不是缺 contents 权限。运行结束时 main 已到 e9b3f11，目标提交相对 main 包含已删除 build.yml；GitHub 官方 Releases API 说明这类自动建 tag 需要 workflow 修改权限，而内置 GITHUB_TOKEN 无法取得。未发现 v1.0.0 tag／Release；两个 Central 1.0.0 POM 当前公开 HTTP404，不能把上传接受写成公开分发已完成。
+
+依据 https://docs.github.com/en/rest/releases/releases 的权限合同，手动 main 发布在构建／Maven 上传前即用当前 GITHUB_SHA 创建并推送固定版本 tag；tag 触发／手动选择 tag 时沿既有 tag。最终 Release 使用已存在的同一 tag，避免在长构建后为旧提交补建 tag；权限问题会在上传前失败。仍为单 job Ubuntu，不新增验证门、PAT 或自动重试发布。修正随 main 提交推送，不创建实际 tag，不重跑 run 或 Maven 上传；此次 1.0.0 需先确认 Central 实际部署状态，再只补 GitHub Release，不能重发同版。
+
 ## T12 · 删除独立自动 build workflow（已实施）
 
 T12-CORRECTION-01：用户指出只构建、不发布且不保存产物的独立 build 没有当前用途；删除 build.yml，不保留作为编译检查的替代入口。发布流程本身拥有实际打包，继续单 job Ubuntu，保持仅手动／v* 标签触发。普通 main 推送／PR 不再启动构建，不增加测试、验证或 artifact 流程。双语发布说明同步，历史 T10／T11 的普通构建描述由本节取代。随既有 main 修正提交推送，不建标签、不触发发布。

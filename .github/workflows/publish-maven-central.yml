@@ -30,6 +30,14 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Create release tag before publishing
+        if: github.event_name == 'workflow_dispatch' && github.ref_type != 'tag'
+        env:
+          RELEASE_TAG: v${{ steps.version.outputs.version }}
+        run: |
+          git tag "$RELEASE_TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$RELEASE_TAG"
+
       - uses: actions/setup-java@v6
         with:
           distribution: temurin

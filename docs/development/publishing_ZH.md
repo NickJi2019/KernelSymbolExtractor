@@ -61,7 +61,7 @@
 
 CLI 模块没有 `maven-publish` 或 Maven publication，只作为 Release 附件分发。两个 ZIP 使用同次构建的源码和版本，不另建打包流程。本地仅构建 CLI 附件可运行 `./gradlew :cli:distZip :cli-android:distZip`；仅查看库发布包可运行 `./gradlew nmcpZipAggregation`，均不上传。CLI 用法见[指南](../guides/cli_ZH.md)。
 
-缺少标签时，GitHub 为本次构建的提交创建标签。已有标签的指向保持不变。重跑时，softprops 可以发布草稿、更新发布说明和补齐缺失的附件，已有同名附件不会被覆盖。
+手动从 main 发布时，工作流先在构建／上传前创建并推送固定版本标签；从版本标签执行时使用该标签。版本标签已存在时应选择该标签执行，不能从 main 重新创建。这样 Release 阶段只使用已存在的标签，避免 main 在长构建期间前进后，内置 GITHUB_TOKEN 无法为旧 workflow 提交补建标签的 403。重跑时，softprops 可以发布草稿、更新发布说明和补齐缺失的附件，已有同名附件不会被覆盖。
 
 若 Maven 上传已成功而 Release 步骤失败，先检查两个 Maven 仓库的实际状态；在 GitHub Release 页面补齐缺失附件，不直接重跑整个发布 job，以免重复上传同版本。GitHub Release 附件可能先于 Central 开放下载。
 

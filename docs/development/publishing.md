@@ -85,8 +85,7 @@ One `publish` job on `ubuntu-24.04` runs the release steps in order:
 
 CLI modules have no `maven-publish` plugin or Maven publication; they are distributed as Release attachments. Both ZIPs use the same source build and version, without another packaging pipeline. To build only CLI attachments locally, run `./gradlew :cli:distZip :cli-android:distZip`. To inspect library publication bundles, run `./gradlew nmcpZipAggregation`. Neither command uploads artifacts. See the [CLI guide](../guides/cli.md) for usage.
 
-GitHub creates a missing tag at the build commit and leaves existing tags in
-place. On a rerun, softprops can publish a draft, update release notes and
+Manual publication from main creates and pushes the fixed version tag before building or uploading. Runs from a version tag use that existing tag. If the version tag already exists, select it instead of recreating it from main. The Release step therefore uses an existing tag, avoiding the GITHUB_TOKEN workflow-permission restriction when main advances during a long build. On a rerun, softprops can publish a draft, update release notes and
 add missing assets. It leaves attachments with matching names untouched.
 
 If Maven uploads succeeded but the Release step failed, inspect both Maven registries first. Add missing attachments on the GitHub Release page instead of rerunning the entire publish job and resubmitting the same version. GitHub Release assets may be available before Central finishes publishing.
