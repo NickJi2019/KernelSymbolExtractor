@@ -16,7 +16,7 @@
 
 ## 构建与签名边界
 
-维护者环境和本地consumer命令统一见[构建指南](../../CONTRIBUTING_ZH.md)。发布 workflow 构建两个 CLI ZIP，并由 Gradle signing 生成库签名、maven-publish／nmcp 构建并上传两个库；不运行测试、check、独立 consumer 或本地测试仓库发布。PR／main CI 仅构建库和 CLI 产物。签名密钥缺失或签名失败仍会使`releaseSigning=true`的发布失败。
+维护者环境和本地consumer命令统一见[构建指南](../../CONTRIBUTING_ZH.md)。发布 workflow 构建两个 CLI ZIP，并由 Gradle signing 生成库签名、maven-publish／nmcp 构建并上传两个库；不运行测试、check、独立 consumer 或本地测试仓库发布。普通 main 推送和 PR 不触发构建；仅手动执行或 v* 标签触发发布流程。签名密钥缺失或签名失败仍会使`releaseSigning=true`的发布失败。
 
 默认使用受保护环境注入的内存密钥；已有本地GnuPG配置可显式设置`-Pkse.signingBackend=gpg`。签名身份仍由项目规定的指纹约束，不能因删除额外检查而替换密钥。`publishAllPublicationsToConsumerRepository`只写本地测试仓库，不上传；它与远端发布是不同操作。
 
@@ -50,7 +50,7 @@
 
 1. 用标准 `:cli:distZip :cli-android:distZip` 构建两个 CLI ZIP。
 2. Gradle signing／nmcp／maven-publish 将两个签名库上传到 Central 和 GitHub Packages。
-3. [softprops/action-gh-release](https://github.com/softprops/action-gh-release) 直接读取同一 workspace 的四个文件并附加到 `v<version>`，不做跨 job 产物上传下载。publish job 同时拥有 packages:write 和 contents:write；发布凭据仅注入 Maven 上传步骤。PR／main 普通构建同样使用 Ubuntu。
+3. [softprops/action-gh-release](https://github.com/softprops/action-gh-release) 直接读取同一 workspace 的四个文件并附加到 `v<version>`，不做跨 job 产物上传下载。publish job 同时拥有 packages:write 和 contents:write；发布凭据仅注入 Maven 上传步骤。没有独立的自动 build workflow。
 
 | 附件 | 用途 | Maven 发布 |
 |---|---|---|

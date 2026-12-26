@@ -30,7 +30,7 @@ through a protected Gradle environment.
 
 ## Build and signing boundary
 
-The [build guide](../../CONTRIBUTING.md) owns maintainer prerequisites and local consumer commands. The publishing workflow builds the two CLI ZIPs and delegates library builds, signatures and uploads to Gradle signing and maven-publish/nmcp. It runs no tests, check tasks, independent consumers or local test-repository publication. PR/main CI only builds library and CLI artifacts. Missing keys or failed signing still fail a `releaseSigning=true` publication.
+The [build guide](../../CONTRIBUTING.md) owns maintainer prerequisites and local consumer commands. The publishing workflow builds the two CLI ZIPs and delegates library builds, signatures and uploads to Gradle signing and maven-publish/nmcp. It runs no tests, check tasks, independent consumers or local test-repository publication. Ordinary main pushes and PRs do not trigger builds; only manual dispatch or v* tags trigger the release workflow. Missing keys or failed signing still fail a `releaseSigning=true` publication.
 
 The default backend uses in-memory keys injected through a protected environment. Existing local GnuPG configuration can be selected with `-Pkse.signingBackend=gpg`. The project's pinned signing identity remains required; removing an extra check does not authorize a different key. `publishAllPublicationsToConsumerRepository` writes only a local test repository, separately from remote publication.
 
@@ -74,7 +74,7 @@ One `publish` job on `ubuntu-24.04` runs the release steps in order:
 
 1. Build both CLI ZIPs with standard `:cli:distZip :cli-android:distZip` tasks.
 2. Gradle signing/nmcp/maven-publish uploads the two signed libraries to Central and GitHub Packages.
-3. [softprops/action-gh-release](https://github.com/softprops/action-gh-release) attaches the four files directly from the same workspace to `v<version>`, without cross-job artifact transfer. The publish job has both packages:write and contents:write; publishing credentials are injected only into the Maven upload step. PR/main builds also run on Ubuntu.
+3. [softprops/action-gh-release](https://github.com/softprops/action-gh-release) attaches the four files directly from the same workspace to `v<version>`, without cross-job artifact transfer. The publish job has both packages:write and contents:write; publishing credentials are injected only into the Maven upload step. There is no separate automatic build workflow.
 
 | Attachment | Purpose | Maven publication |
 |---|---|---|
