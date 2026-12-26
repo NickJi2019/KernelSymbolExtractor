@@ -30,7 +30,7 @@ through a protected Gradle environment.
 
 ## Build and signing boundary
 
-The [build guide](../../CONTRIBUTING.md) owns maintainer prerequisites and local consumer commands. The publishing workflow runs standard library, CLI and consumer tasks, then delegates signatures to Gradle signing and publication to maven-publish/nmcp. It does not add custom GPG verification, publication copying or manifest hashing. Missing keys or failed signing still fail a `releaseSigning=true` publication.
+The [build guide](../../CONTRIBUTING.md) owns maintainer prerequisites and local consumer commands. The publishing workflow builds the two CLI ZIPs and delegates library builds, signatures and uploads to Gradle signing and maven-publish/nmcp. It runs no tests, check tasks, independent consumers or local test-repository publication. PR/main CI only builds library and CLI artifacts. Missing keys or failed signing still fail a `releaseSigning=true` publication.
 
 The default backend uses in-memory keys injected through a protected environment. Existing local GnuPG configuration can be selected with `-Pkse.signingBackend=gpg`. The project's pinned signing identity remains required; removing an extra check does not authorize a different key. `publishAllPublicationsToConsumerRepository` writes only a local test repository, separately from remote publication.
 

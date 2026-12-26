@@ -35,27 +35,12 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: |
-            17
-            21
+          java-version: 21
 
       - uses: android-actions/setup-android@v4
 
       - name: Install Android compile SDK
         run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
-
-
-
-      - name: Verify release and independent consumers
-        run: >-
-          ./gradlew --no-daemon :engine:test :engine:sleighTest :engine:packagedSleighTest
-          :android:testDebugUnitTest :cli:check publishAllPublicationsToConsumerRepository
-
-      - name: Test independent Maven consumers
-        run: |
-          version="$(sed -n 's/^VERSION_NAME=//p' gradle.properties)"
-          ./gradlew --no-daemon -p samples/java-consumer -PkseVersion="$version" -PstagedRepository="$GITHUB_WORKSPACE/build/consumer-repository" test
-          ./gradlew --no-daemon -p samples/android-consumer -PkseVersion="$version" -PstagedRepository="$GITHUB_WORKSPACE/build/consumer-repository" assembleRelease assembleReleaseAndroidTest
 
       - name: Build CLI release distributions
         run: ./gradlew --no-daemon :cli:distZip :cli-android:distZip

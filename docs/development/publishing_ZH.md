@@ -16,7 +16,7 @@
 
 ## 构建与签名边界
 
-维护者环境和本地consumer命令统一见[构建指南](../../CONTRIBUTING_ZH.md)。发布workflow先运行库、CLI和独立consumer的标准任务，再由Gradle signing生成签名、maven-publish／nmcp处理发布物；不另跑手写GPG验签、复制publication或重算manifest。签名密钥缺失或签名失败仍会使`releaseSigning=true`的发布失败。
+维护者环境和本地consumer命令统一见[构建指南](../../CONTRIBUTING_ZH.md)。发布 workflow 构建两个 CLI ZIP，并由 Gradle signing 生成库签名、maven-publish／nmcp 构建并上传两个库；不运行测试、check、独立 consumer 或本地测试仓库发布。PR／main CI 仅构建库和 CLI 产物。签名密钥缺失或签名失败仍会使`releaseSigning=true`的发布失败。
 
 默认使用受保护环境注入的内存密钥；已有本地GnuPG配置可显式设置`-Pkse.signingBackend=gpg`。签名身份仍由项目规定的指纹约束，不能因删除额外检查而替换密钥。`publishAllPublicationsToConsumerRepository`只写本地测试仓库，不上传；它与远端发布是不同操作。
 

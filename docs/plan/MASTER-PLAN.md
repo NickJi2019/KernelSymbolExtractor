@@ -19,6 +19,14 @@
 
 整理纠正 T2-VENDOR-01：用户删除SLEIGH相关和engine／android／cli构建脚本，要求先思考直接引入源码，取代T1继续构建／文档收尾入口。保留已暂存删除和其它改动，停止后续consumer任务；删除前T1组合构建已退出0，不代表删除后的工作树可构建。当前仅评估固定Java runtime源码纳入KSE内部源目录、源码层消除宿主依赖、标准Java17编译及固定SLA资源；尚未批准或实施导入。官方独立库[提议3652](https://github.com/NationalSecurityAgency/ghidra/issues/3652)仍为Future，[SoftwareModeling构建](https://github.com/NationalSecurityAgency/ghidra/blob/master/Ghidra/Framework/SoftwareModeling/build.gradle)带Project／Graph依赖。已有固定源码清单186文件、37614行，是调查起点而非独立编译闭包。缓存官方AARCH64.sla为495266 bytes／SHA256 `7d48076e27f5cd81d24be3dbbf21ea2e5cc3b84f9559e03e6446908d19f804c5`，不同于旧已验证资源495279 bytes／`4413de530fd253a480416a1e10a7b503dcc868fbfdff6a7a6f42035d306486df`；不得静默互换或移用旧语义PASS。
 
+## T10 · 去掉 CI 的重复验证（已实施）
+
+T10-CORRECTION-01：用户指出推送后 CI 仍有大量 verify／test，立即修正实际 workflow 入口。此前只删 Gradle 自定义门，保留了 CI 的测试／consumer 前置步骤，未完整贯彻简化要求。发布 workflow 删除 engine／SLEIGH／Android／CLI test/check、本地 Consumer 仓库发布和两个独立 consumer 步骤；PR／main CI 改为普通四类产物构建，不再执行测试或上传测试报告。不新增替代验证门，不触发发布。
+
+仅复用标准 :engine:jar、:android:assembleRelease、:cli:distZip、:cli-android:distZip；发布保留 CLI 打包、库 signing／Maven 上传和四个 Release 附件。移除只为兼容测试安装的 JDK17，Gradle 仍用 JDK21。双语发布说明同步；本批不运行 Gradle 或测试，仅解析改动 YAML 和检查 diff。
+
+T10-RESULT-01：原 verify.yml 已改为 build.yml，仅调用普通产物构建；发布 workflow 的 test／check／Consumer 仓库及独立 consumer 步骤已删除。YAML 解析和 diff 检查通过，没有运行 Gradle 或测试。此为上一轮已授权 main 提交／推送的遗漏修正，随补充提交推送；不建标签、不手动运行发布。
+
 ## MAIN-20261226-02 · 保存并推送当前工作
 
 用户授权将当前全部改动保存为提交并推送 main；不新增或重跑验证流程。保留已有本地提交和隔壁结构整理，使用普通 commit／fast-forward push，不 force push、不建 tag、不触发 workflow_dispatch。发布 workflow 只监听 v* 标签或手动触发；推送 main 可能运行仓库原有 Verify workflow，不等于发布。
