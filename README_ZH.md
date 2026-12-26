@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-[安装](#安装) · [快速上手](#快速上手) · [提取功能](#提取功能) · [API 参考](docs/reference/api_ZH.md) · [CLI](docs/guides/cli_ZH.md) · [文档首页](docs/README_ZH.md)
+[安装](#安装) · [快速上手](#快速上手) · [提取功能](#提取功能) · [API 参考](docs/reference/api_ZH.md) · [CLI](docs/guides/cli_ZH.md) · [路线图](docs/ROADMAP_ZH.md) · [文档首页](docs/README_ZH.md)
 
 Kernel Symbol Extractor 1.0.0 让 Java 和 Android 应用从内核文件查询符号和类型、分析 ARM64 指令、读取初始化对象、设备树和固件声明的内存区域。应用提供输入字节即可，无需连接设备或编译内核。
 

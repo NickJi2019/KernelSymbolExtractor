@@ -19,6 +19,20 @@
 
 整理纠正 T2-VENDOR-01：用户删除SLEIGH相关和engine／android／cli构建脚本，要求先思考直接引入源码，取代T1继续构建／文档收尾入口。保留已暂存删除和其它改动，停止后续consumer任务；删除前T1组合构建已退出0，不代表删除后的工作树可构建。当前仅评估固定Java runtime源码纳入KSE内部源目录、源码层消除宿主依赖、标准Java17编译及固定SLA资源；尚未批准或实施导入。官方独立库[提议3652](https://github.com/NationalSecurityAgency/ghidra/issues/3652)仍为Future，[SoftwareModeling构建](https://github.com/NationalSecurityAgency/ghidra/blob/master/Ghidra/Framework/SoftwareModeling/build.gradle)带Project／Graph依赖。已有固定源码清单186文件、37614行，是调查起点而非独立编译闭包。缓存官方AARCH64.sla为495266 bytes／SHA256 `7d48076e27f5cd81d24be3dbbf21ea2e5cc3b84f9559e03e6446908d19f804c5`，不同于旧已验证资源495279 bytes／`4413de530fd253a480416a1e10a7b503dcc868fbfdff6a7a6f42035d306486df`；不得静默互换或移用旧语义PASS。
 
+## 待设计需求：CLI 双入口与源码辅助规则生成
+
+### R-TUI-01 · 参数调用与交互终端并存（已记录，未批准实现）
+
+用户要求保留：现有 extract 参数／JSON 请求入口服务脚本，另提供显式 `kse tui` 终端应用，加载／组织请求、绑定输入、浏览候选／冲突／证据、保存请求和导出同一 JSON 报告。两者复用现有请求／执行／输出 owner，不改核心库 API；无参数交互启动行为待定。JLine、Lanterna、Mordant 的调查是候选比较，不是依赖选定或 Android 支持声明。Android API31 的真实 TTY／raw mode／终端恢复／信号能力需要按实际选型处理。当前仅保留需求，不新增依赖、模块、TUI 或测试／CI 流程。
+
+### R-SOURCE-01 · 源码辅助 Code 规则生成（路线图，未批准实现）
+
+对外发展方向统一维护于[公开路线图](../ROADMAP_ZH.md)，由中英文项目 README 和文档首页链接。覆盖固定源码／编译上下文生成现有 AST、GKI 自动定位、选定厂商源码匹配、全树目标与多 caller 发现，最终沿既有 Code provider 返回报告。
+
+源码辅助生成尚未实施。首批目标限已有 PRIO、PID/TGID 样例，沿用 AST／DSL、Java API、请求／报告和空 builtin。
+
+R-SOURCE-ROADMAP-20261226-01 按用户要求，将内部草稿改为 README 直达的双语功能清单，参考 [Neovim](https://neovim.io/roadmap/) 的短条目和 [Bun](https://github.com/oven-sh/bun/issues/159) 的分组勾选框，省去工程流程与未定排期。
+
 ## T14 · 补齐原提交的 1.0.0 GitHub Release（已完成）
 
 T14-APPROVAL-01：用户明确授权按原发布提交 d463c443c19e5adc32ceef719c8a9aecb54af452 补 GitHub Release、上传四附件；禁止重复 Maven 上传或新增流程。Central 两库 1.0.0 已公开可下载，JAR／AAR 直接下载原始发布 bytes 并与仓库 checksum 对应。CLI ZIP 使用 detached release worktree 的原提交，仅执行 :cli:distZip :cli-android:distZip，exit0；无测试或 Maven task。Release notes 明示 CLI 重新构建，不宣称与原 CI 临时 ZIP 字节相同。

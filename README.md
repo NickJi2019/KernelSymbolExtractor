@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README_ZH.md)
 
-[Install](#install) · [Quick start](#quick-start) · [Capabilities](#capabilities) · [API reference](docs/reference/api.md) · [CLI](docs/guides/cli.md) · [Documentation](docs/README.md)
+[Install](#install) · [Quick start](#quick-start) · [Capabilities](#capabilities) · [API reference](docs/reference/api.md) · [CLI](docs/guides/cli.md) · [Roadmap](docs/ROADMAP.md) · [Documentation](docs/README.md)
 
 Kernel Symbol Extractor 1.0.0 lets Java and Android applications query symbols and types, analyze ARM64 instructions and read initialized objects, device trees and firmware memory regions from kernel files. Supply the bytes without a running device or kernel build.
 

@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README_ZH.md)
 
-[Project home](../README.md) · [Get started](#get-started) · [Find an input](#start-with-your-file) · [CLI](guides/cli.md) · [API reference](reference/api.md)
+[Project home](../README.md) · [Get started](#get-started) · [Find an input](#start-with-your-file) · [CLI](guides/cli.md) · [API reference](reference/api.md) · [Roadmap](ROADMAP.md)
 
 KSE answers questions about kernel metadata supplied by your application.
 Start with one symbol lookup, then reuse the same source/query/report model
