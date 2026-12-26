@@ -77,7 +77,7 @@ var report = KernelExtractors.extract(KernelSource.systemMap(source), query);
 var result = report.result(query);
 if (result.usable()) {
     var address = result.candidates().get(0).value();
-    System.out.println(address.value().toUnsignedString());
+    System.out.println("0x" + Long.toUnsignedString(address.value().toBits(), 16));
 } else {
     System.out.println(result.state());
 }

@@ -69,7 +69,7 @@ if (preparation instanceof PreparationOutcome.Ready ready) {
                 .filter(b -> b.origin().root() == source)
                 .filter(b -> b.origin().sourceOffset().equals(childOffset))
                 .filter(b -> b.size() == childTotalSize.toBits())
-                .toList();
+                .collect(java.util.stream.Collectors.toList());
         if (matches.size() != 1) {
             throw new IllegalArgumentException("Expected one matching ELF tree");
         }

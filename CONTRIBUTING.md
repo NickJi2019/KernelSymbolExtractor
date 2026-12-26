@@ -29,3 +29,17 @@ to Central or establish that a signed release is ready.
 For a change to a public method, include a caller example and a test for
 the failure path. Keep file moves separate from behavior changes. See
 [engineering practices](docs/development/engineering-standards.md).
+
+## Verify a consumer change
+
+After staging the modules you changed, run the relevant checks from the root.
+
+| Change | Check |
+|---|---|
+| Tutorial or shared lookup code | `./gradlew -q -p samples/first-symbol/java run` should print `0x1020`. |
+| Android sample or shared adapter | `./gradlew -p samples/first-symbol/android lintDebug assembleDebug` checks API usage and builds the APK. |
+| Public Java documentation | `./gradlew :engine:javadoc` generates local API documentation under `engine/build/docs/javadoc/` in a built checkout. |
+
+Lint checks API availability against the sample's minimum SDK. It cannot
+establish behavior on a device. For runtime checks, follow the
+[installation steps](docs/tutorials/android.md#run-the-bundled-app).

@@ -3,8 +3,9 @@
 Use this when the second request is decided separately from the first.
 For a known batch, use [one direct request](reading-results.md#query-several-facts).
 
-Supply a stable `ArtifactSource source` for a boot v3/v4 image and two
-`AnalysisRequest` objects, `first` and `second`. Preparation handles raw,
+Supply a stable `ArtifactSource source` for a boot v3/v4 image containing BTF.
+The first request checks the size of a type. Only if that succeeds does the
+second request fetch its layout. Preparation handles raw,
 gzip and legacy LZ4 Image payloads. For a standalone Image, substitute
 `KernelSource.arm64Image(source)`.
 
@@ -16,21 +17,36 @@ if (!(preparation instanceof PreparationOutcome.Ready ready)) {
 }
 try (var owner = ready.resources()) {
     var images = owner.resources().stream()
-            .filter(Arm64Image.class::isInstance).map(Arm64Image.class::cast).toList();
+            .filter(Arm64Image.class::isInstance).map(Arm64Image.class::cast).collect(java.util.stream.Collectors.toList());
     if (images.size() != 1) {
         System.err.println(owner.attempts());
         return;
     }
     var image = images.get(0);
     var analyzer = KernelExtractors.analyzer();
-    for (var request : List.of(first, second)) {
-        var result = analyzer.analyzePrepared(request, List.of(image));
-        if (result instanceof ExtractionOutcome.Completed<CombinedFactReport> done) {
-            System.out.println(done.report());
+    var size = FactQuery.typeSize("timespec64");
+    var first = analyzer.analyzePrepared(AnalysisRequest.of(size), List.of(image));
+    if (!(first instanceof ExtractionOutcome.Completed<CombinedFactReport> initial)) {
+        System.err.println(first);
+        return;
+    }
+    var answer = initial.report().result(size);
+    if (!answer.usable()) {
+        System.err.println(answer.state());
+        return;
+    }
+    System.out.println(answer.candidates().get(0).value().value().toUnsignedString());
+    var layout = FactQuery.structLayout("timespec64");
+    var second = analyzer.analyzePrepared(AnalysisRequest.of(layout), List.of(image));
+    if (second instanceof ExtractionOutcome.Completed<CombinedFactReport> done) {
+        var details = done.report().result(layout);
+        if (details.usable()) {
+            System.out.println(details.candidates().get(0).value());
         } else {
-            System.err.println(result);
-            return;
+            System.err.println(details.state());
         }
+    } else {
+        System.err.println(second);
     }
 }
 ```

@@ -41,3 +41,18 @@ in the order intended for the device. A container can hold several choices.
 
 A [named physical region](physical-layout.md) describes a firmware declaration.
 It cannot by itself establish the address used by a running kernel.
+
+## Which inputs can answer my question?
+
+| Question | Required material | Important limit |
+|---|---|---|
+| Symbol address | System.map, kallsyms, ELF symbols or an Image with embedded symbols | Use the producer's address space. Hidden addresses cannot be reconstructed from names. |
+| Type size, member offset or enum | Standalone BTF or BTF inside ELF or an Image | Missing type information can leave a query unanswered. |
+| Initialized object | Image bytes, a mapping, a relative symbol and a layout | All dependencies must agree. See [the example](../guides/initialized-data.md). |
+| Node or property | Selected FDT and any ordered overlays | The library cannot choose the active board configuration for you. |
+| Named firmware region | A selected tree with the supported MemoryMap property | A declaration does not establish a runtime address. |
+| Inspect saved /proc/iomem text | `KernelSource.iomem(source)` prepared as `IomemText` | Range labels alone do not identify the kernel load address. |
+
+An Android boot container must contain a usable payload for Image queries.
+Select `elfVmlinux` for sections and `elfWithDeviceTrees` for embedded trees.
+These factories answer different questions about the same container.

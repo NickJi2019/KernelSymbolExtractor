@@ -38,3 +38,17 @@ See [platform build requirements](../../CONTRIBUTING.md#platform-builds-in-this-
 Direct extraction manages temporary resources. Callers who explicitly prepare
 resources own their lifetime. [Examples](../guides/prepared-resources.md) show
 where to close them.
+
+## Where should a change go?
+
+| Change | Owner | Dependency direction |
+|---|---|---|
+| Query, value or result contract | Main JAR, `api.fact` | Keep platform types out of public signatures. |
+| Source declaration and resource lifetime | Main JAR, `api.resource` | Share preparation across providers. |
+| Format interpretation | Engine provider for that format | Consume prepared views and return evidence. |
+| Platform loading and packaging | Android or JVM wrapper | Wrappers depend on the engine. The engine must build without either wrapper. |
+
+For 0.x snapshots, use documented public entry points and recompile when
+upgrading. Treat packages containing `internal` as implementation details
+even when Java visibility permits access. This preview makes no binary
+compatibility guarantee across versions.

@@ -8,6 +8,8 @@
 
 ## Work with your data
 
+- [How a source becomes a result](explanation/extraction-model.md)
+
 - [Choose an input and address space](reference/inputs.md)
 - [Query several facts, inspect candidates and diagnose missing answers](guides/reading-results.md)
 - [Decide when to prepare resources](guides/prepared-resources.md)

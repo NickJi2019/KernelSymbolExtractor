@@ -1,6 +1,7 @@
 package example;
 
 import android.app.Activity;
+import example.firstsymbol.R;
 import android.os.Bundle;
 import android.widget.TextView;
 import java.util.concurrent.ExecutorService;
@@ -39,9 +40,9 @@ public class MainActivity extends Activity {
             } catch (io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionCancelledException cancelled) {
                 return;
             } catch (io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionException error) {
-                view.post(() -> view.setText("Symbol analysis failed"));
+                view.post(() -> view.setText(R.string.analysis_failed));
             } catch (java.io.IOException error) {
-                view.post(() -> view.setText("Cannot read System.map"));
+                view.post(() -> view.setText(R.string.read_failed));
             }
         });
     }

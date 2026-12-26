@@ -48,16 +48,32 @@ before combining them. KSE does not check that relationship.
 |---|---|
 | `usable()` | One complete answer satisfies the query's verification policy. |
 | `VALUE` with `usable() == false` | Inspect completeness and the candidate's policy result. |
-| `CONFLICT` | Compare all candidate values and their evidence. List order does not rank them. |
+| `CONFLICT` | Check supporting facts too. A dependency can conflict even with zero or one direct candidate. Order does not rank values. |
 | `NO_CANDIDATE` | Check the name, input contents and address space. Do not substitute zero. |
 | `UNSUPPORTED` | Check the [source and query pairing](../reference/inputs.md). |
-| `PARTIAL` or `complete() == false` | Some analysis could not finish. Retain available evidence for diagnosis. |
+| `PARTIAL` | The ordinary candidate list is empty. Inspect recovered observations and damage details. |
+| `complete() == false` | Coverage is incomplete for the query or a dependency. Check this independently of state. |
 | `FAILED` or `INVALID` | Review the report diagnostics and input before retrying. |
 
-For example, inspect each candidate's evidence level even when the query
-does not yield a usable answer.
+## Diagnose a result
+
+Continue with `answer` from the type-size example. A damaged source can
+contribute recovered observations alongside ordinary results from another
+source. Keep those observations separate when reporting a usable value.
 
 ```java
+System.out.println(answer.state() + " complete=" + answer.complete());
+answer.attempts().forEach(System.out::println);
+answer.diagnostics().forEach(System.out::println);
+for (var recovered : answer.recoveredCandidates()) {
+    System.out.println(recovered.value() + " damage=" + recovered.damage());
+}
+for (var dependency : answer.supportingFacts()) {
+    var support = dependency.result();
+    System.out.println(dependency.query() + " -> " + support.state());
+    support.candidates().forEach(System.out::println);
+    support.diagnostics().forEach(System.out::println);
+}
 for (var candidate : answer.candidates()) {
     System.out.println(candidate.value().value().toUnsignedString()
             + " bytes, evidence=" + candidate.evidenceLevel()
