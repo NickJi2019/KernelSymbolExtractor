@@ -75,10 +75,13 @@ jobs:
 
           refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag")
           if jq -e --arg ref "refs/tags/$tag" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
-            if [[ "$(gh api "repos/$GH_REPO/commits/refs/tags/$tag" --jq .sha)" != "$TARGET" ]]; then
-              echo "::error::$tag already points to a different commit"
-              exit 1
-            fi
+            echo "Using existing tag $tag"
+          else
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$TARGET" >/dev/null
+          fi
+          if [[ "$(gh api "repos/$GH_REPO/commits/refs/tags/$tag" --jq .sha)" != "$TARGET" ]]; then
+            echo "::error::$tag points to a different commit"
+            exit 1
           fi
           if existing=$(gh release view "$tag" --json isDraft,assets 2>/dev/null); then
             jq -e --arg jar "$jar" --arg aar "$aar" '
@@ -113,5 +116,5 @@ jobs:
           sha256sum "$jar" "$aar" | sed 's/^/    /' >> notes.md
           flags=()
           if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$tag" --target "$TARGET" --title "Kernel Symbol Extractor $version" \
+          gh release create "$tag" --verify-tag --title "Kernel Symbol Extractor $version" \
             --notes-file notes.md "${flags[@]}" "$jar" "$aar"
