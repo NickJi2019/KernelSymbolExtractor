@@ -22,6 +22,18 @@
 工作流定义于 [GitHub Actions](../../.github/workflows/publish-maven-central.yml)。
 其 SDK 包名称为 `platforms;android-37.0`（不是 `platforms;android-37`）。
 
+## GitHub Release
+
+nmcp 成功后，Maven 任务会把核心库 JAR、Android AAR 和版本号保存为
+`release-assets`。Maven 工作流成功结束后，[GitHub Release 工作流](../../.github/workflows/github-release.yml)
+会从这次运行取出文件，检查 Central 上的 POM 和制品校验值，再把原始二进制文件附到
+`v<version>` 对应的 Release。标签指向 Maven 发布时的提交。缺少标签时使用仓库内置令牌创建，
+不会再次触发 Maven 工作流。遇到标签指向冲突、草稿或附件缺失时，先人工核对。
+
+如果重试结束时 Central 仍在同步，只需重跑 **GitHub Release**。在 Actions 制品保留期内，
+也可以从 `main` 手动运行该工作流，填写成功发布 Maven 的那次运行编号 `run_id`。
+已发布的版本不要重新上传到 Maven。
+
 ## 故障排查
 
 | 故障 | 检查项 |

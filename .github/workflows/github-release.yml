@@ -1,0 +1,117 @@
+name: GitHub Release
+
+on:
+  workflow_run:
+    workflows: ["Publish Maven Central"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Publish Maven Central run ID
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: github-release-${{ inputs.run_id || github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+    steps:
+      - name: Resolve the successful Maven run
+        id: maven
+        shell: bash
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::Expected a numeric run ID"; exit 1; }
+          run=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
+          jq -e --arg repo "$GH_REPO" '
+            .path == ".github/workflows/publish-maven-central.yml" and
+            .head_repository.full_name == $repo and .conclusion == "success" and
+            (.event == "push" or .event == "workflow_dispatch")
+          ' <<< "$run" >/dev/null
+          sha=$(jq -r .head_sha <<< "$run")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          # One-time recovery for the last Maven run before Actions artifacts were retained.
+          if [[ "$RUN_ID" == 51882538745 && "$sha" == 46de83f2b3cc0cddb9737cc138fa42de0d06f13d ]]; then
+            mkdir release
+            cd release
+            echo 0.1.0 > version.txt
+            central=https://repo.maven.apache.org/maven2/io/github/nickji2019
+            curl -fsSO "$central/kernel-symbol-extractor/0.1.0/kernel-symbol-extractor-0.1.0.jar"
+            curl -fsSO "$central/kernel-symbol-extractor-android/0.1.0/kernel-symbol-extractor-android-0.1.0.aar"
+            sha256sum -c <<'EOF'
+          da17ca819ffd86a2e52d1783e712cf93bf6ca7221a77f57b02cdc645c44a89c1  kernel-symbol-extractor-0.1.0.jar
+          d9c0127f616919c5a822afe597b49d5abdf0a200bdb3a50e8cfa9f496f0e68f7  kernel-symbol-extractor-android-0.1.0.aar
+          EOF
+            exit 0
+          fi
+          gh run download "$RUN_ID" --name release-assets --dir release
+
+      - name: Publish the matching GitHub Release
+        shell: bash
+        env:
+          TARGET: ${{ steps.maven.outputs.sha }}
+        working-directory: release
+        run: |
+          version=$(cat version.txt)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || { echo "::error::Invalid version"; exit 1; }
+          tag="v$version"
+          jar="kernel-symbol-extractor-$version.jar"
+          aar="kernel-symbol-extractor-android-$version.aar"
+          [[ -s "$jar" && -s "$aar" && ! -L "$jar" && ! -L "$aar" ]] || { echo "::error::Missing release files"; exit 1; }
+
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag")
+          if jq -e --arg ref "refs/tags/$tag" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
+            if [[ "$(gh api "repos/$GH_REPO/commits/refs/tags/$tag" --jq .sha)" != "$TARGET" ]]; then
+              echo "::error::$tag already points to a different commit"
+              exit 1
+            fi
+          fi
+          if existing=$(gh release view "$tag" --json isDraft,assets 2>/dev/null); then
+            jq -e --arg jar "$jar" --arg aar "$aar" '
+              .isDraft == false and ([.assets[].name] | contains([$jar, $aar]))
+            ' <<< "$existing" >/dev/null || { echo "::error::Check the draft or incomplete release"; exit 1; }
+            echo "Release $tag already exists"
+            exit 0
+          fi
+
+          central=https://repo.maven.apache.org/maven2/io/github/nickji2019
+          for file in "$jar" "$aar"; do
+            module=${file%-$version.*}
+            base="$central/$module/$version"
+            for url in "$base/$module-$version.pom" "$base/$file.sha1"; do
+              curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 15 \
+                --max-time 15 --retry-max-time 480 "$url" -o "${url##*/}"
+            done
+            echo "$(cat "$file.sha1")  $file" | sha1sum --check -
+          done
+
+          cat > notes.md <<EOF
+          ## Maven Central
+
+          - JVM · [\`io.github.nickji2019:kernel-symbol-extractor:$version\`]($central/kernel-symbol-extractor/$version/)
+          - Android · [\`io.github.nickji2019:kernel-symbol-extractor-android:$version\`]($central/kernel-symbol-extractor-android/$version/)
+
+          [Documentation](https://github.com/$GH_REPO/blob/main/docs/README.md) · [简体中文](https://github.com/$GH_REPO/blob/main/docs/README_ZH.md) · [Maven workflow](https://github.com/$GH_REPO/actions/runs/$RUN_ID)
+
+          ## SHA-256
+
+          EOF
+          sha256sum "$jar" "$aar" | sed 's/^/    /' >> notes.md
+          flags=()
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$tag" --target "$TARGET" --title "Kernel Symbol Extractor $version" \
+            --notes-file notes.md "${flags[@]}" "$jar" "$aar"

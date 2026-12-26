@@ -40,6 +40,21 @@ The workflow is defined in
 [GitHub Actions](../../.github/workflows/publish-maven-central.yml).
 Its SDK package name is `platforms;android-37.0` (not `platforms;android-37`).
 
+## GitHub Release
+
+After nmcp succeeds, the Maven job saves the engine JAR, Android AAR and
+version in the `release-assets` Actions artifact. [GitHub Release](../../.github/workflows/github-release.yml)
+runs separately after a successful Maven workflow. It downloads those files
+from that run and checks Central's POMs and published checksums before
+attaching the original binaries to `v<version>` at the Maven run's commit.
+The repository token creates missing tags without starting another Maven run.
+A conflicting tag, draft or incomplete release requires manual inspection.
+
+If Central is still distributing files after the bounded retries, rerun only
+**GitHub Release**. You can also dispatch it from `main` with the successful
+Maven run's numeric `run_id` while its artifact is retained. Do not rerun
+the Maven upload for an already published version.
+
 ## Troubleshooting
 
 | Failure | Check |
