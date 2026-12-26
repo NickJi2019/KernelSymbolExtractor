@@ -1,3 +1,7 @@
+/*
+ * Provides a private file-backed scratch image for decoded data that must support random reads.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.internal.input.image
 
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
@@ -13,9 +17,16 @@ import java.nio.file.attribute.PosixFilePermissions
 
 /** Per-call fault seam used by resource lifecycle tests; production uses NONE. */
 interface ScratchImageFaults {
+    /** Provides the test seam invoked immediately before scratch file creation. */
     fun beforeCreate() {}
+
+    /** Provides the test seam invoked before bytes are appended to scratch storage. */
     fun beforeAppend() {}
+
+    /** Provides the test seam invoked before bytes are read from scratch storage. */
     fun beforeRead() {}
+
+    /** Provides the test seam invoked before scratch files and their directory are deleted. */
     fun beforeDelete() {}
 
     companion object {
@@ -24,23 +35,33 @@ interface ScratchImageFaults {
 }
 
 /** Private per-call random-read scratch for a decoded Image. */
-internal class ScratchImage private constructor(
+internal class ScratchImage
+private constructor(
     private val directory: Path,
-    private val file: Path, private val channel: FileChannel,
+    private val file: Path,
+    private val channel: FileChannel,
     private val checkpoint: OperationCheckpoint,
     private val faults: ScratchImageFaults
 ) : BoundedReader, ImageOutput, AutoCloseable {
     override var size = 0L
         private set
+
     private var writable = true
     private var closed = false
 
+    /**
+     * Writes the selected bytes at the current end of the scratch image, checking cancellation and
+     * write progress.
+     */
     override fun append(bytes: ByteArray, offset: Int, count: Int) {
         checkpoint.check()
         faults.beforeAppend()
-        if (!writable || count < 0 || offset < 0 || offset > bytes.size - count ||
-            size > Long.MAX_VALUE - count
-        ) throw InputFailed(StableCode("scratch.invalid_write"))
+        if (!writable ||
+            count < 0 ||
+            offset < 0 ||
+            offset > bytes.size - count ||
+            size > Long.MAX_VALUE - count)
+            throw InputFailed(StableCode("scratch.invalid_write"))
         val buffer = ByteBuffer.wrap(bytes, offset, count)
         var position = size
         try {
@@ -60,16 +81,20 @@ internal class ScratchImage private constructor(
         }
     }
 
+    /** Marks the scratch image read-only so subsequent random reads are allowed. */
     fun finish() {
         writable = false
     }
 
+    /** Reads an exact in-bounds range from a finished scratch image. */
     override fun readFully(offset: Long, length: Int): ByteChunk {
         checkpoint.check()
         faults.beforeRead()
-        if (writable || length !in 1..ByteChunk.MAX_BYTES || offset < 0 ||
-            offset > size || length.toLong() > size - offset
-        )
+        if (writable ||
+            length !in 1..ByteChunk.MAX_BYTES ||
+            offset < 0 ||
+            offset > size ||
+            length.toLong() > size - offset)
             throw InputFailed(StableCode("scratch.invalid_range"))
         val bytes = ByteArray(length)
         val buffer = ByteBuffer.wrap(bytes)
@@ -89,6 +114,9 @@ internal class ScratchImage private constructor(
         return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
     }
 
+    /**
+     * Closes the channel and deletes the scratch file and directory, preserving cleanup failures.
+     */
     override fun close() {
         if (closed) return
         closed = true
@@ -117,6 +145,10 @@ internal class ScratchImage private constructor(
     }
 
     companion object {
+        /**
+         * Creates a scratch image, runs the callback, and closes the image even when the callback
+         * fails.
+         */
         fun <T> use(
             checkpoint: OperationCheckpoint,
             faults: ScratchImageFaults = ScratchImageFaults.NONE,
@@ -127,7 +159,8 @@ internal class ScratchImage private constructor(
             try {
                 return action(scratch)
             } catch (error: Throwable) {
-                primary = error; throw error
+                primary = error
+                throw error
             } finally {
                 try {
                     scratch.close()
@@ -138,25 +171,25 @@ internal class ScratchImage private constructor(
             }
         }
 
-        fun create(
-            checkpoint: OperationCheckpoint,
-            faults: ScratchImageFaults
-        ): ScratchImage {
+        /** Creates a private temporary directory and file for checkpointed scratch image I/O. */
+        fun create(checkpoint: OperationCheckpoint, faults: ScratchImageFaults): ScratchImage {
             checkpoint.check()
             faults.beforeCreate()
             var directory: Path? = null
             try {
-                directory = Files.createTempDirectory(
-                    "kse-image-",
-                    PosixFilePermissions.asFileAttribute(
-                        PosixFilePermissions.fromString("rwx------")
-                    )
-                )
+                directory =
+                    Files.createTempDirectory(
+                        "kse-image-",
+                        PosixFilePermissions.asFileAttribute(
+                            PosixFilePermissions.fromString("rwx------")))
                 val file = directory.resolve("image")
-                val channel = FileChannel.open(
-                    file, StandardOpenOption.CREATE_NEW,
-                    StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS
-                )
+                val channel =
+                    FileChannel.open(
+                        file,
+                        StandardOpenOption.CREATE_NEW,
+                        StandardOpenOption.READ,
+                        StandardOpenOption.WRITE,
+                        LinkOption.NOFOLLOW_LINKS)
                 return ScratchImage(directory, file, channel, checkpoint, faults)
             } catch (createFailure: Exception) {
                 var cleanupFailure: Throwable? = null

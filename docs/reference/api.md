@@ -11,21 +11,17 @@ index to find the class responsible for each step.
 |---|---|---|
 | Extract facts with preparation managed by the library | `KernelExtractors` | [First lookup](../tutorials/first-symbol.md) |
 | Declare input kind and supply immutable bytes | `KernelSource`, `ArtifactSource` | [Inputs](inputs.md) |
+| Configure an extractor with a rule set | `KernelExtractors.withCodeRules`, `KernelExtractor` | [Use Code](../guides/code-provider.md) |
+| Declare rules and match targets | `CodeRules`, `CodeTarget`, `CodeTarget.matches` | [Java factories and Kotlin DSL](../guides/code-rules.md) |
 | Ask typed questions and inspect candidates | `FactQuery`, `FactReport` | [Reading results](../guides/reading-results.md) |
+| Trace rule attempts and candidate evidence | `CodeRuleObservation`, `CodeSemanticProof`, `CodeWitnessSelection` | [Read the report](../guides/code-provider.md#read) |
+| Inspect results or opt into output selection | `FactReport.result`, `FactReport.output`, `FactOutput` | [Output selection and CLI](../guides/cli.md) |
 | Prepare resources and own their lifetime explicitly | `KernelResources` | [Preparation](../guides/prepared-resources.md) |
 | Scan symbols, BTF observations or a selected tree | `KernelExtractors.scanSymbols`, `scan`, `scanDeviceTree` | [Streaming examples](../tutorials/extraction.md#streaming-scans) |
 | Analyze prepared inputs or scan trees on Android | `AndroidKernelExtractors.analyzer`, `scanDeviceTree` | [Android tutorial](../tutorials/android.md#which-api-should-i-call) |
 | Implement a provider | `KernelEvidenceProvider` | [Module responsibilities](../development/module-boundaries.md) |
 
 ## Read the API documentation
-
-Unreleased source adds `KernelExtractors.withCodeRules`, `KernelExtractor`, the `api.code`
-Java AST/factories and `api.code.dsl.codeRules` for Kotlin authoring. See the
-[structured rule guide](../guides/code-rules.md). `CodeRuleObservation`, `CodeSemanticProof`
-and `CodeWitnessSelection` integrate with existing reports; [1.0.0 notes](../release-notes/1.0.0.md)
-describe record and enum compatibility changes. The 0.1.0 Javadoc below does not contain these APIs.
-
-New `FactReport.output(query)` / `output(query, autoSelect)`, `FactOutput`, `FactOutputState` and `OutputSelection` provide optional selection, disabled by default. Existing `result(query)` semantics remain unchanged. The caller-owned JSON/CLI application and output contracts are documented in the [CLI guide](../guides/cli.md).
 
 Download the 0.1.0 Javadoc for the
 [engine](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/0.1.0/kernel-symbol-extractor-0.1.0-javadoc.jar)

@@ -2,9 +2,9 @@
 
 **English** · [简体中文](README_ZH.md)
 
-Read symbols, BTF types, initialized objects, device trees and firmware memory
-regions from kernel files in Java or Android. You supply the bytes. No running
-device or kernel build is required.
+[Install](#install) · [Quick start](#quick-start) · [Capabilities](#capabilities) · [API reference](docs/reference/api.md) · [CLI](docs/guides/cli.md) · [Documentation](docs/README.md)
+
+Kernel Symbol Extractor 1.0.0 lets Java and Android applications query symbols and types, analyze ARM64 instructions and read initialized objects, device trees and firmware memory regions from kernel files. Supply the bytes without a running device or kernel build.
 
 ## Install
 
@@ -18,7 +18,7 @@ Choose one dependency in your module's `build.gradle.kts`.
 
 ```kotlin
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor:0.1.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor:1.0.0")
 }
 ```
 
@@ -26,32 +26,16 @@ dependencies {
 
 ```kotlin
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor-android:0.1.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor-android:1.0.0")
 }
 ```
 
-The Android artifact brings in the engine automatically.
-See [Gradle and Maven setup](docs/guides/installation.md) for repository
-settings, Maven XML and platform requirements. Version 0.1.0 ships no native
-libraries and does not perform instruction analysis.
+The Android artifact pulls in the matching engine. JVM and Android share the Java SLEIGH backend and require no native installation.
+See the [installation guide](docs/guides/installation.md) for repository settings and use version `1.0.0` as shown above.
 
-## Run a first query
+## Quick start
 
-From a checkout with JDK 21, run the standalone Java sample. It resolves the
-published library and prints `0x1020` from a two-line [System.map](samples/first-symbol/shared/System.map).
-
-```sh
-./gradlew -q -p samples/first-symbol/java run
-```
-
-To try a different symbol, pass a file and name to the sample. Relative paths
-start in `samples/first-symbol/java`. Use an absolute path for your own file.
-
-```sh
-./gradlew -q -p samples/first-symbol/java run --args='map ../shared/System.map example_start'
-```
-
-### Use the API in your application
+This Java example reads an address from a one-line symbol map and prints `0x1020`.
 
 Copy [FirstSymbol.java](samples/first-symbol/common/example/FirstSymbol.java)
 to `src/main/java/example/`. This sample helper supplies the byte adapter
@@ -86,23 +70,30 @@ public class QuickStart {
 [Android app](docs/tutorials/android.md) ·
 [Use your own boot.img](docs/tutorials/extraction.md#try-your-own-file)
 
-## Try every extraction capability
+## Capabilities
 
-```sh
-./gradlew -q -p samples/first-symbol/java run --args=all
-```
-
-| Input | Example |
-|---|---|
-| System.map | [Find an address, a relative offset and a nearby symbol](docs/tutorials/extraction.md#symbols) |
-| Raw BTF | [Read a size, member offset, layout and enum](docs/tutorials/extraction.md#btf-types) |
-| Boot image and matching symbol map | [Decode an initialized object](docs/tutorials/extraction.md#initialized-data) |
-| Device tree | [Read a node, properties and memory ranges](docs/tutorials/extraction.md#device-tree) |
-| Firmware MemoryMap in a device tree | [Read a named physical region](docs/tutorials/extraction.md#physical-layout) |
+| Capability | Typical input | Query and example |
+|---|---|---|
+| Symbol | `System.map` | [Find an address, a relative offset and a nearby symbol](docs/tutorials/extraction.md#symbols) |
+| BTF | Raw BTF table | [Read a size, member offset, layout and enum](docs/tutorials/extraction.md#btf-types) |
+| Code | ARM64 Image or a `boot.img` containing one | [Check whether a function returns a constant](docs/tutorials/extraction.md#code) |
+| StaticData | Boot image and matching symbol map | [Decode an initialized object](docs/tutorials/extraction.md#initialized-data) |
+| DeviceTree | DTB | [Read a node, properties and memory ranges](docs/tutorials/extraction.md#device-tree) |
+| PhysicalLayout | DTB with a firmware memory map | [Read a named physical region](docs/tutorials/extraction.md#physical-layout) |
 
 Calls block the calling thread. [Check each result](docs/guides/reading-results.md)
 before using a candidate. Applications own scheduling, file access and output formatting.
 
+## More examples
+
+Run the [standalone Java sample](samples/first-symbol/java) from the repository root with JDK 21. The last command runs [all six providers](docs/tutorials/extraction.md) and streaming scans.
+
+```sh
+./gradlew -q -p samples/first-symbol/java run
+./gradlew -q -p samples/first-symbol/java run --args='map ../shared/System.map example_start'
+./gradlew -q -p samples/first-symbol/java run --args=all
+```
+
 [Documentation](docs/README.md) · [API reference](docs/reference/api.md) ·
-[Release notes](docs/release-notes/0.1.0.md) · [Contributing](CONTRIBUTING.md) ·
+[Release notes](docs/release-notes/1.0.0.md) · [Contributing](CONTRIBUTING.md) ·
 [Apache 2.0](LICENSE)

@@ -1,9 +1,15 @@
+/*
+ * Parses the UEFI memory-map section embedded in a device-tree payload and retains exact matching
+ * line ranges.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.physical
 
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 
 /** Strict parser for the custom UEFI [MemoryMap] payload text. */
 internal class MemoryMapParser(private val checkpoint: OperationCheckpoint) {
+    /** Stores a memory region's base, size, label, and original text-line range. */
     internal data class Entry(
         val base: Long,
         val size: Long,
@@ -12,9 +18,12 @@ internal class MemoryMapParser(private val checkpoint: OperationCheckpoint) {
         val lineLength: Long,
     )
 
+    /** Reports malformed or unsupported memory-map text with its stable reason. */
     internal class Invalid(val reason: String) : RuntimeException(reason)
 
-    /** Returns every matching row in source order. Equal and conflicting declarations stay distinct. */
+    /**
+     * Returns every matching row in source order. Equal and conflicting declarations stay distinct.
+     */
     fun parse(bytes: ByteArray, requestedLabel: String): List<Entry> {
         require(requestedLabel.isNotEmpty())
         validateEncoding(bytes)
@@ -58,7 +67,8 @@ internal class MemoryMapParser(private val checkpoint: OperationCheckpoint) {
             val base = parseHex(fields[0])
             val size = parseHex(fields[1])
             val label = parseLabel(fields[2])
-            for (index in 3..7) if (!isToken(fields[index])) invalid("physical_layout.memory_map_line")
+            for (index in 3..7) if (!isToken(fields[index]))
+                invalid("physical_layout.memory_map_line")
             validateRange(base, size)
 
             if (label == requestedLabel) {
@@ -69,24 +79,29 @@ internal class MemoryMapParser(private val checkpoint: OperationCheckpoint) {
         return entries
     }
 
+    /** Rejects non-ASCII bytes, interior NULs, and carriage returns not followed by line feeds. */
     private fun validateEncoding(bytes: ByteArray) {
         for (index in bytes.indices) {
             if ((index and 0xfff) == 0) checkpoint.check()
             val value = bytes[index].toInt() and 0xff
             if (value > 0x7f) invalid("physical_layout.text_encoding")
             if (value == 0 && index != bytes.lastIndex) invalid("physical_layout.text_encoding")
-            if (value == '\r'.code && (index + 1 >= bytes.size || bytes[index + 1] != '\n'.code.toByte()))
+            if (value == '\r'.code &&
+                (index + 1 >= bytes.size || bytes[index + 1] != '\n'.code.toByte()))
                 invalid("physical_layout.memory_map_line")
         }
     }
 
+    /** Recognizes a bracketed section header and returns its validated name. */
     private fun sectionHeader(line: String): String? {
         if (!line.startsWith('[') || !line.endsWith(']')) return null
         val name = line.substring(1, line.length - 1)
-        if (name.isEmpty() || name.any { it.code !in 0x21..0x7e || it == '[' || it == ']' }) return null
+        if (name.isEmpty() || name.any { it.code !in 0x21..0x7e || it == '[' || it == ']' })
+            return null
         return name
     }
 
+    /** Splits a row on commas outside quoted fields and trims horizontal whitespace. */
     private fun splitFields(line: String): List<String> {
         val result = ArrayList<String>(8)
         var start = 0
@@ -95,11 +110,12 @@ internal class MemoryMapParser(private val checkpoint: OperationCheckpoint) {
         while (index < line.length) {
             when (line[index]) {
                 '"' -> quoted = !quoted
-                ',' -> if (!quoted) {
-                    if (result.size == 8) invalid("physical_layout.memory_map_line")
-                    result.add(trimHorizontal(line.substring(start, index)))
-                    start = index + 1
-                }
+                ',' ->
+                    if (!quoted) {
+                        if (result.size == 8) invalid("physical_layout.memory_map_line")
+                        result.add(trimHorizontal(line.substring(start, index)))
+                        start = index + 1
+                    }
             }
             index++
         }
@@ -108,10 +124,11 @@ internal class MemoryMapParser(private val checkpoint: OperationCheckpoint) {
         return result
     }
 
+    /** Parses a hexadecimal field as an unsigned 64-bit bit pattern. */
     private fun parseHex(field: String): Long {
-        if (field.length !in 3..18 || !field.startsWith("0x") ||
-            field.substring(2).any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' }
-        )
+        if (field.length !in 3..18 ||
+            !field.startsWith("0x") ||
+            field.substring(2).any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' })
             invalid("physical_layout.memory_map_line")
         return try {
             java.lang.Long.parseUnsignedLong(field.substring(2), 16)
@@ -120,19 +137,24 @@ internal class MemoryMapParser(private val checkpoint: OperationCheckpoint) {
         }
     }
 
+    /** Validates and removes quotes from a memory-region label. */
     private fun parseLabel(field: String): String {
         if (field.length < 3 || field.first() != '"' || field.last() != '"')
             invalid("physical_layout.memory_map_line")
         val label = field.substring(1, field.length - 1)
-        if (label.length !in 1..32 || label.any { it.code !in 0x20..0x7e || it == '"' || it == ',' })
+        if (label.length !in 1..32 ||
+            label.any { it.code !in 0x20..0x7e || it == '"' || it == ',' })
             invalid("physical_layout.memory_map_line")
         return label
     }
 
-    private fun isToken(value: String): Boolean = value.isNotEmpty() &&
+    /** Checks that a field is an identifier-style token beginning with a letter. */
+    private fun isToken(value: String): Boolean =
+        value.isNotEmpty() &&
             (value[0] in 'A'..'Z' || value[0] in 'a'..'z') &&
             value.drop(1).all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' }
 
+    /** Rejects empty, zero-sized, or wrapping unsigned address ranges. */
     private fun validateRange(base: Long, size: Long) {
         if (size == 0L) invalid("physical_layout.memory_map_line")
         val end = base + size
@@ -140,10 +162,13 @@ internal class MemoryMapParser(private val checkpoint: OperationCheckpoint) {
             invalid("physical_layout.memory_map_line")
     }
 
+    /** Decodes the selected byte range as US-ASCII. */
     private fun asciiString(bytes: ByteArray, start: Int, end: Int): String =
         String(bytes, start, end - start, Charsets.US_ASCII)
 
+    /** Trims spaces and tabs from both ends of a field. */
     private fun trimHorizontal(value: String): String = value.trim(' ', '\t')
 
+    /** Throws a parser failure with the supplied stable reason. */
     private fun invalid(reason: String): Nothing = throw Invalid(reason)
 }

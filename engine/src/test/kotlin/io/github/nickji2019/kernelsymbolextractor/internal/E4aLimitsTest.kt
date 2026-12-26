@@ -1,10 +1,16 @@
+/*
+ * Tests the E4A merge behavior against parser budget limits.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.internal
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
+/** Checks the merge removes report counters without changing parser budgets. */
 internal class E4aLimitsTest {
+    /** Verifies report-counter removal leaves parser budgets unchanged. */
     @Test
     fun mergeRemovesReportCountersWithoutChangingParserBudgets() {
         assertEquals(1_024, StandardLimits.btf.maxFacts())
@@ -31,6 +37,8 @@ internal class E4aLimitsTest {
         assertEquals(Int.MAX_VALUE, StandardLimits.merge.maxExpressionDepth())
         assertEquals(Int.MAX_VALUE, StandardLimits.merge.maxBtfNestingDepth())
         assertTrue(StandardLimits.btf.maxArtifactBytes() == StandardLimits.merge.maxArtifactBytes())
-        assertTrue(StandardLimits.btf.maxDecompressedBytes() == StandardLimits.merge.maxDecompressedBytes())
+        assertTrue(
+            StandardLimits.btf.maxDecompressedBytes() ==
+                StandardLimits.merge.maxDecompressedBytes())
     }
 }

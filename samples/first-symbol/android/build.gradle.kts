@@ -1,3 +1,5 @@
+/* Builds the Android example using shared queries and the bundled fixtures as assets. */
+
 plugins {
     id("com.android.application") version "9.3.1"
 }
@@ -18,5 +20,5 @@ android {
 }
 
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor-android:0.1.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor-android:1.0.0")
 }

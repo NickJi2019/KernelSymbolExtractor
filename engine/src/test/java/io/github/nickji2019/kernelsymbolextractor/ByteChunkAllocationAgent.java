@@ -1,3 +1,8 @@
+/*
+ * Provides a Java agent that can deterministically fail ByteBuffer allocation in tests without
+ * changing application code.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor;
 
 import java.io.ByteArrayOutputStream;
@@ -7,24 +12,25 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.ProtectionDomain;
 
-/**
- * Test-JVM-only allocation fault at ByteChunk.copyOf's ByteBuffer.allocate call.
- */
+/** Test-JVM-only allocation fault at ByteChunk.copyOf's ByteBuffer.allocate call. */
 public final class ByteChunkAllocationAgent {
     private static final String TARGET =
             "io/github/nickji2019/kernelsymbolextractor/api/resource/ByteChunk";
     private static final String ORIGINAL_OWNER = "java/nio/ByteBuffer";
     private static final String REPLACEMENT_OWNER =
             "io/github/nickji2019/kernelsymbolextractor/ByteChunkAllocationAgent";
-    private static final ThreadLocal<FailureState> FAILURE = ThreadLocal.withInitial(FailureState::new);
+    private static final ThreadLocal<FailureState> FAILURE =
+            ThreadLocal.withInitial(FailureState::new);
 
-    private ByteChunkAllocationAgent() {
-    }
+    /** Prevents construction of the allocation agent utility class. */
+    private ByteChunkAllocationAgent() {}
 
+    /** Registers the allocation transformer when the test JVM starts. */
     public static void premain(String arguments, Instrumentation instrumentation) {
         instrumentation.addTransformer(new Transformer());
     }
 
+    /** Allocates a ByteBuffer, consuming the armed one-shot failure when applicable. */
     public static ByteBuffer allocate(int capacity) {
         FailureState state = FAILURE.get();
         if (state.armed) {
@@ -35,6 +41,7 @@ public final class ByteChunkAllocationAgent {
         return ByteBuffer.allocate(capacity);
     }
 
+    /** Arms the next intercepted allocation to fail. */
     static void failNextAllocation() {
         FailureState state = FAILURE.get();
         if (state.armed) {
@@ -44,16 +51,19 @@ public final class ByteChunkAllocationAgent {
         state.consumed = false;
     }
 
+    /** Reports whether the armed allocation failure was consumed. */
     static boolean failureWasConsumed() {
         return FAILURE.get().consumed;
     }
 
+    /** Clears the pending failure and reports whether one was armed. */
     static boolean clearFailure() {
         boolean consumed = FAILURE.get().consumed;
         FAILURE.remove();
         return consumed;
     }
 
+    /** Rewrites the target allocation call in a class file to route it through the agent hook. */
     private static byte[] replaceCopyOfAllocation(byte[] input) {
         int constantPoolCount = unsignedShort(input, 8);
         int[] tags = new int[constantPoolCount];
@@ -86,7 +96,8 @@ public final class ByteChunkAllocationAgent {
                     cursor += 4;
                 }
                 case 15 -> cursor += 3;
-                default -> throw new IllegalArgumentException("unknown classfile constant tag " + tag);
+                default ->
+                        throw new IllegalArgumentException("unknown classfile constant tag " + tag);
             }
         }
         int poolEnd = cursor;
@@ -106,9 +117,10 @@ public final class ByteChunkAllocationAgent {
         for (int method = 0; method < methodCount; method++) {
             int methodNameIndex = unsignedShort(input, cursor + 2);
             int methodDescriptorIndex = unsignedShort(input, cursor + 4);
-            boolean copyOf = "copyOf".equals(utf8[methodNameIndex])
-                    && "(Ljava/nio/ByteBuffer;)Lio/github/nickji2019/kernelsymbolextractor/api/resource/ByteChunk;"
-                    .equals(utf8[methodDescriptorIndex]);
+            boolean copyOf =
+                    "copyOf".equals(utf8[methodNameIndex])
+                            && "(Ljava/nio/ByteBuffer;)Lio/github/nickji2019/kernelsymbolextractor/api/resource/ByteChunk;"
+                                    .equals(utf8[methodDescriptorIndex]);
             int attributeCount = unsignedShort(input, cursor + 6);
             cursor += 8;
             for (int attribute = 0; attribute < attributeCount; attribute++) {
@@ -122,11 +134,18 @@ public final class ByteChunkAllocationAgent {
                         int opcode = input[position] & 0xff;
                         if (opcode == 0xb8) {
                             int methodReference = unsignedShort(input, position + 1);
-                            if (tags[methodReference] == 10 && isAllocationMethod(first[methodReference],
-                                    second[methodReference], tags, first, second, utf8)) {
+                            if (tags[methodReference] == 10
+                                    && isAllocationMethod(
+                                            first[methodReference],
+                                            second[methodReference],
+                                            tags,
+                                            first,
+                                            second,
+                                            utf8)) {
                                 matchingCalls++;
-                                if (!copyOf) throw new IllegalArgumentException(
-                                        "ByteBuffer.allocate call exists outside ByteChunk.copyOf");
+                                if (!copyOf)
+                                    throw new IllegalArgumentException(
+                                            "ByteBuffer.allocate call exists outside ByteChunk.copyOf");
                                 copyOfCallOffset = position + 1;
                                 allocationNameAndType = second[methodReference];
                             }
@@ -138,12 +157,14 @@ public final class ByteChunkAllocationAgent {
             }
         }
         if (matchingCalls != 1 || copyOfCallOffset < 0) {
-            throw new IllegalArgumentException("expected exactly one ByteChunk.copyOf ByteBuffer.allocate call; found "
-                    + matchingCalls);
+            throw new IllegalArgumentException(
+                    "expected exactly one ByteChunk.copyOf ByteBuffer.allocate call; found "
+                            + matchingCalls);
         }
 
         byte[] replacementName = REPLACEMENT_OWNER.getBytes(StandardCharsets.UTF_8);
-        ByteArrayOutputStream output = new ByteArrayOutputStream(input.length + replacementName.length + 16);
+        ByteArrayOutputStream output =
+                new ByteArrayOutputStream(input.length + replacementName.length + 16);
         output.write(input, 0, 8);
         writeU2(output, constantPoolCount + 3);
         output.write(input, 10, poolEnd - 10);
@@ -163,6 +184,7 @@ public final class ByteChunkAllocationAgent {
         return transformed;
     }
 
+    /** Skips a field or method member and returns the next class-file cursor. */
     private static int skipMembers(byte[] input, int cursor) {
         int memberCount = unsignedShort(input, cursor);
         cursor += 2;
@@ -176,6 +198,7 @@ public final class ByteChunkAllocationAgent {
         return cursor;
     }
 
+    /** Returns the encoded length of one bytecode instruction within the method code range. */
     private static int instructionLength(byte[] code, int position, int codeEnd) {
         int opcode = code[position] & 0xff;
         if (opcode == 0xaa) { // tableswitch
@@ -190,56 +213,126 @@ public final class ByteChunkAllocationAgent {
             return aligned - position + 8 + (pairs * 8);
         }
         if (opcode == 0xc4) return (code[position + 1] & 0xff) == 0x84 ? 6 : 4; // wide
-        int length = switch (opcode) {
-            case 0x10, 0x12, 0x15, 0x16, 0x17, 0x18, 0x19, 0x36, 0x37, 0x38, 0x39, 0x3a,
-                 0xa9, 0xbc -> 2;
-            case 0x11, 0x13, 0x14, 0x84, 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e,
-                 0x9f, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8,
-                 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xbb, 0xbd, 0xc0, 0xc1,
-                 0xc6, 0xc7 -> 3;
-            case 0xb9, 0xba, 0xc8, 0xc9 -> 5;
-            case 0xc5 -> 4;
-            default -> 1;
-        };
-        if (position + length > codeEnd) throw new IllegalArgumentException("truncated bytecode instruction");
+        int length =
+                switch (opcode) {
+                    case 0x10,
+                            0x12,
+                            0x15,
+                            0x16,
+                            0x17,
+                            0x18,
+                            0x19,
+                            0x36,
+                            0x37,
+                            0x38,
+                            0x39,
+                            0x3a,
+                            0xa9,
+                            0xbc ->
+                            2;
+                    case 0x11,
+                            0x13,
+                            0x14,
+                            0x84,
+                            0x99,
+                            0x9a,
+                            0x9b,
+                            0x9c,
+                            0x9d,
+                            0x9e,
+                            0x9f,
+                            0xa0,
+                            0xa1,
+                            0xa2,
+                            0xa3,
+                            0xa4,
+                            0xa5,
+                            0xa6,
+                            0xa7,
+                            0xa8,
+                            0xb2,
+                            0xb3,
+                            0xb4,
+                            0xb5,
+                            0xb6,
+                            0xb7,
+                            0xb8,
+                            0xbb,
+                            0xbd,
+                            0xc0,
+                            0xc1,
+                            0xc6,
+                            0xc7 ->
+                            3;
+                    case 0xb9, 0xba, 0xc8, 0xc9 -> 5;
+                    case 0xc5 -> 4;
+                    default -> 1;
+                };
+        if (position + length > codeEnd)
+            throw new IllegalArgumentException("truncated bytecode instruction");
         return length;
     }
 
-    private static boolean isAllocationMethod(int classIndex, int nameAndTypeIndex,
-                                              int[] tags, int[] first, int[] second, String[] utf8) {
+    /** Checks whether a constant-pool method reference names the allocation call to intercept. */
+    private static boolean isAllocationMethod(
+            int classIndex,
+            int nameAndTypeIndex,
+            int[] tags,
+            int[] first,
+            int[] second,
+            String[] utf8) {
         if (tags[classIndex] != 7 || !ORIGINAL_OWNER.equals(utf8[first[classIndex]])) return false;
         if (tags[nameAndTypeIndex] != 12) return false;
         return "allocate".equals(utf8[first[nameAndTypeIndex]])
                 && "(I)Ljava/nio/ByteBuffer;".equals(utf8[second[nameAndTypeIndex]]);
     }
 
+    /** Reads an unsigned two-byte class-file value. */
     private static int unsignedShort(byte[] bytes, int offset) {
         return ((bytes[offset] & 0xff) << 8) | (bytes[offset + 1] & 0xff);
     }
 
+    /** Reads an unsigned four-byte class-file value. */
     private static int unsignedInt(byte[] bytes, int offset) {
         return signedInt(bytes, offset);
     }
 
+    /** Reads a signed four-byte class-file value. */
     private static int signedInt(byte[] bytes, int offset) {
-        return ((bytes[offset] & 0xff) << 24) | ((bytes[offset + 1] & 0xff) << 16)
-                | ((bytes[offset + 2] & 0xff) << 8) | (bytes[offset + 3] & 0xff);
+        return ((bytes[offset] & 0xff) << 24)
+                | ((bytes[offset + 1] & 0xff) << 16)
+                | ((bytes[offset + 2] & 0xff) << 8)
+                | (bytes[offset + 3] & 0xff);
     }
 
+    /** Writes a two-byte unsigned value in class-file byte order. */
     private static void writeU2(ByteArrayOutputStream output, int value) {
         output.write((value >>> 8) & 0xff);
         output.write(value & 0xff);
     }
 
+    /**
+     * Stores the synchronized one-shot allocation-failure state shared by the agent and
+     * transformer.
+     */
     private static final class FailureState {
         private boolean armed;
         private boolean consumed;
     }
 
+    /**
+     * Transforms loaded class files to replace the selected allocation call for deterministic
+     * failure tests.
+     */
     private static final class Transformer implements ClassFileTransformer {
+        /** Transforms matching class bytes and leaves unrelated classes unchanged. */
         @Override
-        public byte[] transform(ClassLoader loader, String className, Class<?> classBeingRedefined,
-                                ProtectionDomain protectionDomain, byte[] classfileBuffer) {
+        public byte[] transform(
+                ClassLoader loader,
+                String className,
+                Class<?> classBeingRedefined,
+                ProtectionDomain protectionDomain,
+                byte[] classfileBuffer) {
             if (!TARGET.equals(className)) return null;
             try {
                 return replaceCopyOfAllocation(classfileBuffer);

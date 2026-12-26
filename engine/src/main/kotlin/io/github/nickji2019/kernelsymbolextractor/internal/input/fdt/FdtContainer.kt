@@ -1,3 +1,7 @@
+/*
+ * Provides zero-copy bounded readers for FDT containers and their child spans.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.internal.input.fdt
 
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
@@ -10,6 +14,7 @@ internal data class FdtSpan(val offset: Long, val size: Long, val ordinal: Int) 
         require(offset >= 0 && size >= 0 && ordinal >= 0)
     }
 
+    /** Wraps a raw FDT blob reader with the container's validated byte extent. */
     fun reader(root: BoundedReader): BoundedReader = SliceReader(root, offset, size)
 }
 
@@ -22,11 +27,14 @@ internal data class DeviceTreeTableEntry(
     val revision: Long,
     val custom: List<Long>,
 ) {
+    /** Wraps an FDT child span in a reader relative to the containing artifact. */
     fun reader(root: BoundedReader): BoundedReader = SliceReader(root, offset, size)
 }
 
+/** Reports malformed FDT container structure with its stable reason. */
 internal class ContainerMalformed(val reason: String) : RuntimeException(reason)
 
+/** Maps slice-relative reads onto a bounded range of the root artifact. */
 internal class SliceReader(
     private val root: BoundedReader,
     private val start: Long,
@@ -37,6 +45,7 @@ internal class SliceReader(
             throw ContainerMalformed("container.slice.range")
     }
 
+    /** Reads from a slice while rejecting offsets outside its declared extent. */
     override fun readFully(offset: Long, length: Int): ByteChunk {
         if (length < 1 || offset < 0 || offset > size || length.toLong() > size - offset)
             throw ContainerMalformed("container.slice.range")
@@ -44,6 +53,7 @@ internal class SliceReader(
     }
 }
 
+/** Copies a bounded reader range into a byte array. */
 internal fun BoundedReader.bytes(offset: Long, length: Int): ByteArray {
     if (length < 1 || offset < 0 || offset > size || length.toLong() > size - offset)
         throw ContainerMalformed("container.range")

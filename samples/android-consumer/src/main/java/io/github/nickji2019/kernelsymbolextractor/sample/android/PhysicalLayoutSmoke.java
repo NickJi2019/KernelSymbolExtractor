@@ -1,3 +1,7 @@
+/*
+ * Provides physical-layout smoke checks for the Android consumer facade.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.sample.android;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
@@ -34,44 +38,57 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-/**
- * Public blocking PhysicalLayout caller, compiled only against staged Maven artifacts.
- */
+/** Public blocking PhysicalLayout caller, compiled only against staged Maven artifacts. */
 final class PhysicalLayoutSmoke {
     private static final String ROW =
             "0x20000000, 0x01000000, \"Kernel\", AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN";
 
-    private PhysicalLayoutSmoke() {
-    }
+    /** Prevents instantiation of the physical-layout smoke utility. */
+    private PhysicalLayoutSmoke() {}
 
+    /** Checks physical address extraction and the expected unavailable cases. */
     static void verify() {
-        byte[] payload = ("[MemoryMap]\n" + ROW + "\n")
-                .getBytes(StandardCharsets.US_ASCII);
+        byte[] payload = ("[MemoryMap]\n" + ROW + "\n").getBytes(StandardCharsets.US_ASCII);
         ArtifactSource elfSource = source(elfFdt(payload));
-        KernelInput.ElfWithDeviceTrees elf = (KernelInput.ElfWithDeviceTrees)
-                KernelInput.elfWithDeviceTrees(elfSource);
-        DeviceTreeChild child = DeviceTreeChild.elfOffset(elf,
-                UInt64.fromBits(4096), UInt64.fromBits(fdt(payload).length));
+        KernelInput.ElfWithDeviceTrees elf =
+                (KernelInput.ElfWithDeviceTrees) KernelInput.elfWithDeviceTrees(elfSource);
+        DeviceTreeChild child =
+                DeviceTreeChild.elfOffset(
+                        elf, UInt64.fromBits(4096), UInt64.fromBits(fdt(payload).length));
         DeviceTreeView view = DeviceTreeView.base(child);
         FactQuery.PhysicalRegion region = FactQuery.physicalRegion(view, "Kernel");
         FactQuery.KernelPhysicalLoad load = FactQuery.kernelPhysicalLoad(view);
         FactQuery.KernelPhysicalOffset offset = FactQuery.kernelPhysicalOffset(view);
 
-        PreparationOutcome preparation = KernelResources.prepare(KernelSource.elfWithDeviceTrees(elfSource));
+        PreparationOutcome preparation =
+                KernelResources.prepare(KernelSource.elfWithDeviceTrees(elfSource));
         if (!(preparation instanceof PreparationOutcome.Ready ready))
-            throw new IllegalStateException("prepared ELF DeviceTree did not complete: " + preparation);
+            throw new IllegalStateException(
+                    "prepared ELF DeviceTree did not complete: " + preparation);
         FactReport report;
         try (PreparedResources prepared = ready.resources()) {
-            FdtBlob blob = prepared.resources().stream().map(FdtBlob.class::cast).findFirst().orElseThrow();
-            ExtractionOutcome<CombinedFactReport> outcome = AndroidKernelExtractors.analyzer().analyzePrepared(
-                    AnalysisRequest.of(region, load, offset), List.of(), java.util.Map.of(),
-                    java.util.Map.of(child, blob), List.of());
+            FdtBlob blob =
+                    prepared.resources().stream()
+                            .map(FdtBlob.class::cast)
+                            .findFirst()
+                            .orElseThrow();
+            ExtractionOutcome<CombinedFactReport> outcome =
+                    AndroidKernelExtractors.analyzer()
+                            .analyzePrepared(
+                                    AnalysisRequest.of(region, load, offset),
+                                    List.of(),
+                                    java.util.Map.of(),
+                                    java.util.Map.of(child, blob),
+                                    List.of());
             if (!(outcome instanceof ExtractionOutcome.Completed<CombinedFactReport> completed))
-                throw new IllegalStateException("blocking prepared PhysicalLayout analysis did not complete: " + outcome);
+                throw new IllegalStateException(
+                        "blocking prepared PhysicalLayout analysis did not complete: " + outcome);
 
             report = completed.report();
             FactResult<FactValue.PhysicalRegionValue> result = report.result(region);
-            if (result.state() != FactState.VALUE || !result.complete() || result.candidates().size() != 1)
+            if (result.state() != FactState.VALUE
+                    || !result.complete()
+                    || result.candidates().size() != 1)
                 throw new IllegalStateException("Kernel region result: " + result.state());
             PhysicalRange range = result.candidates().get(0).value().range();
             if (!range.base().toUnsignedString().equals("536870912")
@@ -87,9 +104,11 @@ final class PhysicalLayoutSmoke {
             if (!(supporting.query() instanceof FactQuery.DeviceTreeProperty propertyQuery)
                     || !propertyQuery.path().equals("/sw/uefi/uefiplat")
                     || !propertyQuery.propertyName().equals("payload"))
-                throw new IllegalStateException("unexpected supporting query: " + supporting.query());
+                throw new IllegalStateException(
+                        "unexpected supporting query: " + supporting.query());
             FactValue.DeviceTreePropertyValue property =
-                    (FactValue.DeviceTreePropertyValue) supporting.result().candidates().get(0).value();
+                    (FactValue.DeviceTreePropertyValue)
+                            supporting.result().candidates().get(0).value();
             if (!java.util.Arrays.equals(payload, property.bytes()))
                 throw new IllegalStateException("supporting property did not retain exact bytes");
 
@@ -99,14 +118,15 @@ final class PhysicalLayoutSmoke {
             if (evidence.providerKind() != ProviderKind.PHYSICAL_LAYOUT
                     || evidence.source().providerAttempt().kind() != ProviderKind.PHYSICAL_LAYOUT
                     || !(evidence.location() instanceof EvidenceLocation.ViewAndLeaf location))
-                throw new IllegalStateException("region evidence is missing its provider or leaf provenance");
+                throw new IllegalStateException(
+                        "region evidence is missing its provider or leaf provenance");
             EvidenceLocation.ArtifactByteRange viewRange =
                     (EvidenceLocation.ArtifactByteRange) location.viewLocation();
             EvidenceLocation.ArtifactByteRange leafRange =
                     (EvidenceLocation.ArtifactByteRange) location.leafLocation();
             EvidenceLocation.ViewAndLeaf propertyLocation =
-                    (EvidenceLocation.ViewAndLeaf) supporting.result().candidates().get(0)
-                            .evidence().get(0).location();
+                    (EvidenceLocation.ViewAndLeaf)
+                            supporting.result().candidates().get(0).evidence().get(0).location();
             EvidenceLocation.ArtifactByteRange propertyViewRange =
                     (EvidenceLocation.ArtifactByteRange) propertyLocation.viewLocation();
             long rowStart = new String(payload, StandardCharsets.US_ASCII).indexOf(ROW);
@@ -115,9 +135,11 @@ final class PhysicalLayoutSmoke {
                     || leafRange.offset().toBits() != 4096L + expectedViewOffset
                     || viewRange.length().toBits() != ROW.length()
                     || !leafRange.length().equals(viewRange.length()))
-                throw new IllegalStateException("evidence does not identify the full matching MemoryMap row");
+                throw new IllegalStateException(
+                        "evidence does not identify the full matching MemoryMap row");
         } catch (IOException failure) {
-            throw new IllegalStateException("could not close prepared PhysicalLayout fixture", failure);
+            throw new IllegalStateException(
+                    "could not close prepared PhysicalLayout fixture", failure);
         }
 
         var merged = CombinedFactReport.merge(report.request(), report.producer(), List.of(report));
@@ -128,7 +150,8 @@ final class PhysicalLayoutSmoke {
         var support = result.supportingFacts().get(0);
         var candidate = support.result().candidates().get(0);
         if (!support.query().equals(original.query())
-                || candidate.evidence().get(0).source() != original.result().candidates().get(0).evidence().get(0).source()
+                || candidate.evidence().get(0).source()
+                        != original.result().candidates().get(0).evidence().get(0).source()
                 || !(candidate.value() instanceof FactValue.DeviceTreePropertyValue property)
                 || !java.util.Arrays.equals(payload, property.bytes()))
             throw new IllegalStateException("merge changed the payload or its source after close");
@@ -136,11 +159,16 @@ final class PhysicalLayoutSmoke {
         assertNoCandidate(merged.result(offset));
     }
 
+    /** Checks that a fact result contains no candidate. */
     private static void assertNoCandidate(FactResult<?> result) {
-        if (result.state() != FactState.NO_CANDIDATE || !result.complete() || !result.candidates().isEmpty())
-            throw new IllegalStateException("expected complete no-candidate result, got " + result.state());
+        if (result.state() != FactState.NO_CANDIDATE
+                || !result.complete()
+                || !result.candidates().isEmpty())
+            throw new IllegalStateException(
+                    "expected complete no-candidate result, got " + result.state());
     }
 
+    /** Builds an ELF fixture containing an FDT payload. */
     private static byte[] elfFdt(byte[] payload) {
         byte[] tree = fdt(payload);
         int spanOffset = 4096;
@@ -153,14 +181,26 @@ final class PhysicalLayoutSmoke {
         result[5] = 1;
         result[6] = 1;
         ByteBuffer elf = ByteBuffer.wrap(result).order(ByteOrder.LITTLE_ENDIAN);
-        elf.putShort(16, (short) 2).putShort(18, (short) 183).putInt(20, 1)
-                .putLong(32, 64).putShort(52, (short) 64).putShort(54, (short) 56).putShort(56, (short) 1);
-        elf.putInt(64, 1).putInt(68, 5).putLong(72, spanOffset).putLong(80, 0)
-                .putLong(88, 0).putLong(96, tree.length).putLong(104, tree.length).putLong(112, 4096);
+        elf.putShort(16, (short) 2)
+                .putShort(18, (short) 183)
+                .putInt(20, 1)
+                .putLong(32, 64)
+                .putShort(52, (short) 64)
+                .putShort(54, (short) 56)
+                .putShort(56, (short) 1);
+        elf.putInt(64, 1)
+                .putInt(68, 5)
+                .putLong(72, spanOffset)
+                .putLong(80, 0)
+                .putLong(88, 0)
+                .putLong(96, tree.length)
+                .putLong(104, tree.length)
+                .putLong(112, 4096);
         System.arraycopy(tree, 0, result, spanOffset, tree.length);
         return result;
     }
 
+    /** Builds an FDT fixture containing the requested payload. */
     private static byte[] fdt(byte[] payload) {
         ByteArrayOutputStream structure = new ByteArrayOutputStream();
         beginNode(structure, "");
@@ -181,12 +221,26 @@ final class PhysicalLayoutSmoke {
         int structureOffset = 56;
         int stringsOffset = structureOffset + structure.size();
         int totalSize = stringsOffset + strings.length;
-        return ByteBuffer.allocate(totalSize).order(ByteOrder.BIG_ENDIAN)
-                .putInt(0xd00dfeed).putInt(totalSize).putInt(structureOffset).putInt(stringsOffset)
-                .putInt(40).putInt(17).putInt(16).putInt(0).putInt(strings.length).putInt(structure.size())
-                .putLong(0).putLong(0).put(structure.toByteArray()).put(strings).array();
+        return ByteBuffer.allocate(totalSize)
+                .order(ByteOrder.BIG_ENDIAN)
+                .putInt(0xd00dfeed)
+                .putInt(totalSize)
+                .putInt(structureOffset)
+                .putInt(stringsOffset)
+                .putInt(40)
+                .putInt(17)
+                .putInt(16)
+                .putInt(0)
+                .putInt(strings.length)
+                .putInt(structure.size())
+                .putLong(0)
+                .putLong(0)
+                .put(structure.toByteArray())
+                .put(strings)
+                .array();
     }
 
+    /** Writes an FDT begin-node token and its NUL-terminated name. */
     private static void beginNode(ByteArrayOutputStream structure, String name) {
         word(structure, 1);
         byte[] bytes = (name + "\0").getBytes(StandardCharsets.US_ASCII);
@@ -194,31 +248,39 @@ final class PhysicalLayoutSmoke {
         align(structure);
     }
 
+    /** Pads the stream to the next four-byte boundary. */
     private static void align(ByteArrayOutputStream out) {
         while ((out.size() & 3) != 0) out.write(0);
     }
 
+    /** Writes a 32-bit big-endian word. */
     private static void word(ByteArrayOutputStream out, int value) {
         byte[] bytes = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(value).array();
         out.write(bytes, 0, bytes.length);
     }
 
+    /** Creates a byte-array source for the fixture. */
     private static ArtifactSource source(byte[] bytes) {
-        return () -> new ArtifactSource.ReadLease() {
-            @Override
-            public long size() {
-                return bytes.length;
-            }
+        return () ->
+                new ArtifactSource.ReadLease() {
+                    /** Returns the fixture byte length. */
+                    @Override
+                    public long size() {
+                        return bytes.length;
+                    }
 
-            @Override
-            public ByteChunk readFully(long offset, int length) {
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
-                        .slice().asReadOnlyBuffer());
-            }
+                    /** Reads a fixture byte range. */
+                    @Override
+                    public ByteChunk readFully(long offset, int length) {
+                        return ByteChunk.copyOf(
+                                ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
+                                        .slice()
+                                        .asReadOnlyBuffer());
+                    }
 
-            @Override
-            public void close() {
-            }
-        };
+                    /** Implements the close contract without releasing any resources. */
+                    @Override
+                    public void close() {}
+                };
     }
 }

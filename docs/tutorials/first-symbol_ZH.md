@@ -7,7 +7,7 @@
 ## 运行随附示例
 
 使用 JDK 21，在仓库根目录运行以下命令。[Java 项目](../../samples/first-symbol/java)
-会从 Maven Central 解析 KSE 0.1.0，加载随附文件并打印 `0x1020`。
+会从 Maven Central 解析 KSE 1.0.0，加载随附文件并打印 `0x1020`。
 
 ```sh
 ./gradlew -q -p samples/first-symbol/java run
@@ -124,7 +124,7 @@ public class FirstSymbol {
 plugins { application }
 repositories { mavenCentral() }
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor:0.1.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor:1.0.0")
 }
 application { mainClass.set("FirstSymbol") }
 ```

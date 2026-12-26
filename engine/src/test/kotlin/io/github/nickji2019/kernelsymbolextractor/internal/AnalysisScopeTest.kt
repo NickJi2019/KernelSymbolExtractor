@@ -1,3 +1,7 @@
+/*
+ * Tests analysis planning, dependency identity, and physical-layout query reuse.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.internal
 
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
@@ -13,7 +17,9 @@ import io.github.nickji2019.kernelsymbolextractor.internal.session.QueryPlanner
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
+/** Checks analysis-scope planning and exact dependency deduplication. */
 class AnalysisScopeTest {
+    /** Verifies planning preserves caller order and adds only exact deduplicated dependencies. */
     @Test
     fun plannerKeepsCallerOrderAndAddsExactDeduplicatedDependencies() {
         val scope = FactScope.kernelModule("vendor")
@@ -26,19 +32,20 @@ class AnalysisScopeTest {
         assertEquals(listOf(first, top, second), graph.callerQueries)
         assertEquals(
             listOf(
-                first, top, second,
+                first,
+                top,
+                second,
                 FactQuery.structLayout(scope, "cred", policy),
                 FactQuery.symbol(scope, "init_cred", AddressSpace.TEXT_RELATIVE, policy),
-                FactQuery.structLayout(scope, "task_struct", policy)
-            ),
-            graph.plannedRequest.queries()
-        )
+                FactQuery.structLayout(scope, "task_struct", policy)),
+            graph.plannedRequest.queries())
         assertEquals(4, graph.edges.size)
         assertEquals(graph.edges[1].nodeKey, graph.edges[3].nodeKey)
         assertNotEquals(graph.edges[1].key, graph.edges[3].key)
         assertNotEquals(graph.edges[0].nodeKey, graph.edges[2].nodeKey)
     }
 
+    /** Verifies dependency identity includes scope and verification policy. */
     @Test
     fun dependencyNodesKeepScopeAndVerificationAsPartOfIdentity() {
         val firstScope = FactScope.kernelModule("one")
@@ -53,6 +60,7 @@ class AnalysisScopeTest {
         assertEquals(4, graph.edges.map { it.nodeKey }.distinct().size)
     }
 
+    /** Verifies physical-layout queries preplan one hidden payload query per distinct view. */
     @Test
     fun physicalLayoutQueriesPreplanOneHiddenPayloadQueryPerDistinctView() {
         val source = ArtifactSource { error("planning must not open a source") }
@@ -71,6 +79,7 @@ class AnalysisScopeTest {
         assertEquals(listOf(region, load, offset), graph.callerQueries)
     }
 
+    /** Verifies an explicit caller payload query is reused while distinct views remain separate. */
     @Test
     fun physicalLayoutReusesExplicitCallerPayloadQueryAndKeepsDistinctViewsSeparate() {
         val source = ArtifactSource { error("planning must not open a source") }
@@ -86,11 +95,12 @@ class AnalysisScopeTest {
 
         assertEquals(
             listOf(
-                region, payload, load, otherLoad,
-                FactQuery.deviceTreeProperty(secondView, "/sw/uefi/uefiplat", "payload")
-            ),
-            graph.plannedRequest.queries()
-        )
+                region,
+                payload,
+                load,
+                otherLoad,
+                FactQuery.deviceTreeProperty(secondView, "/sw/uefi/uefiplat", "payload")),
+            graph.plannedRequest.queries())
         assertEquals(listOf(graph.plannedRequest.queries().last()), graph.hiddenQueries)
         assertSame(payload, graph.plannedRequest.queries()[1])
         assertEquals(0, graph.hiddenQueries.count { it == payload })

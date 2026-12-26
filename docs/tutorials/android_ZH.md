@@ -8,13 +8,8 @@
 
 ## Android 兼容性
 
-本教程的已发布 0.1.0 示例使用 Java 17、`compileSdk = 37` 和 `minSdk = 31`。该版 AAR
-要求 `minCompileSdk = 37`。它生成的清单声明最低版本为 1，因此仅凭清单无法判断应用需要哪些 Java API。
-
-采用此配置时，请使用 API 31 或更高版本。示例编译后的 DEX 会调用 `List.copyOf`、`Set.copyOf` 和 `Map.copyOf`。这些方法从 Android API 31 起可用。若要在更早的版本上运行，还需单独检查兼容性。
-已发布的 0.1.0 不包含特定 ABI 的原生代码。可以选择任意符合版本要求的设备或模拟器运行示例，与内核文件的架构无关。
-
-当前未发布源码的 Android AAR 已明确声明 `minSdk = 31`，并加入 arm64-v8a SLEIGH native；Code 使用同一核心 `KernelExtractors.withCodeRules(...)` 入口。该变化不改变下面从 Maven Central 获取的 0.1.0 示例，详见[Code 指南](../guides/code-rules_ZH.md)。
+示例使用 KSE 1.0.0、Java 17、`compileSdk = 37` 和 `minSdk = 31`。Android AAR 自动引入同版本的核心库。
+JVM 和 Android 共用 Java SLEIGH 后端。ARM64 指的是输入镜像的指令集，运行示例的设备或模拟器无需使用 ARM64 处理器。
 
 ## 运行附带的应用
 
@@ -85,3 +80,7 @@ Examples.types(source,
 共用方法会将结果输出到标准输出，可在 Logcat 中查看。输出行中应包含 `sizeof(sample) = 8` 和 `counter offset = 4`。可直接使用报告在自己的界面中显示数值。对于其他查询，在后台任务中传入相应的 `ArtifactSource` 对象。桌面启动器及其文件路径仅适用于 JVM。共用代码在 API 31 示例基线上避免使用 `Path.of` 和 `Stream.toList`。
 
 接下来，[阅读候选值和冲突](../guides/reading-results_ZH.md)。
+
+### 在后台线程运行 Code 示例
+
+在示例应用的后台任务中调用 [`Examples.code()`](extraction_ZH.md#code)，即可在 Logcat 中看到 `sample_answer.returns_42 = true`。函数和符号表均在内存中构造，无需额外资源文件。应用启动时仍默认显示第一次符号查询的结果。

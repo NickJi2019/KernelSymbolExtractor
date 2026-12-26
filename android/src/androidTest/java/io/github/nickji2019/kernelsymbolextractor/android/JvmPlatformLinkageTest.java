@@ -1,3 +1,7 @@
+/*
+ * Exercises JVM platform-call linkage from the Android test runtime.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.android;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -9,8 +13,10 @@ import java.nio.ByteBuffer;
 
 import static org.junit.Assert.*;
 
+/** Runs linkage checks for platform methods rewritten for JVM tests. */
 @RunWith(AndroidJUnit4.class)
 public final class JvmPlatformLinkageTest {
+    /** Checks that flipping a buffer retains the copied window contents. */
     @Test
     public void flipPreservesTheCopiedWindow() {
         ByteBuffer buffer = ByteBuffer.allocate(8);
@@ -28,6 +34,7 @@ public final class JvmPlatformLinkageTest {
         assertEquals(0x12345678, copy.asReadOnlyBuffer().getInt());
     }
 
+    /** Checks that the position wrapper returns the same buffer instance. */
     @Test
     public void positionReturnsTheSameBuffer() {
         ByteBuffer buffer = ByteBuffer.allocate(8);
@@ -36,6 +43,7 @@ public final class JvmPlatformLinkageTest {
         assertEquals(5, buffer.remaining());
     }
 
+    /** Checks that lowering the limit clamps the current position. */
     @Test
     public void limitClampsThePosition() {
         ByteBuffer buffer = ByteBuffer.allocate(8);
@@ -45,6 +53,7 @@ public final class JvmPlatformLinkageTest {
         assertEquals(2, buffer.position());
     }
 
+    /** Checks that the capacity wrapper accounts for appended builder text. */
     @Test
     public void capacityCoversAppendedText() {
         StringBuilder text = new StringBuilder(2);

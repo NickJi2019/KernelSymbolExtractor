@@ -1,3 +1,7 @@
+/*
+ * Provides internal creation and borrowing operations for prepared resource owners.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
@@ -23,44 +27,86 @@ import java.util.stream.Collectors;
  */
 @InternalEngineApi
 public final class PreparedResourcesAccess {
-    private PreparedResourcesAccess() {
-    }
+    /** Prevents construction of this static resource-access utility. */
+    private PreparedResourcesAccess() {}
 
+    /**
+     * Creates prepared resources with a reader and cleanup actions, inferring the root size.
+     *
+     * @param attempts outcomes recorded during preparation
+     * @param reader byte-range reader for this resource owner
+     * @param releases cleanup actions to run when the owner closes
+     * @return owner retaining the reader and cleanup actions
+     */
     @InternalEngineApi
-    public static PreparedResources create(List<ResourceAttempt> attempts,
-                                           BiFunction<Long, Integer, ByteChunk> reader, List<? extends AutoCloseable> releases) {
-        long rootSize = attempts.stream().filter(item -> item.sourceOffset().toBits() == 0L)
-                .mapToLong(item -> item.sourceLength().toBits()).findFirst().orElse(0L);
+    public static PreparedResources create(
+            List<ResourceAttempt> attempts,
+            BiFunction<Long, Integer, ByteChunk> reader,
+            List<? extends AutoCloseable> releases) {
+        long rootSize =
+                attempts.stream()
+                        .filter(item -> item.sourceOffset().toBits() == 0L)
+                        .mapToLong(item -> item.sourceLength().toBits())
+                        .findFirst()
+                        .orElse(0L);
         return create(attempts, rootSize, reader, releases);
     }
 
+    /**
+     * Creates prepared resources with an explicit root-source size.
+     *
+     * @param attempts outcomes recorded during preparation
+     * @param rootSourceSize size of the root input in bytes
+     * @param reader byte-range reader for this resource owner
+     * @param releases cleanup actions to run when the owner closes
+     * @return owner retaining the root extent, reader and cleanup actions
+     */
     @InternalEngineApi
-    public static PreparedResources create(List<ResourceAttempt> attempts, long rootSourceSize,
-                                           BiFunction<Long, Integer, ByteChunk> reader, List<? extends AutoCloseable> releases) {
-        return new PreparedResources(attempts, reader::apply, releases.stream().<PreparedResources.Releaser>map(
-                release -> () -> {
-                    try {
-                        release.close();
-                    } catch (IOException error) {
-                        throw error;
-                    } catch (Exception error) {
-                        throw new IOException("resource.cleanup_failed", error);
-                    }
-                }).collect(Collectors.toList()), rootSourceSize);
+    public static PreparedResources create(
+            List<ResourceAttempt> attempts,
+            long rootSourceSize,
+            BiFunction<Long, Integer, ByteChunk> reader,
+            List<? extends AutoCloseable> releases) {
+        return new PreparedResources(
+                attempts,
+                reader::apply,
+                releases.stream()
+                        .<PreparedResources.Releaser>map(
+                                release ->
+                                        () -> {
+                                            try {
+                                                release.close();
+                                            } catch (IOException error) {
+                                                throw error;
+                                            } catch (Exception error) {
+                                                throw new IOException(
+                                                        "resource.cleanup_failed", error);
+                                            }
+                                        })
+                        .collect(Collectors.toList()),
+                rootSourceSize);
     }
 
+    /**
+     * Borrows the owners of the supplied resources for a bounded call lifetime.
+     *
+     * @param resources views needed for the duration of this call
+     * @return borrow that must be closed when the call ends
+     */
     @InternalEngineApi
     public static CallBorrow borrow(List<? extends KernelResource> resources) {
         return borrowInternal(resources, null);
     }
 
-    static CallBorrow borrowWithReleaseObserver(List<? extends KernelResource> resources,
-                                                Consumer<PreparedResources> releaseObserver) {
+    /** Borrows resource owners and notifies the observer when each owner is released. */
+    static CallBorrow borrowWithReleaseObserver(
+            List<? extends KernelResource> resources, Consumer<PreparedResources> releaseObserver) {
         return borrowInternal(resources, ModelSupport.require(releaseObserver, "releaseObserver"));
     }
 
-    private static CallBorrow borrowInternal(List<? extends KernelResource> resources,
-                                             Consumer<PreparedResources> releaseObserver) {
+    /** Builds a borrow over resource owners and their leaf views, preserving release order. */
+    private static CallBorrow borrowInternal(
+            List<? extends KernelResource> resources, Consumer<PreparedResources> releaseObserver) {
         List<KernelResource> snapshot = List.copyOf(ModelSupport.require(resources, "resources"));
         if (snapshot.isEmpty()) throw new IllegalArgumentException("resources");
         Thread caller = Thread.currentThread();
@@ -75,21 +121,39 @@ public final class PreparedResourcesAccess {
             if (resource instanceof BtfTable table && table.composite()) {
                 views.put(table, new CallBorrow.View(null, 0, table.size(), null, table));
                 for (BtfTable.FragmentOrigin fragment : table.compositeFragments()) {
-                    addLeafView(fragment.source(), views, seenOwners, owners, minLogicalOffset,
-                            ownerEncounter, fragment.logicalOffset(), encounter++);
+                    addLeafView(
+                            fragment.source(),
+                            views,
+                            seenOwners,
+                            owners,
+                            minLogicalOffset,
+                            ownerEncounter,
+                            fragment.logicalOffset(),
+                            encounter++);
                 }
             } else {
                 long logical = index;
-                addLeafView(resource, views, seenOwners, owners,
-                        minLogicalOffset, ownerEncounter, logical, encounter++);
+                addLeafView(
+                        resource,
+                        views,
+                        seenOwners,
+                        owners,
+                        minLogicalOffset,
+                        ownerEncounter,
+                        logical,
+                        encounter++);
             }
         }
+        // Order each distinct owner by its earliest logical position, then by encounter order, so
+        // release order remains deterministic for composite views.
         ArrayList<CallBorrow.OwnerOrder> order = new ArrayList<>(owners.size());
         for (PreparedResources owner : owners)
-            order.add(new CallBorrow.OwnerOrder(owner,
-                    minLogicalOffset.get(owner), ownerEncounter.get(owner)));
-        order.sort(java.util.Comparator.comparingLong(CallBorrow.OwnerOrder::logicalOffset)
-                .thenComparingInt(CallBorrow.OwnerOrder::encounter));
+            order.add(
+                    new CallBorrow.OwnerOrder(
+                            owner, minLogicalOffset.get(owner), ownerEncounter.get(owner)));
+        order.sort(
+                java.util.Comparator.comparingLong(CallBorrow.OwnerOrder::logicalOffset)
+                        .thenComparingInt(CallBorrow.OwnerOrder::encounter));
         ArrayList<PreparedResources> orderedOwners = new ArrayList<>(order.size());
         for (CallBorrow.OwnerOrder entry : order) orderedOwners.add(entry.owner());
         List<PreparedResources> admittedOwners = List.copyOf(orderedOwners);
@@ -116,13 +180,16 @@ public final class PreparedResourcesAccess {
         }
     }
 
-    private static PreparedResources addLeafView(KernelResource resource,
-                                                 IdentityHashMap<KernelResource, CallBorrow.View> views,
-                                                 IdentityHashMap<PreparedResources, Boolean> seenOwners,
-                                                 ArrayList<PreparedResources> owners,
-                                                 IdentityHashMap<PreparedResources, Long> minLogicalOffset,
-                                                 IdentityHashMap<PreparedResources, Integer> ownerEncounter,
-                                                 long logicalOffset, int encounter) {
+    /** Adds a leaf resource view and its owner to the borrow's identity-indexed view map. */
+    private static PreparedResources addLeafView(
+            KernelResource resource,
+            IdentityHashMap<KernelResource, CallBorrow.View> views,
+            IdentityHashMap<PreparedResources, Boolean> seenOwners,
+            ArrayList<PreparedResources> owners,
+            IdentityHashMap<PreparedResources, Long> minLogicalOffset,
+            IdentityHashMap<PreparedResources, Integer> ownerEncounter,
+            long logicalOffset,
+            int encounter) {
         PreparedResources owner;
         long sourceOffset;
         CallBorrow.ElfSupport elfSupport = null;
@@ -161,9 +228,11 @@ public final class PreparedResourcesAccess {
         long resourceSize = resource.size();
         if (sourceOffset < 0 || resourceSize < 0 || sourceOffset > Long.MAX_VALUE - resourceSize)
             throw new IllegalArgumentException("resource range is invalid");
-        if (resource instanceof FdtBlob && (sourceOffset > rootSize || resourceSize > rootSize - sourceOffset))
+        if (resource instanceof FdtBlob
+                && (sourceOffset > rootSize || resourceSize > rootSize - sourceOffset))
             throw new IllegalArgumentException("resource range is outside its owner");
-        views.put(resource, new CallBorrow.View(owner, sourceOffset, resourceSize, elfSupport, null));
+        views.put(
+                resource, new CallBorrow.View(owner, sourceOffset, resourceSize, elfSupport, null));
         if (seenOwners.put(owner, Boolean.TRUE) == null) {
             owners.add(owner);
             ownerEncounter.put(owner, encounter);
@@ -172,95 +241,271 @@ public final class PreparedResourcesAccess {
         return owner;
     }
 
+    /** Converts an internal resource read fault to the public IOException form. */
     static IOException publicReadFailure(ReadFault fault) {
-        String code = switch (fault.kind()) {
-            case READ -> "resource.read_failed";
-            case DENIED -> "input.denied";
-            case SOURCE_CONTRACT -> "input.source_contract";
-            case RESOURCE -> "resource.scratch_failed";
-            case CANCELLED -> "resource.read_failed";
-        };
+        String code =
+                switch (fault.kind()) {
+                    case READ -> "resource.read_failed";
+                    case DENIED -> "input.denied";
+                    case SOURCE_CONTRACT -> "input.source_contract";
+                    case RESOURCE -> "resource.scratch_failed";
+                    case CANCELLED -> "resource.read_failed";
+                };
         if (fault.kind() == ReadFaultKind.CANCELLED) Thread.currentThread().interrupt();
         return new IOException(code, fault.getCause());
     }
 
+    /**
+     * Returns the root-source offset represented by a device-tree blob.
+     *
+     * @param blob prepared device tree
+     * @return byte position of the blob in the root input
+     */
     @InternalEngineApi
     public static long fdtBlobRootOffset(FdtBlob blob) {
         return ModelSupport.require(blob, "blob").sourceOffset();
     }
 
+    /**
+     * Returns the embedded kallsyms tables associated with an ARM64 image.
+     *
+     * @param image image containing the tables
+     * @return tables registered with this image
+     */
     @InternalEngineApi
     public static List<EmbeddedKallsymsTable> embeddedKallsymsTables(Arm64Image image) {
-        return List.copyOf(image.owner().resources().stream().filter(resource -> resource instanceof EmbeddedKallsymsTable table
-                        && table.image() == image).map(resource -> (EmbeddedKallsymsTable) resource)
-                .collect(java.util.stream.Collectors.toList()));
+        return List.copyOf(
+                image.owner().resources().stream()
+                        .filter(
+                                resource ->
+                                        resource instanceof EmbeddedKallsymsTable table
+                                                && table.image() == image)
+                        .map(resource -> (EmbeddedKallsymsTable) resource)
+                        .collect(java.util.stream.Collectors.toList()));
     }
 
+    /**
+     * Returns the cached embedded kallsyms index for an image.
+     *
+     * @param image image whose cached index is requested
+     * @return cached index associated with the image
+     */
     @InternalEngineApi
     public static Object embeddedKallsymsIndex(Arm64Image image) {
         return image.embeddedKallsymsIndex();
     }
 
+    /**
+     * Stores the cached embedded kallsyms index for an image.
+     *
+     * @param image image receiving the index
+     * @param index index retained for later calls
+     */
     @InternalEngineApi
     public static void setEmbeddedKallsymsIndex(Arm64Image image, Object index) {
         image.embeddedKallsymsIndex(index);
     }
 
+    /**
+     * Returns parser metadata retained by an embedded kallsyms table.
+     *
+     * @param table prepared symbol table
+     * @return metadata attached during preparation
+     */
     @InternalEngineApi
     public static Object embeddedKallsymsMetadata(EmbeddedKallsymsTable table) {
         return table.parserMetadata();
     }
 
+    /**
+     * Adds an embedded kallsyms table through the internal resource access boundary.
+     *
+     * @param owner owner of the prepared view
+     * @param image image that contains the table
+     * @param count symbol count
+     * @param encoding table encoding
+     * @param regions source byte ranges covered by this table
+     * @param metadata parser metadata retained with the view
+     * @return newly registered table
+     */
     @InternalEngineApi
-    public static EmbeddedKallsymsTable addEmbeddedKallsymsTable(PreparedResources owner, Arm64Image image,
-                                                                 long count, EmbeddedKallsymsTable.Encoding encoding, List<EvidenceLocation.ArtifactByteRange> regions, Object metadata) {
+    public static EmbeddedKallsymsTable addEmbeddedKallsymsTable(
+            PreparedResources owner,
+            Arm64Image image,
+            long count,
+            EmbeddedKallsymsTable.Encoding encoding,
+            List<EvidenceLocation.ArtifactByteRange> regions,
+            Object metadata) {
         return owner.addEmbeddedKallsymsTable(image, count, encoding, regions, metadata);
     }
 
+    /**
+     * Adds an ARM64 image through the internal resource access boundary.
+     *
+     * @param owner owner that retains the registered view
+     * @param origin source coordinates and conversion history
+     * @param size size of the view in bytes
+     * @param declaredImageSize image size declared in its header
+     * @param endianness byte order of the underlying data
+     * @param sourceOffset starting byte offset for the view
+     * @return registered image
+     */
     @InternalEngineApi
-    public static Arm64Image addArm64Image(PreparedResources owner, ResourceOrigin origin,
-                                           long size, UInt64 declaredImageSize, Endianness endianness, long sourceOffset) {
+    public static Arm64Image addArm64Image(
+            PreparedResources owner,
+            ResourceOrigin origin,
+            long size,
+            UInt64 declaredImageSize,
+            Endianness endianness,
+            long sourceOffset) {
         return owner.addArm64Image(origin, size, declaredImageSize, endianness, sourceOffset);
     }
 
+    /**
+     * Adds a BTF table through the internal resource access boundary.
+     *
+     * @param owner owner that retains the registered view
+     * @param origin source coordinates and conversion history
+     * @param size size of the view in bytes
+     * @param target caller-supplied BTF target
+     * @param endianness byte order of the underlying data
+     * @param sourceOffset starting byte offset for the view
+     * @return registered BTF table
+     */
     @InternalEngineApi
-    public static BtfTable addBtfTable(PreparedResources owner, ResourceOrigin origin,
-                                       long size, BtfTarget target, Endianness endianness, long sourceOffset) {
+    public static BtfTable addBtfTable(
+            PreparedResources owner,
+            ResourceOrigin origin,
+            long size,
+            BtfTarget target,
+            Endianness endianness,
+            long sourceOffset) {
         return owner.addBtfTable(origin, size, target, endianness, sourceOffset);
     }
 
+    /**
+     * Adds a BTF table extracted from an ELF section through the internal resource access boundary.
+     *
+     * @param owner owner that retains the registered view
+     * @param origin source coordinates and conversion history
+     * @param size size of the view in bytes
+     * @param target caller-supplied BTF target
+     * @param endianness byte order of the underlying data
+     * @param sourceOffset starting byte offset for the view
+     * @param sectionIndex zero-based ELF section index
+     * @return registered BTF section
+     */
     @InternalEngineApi
-    public static BtfTable addElfBtfTable(PreparedResources owner, ResourceOrigin origin,
-                                          long size, BtfTarget target, Endianness endianness, long sourceOffset, int sectionIndex) {
+    public static BtfTable addElfBtfTable(
+            PreparedResources owner,
+            ResourceOrigin origin,
+            long size,
+            BtfTarget target,
+            Endianness endianness,
+            long sourceOffset,
+            int sectionIndex) {
         return owner.addBtfTable(origin, size, target, endianness, sourceOffset, sectionIndex);
     }
 
+    /**
+     * Adds an iomem text resource through the internal resource access boundary.
+     *
+     * @param owner owner that retains the registered view
+     * @param origin source coordinates and conversion history
+     * @param size size of the view in bytes
+     * @return registered memory map text
+     */
     @InternalEngineApi
-    public static IomemText addIomemText(PreparedResources owner, ResourceOrigin origin, long size) {
+    public static IomemText addIomemText(
+            PreparedResources owner, ResourceOrigin origin, long size) {
         return owner.addIomemText(origin, size);
     }
 
+    /**
+     * Adds symbol text through the internal resource access boundary.
+     *
+     * @param owner owner that retains the registered view
+     * @param origin source coordinates and conversion history
+     * @param size size of the view in bytes
+     * @param addressSpace coordinate system used for symbol addresses
+     * @param sourceOffset starting byte offset for the view
+     * @return registered symbol text
+     */
     @InternalEngineApi
-    public static SymbolText addSymbolText(PreparedResources owner, ResourceOrigin origin,
-                                           long size, AddressSpace addressSpace, long sourceOffset) {
+    public static SymbolText addSymbolText(
+            PreparedResources owner,
+            ResourceOrigin origin,
+            long size,
+            AddressSpace addressSpace,
+            long sourceOffset) {
         return owner.addSymbolText(origin, size, addressSpace, sourceOffset);
     }
 
+    /**
+     * Adds a device-tree blob through the internal resource access boundary.
+     *
+     * @param owner owner that retains the registered view
+     * @param origin source coordinates and conversion history
+     * @param size size of the view in bytes
+     * @param sourceOffset starting byte offset for the view
+     * @param childIndex ordinal of this blob in its container, when applicable
+     * @param entry DTBO entry metadata, when available
+     * @return registered device tree
+     */
     @InternalEngineApi
-    public static FdtBlob addFdtBlob(PreparedResources owner, ResourceOrigin origin, long size,
-                                     long sourceOffset, Integer childIndex, FdtBlob.DtboEntry entry) {
+    public static FdtBlob addFdtBlob(
+            PreparedResources owner,
+            ResourceOrigin origin,
+            long size,
+            long sourceOffset,
+            Integer childIndex,
+            FdtBlob.DtboEntry entry) {
         return owner.addFdtBlob(origin, size, sourceOffset, childIndex, entry);
     }
 
+    /**
+     * Adds an ELF symbol table with its parser support metadata through the access boundary.
+     *
+     * @param owner owner that retains the registered view
+     * @param origin source coordinates and conversion history
+     * @param size size of the view in bytes
+     * @param sectionIndex zero-based ELF section index
+     * @param sectionName section name from the ELF section table
+     * @param machine architecture identifier from the ELF header
+     * @param endianness byte order of the underlying data
+     * @param sourceOffset starting byte offset for the view
+     * @param support metadata for accessing companion sections
+     * @return registered ELF symbol table
+     */
     @InternalEngineApi
-    public static ElfSymbolTable addElfSymbolTable(PreparedResources owner, ResourceOrigin origin,
-                                                   long size, int sectionIndex, String sectionName, int machine, Endianness endianness,
-                                                   long sourceOffset, Object support) {
-        return owner.addElfSymbolTable(origin, size, sectionIndex, sectionName, machine,
-                endianness, sourceOffset,
+    public static ElfSymbolTable addElfSymbolTable(
+            PreparedResources owner,
+            ResourceOrigin origin,
+            long size,
+            int sectionIndex,
+            String sectionName,
+            int machine,
+            Endianness endianness,
+            long sourceOffset,
+            Object support) {
+        return owner.addElfSymbolTable(
+                origin,
+                size,
+                sectionIndex,
+                sectionName,
+                machine,
+                endianness,
+                sourceOffset,
                 CallBorrow.freezeElfSupport(support, owner.rootSourceSize()));
     }
 
+    /**
+     * Returns frozen ELF section support metadata associated with the table.
+     *
+     * @param owner owner that retains the registered view
+     * @param resource ELF symbol table whose support is requested
+     * @return companion metadata associated with this symbol table
+     */
     @InternalEngineApi
     public static Object elfSymbolTableSupport(PreparedResources owner, ElfSymbolTable resource) {
         Object support = owner.elfCompanion(resource);
@@ -269,38 +514,89 @@ public final class PreparedResourcesAccess {
         return frozen.parserMetadata();
     }
 
+    /**
+     * Adds an ELF data region through the internal resource access boundary.
+     *
+     * @param owner owner that retains the registered view
+     * @param origin source coordinates and conversion history
+     * @param size size of the view in bytes
+     * @param sectionIndex zero-based ELF section index
+     * @param sectionName section name from the ELF section table
+     * @param machine architecture identifier from the ELF header
+     * @param endianness byte order of the underlying data
+     * @param address address assigned to this data region
+     * @param sourceOffset starting byte offset for the view
+     * @return registered ELF data region
+     */
     @InternalEngineApi
-    public static ElfDataRegion addElfDataRegion(PreparedResources owner, ResourceOrigin origin,
-                                                 long size, int sectionIndex, String sectionName, int machine, Endianness endianness,
-                                                 UInt64 address, long sourceOffset) {
-        return owner.addElfDataRegion(origin, size, sectionIndex, sectionName, machine,
-                endianness, address, sourceOffset);
+    public static ElfDataRegion addElfDataRegion(
+            PreparedResources owner,
+            ResourceOrigin origin,
+            long size,
+            int sectionIndex,
+            String sectionName,
+            int machine,
+            Endianness endianness,
+            UInt64 address,
+            long sourceOffset) {
+        return owner.addElfDataRegion(
+                origin,
+                size,
+                sectionIndex,
+                sectionName,
+                machine,
+                endianness,
+                address,
+                sourceOffset);
     }
 
+    /** Identifies why an internal prepared-resource read failed. */
     @InternalEngineApi
-    public enum ReadFaultKind {READ, DENIED, SOURCE_CONTRACT, RESOURCE, CANCELLED}
+    public enum ReadFaultKind {
+        /** A prepared-resource read failed while reading the requested bytes. */
+        READ,
+        /** The source denied access to the requested bytes. */
+        DENIED,
+        /** The source violated its read contract while servicing the request. */
+        SOURCE_CONTRACT,
+        /** A resource-level failure prevented the requested read. */
+        RESOURCE,
+        /** Cancellation stopped the requested prepared-resource read. */
+        CANCELLED
+    }
 
     /**
-     * Typed bridge fault; its category is consumed internally and the public boundary remains IOException.
+     * Typed bridge fault; its category is consumed internally and the public boundary remains
+     * IOException.
      */
     @InternalEngineApi
     public static final class ReadFault extends IOException {
+        /** Classification used when translating a failed resource read. */
         private final ReadFaultKind kind;
 
+        /**
+         * Creates a typed read fault with its underlying cause.
+         *
+         * @param kind category of the read failure
+         * @param cause underlying read error
+         */
         public ReadFault(ReadFaultKind kind, Throwable cause) {
             super("prepared resource read failed", cause);
             this.kind = ModelSupport.require(kind, "kind");
         }
 
+        /**
+         * Returns the category of this read fault.
+         *
+         * @return category assigned to this read error
+         */
         @InternalEngineApi
         public ReadFaultKind kind() {
             return kind;
         }
     }
 
-    /**
-     * One synchronous call admission across the distinct owners of its selected views.
-     */
+    /** One synchronous call admission across the distinct owners of its selected views. */
     @InternalEngineApi
     public static final class CallBorrow implements AutoCloseable {
         private final Thread caller;
@@ -308,55 +604,94 @@ public final class PreparedResourcesAccess {
         private final IdentityHashMap<KernelResource, View> views;
         private final Consumer<PreparedResources> releaseObserver;
         private boolean closed;
-        private CallBorrow(Thread caller, List<PreparedResources> owners,
-                           IdentityHashMap<KernelResource, View> views,
-                           Consumer<PreparedResources> releaseObserver) {
+
+        /**
+         * Creates a borrow for the calling thread and indexes the borrowed owners and resource
+         * views.
+         */
+        private CallBorrow(
+                Thread caller,
+                List<PreparedResources> owners,
+                IdentityHashMap<KernelResource, View> views,
+                Consumer<PreparedResources> releaseObserver) {
             this.caller = caller;
             this.owners = owners;
             this.views = views;
             this.releaseObserver = releaseObserver;
         }
 
+        /**
+         * Freezes parser-provided ELF support metadata into validated root-relative section ranges.
+         */
         private static ElfSupport freezeElfSupport(Object value, long rootSourceSize) {
             if (!(value instanceof Object[] parts) || parts.length != 3 || parts[0] == null)
                 throw new IllegalArgumentException("missing ELF companion metadata");
-            return new ElfSupport(parts[0], sectionRange(parts[1], false, rootSourceSize),
+            return new ElfSupport(
+                    parts[0],
+                    sectionRange(parts[1], false, rootSourceSize),
                     sectionRange(parts[2], true, rootSourceSize));
         }
 
-        private static SectionRange sectionRange(Object value, boolean optional, long rootSourceSize) {
+        /** Extracts and validates an optional ELF section range against the root source size. */
+        private static SectionRange sectionRange(
+                Object value, boolean optional, long rootSourceSize) {
             if (value == null && optional) return null;
-            if (!(value instanceof long[] fields) || fields.length != 4 ||
-                    fields[0] < 0 || fields[0] > Integer.MAX_VALUE ||
-                    fields[3] != 0 && fields[3] != 1)
+            if (!(value instanceof long[] fields)
+                    || fields.length != 4
+                    || fields[0] < 0
+                    || fields[0] > Integer.MAX_VALUE
+                    || fields[3] != 0 && fields[3] != 1)
                 throw new IllegalArgumentException("invalid ELF companion range metadata");
             long offset = fields[1];
             long size = fields[2];
-            boolean inRoot = offset >= 0 && size >= 0 && offset <= rootSourceSize &&
-                    size <= rootSourceSize - offset;
+            boolean inRoot =
+                    offset >= 0
+                            && size >= 0
+                            && offset <= rootSourceSize
+                            && size <= rootSourceSize - offset;
             return new SectionRange((int) fields[0], offset, size, fields[3] == 1 && inRoot);
         }
 
+        /**
+         * Reads the complete requested range from a resource held by this borrow.
+         *
+         * @param resource borrowed resource to read
+         * @param offset starting byte offset in the resource
+         * @param length number of bytes to read
+         * @return the requested bytes
+         * @throws IOException if the underlying read fails
+         */
         @InternalEngineApi
-        public ByteChunk readFully(KernelResource resource, long offset, int length) throws IOException {
-            if (Thread.currentThread() != caller) throw new IllegalStateException("borrow thread changed");
+        public ByteChunk readFully(KernelResource resource, long offset, int length)
+                throws IOException {
+            if (Thread.currentThread() != caller)
+                throw new IllegalStateException("borrow thread changed");
             if (closed) throw new IllegalStateException("borrow is closed");
             View view = views.get(resource);
             if (view == null) throw new IllegalArgumentException("resource is not borrowed");
             if (view.composite() != null) return readComposite(view.composite(), offset, length);
-            return view.owner().readAdmitted(view.sourceOffset(), view.size(), offset, length, caller);
+            return view.owner()
+                    .readAdmitted(view.sourceOffset(), view.size(), offset, length, caller);
         }
 
-        private ByteChunk readComposite(BtfTable table, long offset, int length) throws IOException {
-            if (length < 1 || length > ByteChunk.MAX_BYTES || offset < 0 || offset > table.size() ||
-                    (long) length > table.size() - offset)
+        /** Reads a range spanning a composite BTF table's logical fragments. */
+        private ByteChunk readComposite(BtfTable table, long offset, int length)
+                throws IOException {
+            if (length < 1
+                    || length > ByteChunk.MAX_BYTES
+                    || offset < 0
+                    || offset > table.size()
+                    || (long) length > table.size() - offset)
                 throw new IllegalArgumentException("read range");
+            // Validate the whole logical range first; this prevents returning a partial read when
+            // the request crosses a gap between BTF fragments.
             long end = offset + length;
             long cursor = offset;
             for (BtfTable.FragmentOrigin fragment : table.compositeFragments()) {
                 long fragmentEnd = fragment.logicalOffset() + fragment.length();
                 if (fragmentEnd <= cursor) continue;
-                if (fragment.logicalOffset() > cursor) throw new IllegalArgumentException("read crosses BTF gap");
+                if (fragment.logicalOffset() > cursor)
+                    throw new IllegalArgumentException("read crosses BTF gap");
                 cursor = Math.min(end, fragmentEnd);
                 if (cursor == end) break;
             }
@@ -366,14 +701,22 @@ public final class PreparedResourcesAccess {
             for (BtfTable.FragmentOrigin fragment : table.compositeFragments()) {
                 long fragmentEnd = fragment.logicalOffset() + fragment.length();
                 if (fragmentEnd <= cursor) continue;
-                if (fragment.logicalOffset() > cursor) throw new IllegalArgumentException("read crosses BTF gap");
+                if (fragment.logicalOffset() > cursor)
+                    throw new IllegalArgumentException("read crosses BTF gap");
                 int partLength = (int) Math.min(end - cursor, fragmentEnd - cursor);
                 long sourceOffset = fragment.sourceOffset() + cursor - fragment.logicalOffset();
                 View leaf = views.get(fragment.source());
                 if (leaf == null || leaf.composite() != null)
                     throw new IllegalArgumentException("BTF fragment is not borrowed");
-                output.put(leaf.owner().readAdmitted(leaf.sourceOffset() + sourceOffset,
-                        leaf.size() - sourceOffset, 0, partLength, caller).asReadOnlyBuffer());
+                output.put(
+                        leaf.owner()
+                                .readAdmitted(
+                                        leaf.sourceOffset() + sourceOffset,
+                                        leaf.size() - sourceOffset,
+                                        0,
+                                        partLength,
+                                        caller)
+                                .asReadOnlyBuffer());
                 cursor += partLength;
                 if (cursor == end) break;
             }
@@ -382,9 +725,16 @@ public final class PreparedResourcesAccess {
             return ByteChunk.copyOf(output.asReadOnlyBuffer());
         }
 
+        /**
+         * Returns the root-source size associated with a borrowed resource.
+         *
+         * @param resource view whose root extent is requested
+         * @return root input size in bytes
+         */
         @InternalEngineApi
         public long rootSourceSize(KernelResource resource) {
-            if (Thread.currentThread() != caller) throw new IllegalStateException("borrow thread changed");
+            if (Thread.currentThread() != caller)
+                throw new IllegalStateException("borrow thread changed");
             if (closed) throw new IllegalStateException("borrow is closed");
             View view = views.get(resource);
             if (view == null || view.composite() != null)
@@ -392,44 +742,84 @@ public final class PreparedResourcesAccess {
             return view.owner().rootSourceSize();
         }
 
+        /**
+         * Checks whether two resources share the same prepared-resource owner.
+         *
+         * @param left first borrowed view
+         * @param right second borrowed view
+         * @return whether the views share an owner
+         */
         @InternalEngineApi
         public boolean sharesOwner(KernelResource left, KernelResource right) {
-            if (Thread.currentThread() != caller) throw new IllegalStateException("borrow thread changed");
+            if (Thread.currentThread() != caller)
+                throw new IllegalStateException("borrow thread changed");
             if (closed) throw new IllegalStateException("borrow is closed");
             View leftView = views.get(left);
             View rightView = views.get(right);
-            if (leftView == null || rightView == null || leftView.composite() != null || rightView.composite() != null)
+            if (leftView == null
+                    || rightView == null
+                    || leftView.composite() != null
+                    || rightView.composite() != null)
                 throw new IllegalArgumentException("resource is not borrowed");
             return leftView.owner() == rightView.owner();
         }
 
+        /**
+         * Returns the frozen parser support metadata for an ELF symbol table.
+         *
+         * @param resource symbol table whose companion metadata is requested
+         * @return registered companion metadata
+         */
         @InternalEngineApi
         public Object elfSymbolTableSupport(ElfSymbolTable resource) {
             View view = view(resource);
-            if (view.elfSupport() == null) throw new IllegalArgumentException("not an ELF symbol table");
+            if (view.elfSupport() == null)
+                throw new IllegalArgumentException("not an ELF symbol table");
             return view.elfSupport().parserMetadata();
         }
 
+        /**
+         * Reads a bounded range from an ELF companion section.
+         *
+         * @param resource symbol table associated with the companion section
+         * @param sectionIndex index of the ELF companion section
+         * @param offset starting byte offset in the companion section
+         * @param length number of bytes to read
+         * @return the requested section bytes
+         * @throws IOException if the underlying section read fails
+         */
         @InternalEngineApi
-        public ByteChunk readElfCompanion(ElfSymbolTable resource, int sectionIndex,
-                                          long offset, int length) throws IOException {
+        public ByteChunk readElfCompanion(
+                ElfSymbolTable resource, int sectionIndex, long offset, int length)
+                throws IOException {
             View view = view(resource);
             ElfSupport support = view.elfSupport();
             if (support == null) throw new IllegalArgumentException("not an ELF symbol table");
             SectionRange selected = null;
-            if (support.stringTable() != null && support.stringTable().sectionIndex() == sectionIndex)
+            if (support.stringTable() != null
+                    && support.stringTable().sectionIndex() == sectionIndex)
                 selected = support.stringTable();
-            else if (support.sectionNameTable() != null &&
-                    support.sectionNameTable().sectionIndex() == sectionIndex)
+            else if (support.sectionNameTable() != null
+                    && support.sectionNameTable().sectionIndex() == sectionIndex)
                 selected = support.sectionNameTable();
-            if (selected == null || !selected.validRange() || offset < 0 || length < 1 || offset > selected.size()
+            if (selected == null
+                    || !selected.validRange()
+                    || offset < 0
+                    || length < 1
+                    || offset > selected.size()
                     || (long) length > selected.size() - offset)
                 throw new IllegalArgumentException("ELF companion range");
-            return view.owner().readAdmitted(selected.offset(), selected.size(), offset, length, caller);
+            return view.owner()
+                    .readAdmitted(selected.offset(), selected.size(), offset, length, caller);
         }
 
+        /**
+         * Returns the borrow view associated with a resource, rejecting resources not included in
+         * the borrow.
+         */
         private View view(KernelResource resource) {
-            if (Thread.currentThread() != caller) throw new IllegalStateException("borrow thread changed");
+            if (Thread.currentThread() != caller)
+                throw new IllegalStateException("borrow thread changed");
             if (closed) throw new IllegalStateException("borrow is closed");
             View view = views.get(resource);
             if (view == null || view.composite() != null)
@@ -437,9 +827,11 @@ public final class PreparedResourcesAccess {
             return view;
         }
 
+        /** Releases borrowed owner calls and notifies the release observer. */
         @Override
         public void close() {
-            if (Thread.currentThread() != caller) throw new IllegalStateException("borrow thread changed");
+            if (Thread.currentThread() != caller)
+                throw new IllegalStateException("borrow thread changed");
             if (closed) return;
             closed = true;
             Throwable first = null;
@@ -457,25 +849,34 @@ public final class PreparedResourcesAccess {
             if (first != null) throw new IllegalStateException("resource release failed", first);
         }
 
+        /** Notifies the observer after a prepared resource owner has been released. */
         private void notifyReleased(PreparedResources owner) {
             if (releaseObserver == null) return;
             try {
                 releaseObserver.accept(owner);
-            } catch (Throwable ignored) { /* diagnostics must not alter lease cleanup */ }
+            } catch (Throwable ignored) {
+                /* diagnostics must not alter lease cleanup */
+            }
         }
 
-        private record SectionRange(int sectionIndex, long offset, long size, boolean validRange) {
-        }
+        /** Stores validated section identity and range metadata for an ELF support section. */
+        private record SectionRange(int sectionIndex, long offset, long size, boolean validRange) {}
 
-        private record ElfSupport(Object parserMetadata, SectionRange stringTable,
-                                  SectionRange sectionNameTable) {
-        }
+        /** Stores parser metadata and the ELF string and section-name table ranges. */
+        private record ElfSupport(
+                Object parserMetadata, SectionRange stringTable, SectionRange sectionNameTable) {}
 
-        private record View(PreparedResources owner, long sourceOffset, long size,
-                            ElfSupport elfSupport, BtfTable composite) {
-        }
+        /**
+         * Maps a resource to its owner, root-source range and optional ELF or composite metadata.
+         */
+        private record View(
+                PreparedResources owner,
+                long sourceOffset,
+                long size,
+                ElfSupport elfSupport,
+                BtfTable composite) {}
 
-        private record OwnerOrder(PreparedResources owner, long logicalOffset, int encounter) {
-        }
+        /** Orders resource owners by logical offset and stable encounter order during release. */
+        private record OwnerOrder(PreparedResources owner, long logicalOffset, int encounter) {}
     }
 }

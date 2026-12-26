@@ -2,8 +2,9 @@
 
 [English](README.md) · **简体中文**
 
-在 Java 或 Android 应用中，从内核文件读取符号、BTF 类型、初始化对象、设备树和固件声明的内存区域。
-应用提供输入字节即可，无需连接运行中的设备或编译内核。
+[安装](#安装) · [快速上手](#快速上手) · [提取功能](#提取功能) · [API 参考](docs/reference/api_ZH.md) · [CLI](docs/guides/cli_ZH.md) · [文档首页](docs/README_ZH.md)
+
+Kernel Symbol Extractor 1.0.0 让 Java 和 Android 应用从内核文件查询符号和类型、分析 ARM64 指令、读取初始化对象、设备树和固件声明的内存区域。应用提供输入字节即可，无需连接设备或编译内核。
 
 ## 安装
 
@@ -17,7 +18,7 @@
 
 ```kotlin
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor:0.1.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor:1.0.0")
 }
 ```
 
@@ -25,31 +26,16 @@ dependencies {
 
 ```kotlin
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor-android:0.1.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor-android:1.0.0")
 }
 ```
 
-Android 制品会自动引入核心库。仓库配置、Maven XML 写法和平台要求见
-[Gradle 与 Maven 安装指南](docs/guides/installation_ZH.md)。
-0.1.0 不包含原生库，也不提供指令分析功能。
+Android 制品会自动引入同版本的核心库。JVM 与 Android 共用 Java SLEIGH 后端，无需另装原生库。
+更多仓库配置见[安装指南](docs/guides/installation_ZH.md)，依赖版本请使用上面的 `1.0.0`。
 
-## 运行第一次查询
+## 快速上手
 
-使用 JDK 21，在仓库根目录运行独立的 Java 示例。它会下载已发布的库，
-从只有两行的 [System.map](samples/first-symbol/shared/System.map) 读出并打印 `0x1020`。
-
-```sh
-./gradlew -q -p samples/first-symbol/java run
-```
-
-要查询其他符号，传入文件路径和符号名即可。相对路径以 `samples/first-symbol/java` 为基准。
-使用自己的文件时，可以直接传绝对路径。
-
-```sh
-./gradlew -q -p samples/first-symbol/java run --args='map ../shared/System.map example_start'
-```
-
-### 在自己的应用中调用 API
+下面的 Java 示例从一行符号表读取地址，运行后输出 `0x1020`。
 
 把 [FirstSymbol.java](samples/first-symbol/common/example/FirstSymbol.java) 复制到
 `src/main/java/example/`。这个示例辅助类负责适配输入字节和解释不可用的结果，Maven 依赖中不包含它。
@@ -83,23 +69,30 @@ public class QuickStart {
 [Android 应用](docs/tutorials/android_ZH.md) ·
 [使用自己的 boot.img](docs/tutorials/extraction_ZH.md#使用自己的文件)
 
-## 试用全部提取功能
+## 提取功能
 
-```sh
-./gradlew -q -p samples/first-symbol/java run --args=all
-```
-
-| 输入 | 示例 |
-|---|---|
-| System.map | [查找符号地址、相对偏移和相邻符号](docs/tutorials/extraction_ZH.md#符号) |
-| 原始 BTF | [读取类型大小、成员偏移、结构体布局和枚举值](docs/tutorials/extraction_ZH.md#btf-类型) |
-| 启动镜像和配套的符号表 | [解码初始化对象](docs/tutorials/extraction_ZH.md#初始化数据) |
-| 设备树 | [读取节点、属性和内存范围](docs/tutorials/extraction_ZH.md#设备树) |
-| 设备树中的固件 MemoryMap | [按名称读取物理内存区域](docs/tutorials/extraction_ZH.md#物理布局) |
+| 提取能力 | 典型输入 | 查询与示例 |
+|---|---|---|
+| Symbol | `System.map` | [查询地址、相对偏移和相邻符号](docs/tutorials/extraction_ZH.md#符号) |
+| BTF | 原始 BTF 表 | [读取类型大小、成员偏移、布局和枚举值](docs/tutorials/extraction_ZH.md#btf-类型) |
+| Code | ARM64 Image 或含该镜像的 `boot.img` | [判断函数是否返回指定常量](docs/tutorials/extraction_ZH.md#code) |
+| StaticData | 启动镜像和配套的符号表 | [解码初始化对象](docs/tutorials/extraction_ZH.md#初始化数据) |
+| DeviceTree | DTB | [读取节点、属性和内存范围](docs/tutorials/extraction_ZH.md#设备树) |
+| PhysicalLayout | 含固件内存映射表的 DTB | [按名称读取物理内存区域](docs/tutorials/extraction_ZH.md#物理布局) |
 
 库会阻塞调用线程。使用候选值前，请[逐项检查查询结果](docs/guides/reading-results_ZH.md)。
 线程调度、文件访问和输出格式由应用负责。
 
+## 更多示例
+
+在仓库根目录使用 JDK 21 运行[独立 Java 示例](samples/first-symbol/java)。最后一条命令会运行[六种提取能力的示例](docs/tutorials/extraction_ZH.md)和流式扫描。
+
+```sh
+./gradlew -q -p samples/first-symbol/java run
+./gradlew -q -p samples/first-symbol/java run --args='map ../shared/System.map example_start'
+./gradlew -q -p samples/first-symbol/java run --args=all
+```
+
 [文档首页](docs/README_ZH.md) · [API 参考](docs/reference/api_ZH.md) ·
-[版本说明](docs/release-notes/0.1.0_ZH.md) · [贡献指南](CONTRIBUTING_ZH.md) ·
+[版本说明](docs/release-notes/1.0.0_ZH.md) · [贡献指南](CONTRIBUTING_ZH.md) ·
 [Apache 2.0 许可证](LICENSE)

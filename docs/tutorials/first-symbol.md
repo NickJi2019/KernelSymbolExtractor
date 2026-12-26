@@ -8,7 +8,7 @@
 
 Use JDK 21 for the repository wrapper and run this command from the
 repository root. The [Java project](../../samples/first-symbol/java)
-resolves KSE 0.1.0 from Maven Central, loads the bundled file and prints `0x1020`.
+resolves KSE 1.0.0 from Maven Central, loads the bundled file and prints `0x1020`.
 
 ```sh
 ./gradlew -q -p samples/first-symbol/java run
@@ -125,7 +125,7 @@ and `System.map` beside this `build.gradle.kts`.
 plugins { application }
 repositories { mavenCentral() }
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor:0.1.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor:1.0.0")
 }
 application { mainClass.set("FirstSymbol") }
 ```

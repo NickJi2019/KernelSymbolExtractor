@@ -1,3 +1,7 @@
+/*
+ * Demonstrates querying type information from a kernel artifact.
+ */
+
 package example;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
@@ -16,13 +20,12 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcom
 import java.io.IOException;
 import java.util.List;
 
-/**
- * Examples compiled by both sample builds. The application supplies the input bytes.
- */
+/** Examples compiled by both sample builds. The application supplies the input bytes. */
 public final class ImageQueries {
-    private ImageQueries() {
-    }
+    /** Prevents instantiation of the image-query utility. */
+    private ImageQueries() {}
 
+    /** Inspects and prints the requested type information from the artifact. */
     public static void inspectType(ArtifactSource source) throws IOException {
         var preparation = KernelResources.prepare(KernelSource.androidBoot(source));
         if (!(preparation instanceof PreparationOutcome.Ready ready)) {
@@ -30,10 +33,11 @@ public final class ImageQueries {
             return;
         }
         try (var owner = ready.resources()) {
-            var images = owner.resources().stream()
-                    .filter(Arm64Image.class::isInstance)
-                    .map(Arm64Image.class::cast)
-                    .collect(java.util.stream.Collectors.toList());
+            var images =
+                    owner.resources().stream()
+                            .filter(Arm64Image.class::isInstance)
+                            .map(Arm64Image.class::cast)
+                            .collect(java.util.stream.Collectors.toList());
             if (images.size() != 1) {
                 System.err.println(owner.attempts());
                 return;
@@ -67,9 +71,7 @@ public final class ImageQueries {
         }
     }
 
-    /**
-     * Call while the owner of image is open. The example expects a synthetic smoke type.
-     */
+    /** Call while the owner of image is open. The example expects a synthetic smoke type. */
     public static void inspectObject(Arm64Image image, UInt64 textImageOffset) {
         var object = FactQuery.initializedObject("init_smoke", "smoke");
         var objectLayout = FactQuery.structLayout("smoke");
@@ -77,8 +79,9 @@ public final class ImageQueries {
         var request = AnalysisRequest.of(objectLayout, symbol, object);
         var offsets = new java.util.IdentityHashMap<Arm64Image, UInt64>();
         offsets.put(image, textImageOffset);
-        var outcome = KernelExtractors.analyzer().analyzePrepared(
-                request, List.of(image), offsets, List.of());
+        var outcome =
+                KernelExtractors.analyzer()
+                        .analyzePrepared(request, List.of(image), offsets, List.of());
         if (outcome instanceof ExtractionOutcome.Completed<CombinedFactReport> done) {
             var result = done.report().result(object);
             if (result.usable()) {

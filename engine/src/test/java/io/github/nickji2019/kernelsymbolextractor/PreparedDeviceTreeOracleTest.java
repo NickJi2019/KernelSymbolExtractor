@@ -1,3 +1,7 @@
+/*
+ * Compares prepared device-tree records against an independent oracle ledger.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor;
 
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
@@ -22,22 +26,27 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Public prepared-scan comparison against the independent DTC/libfdt FDT ledger.
- */
+/** Public prepared-scan comparison against the independent DTC/libfdt FDT ledger. */
 final class PreparedDeviceTreeOracleTest {
     private static final String DEFAULT_FIXTURE =
             "/Users/nickji/Downloads/ghostlock-kse-caller-parity-fixtures";
-    private static final Path VENDOR_BOOT = Path.of(
-            "/Users/nickji/Downloads/A301SO_SoftBank_JP_67.2.A.3.178/img-complete-2026-12-04/images/vendor_boot.img");
-    private static final Path DTBO = Path.of(
-            "/Users/nickji/Downloads/A301SO_SoftBank_JP_67.2.A.3.178/img-complete-2026-12-04/images/dtbo.img");
-    private static final Path ELF = Path.of(
-            "/Users/nickji/Downloads/A301SO_SoftBank_JP_67.2.A.3.178/img-complete-2026-12-04/images/bootloader_X_BOOT_SM8550_LA1_1_U_110_X-FLASH-ALL-25B1_segments/xbl_config.img");
-    private static final String VENDOR_SHA = "3d36db28b21ad097379b5d90b047a41e959b2f4f6b07a1b93ec7948a469e6b74";
-    private static final String DTBO_SHA = "7e4e0bc9199f2a26c52c0c1081b95a2c5e151cc2949cb4d4fd4f055c9a66f77d";
-    private static final String ELF_SHA = "79d535f4228e01ff76b38154bbe350da1d89fedcdf05bbe1efe66e19846d0dca";
-    private static final String ORACLE_EXPORT = """
+    private static final Path VENDOR_BOOT =
+            Path.of(
+                    "/Users/nickji/Downloads/A301SO_SoftBank_JP_67.2.A.3.178/img-complete-2026-12-04/images/vendor_boot.img");
+    private static final Path DTBO =
+            Path.of(
+                    "/Users/nickji/Downloads/A301SO_SoftBank_JP_67.2.A.3.178/img-complete-2026-12-04/images/dtbo.img");
+    private static final Path ELF =
+            Path.of(
+                    "/Users/nickji/Downloads/A301SO_SoftBank_JP_67.2.A.3.178/img-complete-2026-12-04/images/bootloader_X_BOOT_SM8550_LA1_1_U_110_X-FLASH-ALL-25B1_segments/xbl_config.img");
+    private static final String VENDOR_SHA =
+            "3d36db28b21ad097379b5d90b047a41e959b2f4f6b07a1b93ec7948a469e6b74";
+    private static final String DTBO_SHA =
+            "7e4e0bc9199f2a26c52c0c1081b95a2c5e151cc2949cb4d4fd4f055c9a66f77d";
+    private static final String ELF_SHA =
+            "79d535f4228e01ff76b38154bbe350da1d89fedcdf05bbe1efe66e19846d0dca";
+    private static final String ORACLE_EXPORT =
+            """
             import base64,gzip,json,sys
             def b(s): return base64.urlsafe_b64encode(s.encode()).decode().rstrip('=')
             with gzip.open(sys.argv[1], 'rt', encoding='utf-8') as f:
@@ -54,54 +63,85 @@ final class PreparedDeviceTreeOracleTest {
                         print('U\\t'+b(u['node_path'])+'\\t'+u['reason']+'\\t'+str(u['leaf_value_offset'])+'\\t'+str(u['root_value_offset'])+'\\t'+str(u['value_length']))
             """;
 
-    private static void verifySelected(Oracle oracle, FdtBlob blob, ArtifactSource root,
-                                       DeviceTreeChild selected) throws Exception {
+    /** Checks records for one selected child against the oracle and source bytes. */
+    private static void verifySelected(
+            Oracle oracle, FdtBlob blob, ArtifactSource root, DeviceTreeChild selected)
+            throws Exception {
         assertSame(root, blob.origin().root(), oracle.selector);
         assertEquals(oracle.rootOffset, blob.origin().sourceOffset().toBits(), oracle.selector);
         assertEquals(oracle.bytes, blob.size(), oracle.selector);
         assertEquals(oracle.sha, sha256(blob), oracle.selector);
         Verifier verifier = new Verifier(oracle, false);
-        ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scanDeviceTree(blob, verifier);
+        ExtractionOutcome<AnalysisSummary> outcome =
+                KernelExtractors.scanDeviceTree(blob, verifier);
         assertInstanceOf(ExtractionOutcome.Completed.class, outcome, oracle.selector);
         AnalysisSummary summary = ((ExtractionOutcome.Completed<AnalysisSummary>) outcome).report();
         verifier.finish();
-        assertEquals(oracle.sourceCount, summary.sourceCounts().get(SourceState.READY), oracle.selector);
+        assertEquals(
+                oracle.sourceCount, summary.sourceCounts().get(SourceState.READY), oracle.selector);
         assertEquals(verifier.events, summary.emittedRecordCount(), oracle.selector);
 
         PropertyExpected property = oracle.properties.get(0);
-        FactQuery.DeviceTreeProperty query = FactQuery.deviceTreeProperty(DeviceTreeView.base(selected),
-                property.path(), property.name());
-        ExtractionOutcome<CombinedFactReport> typed = KernelExtractors.analyzer().analyzePrepared(
-                AnalysisRequest.of(query), List.of(), java.util.Map.of(), java.util.Map.of(selected, blob), List.of());
+        FactQuery.DeviceTreeProperty query =
+                FactQuery.deviceTreeProperty(
+                        DeviceTreeView.base(selected), property.path(), property.name());
+        ExtractionOutcome<CombinedFactReport> typed =
+                KernelExtractors.analyzer()
+                        .analyzePrepared(
+                                AnalysisRequest.of(query),
+                                List.of(),
+                                java.util.Map.of(),
+                                java.util.Map.of(selected, blob),
+                                List.of());
         assertInstanceOf(ExtractionOutcome.Completed.class, typed, oracle.selector);
-        FactResult<?> result = ((ExtractionOutcome.Completed<CombinedFactReport>) typed).report().result(query);
+        FactResult<?> result =
+                ((ExtractionOutcome.Completed<CombinedFactReport>) typed).report().result(query);
         assertEquals(FactState.VALUE, result.state(), oracle.selector);
-        FactValue.DeviceTreePropertyValue value = assertInstanceOf(FactValue.DeviceTreePropertyValue.class,
-                result.candidates().get(0).value(), oracle.selector);
-        assertEquals(property.sha(), HexFormat.of().formatHex(digest().digest(value.bytes())), oracle.selector);
-        EvidenceLocation.ViewAndLeaf location = assertInstanceOf(EvidenceLocation.ViewAndLeaf.class,
-                result.candidates().get(0).evidence().get(0).location(), oracle.selector);
-        EvidenceLocation.ArtifactByteRange leaf = assertInstanceOf(EvidenceLocation.ArtifactByteRange.class,
-                location.leafLocation());
-        EvidenceLocation.ArtifactByteRange view = assertInstanceOf(EvidenceLocation.ArtifactByteRange.class,
-                location.viewLocation());
+        FactValue.DeviceTreePropertyValue value =
+                assertInstanceOf(
+                        FactValue.DeviceTreePropertyValue.class,
+                        result.candidates().get(0).value(),
+                        oracle.selector);
+        assertEquals(
+                property.sha(),
+                HexFormat.of().formatHex(digest().digest(value.bytes())),
+                oracle.selector);
+        EvidenceLocation.ViewAndLeaf location =
+                assertInstanceOf(
+                        EvidenceLocation.ViewAndLeaf.class,
+                        result.candidates().get(0).evidence().get(0).location(),
+                        oracle.selector);
+        EvidenceLocation.ArtifactByteRange leaf =
+                assertInstanceOf(EvidenceLocation.ArtifactByteRange.class, location.leafLocation());
+        EvidenceLocation.ArtifactByteRange view =
+                assertInstanceOf(EvidenceLocation.ArtifactByteRange.class, location.viewLocation());
         assertEquals(property.leaf(), view.offset().toBits(), oracle.selector);
         assertEquals(property.root(), leaf.offset().toBits(), oracle.selector);
         assertEquals(property.length(), view.length().toBits(), oracle.selector);
         assertEquals(view.length(), leaf.length(), oracle.selector);
     }
 
-    private static void verifyComposite(Oracle oracle, FdtBlob base, FdtBlob overlay,
-                                        ArtifactSource vendorRoot, ArtifactSource dtboRoot) throws Exception {
+    /** Checks composite base and overlay records against the oracle. */
+    private static void verifyComposite(
+            Oracle oracle,
+            FdtBlob base,
+            FdtBlob overlay,
+            ArtifactSource vendorRoot,
+            ArtifactSource dtboRoot)
+            throws Exception {
         assertEquals(4, oracle.sourceCount);
         assertEquals(vendorRoot, base.origin().root());
         assertEquals(dtboRoot, overlay.origin().root());
         Verifier verifier = new Verifier(oracle, true);
         ArrayList<DeviceTreeRecord> preparedRecords = new ArrayList<>();
-        ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scanDeviceTree(base, List.of(overlay), record -> {
-            verifier.accept(record);
-            preparedRecords.add(record);
-        });
+        ExtractionOutcome<AnalysisSummary> outcome =
+                KernelExtractors.scanDeviceTree(
+                        base,
+                        List.of(overlay),
+                        record -> {
+                            verifier.accept(record);
+                            preparedRecords.add(record);
+                        });
         assertInstanceOf(ExtractionOutcome.Completed.class, outcome, oracle.selector);
         AnalysisSummary summary = ((ExtractionOutcome.Completed<AnalysisSummary>) outcome).report();
         verifier.finish();
@@ -111,37 +151,90 @@ final class PreparedDeviceTreeOracleTest {
         KernelInput legacyBase = KernelInput.vendorBoot(vendorRoot);
         KernelInput legacyOverlay = KernelInput.dtbo(dtboRoot);
         ArrayList<DeviceTreeRecord> legacyRecords = new ArrayList<>();
-        ExtractionOutcome<AnalysisSummary> legacyOutcome = LegacyDeviceTreeScanTestAccess.scan(
-                DeviceTreeView.overlay(DeviceTreeChild.index(legacyBase, 0),
-                        List.of(DeviceTreeChild.index(legacyOverlay, 0))),
-                List.of(legacyBase, legacyOverlay), legacyRecords::add);
-        assertInstanceOf(ExtractionOutcome.Completed.class, legacyOutcome, "legacy F1 " + oracle.selector);
-        assertEquals(recordSignatures(legacyRecords), recordSignatures(preparedRecords),
+        ExtractionOutcome<AnalysisSummary> legacyOutcome =
+                LegacyDeviceTreeScanTestAccess.scan(
+                        DeviceTreeView.overlay(
+                                DeviceTreeChild.index(legacyBase, 0),
+                                List.of(DeviceTreeChild.index(legacyOverlay, 0))),
+                        List.of(legacyBase, legacyOverlay),
+                        legacyRecords::add);
+        assertInstanceOf(
+                ExtractionOutcome.Completed.class, legacyOutcome, "legacy F1 " + oracle.selector);
+        assertEquals(
+                recordSignatures(legacyRecords),
+                recordSignatures(preparedRecords),
                 "prepared scan must preserve the legacy F1 event order and leaf provenance");
     }
 
+    /** Converts device-tree records to stable signatures for comparison. */
     private static List<String> recordSignatures(List<DeviceTreeRecord> records) {
-        return records.stream().map(record -> {
-            if (record instanceof DeviceTreeRecord.Node node)
-                return "N|" + node.path() + "|" + locationSignature(node.location());
-            if (record instanceof DeviceTreeRecord.PropertyBegin begin)
-                return "P|" + begin.path() + "|" + begin.name() + "|" + begin.byteLength().toBits()
-                        + "|" + locationSignature(begin.location());
-            if (record instanceof DeviceTreeRecord.PropertyChunk chunk)
-                return "C|" + chunk.path() + "|" + chunk.name() + "|" + chunk.propertyOffset().toBits()
-                        + "|" + chunk.bytes().size() + "|" + HexFormat.of().formatHex(digest().digest(bytes(chunk.bytes())));
-            if (record instanceof DeviceTreeRecord.RegTupleBegin begin)
-                return "T|" + begin.path() + "|" + begin.tupleIndex().toBits() + "|" + begin.addressCells()
-                        + "|" + begin.sizeCells() + "|" + begin.byteLength().toBits() + "|" + locationSignature(begin.location());
-            if (record instanceof DeviceTreeRecord.RegTupleChunk chunk)
-                return "Q|" + chunk.path() + "|" + chunk.tupleIndex().toBits() + "|" + chunk.tupleOffset().toBits()
-                        + "|" + chunk.bytes().size() + "|" + HexFormat.of().formatHex(digest().digest(bytes(chunk.bytes())));
-            DeviceTreeRecord.RegTupleUnavailable unavailable = (DeviceTreeRecord.RegTupleUnavailable) record;
-            return "U|" + unavailable.path() + "|" + unavailable.reason().value()
-                    + "|" + locationSignature(unavailable.location());
-        }).toList();
+        return records.stream()
+                .map(
+                        record -> {
+                            if (record instanceof DeviceTreeRecord.Node node)
+                                return "N|"
+                                        + node.path()
+                                        + "|"
+                                        + locationSignature(node.location());
+                            if (record instanceof DeviceTreeRecord.PropertyBegin begin)
+                                return "P|"
+                                        + begin.path()
+                                        + "|"
+                                        + begin.name()
+                                        + "|"
+                                        + begin.byteLength().toBits()
+                                        + "|"
+                                        + locationSignature(begin.location());
+                            if (record instanceof DeviceTreeRecord.PropertyChunk chunk)
+                                return "C|"
+                                        + chunk.path()
+                                        + "|"
+                                        + chunk.name()
+                                        + "|"
+                                        + chunk.propertyOffset().toBits()
+                                        + "|"
+                                        + chunk.bytes().size()
+                                        + "|"
+                                        + HexFormat.of()
+                                                .formatHex(digest().digest(bytes(chunk.bytes())));
+                            if (record instanceof DeviceTreeRecord.RegTupleBegin begin)
+                                return "T|"
+                                        + begin.path()
+                                        + "|"
+                                        + begin.tupleIndex().toBits()
+                                        + "|"
+                                        + begin.addressCells()
+                                        + "|"
+                                        + begin.sizeCells()
+                                        + "|"
+                                        + begin.byteLength().toBits()
+                                        + "|"
+                                        + locationSignature(begin.location());
+                            if (record instanceof DeviceTreeRecord.RegTupleChunk chunk)
+                                return "Q|"
+                                        + chunk.path()
+                                        + "|"
+                                        + chunk.tupleIndex().toBits()
+                                        + "|"
+                                        + chunk.tupleOffset().toBits()
+                                        + "|"
+                                        + chunk.bytes().size()
+                                        + "|"
+                                        + HexFormat.of()
+                                                .formatHex(digest().digest(bytes(chunk.bytes())));
+                            DeviceTreeRecord.RegTupleUnavailable unavailable =
+                                    (DeviceTreeRecord.RegTupleUnavailable) record;
+                            return "U|"
+                                    + unavailable.path()
+                                    + "|"
+                                    + unavailable.reason().value()
+                                    + "|"
+                                    + locationSignature(unavailable.location());
+                        })
+                .toList();
     }
 
+    /** Copies the bytes represented by a chunk. */
     private static byte[] bytes(ByteChunk chunk) {
         ByteBuffer buffer = chunk.asReadOnlyBuffer();
         byte[] bytes = new byte[buffer.remaining()];
@@ -149,20 +242,35 @@ final class PreparedDeviceTreeOracleTest {
         return bytes;
     }
 
+    /** Builds a stable signature for a device-tree location. */
     private static String locationSignature(DeviceTreeLocation location) {
         DeviceTreeChild child = location.leaf();
-        String selector = child.usesElfSpan() ? child.elfOffset().toBits() + ":" + child.elfTotalSize().toBits()
-                : String.valueOf(child.childIndex());
-        return child.input().getClass().getSimpleName() + ":" + selector + ":" + location.leafViewOffset().toBits()
-                + ":" + location.rootOffset().toBits() + ":" + location.sourceByteLength().toBits()
-                + ":" + location.recipeCode().value();
+        String selector =
+                child.usesElfSpan()
+                        ? child.elfOffset().toBits() + ":" + child.elfTotalSize().toBits()
+                        : String.valueOf(child.childIndex());
+        return child.input().getClass().getSimpleName()
+                + ":"
+                + selector
+                + ":"
+                + location.leafViewOffset().toBits()
+                + ":"
+                + location.rootOffset().toBits()
+                + ":"
+                + location.sourceByteLength().toBits()
+                + ":"
+                + location.recipeCode().value();
     }
 
+    /** Loads oracle entries from the independent ledger file. */
     private static List<Oracle> exportOracle(Path ledger) throws Exception {
         Path output = Files.createTempFile("a3d-oracle-", ".tsv");
         try {
-            Process process = new ProcessBuilder("python3", "-c", ORACLE_EXPORT, ledger.toString())
-                    .redirectOutput(output.toFile()).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+            Process process =
+                    new ProcessBuilder("python3", "-c", ORACLE_EXPORT, ledger.toString())
+                            .redirectOutput(output.toFile())
+                            .redirectError(ProcessBuilder.Redirect.INHERIT)
+                            .start();
             assertEquals(0, process.waitFor(), "independent ledger TSV export");
             ArrayList<Oracle> rows = new ArrayList<>();
             Oracle current = null;
@@ -187,19 +295,45 @@ final class PreparedDeviceTreeOracleTest {
                         }
                         case "N" -> {
                             requireCurrent(current);
-                            current.nodes.add(new NodeExpected(unb64(f[1]), Long.parseLong(f[2]), Long.parseLong(f[3])));
+                            current.nodes.add(
+                                    new NodeExpected(
+                                            unb64(f[1]),
+                                            Long.parseLong(f[2]),
+                                            Long.parseLong(f[3])));
                         }
                         case "P" -> {
                             requireCurrent(current);
-                            current.properties.add(new PropertyExpected(unb64(f[1]), unb64(f[2]), Long.parseLong(f[3]), Long.parseLong(f[4]), Long.parseLong(f[5]), f[6]));
+                            current.properties.add(
+                                    new PropertyExpected(
+                                            unb64(f[1]),
+                                            unb64(f[2]),
+                                            Long.parseLong(f[3]),
+                                            Long.parseLong(f[4]),
+                                            Long.parseLong(f[5]),
+                                            f[6]));
                         }
                         case "T" -> {
                             requireCurrent(current);
-                            current.tuples.add(new TupleExpected(unb64(f[1]), Long.parseLong(f[2]), Long.parseLong(f[3]), Long.parseLong(f[4]), Long.parseLong(f[5]), Long.parseLong(f[6]), Long.parseLong(f[7]), f[8]));
+                            current.tuples.add(
+                                    new TupleExpected(
+                                            unb64(f[1]),
+                                            Long.parseLong(f[2]),
+                                            Long.parseLong(f[3]),
+                                            Long.parseLong(f[4]),
+                                            Long.parseLong(f[5]),
+                                            Long.parseLong(f[6]),
+                                            Long.parseLong(f[7]),
+                                            f[8]));
                         }
                         case "U" -> {
                             requireCurrent(current);
-                            current.unavailable.add(new UnavailableExpected(unb64(f[1]), f[2], Long.parseLong(f[3]), Long.parseLong(f[4]), Long.parseLong(f[5])));
+                            current.unavailable.add(
+                                    new UnavailableExpected(
+                                            unb64(f[1]),
+                                            f[2],
+                                            Long.parseLong(f[3]),
+                                            Long.parseLong(f[4]),
+                                            Long.parseLong(f[5])));
                         }
                         default -> fail("unknown oracle row " + f[0]);
                     }
@@ -211,14 +345,19 @@ final class PreparedDeviceTreeOracleTest {
         }
     }
 
+    /** Ensures the current oracle entry is available before verification. */
     private static void requireCurrent(Oracle current) {
         assertNotNull(current);
     }
 
+    /** Decodes a base64 ledger field as text. */
     private static String unb64(String value) {
-        return new String(Base64.getUrlDecoder().decode(value + "=".repeat((4 - value.length() % 4) % 4)), StandardCharsets.UTF_8);
+        return new String(
+                Base64.getUrlDecoder().decode(value + "=".repeat((4 - value.length() % 4) % 4)),
+                StandardCharsets.UTF_8);
     }
 
+    /** Creates a SHA-256 message digest. */
     private static MessageDigest digest() {
         try {
             return MessageDigest.getInstance("SHA-256");
@@ -227,36 +366,51 @@ final class PreparedDeviceTreeOracleTest {
         }
     }
 
+    /** Adds a byte chunk to the supplied digest. */
     private static void update(MessageDigest digest, ByteChunk chunk) {
         ByteBuffer bytes = chunk.asReadOnlyBuffer();
         digest.update(bytes);
     }
 
+    /** Returns FDT blobs owned by the prepared resources. */
     private static List<FdtBlob> blobs(PreparedResources owner) {
-        return owner.resources().stream().filter(FdtBlob.class::isInstance).map(FdtBlob.class::cast).toList();
+        return owner.resources().stream()
+                .filter(FdtBlob.class::isInstance)
+                .map(FdtBlob.class::cast)
+                .toList();
     }
 
+    /** Finds the blob at the requested index. */
     private static FdtBlob findIndex(List<FdtBlob> blobs, int index) {
-        return blobs.stream().filter(blob -> blob.childIndex().isPresent() && blob.childIndex().getAsInt() == index)
-                .findFirst().orElseThrow(() -> new AssertionError("missing prepared FDT selector " + index));
+        return blobs.stream()
+                .filter(
+                        blob ->
+                                blob.childIndex().isPresent()
+                                        && blob.childIndex().getAsInt() == index)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("missing prepared FDT selector " + index));
     }
 
+    /** Prepares a kernel source and returns its owned resources. */
     private static PreparedResources ready(KernelSource source) {
         PreparationOutcome outcome = KernelResources.prepare(source);
         assertInstanceOf(PreparationOutcome.Ready.class, outcome, source.kind().toString());
         return ((PreparationOutcome.Ready) outcome).resources();
     }
 
+    /** Creates an artifact source backed by a file path. */
     private static ArtifactSource fileSource(Path path) {
         return () -> {
             FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
             long size = channel.size();
             return new ArtifactSource.ReadLease() {
+                /** Returns the file source size. */
                 @Override
                 public long size() {
                     return size;
                 }
 
+                /** Reads bytes from the file source at the requested range. */
                 @Override
                 public ByteChunk readFully(long offset, int length) throws IOException {
                     if (offset < 0 || length < 1 || offset > size || length > size - offset)
@@ -271,6 +425,7 @@ final class PreparedDeviceTreeOracleTest {
                     return ByteChunk.copyOf(buffer.asReadOnlyBuffer());
                 }
 
+                /** Closes the file-backed artifact source. */
                 @Override
                 public void close() throws IOException {
                     channel.close();
@@ -279,16 +434,19 @@ final class PreparedDeviceTreeOracleTest {
         };
     }
 
+    /** Computes the SHA-256 digest of a file. */
     private static String sha256(Path path) throws Exception {
         MessageDigest digest = digest();
         try (var input = Files.newInputStream(path)) {
             byte[] buffer = new byte[1024 * 1024];
             int count;
-            while ((count = input.read(buffer)) >= 0) if (count > 0) digest.update(buffer, 0, count);
+            while ((count = input.read(buffer)) >= 0)
+                if (count > 0) digest.update(buffer, 0, count);
         }
         return HexFormat.of().formatHex(digest.digest());
     }
 
+    /** Computes the SHA-256 digest of an FDT blob. */
     private static String sha256(FdtBlob blob) throws Exception {
         MessageDigest digest = digest();
         long offset = 0;
@@ -300,15 +458,25 @@ final class PreparedDeviceTreeOracleTest {
         return HexFormat.of().formatHex(digest.digest());
     }
 
+    /** Checks every prepared FDT selector against the independent A301 oracle ledger. */
     @Test
     void allA301PreparedFdtSelectorsMatchIndependentOracleLedger() throws Exception {
-        Path fixtureRoot = Path.of(System.getenv().getOrDefault("GHOSTLOCK_CALLER_PARITY_FIXTURES", DEFAULT_FIXTURE));
+        Path fixtureRoot =
+                Path.of(
+                        System.getenv()
+                                .getOrDefault("GHOSTLOCK_CALLER_PARITY_FIXTURES", DEFAULT_FIXTURE));
         Path ledger = fixtureRoot.resolve("a3d-oracle/selector-ledger.jsonl.gz");
-        assumeTrue(Files.isRegularFile(ledger) && Files.isRegularFile(VENDOR_BOOT)
-                && Files.isRegularFile(DTBO) && Files.isRegularFile(ELF), "A3d external fixtures unavailable");
+        assumeTrue(
+                Files.isRegularFile(ledger)
+                        && Files.isRegularFile(VENDOR_BOOT)
+                        && Files.isRegularFile(DTBO)
+                        && Files.isRegularFile(ELF),
+                "A3d external fixtures unavailable");
         List<Oracle> expected = exportOracle(ledger);
         assertEquals(29, expected.size());
-        assertEquals(28, expected.stream().filter(row -> !row.selector.startsWith("composite:")).count());
+        assertEquals(
+                28,
+                expected.stream().filter(row -> !row.selector.startsWith("composite:")).count());
         assertEquals(VENDOR_SHA, sha256(VENDOR_BOOT));
         assertEquals(DTBO_SHA, sha256(DTBO));
         assertEquals(ELF_SHA, sha256(ELF));
@@ -320,7 +488,9 @@ final class PreparedDeviceTreeOracleTest {
         PreparedResources dtboOwner = ready(KernelSource.dtbo(dtboSource));
         PreparedResources elfOwner = ready(KernelSource.elfWithDeviceTrees(elfSource));
         try {
-            List<FdtBlob> vendor = blobs(vendorOwner), dtbo = blobs(dtboOwner), elf = blobs(elfOwner);
+            List<FdtBlob> vendor = blobs(vendorOwner),
+                    dtbo = blobs(dtboOwner),
+                    elf = blobs(elfOwner);
             int original = 0;
             for (Oracle oracle : expected) {
                 if (oracle.selector.startsWith("composite:")) {
@@ -330,27 +500,48 @@ final class PreparedDeviceTreeOracleTest {
                 FdtBlob blob;
                 ArtifactSource root;
                 if (oracle.selector.startsWith("vendor_boot child ")) {
-                    int index = Integer.parseInt(oracle.selector.substring("vendor_boot child ".length()));
+                    int index =
+                            Integer.parseInt(
+                                    oracle.selector.substring("vendor_boot child ".length()));
                     blob = findIndex(vendor, index);
                     root = vendorSource;
-                    verifySelected(oracle, blob, root,
+                    verifySelected(
+                            oracle,
+                            blob,
+                            root,
                             DeviceTreeChild.index(KernelInput.vendorBoot(root), index));
                 } else if (oracle.selector.startsWith("DTBO entry ")) {
                     int index = Integer.parseInt(oracle.selector.substring("DTBO entry ".length()));
                     blob = findIndex(dtbo, index);
                     root = dtboSource;
-                    verifySelected(oracle, blob, root,
+                    verifySelected(
+                            oracle,
+                            blob,
+                            root,
                             DeviceTreeChild.index(KernelInput.dtbo(root), index));
                 } else {
-                    int index = Integer.parseInt(oracle.selector.substring("xbl_config ELF child ".length()));
-                    blob = elf.stream().filter(item -> item.origin().sourceOffset().toBits() == oracle.rootOffset)
-                            .findFirst().orElseThrow();
+                    int index =
+                            Integer.parseInt(
+                                    oracle.selector.substring("xbl_config ELF child ".length()));
+                    blob =
+                            elf.stream()
+                                    .filter(
+                                            item ->
+                                                    item.origin().sourceOffset().toBits()
+                                                            == oracle.rootOffset)
+                                    .findFirst()
+                                    .orElseThrow();
                     root = elfSource;
                     assertTrue(blob.origin().sourceLength().toBits() >= blob.size());
                     assertTrue(index >= 0);
-                    verifySelected(oracle, blob, root, DeviceTreeChild.elfOffset(
-                            KernelInput.elfWithDeviceTrees(root), UInt64.fromBits(oracle.rootOffset),
-                            UInt64.fromBits(blob.size())));
+                    verifySelected(
+                            oracle,
+                            blob,
+                            root,
+                            DeviceTreeChild.elfOffset(
+                                    KernelInput.elfWithDeviceTrees(root),
+                                    UInt64.fromBits(oracle.rootOffset),
+                                    UInt64.fromBits(blob.size())));
                 }
                 original++;
             }
@@ -365,19 +556,29 @@ final class PreparedDeviceTreeOracleTest {
         }
     }
 
-    private record NodeExpected(String path, long leaf, long root) {
-    }
+    /** Stores the expected path and leaf and root offsets for a node. */
+    private record NodeExpected(String path, long leaf, long root) {}
 
-    private record PropertyExpected(String path, String name, long leaf, long root, long length, String sha) {
-    }
+    /** Stores expected property identity, offsets, length, and content digest. */
+    private record PropertyExpected(
+            String path, String name, long leaf, long root, long length, String sha) {}
 
-    private record TupleExpected(String path, long index, long addressCells, long sizeCells,
-                                 long leaf, long root, long length, String sha) {
-    }
+    /** Stores expected tuple identity, cell counts, offsets, length, and digest. */
+    private record TupleExpected(
+            String path,
+            long index,
+            long addressCells,
+            long sizeCells,
+            long leaf,
+            long root,
+            long length,
+            String sha) {}
 
-    private record UnavailableExpected(String path, String reason, long leaf, long root, long length) {
-    }
+    /** Stores expected unavailable-node metadata and its source location. */
+    private record UnavailableExpected(
+            String path, String reason, long leaf, long root, long length) {}
 
+    /** Holds one independent oracle ledger entry and its expected records. */
     private static final class Oracle {
         final List<NodeExpected> nodes = new ArrayList<>();
         final List<PropertyExpected> properties = new ArrayList<>();
@@ -387,6 +588,7 @@ final class PreparedDeviceTreeOracleTest {
         long rootOffset, bytes, sourceCount, nodeCount, propertyCount, tupleCount, unavailableCount;
     }
 
+    /** Validates emitted device-tree records against an oracle entry. */
     private static final class Verifier implements DeviceTreeRecordSink {
         private final Oracle oracle;
         private final boolean generatedPositions;
@@ -403,19 +605,27 @@ final class PreparedDeviceTreeOracleTest {
         private MessageDigest tupleDigest;
         private long tupleBytes;
 
+        /** Creates a verifier for the oracle entry and generated-position mode. */
         Verifier(Oracle oracle, boolean generatedPositions) {
             this.oracle = oracle;
             this.generatedPositions = generatedPositions;
         }
 
+        /** Accepts and validates one emitted device-tree record. */
         @Override
         public void accept(DeviceTreeRecord record) {
             events++;
             if (record instanceof DeviceTreeRecord.Node node) {
                 NodeExpected expected;
                 if (generatedPositions) {
-                    expected = oracle.nodes.stream().filter(item -> item.path().equals(node.path()))
-                            .findFirst().orElseThrow(() -> new AssertionError("unexpected node " + node.path()));
+                    expected =
+                            oracle.nodes.stream()
+                                    .filter(item -> item.path().equals(node.path()))
+                                    .findFirst()
+                                    .orElseThrow(
+                                            () ->
+                                                    new AssertionError(
+                                                            "unexpected node " + node.path()));
                     assertTrue(seenNodes.add(node.path()), "duplicate node " + node.path());
                 } else expected = oracle.nodes.get(nodeIndex);
                 nodeIndex++;
@@ -425,9 +635,15 @@ final class PreparedDeviceTreeOracleTest {
                 PropertyExpected expected;
                 String key = begin.path() + "\u0000" + begin.name();
                 if (generatedPositions) {
-                    expected = oracle.properties.stream().filter(item -> item.path().equals(begin.path())
-                                    && item.name().equals(begin.name())).findFirst()
-                            .orElseThrow(() -> new AssertionError("unexpected property " + key));
+                    expected =
+                            oracle.properties.stream()
+                                    .filter(
+                                            item ->
+                                                    item.path().equals(begin.path())
+                                                            && item.name().equals(begin.name()))
+                                    .findFirst()
+                                    .orElseThrow(
+                                            () -> new AssertionError("unexpected property " + key));
                     assertTrue(seenProperties.add(key), "duplicate property " + key);
                 } else expected = oracle.properties.get(propertyIndex);
                 propertyIndex++;
@@ -451,9 +667,16 @@ final class PreparedDeviceTreeOracleTest {
                 TupleExpected expected;
                 String key = begin.path() + "\u0000" + begin.tupleIndex().toBits();
                 if (generatedPositions) {
-                    expected = oracle.tuples.stream().filter(item -> item.path().equals(begin.path())
-                                    && item.index() == begin.tupleIndex().toBits()).findFirst()
-                            .orElseThrow(() -> new AssertionError("unexpected tuple " + key));
+                    expected =
+                            oracle.tuples.stream()
+                                    .filter(
+                                            item ->
+                                                    item.path().equals(begin.path())
+                                                            && item.index()
+                                                                    == begin.tupleIndex().toBits())
+                                    .findFirst()
+                                    .orElseThrow(
+                                            () -> new AssertionError("unexpected tuple " + key));
                     assertTrue(seenTuples.add(key), "duplicate tuple " + key);
                 } else expected = oracle.tuples.get(tupleIndex);
                 tupleIndex++;
@@ -476,9 +699,18 @@ final class PreparedDeviceTreeOracleTest {
             } else if (record instanceof DeviceTreeRecord.RegTupleUnavailable unavailable) {
                 UnavailableExpected expected;
                 if (generatedPositions) {
-                    expected = oracle.unavailable.stream().filter(item -> item.path().equals(unavailable.path()))
-                            .findFirst().orElseThrow(() -> new AssertionError("unexpected unavailable " + unavailable.path()));
-                    assertTrue(seenUnavailable.add(unavailable.path()), "duplicate unavailable " + unavailable.path());
+                    expected =
+                            oracle.unavailable.stream()
+                                    .filter(item -> item.path().equals(unavailable.path()))
+                                    .findFirst()
+                                    .orElseThrow(
+                                            () ->
+                                                    new AssertionError(
+                                                            "unexpected unavailable "
+                                                                    + unavailable.path()));
+                    assertTrue(
+                            seenUnavailable.add(unavailable.path()),
+                            "duplicate unavailable " + unavailable.path());
                 } else expected = oracle.unavailable.get(unavailableIndex);
                 unavailableIndex++;
                 assertEquals(expected.path(), unavailable.path());
@@ -488,24 +720,28 @@ final class PreparedDeviceTreeOracleTest {
             } else fail("unknown DeviceTree event " + record.getClass());
         }
 
+        /** Checks the record position against expected leaf and root offsets. */
         private void position(long leaf, long root, DeviceTreeLocation location) {
             if (generatedPositions) return;
             assertEquals(leaf, location.leafViewOffset().toBits());
             assertEquals(root, location.rootOffset().toBits());
         }
 
+        /** Finishes validation of the current property record. */
         private void finishProperty() {
             assertEquals(activeProperty.sha(), HexFormat.of().formatHex(propertyDigest.digest()));
             activeProperty = null;
             propertyDigest = null;
         }
 
+        /** Finishes validation of the current tuple record. */
         private void finishTuple() {
             assertEquals(activeTuple.sha(), HexFormat.of().formatHex(tupleDigest.digest()));
             activeTuple = null;
             tupleDigest = null;
         }
 
+        /** Checks that all expected records for the oracle entry were consumed. */
         void finish() {
             assertEquals(oracle.nodeCount, nodeIndex, oracle.selector);
             assertEquals(oracle.propertyCount, propertyIndex, oracle.selector);

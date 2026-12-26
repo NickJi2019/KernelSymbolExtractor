@@ -1,3 +1,7 @@
+/*
+ * Reads and writes the bounded JSON value model shared by CLI request and report documents.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.cli;
 
 import com.fasterxml.jackson.core.*;
@@ -10,30 +14,53 @@ import java.util.*;
 /** Bounded JSON syntax only; all domain validation remains in the existing typed model. */
 final class JsonDocument {
     static final int MAX_BYTES = 8 * 1024 * 1024, MAX_DEPTH = 64, MAX_STRING = 65536;
-    static final JsonFactory FACTORY = JsonFactory.builder()
-            .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(MAX_DEPTH)
-                    .maxStringLength(MAX_STRING).maxNameLength(256).maxNumberLength(20).build())
-            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
-            .disable(StreamReadFeature.AUTO_CLOSE_SOURCE)
-            .disable(StreamWriteFeature.AUTO_CLOSE_TARGET)
-            .disable(JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS).build();
+    static final JsonFactory FACTORY =
+            JsonFactory.builder()
+                    .streamReadConstraints(
+                            StreamReadConstraints.builder()
+                                    .maxNestingDepth(MAX_DEPTH)
+                                    .maxStringLength(MAX_STRING)
+                                    .maxNameLength(256)
+                                    .maxNumberLength(20)
+                                    .build())
+                    .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                    .disable(StreamReadFeature.AUTO_CLOSE_SOURCE)
+                    .disable(StreamWriteFeature.AUTO_CLOSE_TARGET)
+                    .disable(JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS)
+                    .build();
+
+    /** Prevents instantiation of the JSON document utility class. */
     private JsonDocument() {}
+
+    /** Parses one JSON value from the input stream under the document limits. */
     static Object read(InputStream input) throws IOException {
         byte[] bytes = input.readNBytes(MAX_BYTES + 1);
         if (bytes.length > MAX_BYTES) throw bad("request.byte_limit", "$");
-        // Reject non-UTF-8 and malformed encodings before the JSON parser's encoding auto-detection.
+        // Reject non-UTF-8 and malformed encodings before the JSON parser's encoding
+        // auto-detection.
         String text;
         try {
-            text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
-        } catch (CharacterCodingException failure) { throw bad("request.utf8", "$"); }
+            text =
+                    StandardCharsets.UTF_8
+                            .newDecoder()
+                            .onMalformedInput(CodingErrorAction.REPORT)
+                            .onUnmappableCharacter(CodingErrorAction.REPORT)
+                            .decode(ByteBuffer.wrap(bytes))
+                            .toString();
+        } catch (CharacterCodingException failure) {
+            throw bad("request.utf8", "$");
+        }
         try (JsonParser parser = FACTORY.createParser(text)) {
             if (parser.nextToken() == null) throw bad("request.empty", "$");
             Object result = readValue(parser, 0);
             if (parser.nextToken() != null) throw bad("request.trailing_data", "$");
             return result;
-        } catch (JsonProcessingException failure) { throw bad("request.json", "$"); }
+        } catch (JsonProcessingException failure) {
+            throw bad("request.json", "$");
+        }
     }
+
+    /** Reads the next JSON value while enforcing the nesting-depth bound. */
     private static Object readValue(JsonParser p, int depth) throws IOException {
         if (depth > MAX_DEPTH) throw bad("request.depth_limit", "$");
         return switch (p.currentToken()) {
@@ -54,7 +81,8 @@ final class JsonDocument {
             }
             case VALUE_STRING -> {
                 String value = p.getText();
-                if (value.length() > MAX_STRING || value.getBytes(StandardCharsets.UTF_8).length > MAX_STRING)
+                if (value.length() > MAX_STRING
+                        || value.getBytes(StandardCharsets.UTF_8).length > MAX_STRING)
                     throw bad("request.string_limit", "$");
                 for (int i = 0; i < value.length(); i++) {
                     char c = value.charAt(i);
@@ -72,9 +100,15 @@ final class JsonDocument {
             default -> throw bad("request.json_type", "$");
         };
     }
+
+    /** Writes the supplied JSON value to the output stream. */
     static void write(OutputStream out, Object value) throws IOException {
-        try (JsonGenerator generator = FACTORY.createGenerator(out)) { write(generator, value); }
+        try (JsonGenerator generator = FACTORY.createGenerator(out)) {
+            write(generator, value);
+        }
     }
+
+    /** Writes the supplied JSON value using the existing generator. */
     static void write(JsonGenerator g, Object value) throws IOException {
         if (value == null) g.writeNull();
         else if (value instanceof String v) g.writeString(v);
@@ -82,30 +116,52 @@ final class JsonDocument {
         else if (value instanceof Integer v) g.writeNumber(v);
         else if (value instanceof Map<?, ?> map) {
             g.writeStartObject();
-            for (var field : map.entrySet()) { g.writeFieldName((String) field.getKey()); write(g, field.getValue()); }
+            for (var field : map.entrySet()) {
+                g.writeFieldName((String) field.getKey());
+                write(g, field.getValue());
+            }
             g.writeEndObject();
         } else if (value instanceof List<?> list) {
-            g.writeStartArray(); for (Object item : list) write(g, item); g.writeEndArray();
+            g.writeStartArray();
+            for (Object item : list) write(g, item);
+            g.writeEndArray();
         } else throw new IllegalStateException("document.unsupported_json_value");
     }
+
+    /** Requires a JSON object at the given document location. */
     static Map<String, Object> object(Object value, String at) {
         if (!(value instanceof Map<?, ?>)) throw bad("request.object", at);
-        @SuppressWarnings("unchecked") var fields = (Map<String, Object>) value;
+        @SuppressWarnings("unchecked")
+        var fields = (Map<String, Object>) value;
         return fields;
     }
+
+    /** Requires a JSON array at the given document location. */
     static List<?> array(Object value, String at) {
-        if (!(value instanceof List<?> list)) throw bad("request.array", at); return list;
+        if (!(value instanceof List<?> list)) throw bad("request.array", at);
+        return list;
     }
+
+    /** Requires a string at the given document location. */
     static String string(Object value, String at) {
-        if (!(value instanceof String text)) throw bad("request.string", at); return text;
+        if (!(value instanceof String text)) throw bad("request.string", at);
+        return text;
     }
+
+    /** Rejects object members outside the explicitly allowed field names. */
     static void fields(Map<String, Object> object, String at, String... allowed) {
         if (!Set.of(allowed).containsAll(object.keySet())) throw bad("request.unknown_field", at);
     }
+
+    /** Requires and validates an identifier string at the given location. */
     static String id(Object value, String at) {
         String id = string(value, at);
         if (!id.matches("[A-Za-z][A-Za-z0-9_.-]{0,63}")) throw bad("request.id", at);
         return id;
     }
-    static DocumentException bad(String code, String at) { return new DocumentException(code, at); }
+
+    /** Creates a document exception for the specified stable code and location. */
+    static DocumentException bad(String code, String at) {
+        return new DocumentException(code, at);
+    }
 }

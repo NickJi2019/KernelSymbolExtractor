@@ -1,3 +1,5 @@
+/* Resolves KSE from the staged repository for the independent JVM consumer. */
+
 pluginManagement {
     repositories {
         mavenCentral()

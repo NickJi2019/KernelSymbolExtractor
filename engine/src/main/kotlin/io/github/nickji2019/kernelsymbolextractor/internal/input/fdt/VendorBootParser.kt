@@ -1,3 +1,8 @@
+/*
+ * Reads Android vendor boot v3/v4 headers and discovers DTB spans in the header-declared DTB
+ * region.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.internal.input.fdt
 
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
@@ -11,13 +16,25 @@ internal class VendorBootParser(
     private val checkpoint: OperationCheckpoint,
     private val allowEmptyDtb: Boolean = false,
 ) {
-    constructor(source: BoundedReader, checkpoint: OperationCheckpoint) : this(source, checkpoint, false)
+    /** Creates a parser with empty DTB regions disallowed by default. */
+    constructor(
+        source: BoundedReader,
+        checkpoint: OperationCheckpoint
+    ) : this(source, checkpoint, false)
 
+    /** Returns the parsed vendor boot version, page size, DTB range, and child tree spans. */
     internal data class Image(
-        val version: Int, val pageSize: Long, val dtbOffset: Long,
-        val dtbSize: Long, val children: List<FdtSpan>
+        val version: Int,
+        val pageSize: Long,
+        val dtbOffset: Long,
+        val dtbSize: Long,
+        val children: List<FdtSpan>
     )
 
+    /**
+     * Validates the vendor_boot header and ranges, then discovers child DTBs and validates v4
+     * trailing tables.
+     */
     fun parse(): Image {
         if (source.size < V3_HEADER_SIZE || !source.bytes(0, 8).contentEquals(MAGIC))
             throw ContainerMalformed("vendor_boot.header")
@@ -28,9 +45,9 @@ internal class VendorBootParser(
         val headerSize = u32(2096)
         val ramdiskSize = u32(24)
         val dtbSize = u32(2100)
-        if (pageSize !in SUPPORTED_PAGE_SIZES || headerSize != expectedHeader.toLong() ||
-            source.size < expectedHeader
-        )
+        if (pageSize !in SUPPORTED_PAGE_SIZES ||
+            headerSize != expectedHeader.toLong() ||
+            source.size < expectedHeader)
             throw ContainerMalformed("vendor_boot.header")
 
         val dataStart = align(expectedHeader.toLong(), pageSize)
@@ -45,6 +62,10 @@ internal class VendorBootParser(
         return Image(version.toInt(), pageSize, dtbOffset, dtbSize, children)
     }
 
+    /**
+     * Walks the declared DTB region as concatenated FDTs, rejecting gaps, malformed headers, and
+     * size mismatches.
+     */
     private fun discoverDtbRegion(start: Long, length: Long): List<FdtSpan> {
         val end = add(start, length)
         var cursor = start
@@ -64,6 +85,10 @@ internal class VendorBootParser(
         return spans.toList()
     }
 
+    /**
+     * Checks the v4 ramdisk table size and ensures its table and bootconfig fit after the DTB
+     * region.
+     */
     private fun validateV4Tail(dtbEnd: Long, pageSize: Long) {
         val tableSize = u32(2112)
         val entryCount = u32(2116)
@@ -78,30 +103,39 @@ internal class VendorBootParser(
         if (bootconfigEnd > source.size) throw ContainerMalformed("vendor_boot.v4_tail")
     }
 
+    /** Reads a little-endian 32-bit field from the bounded source. */
     private fun u32(offset: Long): Long = source.bytes(offset, 4).let(::le32)
 
+    /**
+     * Rounds a nonnegative offset up to the requested alignment, failing when the result would
+     * overflow.
+     */
     private fun align(value: Long, alignment: Long): Long {
         if (alignment <= 0 || value > Long.MAX_VALUE - (alignment - 1))
             throw ContainerMalformed("vendor_boot.range")
         return ((value + alignment - 1) / alignment) * alignment
     }
 
+    /** Adds nonnegative image offsets or lengths with overflow detection. */
     private fun add(a: Long, b: Long): Long {
         if (a < 0 || b < 0 || a > Long.MAX_VALUE - b) throw ContainerMalformed("vendor_boot.range")
         return a + b
     }
 
+    /** Multiplies image sizes with overflow detection. */
     private fun multiply(a: Long, b: Long): Long {
         if (a < 0 || b < 0 || a != 0L && b > Long.MAX_VALUE / a)
             throw ContainerMalformed("vendor_boot.range")
         return a * b
     }
 
-    private fun le32(bytes: ByteArray): Long = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        .int.toLong() and 0xffff_ffffL
+    /** Decodes four bytes as an unsigned little-endian 32-bit integer. */
+    private fun le32(bytes: ByteArray): Long =
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xffff_ffffL
 
-    private fun be32(bytes: ByteArray): Long = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
-        .int.toLong() and 0xffff_ffffL
+    /** Decodes four bytes as an unsigned big-endian 32-bit integer. */
+    private fun be32(bytes: ByteArray): Long =
+        ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xffff_ffffL
 
     companion object {
         private val MAGIC = "VNDRBOOT".toByteArray(Charsets.US_ASCII)

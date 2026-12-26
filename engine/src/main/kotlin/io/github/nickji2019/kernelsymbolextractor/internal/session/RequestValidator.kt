@@ -1,3 +1,8 @@
+/*
+ * Validates extraction limits, probe requests, and derived-expression dependencies before
+ * provider work begins.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.internal.session
 
 import io.github.nickji2019.kernelsymbolextractor.api.fact.CheckedExpression
@@ -20,9 +25,14 @@ import kotlin.collections.MutableSet
 import kotlin.collections.isNotEmpty
 import kotlin.collections.toList
 
+/** Pairs a request fact key with one probe accepted by a provider. */
 internal data class RequestedProbe(val key: String, val probe: ProbeSpec)
 
+/**
+ * Provides request validation and provider-specific probe expansion for extraction coordinators.
+ */
 internal object RequestValidator {
+    /** Returns an error code when a configured limit is zero or otherwise invalid. */
     fun validateLimits(limits: ExtractionLimits): StableCode? {
         if (limits.maxFacts() < 1 ||
             limits.maxProbesPerFact() < 1 ||
@@ -39,49 +49,71 @@ internal object RequestValidator {
             limits.maxArtifactBytes().toBits() <= 0L ||
             limits.maxTotalArtifactBytes().toBits() <= 0L ||
             limits.maxTemporaryBytes().toBits() <= 0L ||
-            limits.maxBtfStringBytes().toBits() <= 0L
-        )
+            limits.maxBtfStringBytes().toBits() <= 0L)
             return StableCode("object.limit")
         return null
     }
 
+    /** Validates a request using the supplied limits without a cancellation checkpoint. */
     fun validate(request: ExtractionRequestSet, limits: ExtractionLimits): StableCode? =
         validate(request, limits, null)
 
+    /**
+     * Checks request shape and expression limits, using the bridge validator when cancellation
+     * checks are enabled.
+     */
     fun validate(
-        request: ExtractionRequestSet, limits: ExtractionLimits,
+        request: ExtractionRequestSet,
+        limits: ExtractionLimits,
         checkpoint: OperationCheckpoint?
     ): StableCode? {
-        val contractLimits = RequestContractValidator.Limits(
-            limits.maxFacts(), limits.maxProbesPerFact(), limits.maxProviderObservations(),
-            limits.maxBtfNestingDepth(), limits.maxExpressionNodes(),
-            limits.maxExpressionDepth(), limits.maxEvidenceDependencies()
-        )
+        val contractLimits =
+            RequestContractValidator.Limits(
+                limits.maxFacts(),
+                limits.maxProbesPerFact(),
+                limits.maxProviderObservations(),
+                limits.maxBtfNestingDepth(),
+                limits.maxExpressionNodes(),
+                limits.maxExpressionDepth(),
+                limits.maxEvidenceDependencies())
         return if (checkpoint == null) RequestContractValidator.validate(request, contractLimits)
         else MergeValidationBridge.validateRequest(request, contractLimits)
     }
 
+    /** Returns the probes accepted by a provider kind without cancellation checks. */
     fun expected(request: ExtractionRequestSet, kind: ProviderKind): List<RequestedProbe> =
         expected(request, kind, null)
 
+    /**
+     * Collects probes accepted by a provider kind and checks cancellation while traversing the
+     * request.
+     */
     fun expected(
-        request: ExtractionRequestSet, kind: ProviderKind,
+        request: ExtractionRequestSet,
+        kind: ProviderKind,
         checkpoint: OperationCheckpoint?
     ): List<RequestedProbe> {
         val result = ArrayList<RequestedProbe>()
         for (fact in request.facts()) for (probe in fact.probes()) {
             checkpoint?.check()
-            if (ProviderProbeCatalog.accepts(kind, probe)) result.add(RequestedProbe(fact.key(), probe))
+            if (ProviderProbeCatalog.accepts(kind, probe))
+                result.add(RequestedProbe(fact.key(), probe))
         }
         return result
     }
 
+    /** Returns the unique fact keys referenced by derived expressions in one fact requirement. */
     fun dependencyKeys(fact: FactRequirement, limits: ExtractionLimits): List<String> {
         return dependencyKeys(fact, limits, null)
     }
 
+    /**
+     * Collects referenced fact keys from derived expressions while enforcing expression limits and
+     * checking cancellation.
+     */
     fun dependencyKeys(
-        fact: FactRequirement, limits: ExtractionLimits,
+        fact: FactRequirement,
+        limits: ExtractionLimits,
         checkpoint: OperationCheckpoint?
     ): List<String> {
         val result = LinkedHashSet<String>()
@@ -90,10 +122,17 @@ internal object RequestValidator {
         return result.toList()
     }
 
+    /**
+     * Walks a checked expression graph, collecting referenced fact keys and rejecting node-count or
+     * depth limit violations.
+     */
     private fun references(
-        expression: CheckedExpression, limits: ExtractionLimits,
-        result: MutableSet<String>, checkpoint: OperationCheckpoint?
+        expression: CheckedExpression,
+        limits: ExtractionLimits,
+        result: MutableSet<String>,
+        checkpoint: OperationCheckpoint?
     ): StableCode? {
+        /** Tracks one pending checked-expression node and its depth during iterative validation. */
         data class Frame(val expression: CheckedExpression, val depth: Long)
 
         val pending = ArrayDeque<Frame>()
@@ -103,23 +142,27 @@ internal object RequestValidator {
         while (pending.isNotEmpty()) {
             checkpoint?.check()
             val (node, depth) = pending.removeLast()
-            nodes = try {
-                Math.addExact(nodes, 1L)
-            } catch (_: ArithmeticException) {
-                return StableCode("object.limit")
-            }
-            if (nodes > limits.maxExpressionNodes().toLong() || depth > limits.maxExpressionDepth().toLong())
+            nodes =
+                try {
+                    Math.addExact(nodes, 1L)
+                } catch (_: ArithmeticException) {
+                    return StableCode("object.limit")
+                }
+            if (nodes > limits.maxExpressionNodes().toLong() ||
+                depth > limits.maxExpressionDepth().toLong())
                 return StableCode("object.limit")
             if (!seen.add(node)) continue
-            val childDepth = try {
-                Math.addExact(depth, 1L)
-            } catch (_: ArithmeticException) {
-                return StableCode("object.limit")
-            }
+            val childDepth =
+                try {
+                    Math.addExact(depth, 1L)
+                } catch (_: ArithmeticException) {
+                    return StableCode("object.limit")
+                }
             when (node) {
                 is CheckedExpression.Reference -> {
                     result.add(node.key())
-                    if (result.size > limits.maxEvidenceDependencies()) return StableCode("object.limit")
+                    if (result.size > limits.maxEvidenceDependencies())
+                        return StableCode("object.limit")
                 }
 
                 is CheckedExpression.Constant -> Unit

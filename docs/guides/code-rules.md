@@ -1,14 +1,20 @@
-# Author structured Code rules (unreleased)
+# Author structured Code rules
 
 **English** · [简体中文](code-rules_ZH.md)
 
-[Documentation](../README.md) · [API](../reference/api.md) · [Compatibility changes](../release-notes/unreleased.md)
+[Documentation](../README.md) · [API](../reference/api.md) · [Compatibility changes](../release-notes/1.0.0.md)
 
-This page describes the current, unreleased source branch, **not Maven 0.1.0**. The Java AST, Kotlin DSL, evaluator and production Java SLEIGH provider are connected. The ordinary engine JAR embeds the private Java runtime, pinned SLA and sole backend service; the Android AAR reuses that engine through its same-version dependency. No native installation, backend path or ABI-specific library is needed. Invalid SLA identity produces `code.decoder_version_mismatch`; missing/unreadable SLA produces `code.decoder_open_failed`; applicable rules without an Image produce `code.no_input`. There is no fallback.
+Using existing rules or diagnosing a result? Start with [the Code provider guide](code-provider.md).
 
-The built-in set currently contains three ordinary rules: `task_struct.prio`, `pid` and `tgid`. Tests use the existing instruction vectors. Platform execution and packaging are tracked separately in the [current plan](../plan/code-provider-design.md#m4-正式后端装载与平台打包); these vectors do not establish support for arbitrary kernels. Code analysis currently consumes prepared `Arm64Image` resources; ELF Code views remain pending. Existing preparation owns boot/compression parsing and resource lifetime.
+Java factories and the Kotlin DSL build the same immutable rules. Both can be used alongside the built-ins.
 
-Marker vectors only check the fixed SLEIGH language's zero-effect output for three BTI/PAC/AUT encodings. They do not establish return-authentication or complete architectural semantics. Runtime patches, hidden control edges and mechanism coverage in real images require separate validation.
+| Built-in target | Meaning |
+|---|---|
+| `task_struct.prio` | Task priority |
+| `task_struct.pid` | Task ID |
+| `task_struct.tgid` | Thread group ID |
+
+The built-ins cover only these three members. Results depend on the image and available symbols. Boolean queries require a caller-defined rule.
 
 ## Java and Kotlin share one model
 
@@ -105,7 +111,7 @@ Caller names, labels and rule counts do not add votes. Reusing the same helper's
 
 ## Evidence and ownership
 
-Check `result.usable()` before consuming the value. A candidate with `complete=false` retains a valid local witness without claiming exhaustive coverage. Native or contract failure clears the affected relation's candidates and records FAILED. Unsupported rules, absent input, unknown effects, unavailable adapters and conflicting symbols retain distinct outcomes.
+Check `result.usable()` before consuming the value. A candidate with `complete=false` retains a valid local witness without claiming exhaustive coverage. Backend or contract failure clears the affected relation's candidates and records FAILED. Unsupported rules, absent input, unknown effects, unavailable adapters and conflicting symbols retain distinct outcomes.
 
 For each Code `CandidateEvidence`, unwrap the observation, proof and selection, then inspect the candidate's complete set of equal-value witnesses:
 
@@ -121,16 +127,18 @@ Each witness exposes per-variable `offsetBindingSites()`; observation `instructi
 
 ## Validate this branch
 
+Synthetic tests cover the specified instruction sequences. Three BTI/PAC/AUT encodings check only the pinned SLEIGH language’s zero-effect output. They do not establish return authentication or complete architectural semantics. Runtime patches and hidden control flow in real images require separate validation.
+
 ```sh
 ./gradlew :engine:test --tests '*Code*Test' :engine:sleighTest :engine:packagedSleighTest
 ```
 
-Maintainer builds require JDK 21 for Gradle, JDK 25 to compile upstream sources with Java 17 output, JDK 17 for validation, CMake/Ninja/C++ to generate the pinned SLA, and Android build-tools 37.0.0 for R8. `:engine:prepareSleighSource` explicitly prepares the fixed clean Ghidra checkout; `-Pkse.ghidraSource=/absolute/path/to/ghidra` selects an existing checkout. The fixed official distribution is downloaded and verified as a build-only compilation reference. [backend.properties](../../engine/src/main/sleigh/backend.properties) owns identities; [sleigh-java.gradle.kts](../../engine/sleigh-java.gradle.kts) owns trimming and relocation. Consumers only need Java 17+ or Android API 31+. `javaSleighDifferentialTest` additionally builds the test-only JNI oracle on macOS arm64.
+The engine compiles the checked-in Java SLEIGH sources directly as Java 17 and packages the original validated SLA. No upstream checkout or runtime shrinking step is needed. See [build instructions](../../CONTRIBUTING.md) and [source provenance](../../engine/src/sleighRuntime/README.md). Consumers need Java 17+ or Android API 31+.
 
-The decoder reads the bounded SLA resource from memory and verifies its fixed digest. Each open owns a Java runtime, per-window context and bounded identity ledger; close releases these references before resource borrows end. No library extraction, temporary files or `System.load` occurs in production. Ghidra and Guava runtime classes are relocated into a private KSE namespace and do not add consumer dependencies.
+The decoder reads the bounded SLA resource from memory and verifies its fixed digest. Each open owns a Java runtime, per-window context and bounded identity ledger; close releases these references before resource borrows end. No library extraction, temporary files or `System.load` occurs in production. Ghidra-derived runtime sources use a private KSE namespace and depend only on the JDK.
 
 Android requires API 31+. Set SDK 37 and `ANDROID_HOME`, then run `:android:assembleRelease`. The AAR includes consumer keep rules and depends on the same-version Java engine. Production execution uses no NDK, ABI filter or `System.loadLibrary`. Default entry points still use an empty rule set.
 
-Run `verifyReleaseJavaConsumer verifyReleaseAndroidConsumer` for fresh-cache, fixed-Maven local consumers. They verify current JAR/AAR digests and never upload. To run the minified APK on owned read-only emulators from installed API31/google_apis and API35/google_apis_ps16k arm64 system images, use `verifyReleaseAndroidConsumerDevices`. The APK uses library-supplied service keep rules; the sample only retains its own callable smoke entry and shared test-framework Kotlin names. Results and current limitations are recorded in [J2](../plan/MASTER-PLAN.md).
+Use standard Maven publication and test tasks for independent consumers; see the [maintainer guide](../../CONTRIBUTING.md#local-maven-artifacts-and-independent-consumers). Run AGP’s `connectedReleaseAndroidTest` on a maintainer-prepared device; Gradle no longer creates or manages AVDs. The library supplies service keep rules; the sample retains its smoke entry and required test-framework names. Existing platform results remain in the [master plan](../plan/MASTER-PLAN.md); removed custom verification tasks are historical references only.
 
 These gates establish synthetic-vector behavior, loading and lifecycle, not real kernel or physical-device support.

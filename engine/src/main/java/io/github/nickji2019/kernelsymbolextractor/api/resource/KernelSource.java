@@ -1,3 +1,7 @@
+/*
+ * Binds a source artifact to its kind and optional BTF or address-space metadata.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
@@ -7,10 +11,10 @@ import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import java.util.Optional;
 
 /**
- * Caller-selected source route and the declarations that interpretation requires.
- * Choosing a route selects a parser; it does not assert that the bytes are valid or that they
- * describe a supported kernel. Symbol text routes require the caller to declare address space,
- * while standalone BTF routes require the caller to declare target byte order and ABI details.
+ * Caller-selected source route and the declarations that interpretation requires. Choosing a route
+ * selects a parser; it does not assert that the bytes are valid or that they describe a supported
+ * kernel. Symbol text routes require the caller to declare address space, while standalone BTF
+ * routes require the caller to declare target byte order and ABI details.
  */
 public final class KernelSource {
     private final SourceKind kind;
@@ -18,8 +22,12 @@ public final class KernelSource {
     private final BtfTarget btfTarget;
     private final AddressSpace addressSpace;
 
-    private KernelSource(SourceKind kind, ArtifactSource source, BtfTarget btfTarget,
-                         AddressSpace addressSpace) {
+    /** Creates a source descriptor with validated metadata for the source kind. */
+    private KernelSource(
+            SourceKind kind,
+            ArtifactSource source,
+            BtfTarget btfTarget,
+            AddressSpace addressSpace) {
         this.kind = ModelSupport.require(kind, "kind");
         this.source = ModelSupport.require(source, "source");
         this.btfTarget = btfTarget;
@@ -54,7 +62,8 @@ public final class KernelSource {
      * @return a route for standalone BTF
      */
     public static KernelSource rawBtf(ArtifactSource source, BtfTarget target) {
-        return new KernelSource(SourceKind.RAW_BTF, source, ModelSupport.require(target, "target"), null);
+        return new KernelSource(
+                SourceKind.RAW_BTF, source, ModelSupport.require(target, "target"), null);
     }
 
     /**
@@ -65,8 +74,8 @@ public final class KernelSource {
      * @return a route for a sysfs vmlinux BTF table
      */
     public static KernelSource sysfsBtf(ArtifactSource source, BtfTarget target) {
-        return new KernelSource(SourceKind.SYSFS_BTF_VMLINUX, source,
-                ModelSupport.require(target, "target"), null);
+        return new KernelSource(
+                SourceKind.SYSFS_BTF_VMLINUX, source, ModelSupport.require(target, "target"), null);
     }
 
     /**
@@ -82,16 +91,18 @@ public final class KernelSource {
     /**
      * Selects saved kallsyms text and declares its address coordinates.
      *
-     * @param source       text bytes to inspect
-     * @param addressSpace must be {@link AddressSpace#STATIC_VIRTUAL} or
-     *                     {@link AddressSpace#RUNTIME_VIRTUAL}; this declaration does not translate addresses
+     * @param source text bytes to inspect
+     * @param addressSpace must be {@link AddressSpace#STATIC_VIRTUAL} or {@link
+     *     AddressSpace#RUNTIME_VIRTUAL}; this declaration does not translate addresses
      * @return a route for kallsyms text in the declared address space
      * @throws ModelConstructionException if the address space is null or not virtual
      */
     public static KernelSource kallsymsText(ArtifactSource source, AddressSpace addressSpace) {
         ModelSupport.require(addressSpace, "addressSpace");
-        if (addressSpace != AddressSpace.STATIC_VIRTUAL && addressSpace != AddressSpace.RUNTIME_VIRTUAL)
-            throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "addressSpace");
+        if (addressSpace != AddressSpace.STATIC_VIRTUAL
+                && addressSpace != AddressSpace.RUNTIME_VIRTUAL)
+            throw new ModelConstructionException(
+                    ModelConstructionException.Reason.INVALID_VALUE, "addressSpace");
         return new KernelSource(SourceKind.KALLSYMS_TEXT, source, null, addressSpace);
     }
 
@@ -102,7 +113,8 @@ public final class KernelSource {
      * @return a route whose symbols use runtime virtual addresses
      */
     public static KernelSource procKallsyms(ArtifactSource source) {
-        return new KernelSource(SourceKind.PROC_KALLSYMS, source, null, AddressSpace.RUNTIME_VIRTUAL);
+        return new KernelSource(
+                SourceKind.PROC_KALLSYMS, source, null, AddressSpace.RUNTIME_VIRTUAL);
     }
 
     /**
@@ -156,7 +168,8 @@ public final class KernelSource {
     }
 
     /**
-     * Selects saved {@code /proc/iomem} range text without assigning load-address semantics to its labels.
+     * Selects saved {@code /proc/iomem} range text without assigning load-address semantics to its
+     * labels.
      *
      * @param source range text bytes to inspect
      * @return a route for iomem range text
@@ -166,6 +179,8 @@ public final class KernelSource {
     }
 
     /**
+     * Identifies the input format family selected by the caller.
+     *
      * @return the explicitly selected source family
      */
     public SourceKind kind() {
@@ -173,6 +188,8 @@ public final class KernelSource {
     }
 
     /**
+     * Exposes the bytes supplied for this input.
+     *
      * @return the caller-provided byte source, which must provide stable read leases
      */
     public ArtifactSource source() {
@@ -180,6 +197,8 @@ public final class KernelSource {
     }
 
     /**
+     * Identifies the target supplied for a standalone BTF table.
+     *
      * @return a BTF target only for standalone BTF sources
      */
     public Optional<BtfTarget> btfTarget() {
@@ -187,10 +206,11 @@ public final class KernelSource {
     }
 
     /**
+     * Identifies the address space assigned to text symbols.
+     *
      * @return the declared coordinates for symbol text sources
      */
     public Optional<AddressSpace> addressSpace() {
         return Optional.ofNullable(addressSpace);
     }
-
 }

@@ -1,3 +1,7 @@
+/*
+ * Tests kernel input factories' source identity, semantics, and validation rules.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
@@ -7,19 +11,27 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/** Checks construction and validation behavior for kernel inputs. */
 final class KernelInputTest {
-    private final ArtifactSource source = () -> {
-        throw new AssertionError("not opened");
-    };
+    private final ArtifactSource source =
+            () -> {
+                throw new AssertionError("not opened");
+            };
 
+    /** Verifies factories retain the caller's source object and declared input semantics. */
     @Test
     void factoriesRetainCallerSourceIdentityAndDeclaredSemantics() {
         var target = BtfTarget.AARCH64_LE;
         var offset = UInt64.fromBits(0x1234);
         assertSame(source, KernelInput.androidBoot(source, target, offset).source());
-        assertEquals(target, ((KernelInput.AndroidBoot) KernelInput.androidBoot(source, target, offset)).target());
-        assertEquals(offset, ((KernelInput.AndroidBoot) KernelInput.androidBoot(source, target, offset))
-                .textImageOffset());
+        assertEquals(
+                target,
+                ((KernelInput.AndroidBoot) KernelInput.androidBoot(source, target, offset))
+                        .target());
+        assertEquals(
+                offset,
+                ((KernelInput.AndroidBoot) KernelInput.androidBoot(source, target, offset))
+                        .textImageOffset());
         assertSame(source, KernelInput.arm64Image(source, target).source());
         assertSame(source, KernelInput.vmlinux(source, target).source());
         assertSame(source, KernelInput.rawBtf(source, target).source());
@@ -29,12 +41,15 @@ final class KernelInputTest {
         assertSame(source, KernelInput.procKallsyms(source).source());
     }
 
+    /** Verifies required factory arguments and kallsyms address-space constraints are enforced. */
     @Test
     void requiredArgumentsAndKallsymsSpaceAreValidated() {
         assertThrows(ModelConstructionException.class, () -> KernelInput.systemMap(null));
-        assertThrows(ModelConstructionException.class, () ->
-                KernelInput.androidBoot(source, BtfTarget.AARCH64_LE, null));
-        assertThrows(ModelConstructionException.class, () ->
-                KernelInput.kallsymsText(source, AddressSpace.TEXT_RELATIVE));
+        assertThrows(
+                ModelConstructionException.class,
+                () -> KernelInput.androidBoot(source, BtfTarget.AARCH64_LE, null));
+        assertThrows(
+                ModelConstructionException.class,
+                () -> KernelInput.kallsymsText(source, AddressSpace.TEXT_RELATIVE));
     }
 }

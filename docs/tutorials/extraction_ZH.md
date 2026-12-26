@@ -4,13 +4,26 @@
 
 [文档首页](../README_ZH.md) · [安装 KSE](../guides/installation_ZH.md) · [API 入口](../reference/api_ZH.md)
 
-在仓库根目录使用 JDK 21 运行此命令。它使用 Maven Central 上的 `0.1.0` 版本和[随附的合成文件](../../samples/first-symbol/shared)。这些文件很小，可以读入内存。无需设备。
+在仓库根目录使用 JDK 21 运行此命令。它使用 Maven Central 上的 `1.0.0` 版本和[随附的合成文件](../../samples/first-symbol/shared)。这些文件很小，可以读入内存。无需设备。
 
 ```sh
 ./gradlew -q -p samples/first-symbol/java run --args=all
 ```
 
-[符号](#符号) · [BTF](#btf-类型) · [启动镜像](#启动镜像) ·
+这条命令依次运行六种提取能力，最后演示流式扫描。可以用下表核对部分输出。
+
+| 能力 | 预期输出 |
+|---|---|
+| Symbol | `example_start = 0x1020` |
+| BTF | `sizeof(sample) = 8` |
+| Code | `sample_answer.returns_42 = true` |
+| StaticData | `sample_default.counter = 90` |
+| DeviceTree | `model = Example Board` |
+| PhysicalLayout | `DemoPool = 0x2000 size 0x100` |
+
+启动镜像和物理布局示例还会有意查询输入中缺失的信息，因此部分行会显示 `NO_CANDIDATE`。
+
+[符号](#符号) · [BTF](#btf-类型) · [Code](#code) · [启动镜像](#启动镜像) ·
 [初始化数据](#初始化数据) · [设备树](#设备树) ·
 [物理布局](#物理布局) · [流式扫描](#流式扫描)
 
@@ -52,6 +65,7 @@ public class TryExamples {
         var board = FileSource.file(Path.of("shared/board.dtb"));
         Examples.symbols(map, "example_start", UInt64.fromBits(0x1010));
         Examples.types(types, BtfTarget.AARCH64_LE, "sample", "counter", "Mode", "ACTIVE");
+        Examples.code();
         Examples.boot(boot, "sample_default", "sample");
         Examples.initialized(boot, objects, "sample_default", "sample", UInt64.fromBits(0));
         Examples.tree(board, "/memory@1000", "model");
@@ -175,6 +189,39 @@ Mode.ACTIVE = 7
 ```
 
 对于保存的 sysfs 表，使用 `KernelSource.sysfsBtf(input, target)`。对于 ELF vmlinux，使用 `KernelSource.elfVmlinux(input)`。
+
+## Code
+
+`Examples.code()` 回答一个布尔问题：合成函数 `sample_answer` 的所有正常返回路径都返回 42 吗？
+
+示例在内存中构造一个 512 字节的 ARM64 Image 和一份符号表。函数只有两条指令。规则描述预期的返回值，查询通过相同的键取得答案。使用配置了规则的提取器调用 `extract`，默认入口没有规则。
+
+```java
+public static void code() {
+    // A synthetic ARM64 Image with one function at byte 256.
+    var image = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
+    image.putLong(16, image.capacity());
+    image.putInt(56, 0x644d5241); // ARM64 Image magic
+    image.putInt(256, 0x52800540); // mov w0, #42
+    image.putInt(260, 0xd65f03c0); // ret
+    var symbols = "0000000000001000 T _text\n0000000000001100 T sample_answer\n";
+    var sources = List.of(
+            KernelSource.arm64Image(FirstSymbol.snapshot(image.array())),
+            KernelSource.systemMap(FirstSymbol.snapshot(symbols.getBytes(StandardCharsets.US_ASCII))));
+
+    var query = FactQuery.codePredicate("sample_answer.returns_42");
+    var rule = CodeRules.codePredicate(query.key(), CodePatterns.returnsAll(
+            CodePatterns.scope("sample_answer"), CodePatterns.argument(0), CodePatterns.u32(42)));
+    var extractor = KernelExtractors.withCodeRules(new CodeRuleSet(List.of(rule)));
+    var result = extractor.extract(sources, query).result(query);
+    answer(query.key(), result).ifPresent(flag ->
+            System.out.println(query.key() + " = " + flag.value()));
+}
+```
+
+输出为 `sample_answer.returns_42 = true`。把示例函数中的 `0x52800540` 换成 `0x52800560`，让它返回 43，保留原规则，结果就会变成 `false`。这两种结果都有明确的布尔值。若没有可用候选，`answer` 会打印原因。
+
+参见[读取 Code 报告](../guides/code-provider_ZH.md#read)和[编写规则](../guides/code-rules_ZH.md)。
 
 ## 启动镜像
 

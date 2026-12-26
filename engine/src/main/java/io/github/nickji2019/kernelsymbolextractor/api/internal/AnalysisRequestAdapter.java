@@ -1,3 +1,7 @@
+/*
+ * Adapts typed analysis requests to the legacy extraction request model.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
 import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
@@ -9,27 +13,30 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 
-/**
- * Temporary conversion into the current provider request during migration.
- */
+/** Temporary conversion into the current provider request during migration. */
 public final class AnalysisRequestAdapter {
-    private AnalysisRequestAdapter() {
-    }
+    /** Prevents construction of the static request adapter. */
+    private AnalysisRequestAdapter() {}
 
+    /** Converts a typed analysis request into its legacy request set. */
     public static ExtractionRequestSet toLegacy(AnalysisRequest request) {
         return convert(request, false, null);
     }
 
+    /** Converts a typed request into legacy form while honoring thread interruption. */
     public static ExtractionRequestSet toLegacyInterruptibly(AnalysisRequest request) {
         return convert(request, true, null);
     }
 
-    static ExtractionRequestSet toLegacyInterruptibly(AnalysisRequest request, Runnable checkpoint) {
+    /** Converts a typed request with an explicit cancellation checkpoint. */
+    static ExtractionRequestSet toLegacyInterruptibly(
+            AnalysisRequest request, Runnable checkpoint) {
         return convert(request, true, checkpoint);
     }
 
-    private static ExtractionRequestSet convert(AnalysisRequest request, boolean interruptibly,
-                                                Runnable checkpoint) {
+    /** Maps every typed query to its legacy request and checks cancellation when requested. */
+    private static ExtractionRequestSet convert(
+            AnalysisRequest request, boolean interruptibly, Runnable checkpoint) {
         if (request == null) return null;
         checkInterrupted(interruptibly);
         ArrayList<FactRequirement> facts = new ArrayList<>();
@@ -58,19 +65,32 @@ public final class AnalysisRequestAdapter {
                 verification = value.verification();
             } else if (query instanceof FactQuery.SymbolLookup symbol) {
                 type = new FactValueType.AddressType(symbol.addressSpace());
-                probe = new ProbeSpec.SymbolAddress(symbol.symbolName(), symbol.addressSpace(), symbol.filter());
+                probe =
+                        new ProbeSpec.SymbolAddress(
+                                symbol.symbolName(), symbol.addressSpace(), symbol.filter());
                 verification = symbol.verification();
             } else if (query instanceof FactQuery.SymbolNeighbor neighbor) {
                 type = new FactValueType.SymbolNeighborType();
-                probe = new ProbeSpec.SymbolNeighbor(neighbor.target(), neighbor.addressSpace(),
-                        neighbor.direction(), neighbor.filter());
+                probe =
+                        new ProbeSpec.SymbolNeighbor(
+                                neighbor.target(),
+                                neighbor.addressSpace(),
+                                neighbor.direction(),
+                                neighbor.filter());
                 verification = neighbor.verification();
             } else if (query instanceof FactQuery.InitializedObject object) {
                 type = new FactValueType.InitializedObjectType();
                 probe = new ProbeSpec.InitializedObject(object.symbolName(), object.typeName());
                 verification = object.verification();
             } else throw new IllegalStateException("Unknown fact query");
-            facts.add(new FactRequirement(legacyHandle(queryIndex), type, true, List.of(probe), List.of(), verification));
+            facts.add(
+                    new FactRequirement(
+                            legacyHandle(queryIndex),
+                            type,
+                            true,
+                            List.of(probe),
+                            List.of(),
+                            verification));
         }
         ExtractionRequestSet converted = new ExtractionRequestSet(facts);
         checkInterrupted(interruptibly);
@@ -85,12 +105,14 @@ public final class AnalysisRequestAdapter {
         return "kse.internal.query." + queryIndex;
     }
 
+    /** Returns the stable legacy request handle associated with a typed query. */
     public static String legacyHandle(AnalysisRequest request, FactQuery<?> query) {
         for (int index = 0; index < request.queries().size(); index++)
             if (request.queries().get(index).equals(query)) return legacyHandle(index);
         throw new IllegalArgumentException("query is not part of request");
     }
 
+    /** Throws cancellation when interruptible conversion observes a thread interrupt. */
     private static void checkInterrupted(boolean interruptibly) {
         if (interruptibly && Thread.currentThread().isInterrupted())
             throw new CancellationException("request conversion cancelled");

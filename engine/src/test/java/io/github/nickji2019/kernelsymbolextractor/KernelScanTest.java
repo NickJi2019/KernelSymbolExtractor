@@ -1,3 +1,8 @@
+/*
+ * Exercises streaming kernel scans and verifies record ordering, failure classification, and
+ * tentative candidate handling.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor;
 
 import io.github.nickji2019.kernelsymbolextractor.api.*;
@@ -16,48 +21,72 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/** Tests the streaming scan facade and its record protocol behavior. */
 final class KernelScanTest {
     private static final StableCode TEST = new StableCode("source.test");
-    private static final FactQuery.MemberOffset QUERY = FactQuery.memberOffset("cred",
-            List.of("usage"), new VerificationPolicy.RequireIndependentFamilies(1));
-    private static final EvidenceMethod METHOD = new EvidenceMethod(ProviderKind.BTF,
-            EvidenceFamily.TYPE_INFO, new StableCode("btf.member_offset"),
-            java.util.Set.of(FactKind.MEMBER_OFFSET));
+    private static final FactQuery.MemberOffset QUERY =
+            FactQuery.memberOffset(
+                    "cred", List.of("usage"), new VerificationPolicy.RequireIndependentFamilies(1));
+    private static final EvidenceMethod METHOD =
+            new EvidenceMethod(
+                    ProviderKind.BTF,
+                    EvidenceFamily.TYPE_INFO,
+                    new StableCode("btf.member_offset"),
+                    java.util.Set.of(FactKind.MEMBER_OFFSET));
 
+    /** Creates a request for the test fact used by the scan scenarios. */
     private static AnalysisRequest request() {
         return AnalysisRequest.of(QUERY);
     }
 
+    /** Builds the provider call used to exercise scan orchestration. */
     private static ProviderCall<String> call() {
-        return new ProviderCall<>(new KernelEvidenceProvider<>() {
-            @Override
-            public ProviderKind kind() {
-                return ProviderKind.BTF;
-            }
+        return new ProviderCall<>(
+                new KernelEvidenceProvider<>() {
+                    /** Identifies the synthetic provider used in this scenario. */
+                    @Override
+                    public ProviderKind kind() {
+                        return ProviderKind.BTF;
+                    }
 
-            @Override
-            public boolean supports(FactQuery<?> query, String input) {
-                return QUERY.equals(query) && "test".equals(input);
-            }
+                    /** Accepts the test query for the synthetic string input. */
+                    @Override
+                    public boolean supports(FactQuery<?> query, String input) {
+                        return QUERY.equals(query) && "test".equals(input);
+                    }
 
-            @Override
-            public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
-                ExtractorBuildIdentity producer = BuildIdentityProvider.INSTANCE.current(
-                        KernelScanTest.class.getClassLoader());
-                ProviderFactReport report = EngineFactReportFixtures.report(request, producer,
-                        ProviderKind.BTF, SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
-                        query -> QUERY.equals(query)
-                                ? new FactValue.OffsetValue(UInt64.fromBits(4), OffsetBase.STRUCT_MEMBER)
-                                : null);
-                return new ExtractionOutcome.Completed<>(report);
-            }
-        }, "test");
+                    /** Returns the synthetic fact report for the requested query. */
+                    @Override
+                    public ExtractionOutcome<ProviderFactReport> extract(
+                            AnalysisRequest request, String input) {
+                        ExtractorBuildIdentity producer =
+                                BuildIdentityProvider.INSTANCE.current(
+                                        KernelScanTest.class.getClassLoader());
+                        ProviderFactReport report =
+                                EngineFactReportFixtures.report(
+                                        request,
+                                        producer,
+                                        ProviderKind.BTF,
+                                        SourceKind.RAW_BTF,
+                                        DetectedFormat.RAW_BTF,
+                                        query ->
+                                                QUERY.equals(query)
+                                                        ? new FactValue.OffsetValue(
+                                                                UInt64.fromBits(4),
+                                                                OffsetBase.STRUCT_MEMBER)
+                                                        : null);
+                        return new ExtractionOutcome.Completed<>(report);
+                    }
+                },
+                "test");
     }
 
+    /** Verifies that a candidate is emitted before its source and fact terminal records. */
     @Test
     void emitsCandidateBeforeSourceTerminalAndFactTerminal() {
         ArrayList<KernelRecord> records = new ArrayList<>();
-        ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scan(request(), call(), records::add);
+        ExtractionOutcome<AnalysisSummary> outcome =
+                KernelExtractors.scan(request(), call(), records::add);
         AnalysisSummary summary = ((ExtractionOutcome.Completed<AnalysisSummary>) outcome).report();
         assertInstanceOf(KernelRecord.ProviderBegin.class, records.get(0));
         assertInstanceOf(KernelRecord.SourceBegin.class, records.get(1));
@@ -68,11 +97,16 @@ final class KernelScanTest {
         assertEquals(records.size(), summary.emittedRecordCount());
     }
 
+    /** Verifies that a sink exception produces a failed outcome without a summary. */
     @Test
     void sinkExceptionReturnsFailureWithoutSummary() {
-        ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scan(request(), call(), record -> {
-            throw new IllegalStateException("sink failed");
-        });
+        ExtractionOutcome<AnalysisSummary> outcome =
+                KernelExtractors.scan(
+                        request(),
+                        call(),
+                        record -> {
+                            throw new IllegalStateException("sink failed");
+                        });
         assertInstanceOf(ExtractionOutcome.Failed.class, outcome);
         ExtractionOutcome.Failed<AnalysisSummary> failed =
                 (ExtractionOutcome.Failed<AnalysisSummary>) outcome;
@@ -80,162 +114,240 @@ final class KernelScanTest {
         assertEquals("scan.sink_failed", failed.failure().detailCode().value());
     }
 
+    /**
+     * Checks that a generic protocol failure retains the legacy provider outcome classification.
+     */
     @Test
     void genericProtocolFailureKeepsLegacyProviderOutcome() throws Exception {
-        KernelStreamingProvider<String> invalidProtocol = new KernelStreamingProvider<>() {
-            @Override
-            public ProviderKind kind() {
-                return ProviderKind.BTF;
-            }
+        KernelStreamingProvider<String> invalidProtocol =
+                new KernelStreamingProvider<>() {
+                    /** Identifies the deliberately failing provider. */
+                    @Override
+                    public ProviderKind kind() {
+                        return ProviderKind.BTF;
+                    }
 
-            @Override
-            public boolean supports(FactQuery<?> query, String input) {
-                return true;
-            }
+                    /** Reports support for the test query so the provider is invoked. */
+                    @Override
+                    public boolean supports(FactQuery<?> query, String input) {
+                        return true;
+                    }
 
-            @Override
-            public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
-                throw new AssertionError("streaming path expected");
-            }
+                    /** Returns a provider report used to exercise protocol failure handling. */
+                    @Override
+                    public ExtractionOutcome<ProviderFactReport> extract(
+                            AnalysisRequest request, String input) {
+                        throw new AssertionError("streaming path expected");
+                    }
 
-            @Override
-            public ExtractionOutcome<AnalysisSummary> scan(
-                    AnalysisRequest request, String input, KernelRecordSink sink) {
-                try {
-                    sink.accept(new KernelRecord.ProviderEnd(0, ProviderTerminalState.COMPLETED, TEST));
-                } catch (Exception ignored) {
-                    return new ExtractionOutcome.Failed<>(FailureStage.COORDINATION,
-                            new ExtractionFailure(new StableCode("scan.failed"),
-                                    new StableCode("scan.sink_failed")));
-                }
-                throw new AssertionError("invalid protocol record was accepted");
-            }
-        };
-        ExtractionOutcome.Failed<AnalysisSummary> protocolFailure = assertInstanceOf(
-                ExtractionOutcome.Failed.class, KernelExtractors.scan(request(),
-                        new ProviderCall<>(invalidProtocol, "input"), record -> {
-                        }));
+                    /** Runs the custom scan path that emits the protocol failure. */
+                    @Override
+                    public ExtractionOutcome<AnalysisSummary> scan(
+                            AnalysisRequest request, String input, KernelRecordSink sink) {
+                        try {
+                            sink.accept(
+                                    new KernelRecord.ProviderEnd(
+                                            0, ProviderTerminalState.COMPLETED, TEST));
+                        } catch (Exception ignored) {
+                            return new ExtractionOutcome.Failed<>(
+                                    FailureStage.COORDINATION,
+                                    new ExtractionFailure(
+                                            new StableCode("scan.failed"),
+                                            new StableCode("scan.sink_failed")));
+                        }
+                        throw new AssertionError("invalid protocol record was accepted");
+                    }
+                };
+        ExtractionOutcome.Failed<AnalysisSummary> protocolFailure =
+                assertInstanceOf(
+                        ExtractionOutcome.Failed.class,
+                        KernelExtractors.scan(
+                                request(),
+                                new ProviderCall<>(invalidProtocol, "input"),
+                                record -> {}));
         assertEquals(FailureStage.COORDINATION, protocolFailure.stage());
         assertEquals("scan.sink_failed", protocolFailure.failure().detailCode().value());
 
         IllegalStateException sinkException = new IllegalStateException("caller sink failure");
-        RecordProtocolSink protocol = new RecordProtocolSink(record -> {
-            throw sinkException;
-        });
-        assertSame(sinkException, assertThrows(IllegalStateException.class,
-                () -> protocol.accept(new KernelRecord.ProviderBegin(0, ProviderKind.SYMBOL))));
+        RecordProtocolSink protocol =
+                new RecordProtocolSink(
+                        record -> {
+                            throw sinkException;
+                        });
+        assertSame(
+                sinkException,
+                assertThrows(
+                        IllegalStateException.class,
+                        () ->
+                                protocol.accept(
+                                        new KernelRecord.ProviderBegin(0, ProviderKind.SYMBOL))));
         assertFalse(protocol.protocolRejected());
         assertTrue(protocol.downstreamFailed());
     }
 
+    /** Checks protocol ownership and sink failure classification for a prepared symbol scan. */
     @Test
     void preparedSymbolScanOwnsProtocolAndSinkFailureClassification() throws Exception {
-        byte[] bytes = "1000 T _text\n1200 D init_task\n"
-                .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override
-            public long size() {
-                return bytes.length;
-            }
+        byte[] bytes =
+                "1000 T _text\n1200 D init_task\n"
+                        .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        ArtifactSource source =
+                () ->
+                        new ArtifactSource.ReadLease() {
+                            /** Returns the byte length of the synthetic source. */
+                            @Override
+                            public long size() {
+                                return bytes.length;
+                            }
 
-            @Override
-            public ByteChunk readFully(long offset, int length) {
-                return ByteChunk.copyOf(java.nio.ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
-                        .slice().asReadOnlyBuffer());
-            }
+                            /** Reads the requested byte range from the synthetic source. */
+                            @Override
+                            public ByteChunk readFully(long offset, int length) {
+                                return ByteChunk.copyOf(
+                                        java.nio.ByteBuffer.wrap(
+                                                        bytes, Math.toIntExact(offset), length)
+                                                .slice()
+                                                .asReadOnlyBuffer());
+                            }
 
-            @Override
-            public void close() {
-            }
-        };
-        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.systemMap(source)));
+                            /** No cleanup is required for this in-memory fixture. */
+                            @Override
+                            public void close() {}
+                        };
+        PreparationOutcome.Ready ready =
+                assertInstanceOf(
+                        PreparationOutcome.Ready.class,
+                        KernelResources.prepare(KernelSource.systemMap(source)));
         try (PreparedResources owner = ready.resources()) {
             SymbolText text = assertInstanceOf(SymbolText.class, owner.resources().get(0));
-            SymbolSelection selection = new SymbolSelection.ExactName("init_task", SymbolFilter.any());
+            SymbolSelection selection =
+                    new SymbolSelection.ExactName("init_task", SymbolFilter.any());
 
-            ExtractionOutcome.Failed<AnalysisSummary> malformed = assertInstanceOf(ExtractionOutcome.Failed.class,
-                    KernelScan.scanSymbolsForTest(text, selection, record -> {
-                            },
-                            (resource, chosen, checked, borrow) -> {
-                                try {
-                                    checked.accept(new KernelRecord.ProviderEnd(0,
-                                            ProviderTerminalState.COMPLETED, TEST));
-                                } catch (Exception rejected) {
-                                    return new ExtractionOutcome.Failed<>(FailureStage.COORDINATION,
-                                            new ExtractionFailure(new StableCode("scan.failed"),
-                                                    new StableCode("scan.provider_failed")));
-                                }
-                                throw new AssertionError("validator accepted out-of-order record");
-                            }));
+            ExtractionOutcome.Failed<AnalysisSummary> malformed =
+                    assertInstanceOf(
+                            ExtractionOutcome.Failed.class,
+                            KernelScan.scanSymbolsForTest(
+                                    text,
+                                    selection,
+                                    record -> {},
+                                    (resource, chosen, checked, borrow) -> {
+                                        try {
+                                            checked.accept(
+                                                    new KernelRecord.ProviderEnd(
+                                                            0,
+                                                            ProviderTerminalState.COMPLETED,
+                                                            TEST));
+                                        } catch (Exception rejected) {
+                                            return new ExtractionOutcome.Failed<>(
+                                                    FailureStage.COORDINATION,
+                                                    new ExtractionFailure(
+                                                            new StableCode("scan.failed"),
+                                                            new StableCode(
+                                                                    "scan.provider_failed")));
+                                        }
+                                        throw new AssertionError(
+                                                "validator accepted out-of-order record");
+                                    }));
             assertEquals(FailureStage.RECONCILIATION, malformed.stage());
             assertEquals("scan.record_contract", malformed.failure().detailCode().value());
 
-            ExtractionOutcome.Failed<AnalysisSummary> mismatchedSummary = assertInstanceOf(
-                    ExtractionOutcome.Failed.class, KernelScan.scanSymbolsForTest(text, selection, record -> {
-                            },
-                            (resource, chosen, checked, borrow) -> new ExtractionOutcome.Completed<>(
-                                    new AnalysisSummary(BuildIdentityProvider.INSTANCE.current(
-                                            KernelScanTest.class.getClassLoader()), List.of(), Map.of(), 0L, false))));
+            ExtractionOutcome.Failed<AnalysisSummary> mismatchedSummary =
+                    assertInstanceOf(
+                            ExtractionOutcome.Failed.class,
+                            KernelScan.scanSymbolsForTest(
+                                    text,
+                                    selection,
+                                    record -> {},
+                                    (resource, chosen, checked, borrow) ->
+                                            new ExtractionOutcome.Completed<>(
+                                                    new AnalysisSummary(
+                                                            BuildIdentityProvider.INSTANCE.current(
+                                                                    KernelScanTest.class
+                                                                            .getClassLoader()),
+                                                            List.of(),
+                                                            Map.of(),
+                                                            0L,
+                                                            false))));
             assertEquals(FailureStage.RECONCILIATION, mismatchedSummary.stage());
             assertEquals("scan.record_contract", mismatchedSummary.failure().detailCode().value());
 
             IllegalStateException callerFailure = new IllegalStateException("sink failed");
-            ExtractionOutcome.Failed<AnalysisSummary> sinkFailed = assertInstanceOf(
-                    ExtractionOutcome.Failed.class, KernelScan.scanSymbolsForTest(text, selection,
-                            record -> {
-                                throw callerFailure;
-                            },
-                            (resource, chosen, checked, borrow) -> {
-                                try {
-                                    checked.accept(new KernelRecord.ProviderBegin(0, ProviderKind.SYMBOL));
-                                } catch (Exception failure) {
-                                    throw new IllegalStateException(failure);
-                                }
-                                throw new AssertionError("caller sink did not fail");
-                            }));
+            ExtractionOutcome.Failed<AnalysisSummary> sinkFailed =
+                    assertInstanceOf(
+                            ExtractionOutcome.Failed.class,
+                            KernelScan.scanSymbolsForTest(
+                                    text,
+                                    selection,
+                                    record -> {
+                                        throw callerFailure;
+                                    },
+                                    (resource, chosen, checked, borrow) -> {
+                                        try {
+                                            checked.accept(
+                                                    new KernelRecord.ProviderBegin(
+                                                            0, ProviderKind.SYMBOL));
+                                        } catch (Exception failure) {
+                                            throw new IllegalStateException(failure);
+                                        }
+                                        throw new AssertionError("caller sink did not fail");
+                                    }));
             assertEquals(FailureStage.COORDINATION, sinkFailed.stage());
             assertEquals("scan.sink_failed", sinkFailed.failure().detailCode().value());
         }
     }
 
+    /** Verifies allocation failure before borrowing leaves the prepared owner unacquired. */
     @Test
     void preparedSymbolAllocationFailureBeforeBorrowDoesNotAcquireOwner() throws Exception {
-        byte[] bytes = "1000 T _text\n1200 D init_task\n"
-                .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        java.util.concurrent.atomic.AtomicInteger opens = new java.util.concurrent.atomic.AtomicInteger();
-        java.util.concurrent.atomic.AtomicInteger closes = new java.util.concurrent.atomic.AtomicInteger();
-        ArtifactSource source = () -> {
-            opens.incrementAndGet();
-            return new ArtifactSource.ReadLease() {
-                @Override
-                public long size() {
-                    return bytes.length;
-                }
+        byte[] bytes =
+                "1000 T _text\n1200 D init_task\n"
+                        .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        java.util.concurrent.atomic.AtomicInteger opens =
+                new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger closes =
+                new java.util.concurrent.atomic.AtomicInteger();
+        ArtifactSource source =
+                () -> {
+                    opens.incrementAndGet();
+                    return new ArtifactSource.ReadLease() {
+                        /** Returns the synthetic source length without opening it. */
+                        @Override
+                        public long size() {
+                            return bytes.length;
+                        }
 
-                @Override
-                public ByteChunk readFully(long offset, int length) {
-                    return ByteChunk.copyOf(java.nio.ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
-                            .slice().asReadOnlyBuffer());
-                }
+                        /** Reads bytes while tracking whether the source was borrowed. */
+                        @Override
+                        public ByteChunk readFully(long offset, int length) {
+                            return ByteChunk.copyOf(
+                                    java.nio.ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
+                                            .slice()
+                                            .asReadOnlyBuffer());
+                        }
 
-                @Override
-                public void close() {
-                    closes.incrementAndGet();
-                }
-            };
-        };
-        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.systemMap(source)));
+                        /** Closes the source and records ownership activity. */
+                        @Override
+                        public void close() {
+                            closes.incrementAndGet();
+                        }
+                    };
+                };
+        PreparationOutcome.Ready ready =
+                assertInstanceOf(
+                        PreparationOutcome.Ready.class,
+                        KernelResources.prepare(KernelSource.systemMap(source)));
         PreparedResources owner = ready.resources();
         SymbolText text = assertInstanceOf(SymbolText.class, owner.resources().get(0));
-        ExtractionOutcome.Failed<AnalysisSummary> failed = assertInstanceOf(ExtractionOutcome.Failed.class,
-                KernelScan.scanSymbolsForTest(text,
-                        new SymbolSelection.ExactName("init_task", SymbolFilter.any()), record -> {
-                        },
-                        () -> {
-                            throw new OutOfMemoryError("before owner admission");
-                        }));
+        ExtractionOutcome.Failed<AnalysisSummary> failed =
+                assertInstanceOf(
+                        ExtractionOutcome.Failed.class,
+                        KernelScan.scanSymbolsForTest(
+                                text,
+                                new SymbolSelection.ExactName("init_task", SymbolFilter.any()),
+                                record -> {},
+                                () -> {
+                                    throw new OutOfMemoryError("before owner admission");
+                                }));
         assertEquals(FailureStage.RESOURCE, failed.stage());
         assertEquals("resource.allocation_failed", failed.failure().detailCode().value());
         owner.close();
@@ -243,55 +355,95 @@ final class KernelScanTest {
         assertEquals(1, closes.get(), "failure before admission must leave no borrower token");
     }
 
+    /** Verifies a later streaming failure invalidates an earlier tentative candidate. */
     @Test
     void streamingFailureInvalidatesEarlierTentativeCandidate() {
-        KernelStreamingProvider<String> provider = new KernelStreamingProvider<>() {
-            @Override
-            public ProviderKind kind() {
-                return ProviderKind.BTF;
-            }
+        KernelStreamingProvider<String> provider =
+                new KernelStreamingProvider<>() {
+                    /** Identifies the provider that emits a tentative candidate before failing. */
+                    @Override
+                    public ProviderKind kind() {
+                        return ProviderKind.BTF;
+                    }
 
-            @Override
-            public boolean supports(FactQuery<?> query, String input) {
-                return QUERY.equals(query) && "input".equals(input);
-            }
+                    /** Supports the test query for the streaming failure case. */
+                    @Override
+                    public boolean supports(FactQuery<?> query, String input) {
+                        return QUERY.equals(query) && "input".equals(input);
+                    }
 
-            @Override
-            public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
-                throw new AssertionError("streaming path must not call extract");
-            }
+                    /** Produces the candidate report used by the scan test. */
+                    @Override
+                    public ExtractionOutcome<ProviderFactReport> extract(
+                            AnalysisRequest request, String input) {
+                        throw new AssertionError("streaming path must not call extract");
+                    }
 
-            @Override
-            public ExtractionOutcome<AnalysisSummary> scan(
-                    AnalysisRequest request, String input, KernelRecordSink sink) {
-                try {
-                    KernelRecord.SourceRef source = new KernelRecord.SourceRef(0, 0);
-                    KernelRecord.CandidateRef ref = new KernelRecord.CandidateRef(source, 0, 0, 0);
-                    sink.accept(new KernelRecord.ProviderBegin(0, kind()));
-                    sink.accept(new KernelRecord.SourceBegin(source, SourceKind.RAW_BTF));
-                    sink.accept(new KernelRecord.FactCandidate(QUERY, METHOD, ref,
-                            new FactValue.OffsetValue(UInt64.fromBits(4), OffsetBase.STRUCT_MEMBER),
-                            new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(8), UInt64.fromBits(12))));
-                    sink.accept(new KernelRecord.SourceProbeState(QUERY, METHOD, source, 0, 0,
-                            KernelRecord.SourceProbeState.State.FAILED, new StableCode("btf.malformed")));
-                    sink.accept(new KernelRecord.SourceEnd(source, DetectedFormat.RAW_BTF,
-                            SourceState.BTF_CORRUPT, UInt64.fromBits(64), List.of(), TEST));
-                    sink.accept(new KernelRecord.ProviderEnd(0, ProviderTerminalState.FAILED, TEST));
-                    sink.accept(new KernelRecord.FactEnd.Failed(0, QUERY));
-                    return new ExtractionOutcome.Completed<>(new AnalysisSummary(
-                            BuildIdentityProvider.INSTANCE.current(KernelScanTest.class.getClassLoader()),
-                            List.of(new ProviderSummary(kind(), ProviderTerminalState.FAILED, TEST)),
-                            Map.of(SourceState.BTF_CORRUPT, 1L), 7L, false));
-                } catch (Exception error) {
-                    return new ExtractionOutcome.Failed<>(FailureStage.COORDINATION,
-                            new ExtractionFailure(new StableCode("scan.failed"),
-                                    new StableCode("scan.sink_failed")));
-                }
-            }
-        };
+                    /** Streams a candidate followed by a failure terminal to test invalidation. */
+                    @Override
+                    public ExtractionOutcome<AnalysisSummary> scan(
+                            AnalysisRequest request, String input, KernelRecordSink sink) {
+                        try {
+                            KernelRecord.SourceRef source = new KernelRecord.SourceRef(0, 0);
+                            KernelRecord.CandidateRef ref =
+                                    new KernelRecord.CandidateRef(source, 0, 0, 0);
+                            sink.accept(new KernelRecord.ProviderBegin(0, kind()));
+                            sink.accept(new KernelRecord.SourceBegin(source, SourceKind.RAW_BTF));
+                            sink.accept(
+                                    new KernelRecord.FactCandidate(
+                                            QUERY,
+                                            METHOD,
+                                            ref,
+                                            new FactValue.OffsetValue(
+                                                    UInt64.fromBits(4), OffsetBase.STRUCT_MEMBER),
+                                            new EvidenceLocation.ArtifactByteRange(
+                                                    UInt64.fromBits(8), UInt64.fromBits(12))));
+                            sink.accept(
+                                    new KernelRecord.SourceProbeState(
+                                            QUERY,
+                                            METHOD,
+                                            source,
+                                            0,
+                                            0,
+                                            KernelRecord.SourceProbeState.State.FAILED,
+                                            new StableCode("btf.malformed")));
+                            sink.accept(
+                                    new KernelRecord.SourceEnd(
+                                            source,
+                                            DetectedFormat.RAW_BTF,
+                                            SourceState.BTF_CORRUPT,
+                                            UInt64.fromBits(64),
+                                            List.of(),
+                                            TEST));
+                            sink.accept(
+                                    new KernelRecord.ProviderEnd(
+                                            0, ProviderTerminalState.FAILED, TEST));
+                            sink.accept(new KernelRecord.FactEnd.Failed(0, QUERY));
+                            return new ExtractionOutcome.Completed<>(
+                                    new AnalysisSummary(
+                                            BuildIdentityProvider.INSTANCE.current(
+                                                    KernelScanTest.class.getClassLoader()),
+                                            List.of(
+                                                    new ProviderSummary(
+                                                            kind(),
+                                                            ProviderTerminalState.FAILED,
+                                                            TEST)),
+                                            Map.of(SourceState.BTF_CORRUPT, 1L),
+                                            7L,
+                                            false));
+                        } catch (Exception error) {
+                            return new ExtractionOutcome.Failed<>(
+                                    FailureStage.COORDINATION,
+                                    new ExtractionFailure(
+                                            new StableCode("scan.failed"),
+                                            new StableCode("scan.sink_failed")));
+                        }
+                    }
+                };
         ArrayList<KernelRecord> events = new ArrayList<>();
-        ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scan(request(),
-                new ProviderCall<>(provider, "input"), events::add);
+        ExtractionOutcome<AnalysisSummary> outcome =
+                KernelExtractors.scan(
+                        request(), new ProviderCall<>(provider, "input"), events::add);
         assertInstanceOf(ExtractionOutcome.Completed.class, outcome);
         assertInstanceOf(KernelRecord.FactCandidate.class, events.get(2));
         KernelRecord.SourceEnd sourceEnd = (KernelRecord.SourceEnd) events.get(4);
@@ -300,54 +452,85 @@ final class KernelScanTest {
         assertTrue(events.stream().noneMatch(event -> event instanceof KernelRecord.FactEnd.Value));
     }
 
+    /** Verifies corrupt source data cannot be represented as a final value. */
     @Test
     void corruptSourceCannotBeReportedAsFinalValue() {
-        KernelStreamingProvider<String> invalid = new KernelStreamingProvider<>() {
-            @Override
-            public ProviderKind kind() {
-                return ProviderKind.BTF;
-            }
+        KernelStreamingProvider<String> invalid =
+                new KernelStreamingProvider<>() {
+                    /** Identifies the provider used for corrupt-source handling. */
+                    @Override
+                    public ProviderKind kind() {
+                        return ProviderKind.BTF;
+                    }
 
-            @Override
-            public boolean supports(FactQuery<?> query, String input) {
-                return QUERY.equals(query) && "input".equals(input);
-            }
+                    /** Accepts the query for the corrupt input fixture. */
+                    @Override
+                    public boolean supports(FactQuery<?> query, String input) {
+                        return QUERY.equals(query) && "input".equals(input);
+                    }
 
-            @Override
-            public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
-                throw new AssertionError();
-            }
+                    /** Returns a report for the corrupt-source scenario. */
+                    @Override
+                    public ExtractionOutcome<ProviderFactReport> extract(
+                            AnalysisRequest request, String input) {
+                        throw new AssertionError();
+                    }
 
-            @Override
-            public ExtractionOutcome<AnalysisSummary> scan(
-                    AnalysisRequest request, String input, KernelRecordSink sink) {
-                KernelRecord.SourceRef source = new KernelRecord.SourceRef(0, 0);
-                try {
-                    sink.accept(new KernelRecord.ProviderBegin(0, kind()));
-                    sink.accept(new KernelRecord.SourceBegin(source, SourceKind.RAW_BTF));
-                    sink.accept(new KernelRecord.FactCandidate(QUERY, METHOD,
-                            new KernelRecord.CandidateRef(source, 0, 0, 0),
-                            new FactValue.OffsetValue(UInt64.fromBits(4), OffsetBase.STRUCT_MEMBER),
-                            new EvidenceLocation.ArtifactByteRange(
-                                    UInt64.fromBits(8), UInt64.fromBits(12))));
-                    sink.accept(new KernelRecord.SourceEnd(source, DetectedFormat.RAW_BTF,
-                            SourceState.BTF_CORRUPT, UInt64.fromBits(64), List.of(), TEST));
-                    sink.accept(new KernelRecord.ProviderEnd(0, ProviderTerminalState.FAILED, TEST));
-                    sink.accept(new KernelRecord.FactEnd.Value(0, QUERY,
-                            new KernelRecord.CandidateRef(source, 0, 0, 0),
-                            VerificationLevel.SINGLE_SOURCE, false));
-                } catch (Exception ignored) {
-                    // A broken provider cannot convert the rejected record into success.
-                }
-                return new ExtractionOutcome.Completed<>(new AnalysisSummary(
-                        BuildIdentityProvider.INSTANCE.current(KernelScanTest.class.getClassLoader()),
-                        List.of(new ProviderSummary(kind(), ProviderTerminalState.FAILED, TEST)),
-                        Map.of(SourceState.BTF_CORRUPT, 1L), 6L, false));
-            }
-        };
-        ExtractionOutcome<AnalysisSummary> outcome = KernelExtractors.scan(request(),
-                new ProviderCall<>(invalid, "input"), record -> {
-                });
+                    /** Scans the corrupt source and reports its terminal failure. */
+                    @Override
+                    public ExtractionOutcome<AnalysisSummary> scan(
+                            AnalysisRequest request, String input, KernelRecordSink sink) {
+                        KernelRecord.SourceRef source = new KernelRecord.SourceRef(0, 0);
+                        try {
+                            sink.accept(new KernelRecord.ProviderBegin(0, kind()));
+                            sink.accept(new KernelRecord.SourceBegin(source, SourceKind.RAW_BTF));
+                            sink.accept(
+                                    new KernelRecord.FactCandidate(
+                                            QUERY,
+                                            METHOD,
+                                            new KernelRecord.CandidateRef(source, 0, 0, 0),
+                                            new FactValue.OffsetValue(
+                                                    UInt64.fromBits(4), OffsetBase.STRUCT_MEMBER),
+                                            new EvidenceLocation.ArtifactByteRange(
+                                                    UInt64.fromBits(8), UInt64.fromBits(12))));
+                            sink.accept(
+                                    new KernelRecord.SourceEnd(
+                                            source,
+                                            DetectedFormat.RAW_BTF,
+                                            SourceState.BTF_CORRUPT,
+                                            UInt64.fromBits(64),
+                                            List.of(),
+                                            TEST));
+                            sink.accept(
+                                    new KernelRecord.ProviderEnd(
+                                            0, ProviderTerminalState.FAILED, TEST));
+                            sink.accept(
+                                    new KernelRecord.FactEnd.Value(
+                                            0,
+                                            QUERY,
+                                            new KernelRecord.CandidateRef(source, 0, 0, 0),
+                                            VerificationLevel.SINGLE_SOURCE,
+                                            false));
+                        } catch (Exception ignored) {
+                            // A broken provider cannot convert the rejected record into success.
+                        }
+                        return new ExtractionOutcome.Completed<>(
+                                new AnalysisSummary(
+                                        BuildIdentityProvider.INSTANCE.current(
+                                                KernelScanTest.class.getClassLoader()),
+                                        List.of(
+                                                new ProviderSummary(
+                                                        kind(),
+                                                        ProviderTerminalState.FAILED,
+                                                        TEST)),
+                                        Map.of(SourceState.BTF_CORRUPT, 1L),
+                                        6L,
+                                        false));
+                    }
+                };
+        ExtractionOutcome<AnalysisSummary> outcome =
+                KernelExtractors.scan(
+                        request(), new ProviderCall<>(invalid, "input"), record -> {});
         assertInstanceOf(ExtractionOutcome.Failed.class, outcome);
     }
 }

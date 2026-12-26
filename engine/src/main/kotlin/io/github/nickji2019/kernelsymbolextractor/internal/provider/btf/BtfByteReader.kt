@@ -1,3 +1,7 @@
+/*
+ * Provides endian-aware byte access to BTF data backed by memory or a bounded source.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.btf
 
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness
@@ -7,13 +11,16 @@ import java.nio.ByteBuffer
 
 /** Two input owners with one BTF decoding interface. */
 internal sealed class BtfByteReader(val size: Long, private val little: Boolean) {
+    /** Reads one byte from the concrete BTF input owner. */
     protected abstract fun readByte(offset: Long): Byte
 
+    /** Returns a checked byte at a BTF offset. */
     fun byte(offset: Long): Byte {
         if (offset < 0 || offset >= size) throw BtfProblem("btf.malformed")
         return readByte(offset)
     }
 
+    /** Reads an unsigned 32-bit value using the reader's byte order. */
     fun u32(offset: Long): Long {
         if (offset < 0 || offset > size - 4) throw BtfProblem("btf.malformed")
         var value = 0L
@@ -24,23 +31,29 @@ internal sealed class BtfByteReader(val size: Long, private val little: Boolean)
         return value
     }
 
+    /** Reads BTF bytes from a read-only in-memory buffer. */
     class Memory(private val bytes: ByteBuffer, endianness: Endianness) :
         BtfByteReader(bytes.remaining().toLong(), endianness == Endianness.LITTLE) {
         private val view = bytes.asReadOnlyBuffer()
+
+        /** Returns the byte at the requested memory offset. */
         override fun readByte(offset: Long): Byte = view.get(offset.toInt())
     }
 
+    /** Reads BTF data from a bounded source using a small window cache. */
     class Source(
-        private val source: BoundedReader, endianness: Endianness,
+        private val source: BoundedReader,
+        endianness: Endianness,
         private val metrics: BtfScanMetrics? = null
-    ) :
-        BtfByteReader(source.size, endianness == Endianness.LITTLE) {
+    ) : BtfByteReader(source.size, endianness == Endianness.LITTLE) {
+        /** Tracks one cached source window and its most recent access time. */
         private data class Window(val start: Long, val block: ByteBuffer, var lastUse: Long)
 
         private var first: Window? = null
         private var second: Window? = null
         private var clock = 0L
 
+        /** Returns the byte at the requested source offset, reusing or loading a cache window. */
         override fun readByte(offset: Long): Byte {
             clock++
             val one = first

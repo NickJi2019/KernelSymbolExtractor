@@ -1,3 +1,5 @@
+/* Selects the signing backend and applies the release signing policy to Maven publications. */
+
 import org.gradle.api.publish.PublishingExtension
 import org.gradle.plugins.signing.SigningExtension
 

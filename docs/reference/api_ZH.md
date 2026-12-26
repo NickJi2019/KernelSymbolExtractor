@@ -10,20 +10,17 @@
 |---|---|---|
 | 由库管理准备过程并提取事实 | `KernelExtractors` | [首次查询](../tutorials/first-symbol_ZH.md) |
 | 声明输入类型并提供不可变字节 | `KernelSource`, `ArtifactSource` | [输入](inputs_ZH.md) |
+| 为提取器配置规则集 | `KernelExtractors.withCodeRules`, `KernelExtractor` | [使用 Code](../guides/code-provider_ZH.md) |
+| 声明规则并匹配目标 | `CodeRules`, `CodeTarget`, `CodeTarget.matches` | [Java 工厂与 Kotlin DSL](../guides/code-rules_ZH.md) |
 | 发起带类型的查询并检查候选值 | `FactQuery`, `FactReport` | [读取结果](../guides/reading-results_ZH.md) |
+| 追溯规则执行过程和候选证据 | `CodeRuleObservation`, `CodeSemanticProof`, `CodeWitnessSelection` | [读取报告](../guides/code-provider_ZH.md#read) |
+| 查看原始结果或按需选择输出 | `FactReport.result`, `FactReport.output`, `FactOutput` | [输出选择与 CLI](../guides/cli_ZH.md) |
 | 准备资源并显式管理其生命周期 | `KernelResources` | [准备](../guides/prepared-resources_ZH.md) |
 | 扫描符号、BTF 观测结果或选定的树 | `KernelExtractors.scanSymbols`, `scan`, `scanDeviceTree` | [流式处理示例](../tutorials/extraction_ZH.md#流式扫描) |
 | 在 Android 上分析已准备的输入或扫描树 | `AndroidKernelExtractors.analyzer`, `scanDeviceTree` | [Android 教程](../tutorials/android_ZH.md#应该调用哪个-api) |
 | 实现提供者 | `KernelEvidenceProvider` | [模块职责](../development/module-boundaries_ZH.md) |
 
 ## 阅读 API 文档
-
-当前未发布源码新增 `KernelExtractors.withCodeRules`、`KernelExtractor`、`api.code` Java AST／工厂及
-`api.code.dsl.codeRules` Kotlin 编写入口，详见[结构化规则指南](../guides/code-rules_ZH.md)。
-`CodeRuleObservation`、`CodeSemanticProof` 和 `CodeWitnessSelection` 接入既有报告；
-record／枚举兼容变化见[未发布说明](../release-notes/1.0.0_ZH.md)。以下 0.1.0 Javadoc 不包含这些新增接口。
-
-新增 `FactReport.output(query)`／`output(query, autoSelect)`、`FactOutput`、`FactOutputState` 和 `OutputSelection`，默认关闭自动选择，原 `result(query)` 不变。JSON 请求／报告与独立CLI属于caller模块，使用与输出语义见[CLI指南](../guides/cli_ZH.md)。
 
 下载 0.1.0 版 Javadoc：[核心库](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/0.1.0/kernel-symbol-extractor-0.1.0-javadoc.jar)
 或 [Android 封装](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor-android/0.1.0/kernel-symbol-extractor-android-0.1.0-javadoc.jar)。

@@ -1,3 +1,8 @@
+/*
+ * Provides synchronous record delivery for direct BTF, symbol, and provider scans, adapting their
+ * outcomes to the checked record protocol.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor;
 
 import io.github.nickji2019.kernelsymbolextractor.api.*;
@@ -17,44 +22,82 @@ import io.github.nickji2019.kernelsymbolextractor.internal.provider.btf.LayoutTo
 import java.util.EnumMap;
 import java.util.List;
 
-/**
- * Synchronous record delivery for one direct provider call.
- */
+/** Synchronous record delivery for one direct provider call. */
 public final class KernelScan {
-    private KernelScan() {
-    }
+    /** Prevents construction of this static utility class. */
+    private KernelScan() {}
 
     /**
      * Same-version bridge for explicitly selected BTF container scans.
      *
      * @hidden
+     * @param request analysis request specifying the facts to evaluate
+     * @param source source input
+     * @param kind source kind
+     * @param target rule target
+     * @param sink destination for streamed analysis records
+     * @return BTF source scan outcome
      */
     @InternalEngineApi
     public static ExtractionOutcome<AnalysisSummary> scanBtfSourceInternal(
-            AnalysisRequest request, ArtifactSource source, SourceKind kind,
-            BtfTarget target, KernelRecordSink sink) {
-        return scanBtfSource(request, source, kind, target, sink,
-                LayoutTokenStore.Faults.NONE, LayoutTokenStore.Faults.NONE);
+            AnalysisRequest request,
+            ArtifactSource source,
+            SourceKind kind,
+            BtfTarget target,
+            KernelRecordSink sink) {
+        return scanBtfSource(
+                request,
+                source,
+                kind,
+                target,
+                sink,
+                LayoutTokenStore.Faults.NONE,
+                LayoutTokenStore.Faults.NONE);
     }
 
+    /**
+     * Exercises a direct BTF artifact-source scan with injectable provider and validator faults for
+     * contract tests.
+     */
     static ExtractionOutcome<AnalysisSummary> scanBtfSourceForTest(
-            AnalysisRequest request, ArtifactSource source, SourceKind kind,
-            BtfTarget target, KernelRecordSink sink, LayoutTokenStore.Faults providerFaults,
+            AnalysisRequest request,
+            ArtifactSource source,
+            SourceKind kind,
+            BtfTarget target,
+            KernelRecordSink sink,
+            LayoutTokenStore.Faults providerFaults,
             LayoutTokenStore.Faults validatorFaults) {
         return scanBtfSource(request, source, kind, target, sink, providerFaults, validatorFaults);
     }
 
+    /**
+     * Scans a BTF artifact source, validating the emitted record sequence and translating provider,
+     * resource, and cleanup failures into an extraction outcome.
+     */
     private static ExtractionOutcome<AnalysisSummary> scanBtfSource(
-            AnalysisRequest request, ArtifactSource source, SourceKind kind,
-            BtfTarget target, KernelRecordSink sink, LayoutTokenStore.Faults providerFaults,
+            AnalysisRequest request,
+            ArtifactSource source,
+            SourceKind kind,
+            BtfTarget target,
+            KernelRecordSink sink,
+            LayoutTokenStore.Faults providerFaults,
             LayoutTokenStore.Faults validatorFaults) {
-        if (request == null || source == null || kind == null || target == null || sink == null
-                || (kind != SourceKind.SYSFS_BTF_VMLINUX && kind != SourceKind.ANDROID_BOOT
-                && kind != SourceKind.ARM64_IMAGE && kind != SourceKind.ELF_VMLINUX))
-            return rejected("request.invalid");
-        if (request.queries().stream().anyMatch(query -> !(query instanceof FactQuery.MemberOffset)
-                && !(query instanceof FactQuery.TypeSize) && !(query instanceof FactQuery.EnumValue)
-                && !(query instanceof FactQuery.StructLayout)))
+        if (request == null
+                || source == null
+                || kind == null
+                || target == null
+                || sink == null
+                || (kind != SourceKind.SYSFS_BTF_VMLINUX
+                        && kind != SourceKind.ANDROID_BOOT
+                        && kind != SourceKind.ARM64_IMAGE
+                        && kind != SourceKind.ELF_VMLINUX)) return rejected("request.invalid");
+        if (request.queries().stream()
+                .anyMatch(
+                        query ->
+                                !(query instanceof FactQuery.MemberOffset)
+                                        && !(query instanceof FactQuery.TypeSize)
+                                        && !(query instanceof FactQuery.EnumValue)
+                                        && !(query instanceof FactQuery.StructLayout)))
             return rejected("btf.stream_scalar_only");
         if (Thread.currentThread().isInterrupted())
             return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
@@ -63,26 +106,35 @@ public final class KernelScan {
                 failed(FailureStage.COORDINATION, "scan.provider_failed");
         try {
             ExtractionOutcome<AnalysisSummary> outcome =
-                    EngineBridge.scanBtfSourceWithLayoutFaults(request, source, kind, target,
-                            checked, providerFaults);
+                    EngineBridge.scanBtfSourceWithLayoutFaults(
+                            request, source, kind, target, checked, providerFaults);
             if (outcome instanceof ExtractionOutcome.Completed<AnalysisSummary> completed
                     && !checked.valid(completed.report()))
                 result = failed(FailureStage.RECONCILIATION, "scan.record_contract");
-            else if (outcome instanceof ExtractionOutcome.Rejected<AnalysisSummary> && checked.count() != 0)
+            else if (outcome instanceof ExtractionOutcome.Rejected<AnalysisSummary>
+                    && checked.count() != 0)
                 result = failed(FailureStage.RECONCILIATION, "scan.record_contract");
             else result = outcome;
         } catch (RuntimeException invalid) {
             if (Thread.currentThread().isInterrupted())
                 result = new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
             else if (invalid instanceof LayoutTokenStore.Problem problem)
-                result = failed(problem.cleanup() ? FailureStage.CLEANUP : FailureStage.RESOURCE,
-                        problem.cleanup() ? "resource.cleanup_failed" : "resource.scratch_failed");
+                result =
+                        failed(
+                                problem.cleanup() ? FailureStage.CLEANUP : FailureStage.RESOURCE,
+                                problem.cleanup()
+                                        ? "resource.cleanup_failed"
+                                        : "resource.scratch_failed");
             else result = failed(FailureStage.COORDINATION, "scan.provider_failed");
         }
         if (checked.layoutProblem() != null && !cleanupFailure(result)) {
             LayoutTokenStore.Problem problem = checked.layoutProblem();
-            result = failed(problem.cleanup() ? FailureStage.CLEANUP : FailureStage.RESOURCE,
-                    problem.cleanup() ? "resource.cleanup_failed" : "resource.scratch_failed");
+            result =
+                    failed(
+                            problem.cleanup() ? FailureStage.CLEANUP : FailureStage.RESOURCE,
+                            problem.cleanup()
+                                    ? "resource.cleanup_failed"
+                                    : "resource.scratch_failed");
         }
         try {
             checked.close();
@@ -92,51 +144,74 @@ public final class KernelScan {
         return result;
     }
 
-    /**
-     * Direct scalar scan over an admitted prepared BTF resource.
-     */
+    /** Direct scalar scan over an admitted prepared BTF resource. */
     static ExtractionOutcome<AnalysisSummary> scanPreparedBtf(
             AnalysisRequest request, KernelResource resource, KernelRecordSink sink) {
-        return scanPreparedBtf(request, resource, sink,
-                LayoutTokenStore.Faults.NONE, LayoutTokenStore.Faults.NONE);
+        return scanPreparedBtf(
+                request,
+                resource,
+                sink,
+                LayoutTokenStore.Faults.NONE,
+                LayoutTokenStore.Faults.NONE);
     }
 
+    /**
+     * Exercises scanning an already prepared BTF resource with injectable provider and validator
+     * faults for contract tests.
+     */
     static ExtractionOutcome<AnalysisSummary> scanPreparedBtfForTest(
-            AnalysisRequest request, KernelResource resource, KernelRecordSink sink,
-            LayoutTokenStore.Faults providerFaults, LayoutTokenStore.Faults validatorFaults) {
+            AnalysisRequest request,
+            KernelResource resource,
+            KernelRecordSink sink,
+            LayoutTokenStore.Faults providerFaults,
+            LayoutTokenStore.Faults validatorFaults) {
         return scanPreparedBtf(request, resource, sink, providerFaults, validatorFaults);
     }
 
+    /**
+     * Scans an admitted BTF table or ARM64 image resource while holding a borrow, then validates
+     * records and closes validation and resource state.
+     */
     private static ExtractionOutcome<AnalysisSummary> scanPreparedBtf(
-            AnalysisRequest request, KernelResource resource, KernelRecordSink sink,
-            LayoutTokenStore.Faults providerFaults, LayoutTokenStore.Faults validatorFaults) {
-        if (request == null || sink == null)
-            return rejected("request.invalid");
+            AnalysisRequest request,
+            KernelResource resource,
+            KernelRecordSink sink,
+            LayoutTokenStore.Faults providerFaults,
+            LayoutTokenStore.Faults validatorFaults) {
+        if (request == null || sink == null) return rejected("request.invalid");
         if (!(resource instanceof BtfTable) && !(resource instanceof Arm64Image))
             return rejected("btf.input_invalid");
-        if (request.queries().stream().anyMatch(query -> !(query instanceof FactQuery.MemberOffset)
-                && !(query instanceof FactQuery.TypeSize) && !(query instanceof FactQuery.EnumValue)
-                && !(query instanceof FactQuery.StructLayout)))
+        if (request.queries().stream()
+                .anyMatch(
+                        query ->
+                                !(query instanceof FactQuery.MemberOffset)
+                                        && !(query instanceof FactQuery.TypeSize)
+                                        && !(query instanceof FactQuery.EnumValue)
+                                        && !(query instanceof FactQuery.StructLayout)))
             return rejected("btf.stream_scalar_only");
         if (Thread.currentThread().isInterrupted())
             return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
-        RecordProtocolSink checked = new RecordProtocolSink(request, sink,
-                resource.origin().sourceKind(), validatorFaults);
+        RecordProtocolSink checked =
+                new RecordProtocolSink(
+                        request, sink, resource.origin().sourceKind(), validatorFaults);
         ExtractionOutcome<AnalysisSummary> result =
                 failed(FailureStage.COORDINATION, "scan.provider_failed");
         PreparedResourcesAccess.CallBorrow borrow;
         try {
             borrow = PreparedResourcesAccess.borrow(List.of(resource));
         } catch (IllegalStateException closed) {
-            return new ExtractionOutcome.Rejected<>(RejectionStage.INPUT_ACQUISITION,
-                    new ExtractionFailure(new StableCode("input.invalid"),
-                            new StableCode("resource.closed")));
+            return new ExtractionOutcome.Rejected<>(
+                    RejectionStage.INPUT_ACQUISITION,
+                    new ExtractionFailure(
+                            new StableCode("input.invalid"), new StableCode("resource.closed")));
         } catch (RuntimeException invalid) {
             return rejected("btf.input_invalid");
         }
         try {
-            result = io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge
-                    .scanPreparedBtfWithLayoutFaults(request, resource, borrow, checked, providerFaults);
+            result =
+                    io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge
+                            .scanPreparedBtfWithLayoutFaults(
+                                    request, resource, borrow, checked, providerFaults);
             if (result instanceof ExtractionOutcome.Completed<AnalysisSummary> completed
                     && !checked.valid(completed.report()))
                 result = failed(FailureStage.RECONCILIATION, "scan.record_contract");
@@ -161,9 +236,11 @@ public final class KernelScan {
                     if (cleanupException == null) cleanupException = cleanup;
                 }
             }
-            if (cleanupException != null || validatorProblem != null && validatorProblem.cleanup()) {
+            if (cleanupException != null
+                    || validatorProblem != null && validatorProblem.cleanup()) {
                 result = failed(FailureStage.CLEANUP, "resource.cleanup_failed");
-            } else if (validatorProblem != null && !cleanupFailure(result)
+            } else if (validatorProblem != null
+                    && !cleanupFailure(result)
                     && !(result instanceof ExtractionOutcome.Cancelled<?>)) {
                 result = failed(FailureStage.RESOURCE, "resource.scratch_failed");
             }
@@ -171,6 +248,7 @@ public final class KernelScan {
         return result;
     }
 
+    /** Scans a legacy symbol input and forwards its records through protocol validation. */
     static ExtractionOutcome<AnalysisSummary> scanLegacySymbols(
             SymbolInput input, SymbolSelection selection, KernelRecordSink sink) {
         if (input == null || selection == null || sink == null) return rejected("request.invalid");
@@ -178,7 +256,8 @@ public final class KernelScan {
             return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
         RecordProtocolSink checked = new RecordProtocolSink(sink);
         try {
-            ExtractionOutcome<AnalysisSummary> outcome = EngineBridge.scanSymbols(input, selection, checked);
+            ExtractionOutcome<AnalysisSummary> outcome =
+                    EngineBridge.scanSymbols(input, selection, checked);
             if (outcome instanceof ExtractionOutcome.Completed<AnalysisSummary> completed
                     && !checked.valid(completed.report()))
                 return failed(FailureStage.RECONCILIATION, "scan.record_contract");
@@ -192,30 +271,51 @@ public final class KernelScan {
 
     /**
      * Direct synchronous Symbol scan over one caller-selected prepared resource.
+     *
+     * @param resource prepared kernel resource to inspect
+     * @param selection selection criteria
+     * @param sink destination for streamed analysis records
+     * @return symbol scan outcome
      */
     public static ExtractionOutcome<AnalysisSummary> scanSymbols(
             KernelResource resource, SymbolSelection selection, KernelRecordSink sink) {
         return scanSymbols(resource, selection, sink, null, null);
     }
 
+    /** Exercises prepared symbol scanning with a hook immediately before resource borrowing. */
     static ExtractionOutcome<AnalysisSummary> scanSymbolsForTest(
-            KernelResource resource, SymbolSelection selection, KernelRecordSink sink,
+            KernelResource resource,
+            SymbolSelection selection,
+            KernelRecordSink sink,
             Runnable beforeBorrow) {
         return scanSymbols(resource, selection, sink, beforeBorrow, null);
     }
 
+    /** Exercises prepared symbol scanning through a test-supplied scan implementation. */
     static ExtractionOutcome<AnalysisSummary> scanSymbolsForTest(
-            KernelResource resource, SymbolSelection selection, KernelRecordSink sink,
+            KernelResource resource,
+            SymbolSelection selection,
+            KernelRecordSink sink,
             PreparedSymbolScanForTest scan) {
         return scanSymbols(resource, selection, sink, null, scan);
     }
 
+    /**
+     * Validates the prepared symbol input, borrows it for the scan, and reconciles provider records
+     * with the resulting outcome.
+     */
     private static ExtractionOutcome<AnalysisSummary> scanSymbols(
-            KernelResource resource, SymbolSelection selection, KernelRecordSink sink,
-            Runnable beforeBorrow, PreparedSymbolScanForTest testScan) {
+            KernelResource resource,
+            SymbolSelection selection,
+            KernelRecordSink sink,
+            Runnable beforeBorrow,
+            PreparedSymbolScanForTest testScan) {
         if (selection == null || sink == null) return rejected("request.invalid");
-        if (resource == null || !(resource instanceof SymbolText || resource instanceof ElfSymbolTable
-                || resource instanceof Arm64Image || resource instanceof EmbeddedKallsymsTable))
+        if (resource == null
+                || !(resource instanceof SymbolText
+                        || resource instanceof ElfSymbolTable
+                        || resource instanceof Arm64Image
+                        || resource instanceof EmbeddedKallsymsTable))
             return rejected("symbol.input_invalid");
         if (Thread.currentThread().isInterrupted())
             return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
@@ -226,36 +326,43 @@ public final class KernelScan {
         } catch (OutOfMemoryError allocation) {
             if (Thread.currentThread().isInterrupted())
                 return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
-            return new ExtractionOutcome.Failed<>(FailureStage.RESOURCE,
-                    new ExtractionFailure(new StableCode("scan.failed"),
+            return new ExtractionOutcome.Failed<>(
+                    FailureStage.RESOURCE,
+                    new ExtractionFailure(
+                            new StableCode("scan.failed"),
                             new StableCode("resource.allocation_failed")));
         }
         PreparedResourcesAccess.CallBorrow borrow;
         try {
             borrow = PreparedResourcesAccess.borrow(List.of(resource));
         } catch (IllegalStateException closed) {
-            return new ExtractionOutcome.Rejected<>(RejectionStage.INPUT_ACQUISITION,
-                    new ExtractionFailure(new StableCode("input.invalid"),
-                            new StableCode("resource.closed")));
+            return new ExtractionOutcome.Rejected<>(
+                    RejectionStage.INPUT_ACQUISITION,
+                    new ExtractionFailure(
+                            new StableCode("input.invalid"), new StableCode("resource.closed")));
         } catch (IllegalArgumentException invalid) {
             return rejected("symbol.input_invalid");
         } catch (OutOfMemoryError allocation) {
             if (Thread.currentThread().isInterrupted())
                 return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
-            return new ExtractionOutcome.Failed<>(FailureStage.RESOURCE,
-                    new ExtractionFailure(new StableCode("scan.failed"),
+            return new ExtractionOutcome.Failed<>(
+                    FailureStage.RESOURCE,
+                    new ExtractionFailure(
+                            new StableCode("scan.failed"),
                             new StableCode("resource.allocation_failed")));
         }
         try {
-            ExtractionOutcome<AnalysisSummary> outcome = testScan == null
-                    ? EngineBridge.scanPreparedSymbols(resource, selection, checked, borrow)
-                    : testScan.scan(resource, selection, checked, borrow);
-            if (checked.protocolRejected()) return failed(FailureStage.RECONCILIATION,
-                    "scan.record_contract");
+            ExtractionOutcome<AnalysisSummary> outcome =
+                    testScan == null
+                            ? EngineBridge.scanPreparedSymbols(resource, selection, checked, borrow)
+                            : testScan.scan(resource, selection, checked, borrow);
+            if (checked.protocolRejected())
+                return failed(FailureStage.RECONCILIATION, "scan.record_contract");
             if (outcome instanceof ExtractionOutcome.Completed<AnalysisSummary> completed
                     && !checked.valid(completed.report()))
                 return failed(FailureStage.RECONCILIATION, "scan.record_contract");
-            if (outcome instanceof ExtractionOutcome.Rejected<AnalysisSummary> && checked.count() != 0)
+            if (outcome instanceof ExtractionOutcome.Rejected<AnalysisSummary>
+                    && checked.count() != 0)
                 return failed(FailureStage.RECONCILIATION, "scan.record_contract");
             return outcome;
         } catch (RuntimeException invalid) {
@@ -269,29 +376,45 @@ public final class KernelScan {
         } catch (OutOfMemoryError allocation) {
             if (Thread.currentThread().isInterrupted())
                 return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
-            return new ExtractionOutcome.Failed<>(FailureStage.RESOURCE,
-                    new ExtractionFailure(new StableCode("scan.failed"),
+            return new ExtractionOutcome.Failed<>(
+                    FailureStage.RESOURCE,
+                    new ExtractionFailure(
+                            new StableCode("scan.failed"),
                             new StableCode("resource.allocation_failed")));
         } finally {
             borrow.close();
         }
     }
 
+    /**
+     * Scans through a provider call, forwarding streaming records directly or emitting a checked
+     * record sequence from an eager report.
+     *
+     * @param <I> input type accepted by the provider call
+     * @param request analysis request specifying the facts to evaluate
+     * @param call provider call
+     * @param sink destination for streamed analysis records
+     * @return streaming analysis outcome
+     */
     public static <I> ExtractionOutcome<AnalysisSummary> scan(
             AnalysisRequest request, ProviderCall<I> call, KernelRecordSink sink) {
         if (request == null || call == null || sink == null) return rejected("request.invalid");
         if (Thread.currentThread().isInterrupted())
             return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
-        if (call.provider() == KernelExtractors.btf() && call.input() instanceof KernelResource resource)
+        if (call.provider() == KernelExtractors.btf()
+                && call.input() instanceof KernelResource resource)
             return KernelExtractors.btf().scan(request, resource, sink);
-        RecordProtocolSink checkedSink = new RecordProtocolSink(request, sink,
-                call.input() instanceof BtfInput.Raw);
+        RecordProtocolSink checkedSink =
+                new RecordProtocolSink(request, sink, call.input() instanceof BtfInput.Raw);
         if (call.provider() instanceof KernelStreamingProvider<?> streaming) {
-            @SuppressWarnings("unchecked") KernelStreamingProvider<I> typed = (KernelStreamingProvider<I>) streaming;
+            @SuppressWarnings("unchecked")
+            KernelStreamingProvider<I> typed = (KernelStreamingProvider<I>) streaming;
             ExtractionOutcome<AnalysisSummary> result;
             try {
-                ExtractionOutcome<AnalysisSummary> outcome = typed.scan(request, call.input(), checkedSink);
-                if (outcome == null) result = failed(FailureStage.RECONCILIATION, "scan.record_contract");
+                ExtractionOutcome<AnalysisSummary> outcome =
+                        typed.scan(request, call.input(), checkedSink);
+                if (outcome == null)
+                    result = failed(FailureStage.RECONCILIATION, "scan.record_contract");
                 else if (outcome instanceof ExtractionOutcome.Completed<AnalysisSummary> completed
                         && !checkedSink.valid(completed.report()))
                     result = failed(FailureStage.RECONCILIATION, "scan.record_contract");
@@ -303,14 +426,24 @@ public final class KernelScan {
                 if (Thread.currentThread().isInterrupted())
                     result = new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
                 else if (invalid instanceof LayoutTokenStore.Problem problem)
-                    result = failed(problem.cleanup() ? FailureStage.CLEANUP : FailureStage.RESOURCE,
-                            problem.cleanup() ? "resource.cleanup_failed" : "resource.scratch_failed");
+                    result =
+                            failed(
+                                    problem.cleanup()
+                                            ? FailureStage.CLEANUP
+                                            : FailureStage.RESOURCE,
+                                    problem.cleanup()
+                                            ? "resource.cleanup_failed"
+                                            : "resource.scratch_failed");
                 else result = failed(FailureStage.COORDINATION, "scan.provider_failed");
             }
             if (checkedSink.layoutProblem() != null && !cleanupFailure(result)) {
                 LayoutTokenStore.Problem problem = checkedSink.layoutProblem();
-                result = failed(problem.cleanup() ? FailureStage.CLEANUP : FailureStage.RESOURCE,
-                        problem.cleanup() ? "resource.cleanup_failed" : "resource.scratch_failed");
+                result =
+                        failed(
+                                problem.cleanup() ? FailureStage.CLEANUP : FailureStage.RESOURCE,
+                                problem.cleanup()
+                                        ? "resource.cleanup_failed"
+                                        : "resource.scratch_failed");
             }
             try {
                 checkedSink.close();
@@ -333,7 +466,8 @@ public final class KernelScan {
         if (extracted instanceof ExtractionOutcome.Cancelled<ProviderFactReport> cancelled)
             return new ExtractionOutcome.Cancelled<>(cancelled.reason());
 
-        ProviderFactReport report = ((ExtractionOutcome.Completed<ProviderFactReport>) extracted).report();
+        ProviderFactReport report =
+                ((ExtractionOutcome.Completed<ProviderFactReport>) extracted).report();
         if (!request.equals(report.request()) || call.kind() != report.kind())
             return failed(FailureStage.RECONCILIATION, "scan.report_invalid");
         try {
@@ -346,10 +480,19 @@ public final class KernelScan {
             emitter.send(new KernelRecord.ProviderEnd(0, provider.terminal(), provider.reason()));
             emitter.facts(report);
             EnumMap<SourceState, Long> counts = new EnumMap<>(SourceState.class);
-            for (SourceAttempt source : report.sources()) counts.merge(source.state(), 1L, Long::sum);
-            AnalysisSummary summary = new AnalysisSummary(report.producer(),
-                    List.of(new ProviderSummary(provider.kind(), provider.terminal(), provider.reason())),
-                    counts, emitter.count, false);
+            for (SourceAttempt source : report.sources())
+                counts.merge(source.state(), 1L, Long::sum);
+            AnalysisSummary summary =
+                    new AnalysisSummary(
+                            report.producer(),
+                            List.of(
+                                    new ProviderSummary(
+                                            provider.kind(),
+                                            provider.terminal(),
+                                            provider.reason())),
+                            counts,
+                            emitter.count,
+                            false);
             if (!checkedSink.valid(summary))
                 return failed(FailureStage.RECONCILIATION, "scan.record_contract");
             return new ExtractionOutcome.Completed<>(summary);
@@ -363,62 +506,97 @@ public final class KernelScan {
         }
     }
 
+    /** Adapts the legacy eager BTF provider to the common scan path for compatibility. */
     static ExtractionOutcome<AnalysisSummary> scanEagerBtf(
             AnalysisRequest request, BtfInput input, KernelRecordSink sink) {
-        KernelEvidenceProvider<BtfInput> eager = new KernelEvidenceProvider<>() {
-            @Override
-            public ProviderKind kind() {
-                return ProviderKind.BTF;
-            }
+        KernelEvidenceProvider<BtfInput> eager =
+                new KernelEvidenceProvider<>() {
+                    /** Returns the BTF provider kind for the eager compatibility adapter. */
+                    @Override
+                    public ProviderKind kind() {
+                        return ProviderKind.BTF;
+                    }
 
-            @Override
-            public boolean supports(FactQuery<?> query, BtfInput selected) {
-                return KernelExtractors.legacyBtf().supports(query, selected);
-            }
+                    /**
+                     * Delegates query support to the legacy BTF provider for the selected input.
+                     */
+                    @Override
+                    public boolean supports(FactQuery<?> query, BtfInput selected) {
+                        return KernelExtractors.legacyBtf().supports(query, selected);
+                    }
 
-            @Override
-            public ExtractionOutcome<ProviderFactReport> extract(
-                    AnalysisRequest requested, BtfInput selected) {
-                return KernelExtractors.legacyBtf().extract(requested, selected);
-            }
-        };
+                    /**
+                     * Delegates extraction to the legacy BTF provider for the requested queries and
+                     * input.
+                     */
+                    @Override
+                    public ExtractionOutcome<ProviderFactReport> extract(
+                            AnalysisRequest requested, BtfInput selected) {
+                        return KernelExtractors.legacyBtf().extract(requested, selected);
+                    }
+                };
         return scan(request, new ProviderCall<>(eager, input), sink);
     }
 
+    /** Creates a request-validation rejection with the supplied stable detail code. */
     private static ExtractionOutcome.Rejected<AnalysisSummary> rejected(String detail) {
-        return new ExtractionOutcome.Rejected<>(RejectionStage.REQUEST_VALIDATION,
+        return new ExtractionOutcome.Rejected<>(
+                RejectionStage.REQUEST_VALIDATION,
                 new ExtractionFailure(new StableCode("request.invalid"), new StableCode(detail)));
     }
 
+    /** Reports whether an outcome failed during cleanup. */
     private static boolean cleanupFailure(ExtractionOutcome<?> result) {
         return result instanceof ExtractionOutcome.Failed<?> failure
                 && failure.stage() == FailureStage.CLEANUP;
     }
 
+    /** Creates a scan failure at the given stage with the supplied stable detail code. */
     private static <R> ExtractionOutcome.Failed<R> failed(FailureStage stage, String detail) {
-        return new ExtractionOutcome.Failed<>(stage,
+        return new ExtractionOutcome.Failed<>(
+                stage,
                 new ExtractionFailure(new StableCode("scan.failed"), new StableCode(detail)));
     }
 
+    /**
+     * Test seam for scanning a borrowed prepared symbol resource through the checked record sink.
+     */
     @FunctionalInterface
     interface PreparedSymbolScanForTest {
-        ExtractionOutcome<AnalysisSummary> scan(KernelResource resource, SymbolSelection selection,
-                                                RecordProtocolSink checked, PreparedResourcesAccess.CallBorrow borrow);
+        /**
+         * Runs the prepared symbol scan with its already acquired resource borrow and
+         * protocol-checked sink.
+         */
+        ExtractionOutcome<AnalysisSummary> scan(
+                KernelResource resource,
+                SymbolSelection selection,
+                RecordProtocolSink checked,
+                PreparedResourcesAccess.CallBorrow borrow);
     }
 
+    /**
+     * Adapts an eager provider report into the ordered record stream consumed by the direct scan
+     * sink.
+     */
     private static final class Emitter {
         private final KernelRecordSink sink;
         private final AnalysisRequest request;
         private final List<FactRequirement> requirements;
-        private final java.util.IdentityHashMap<SourceAttempt, Integer> sourceOrdinals = new java.util.IdentityHashMap<>();
+        private final java.util.IdentityHashMap<SourceAttempt, Integer> sourceOrdinals =
+                new java.util.IdentityHashMap<>();
         long count;
 
+        /**
+         * Initializes report-to-record emission for a request and prepares its legacy probe
+         * requirements.
+         */
         Emitter(KernelRecordSink sink, AnalysisRequest request) {
             this.sink = sink;
             this.request = request;
             this.requirements = AnalysisRequestAdapter.toLegacy(request).facts();
         }
 
+        /** Returns the verification policy carried by the supported fact query variant. */
         private static VerificationPolicy verification(FactQuery<?> query) {
             if (query instanceof FactQuery.MemberOffset value) return value.verification();
             if (query instanceof FactQuery.TypeSize value) return value.verification();
@@ -429,54 +607,99 @@ public final class KernelScan {
             return ((FactQuery.InitializedObject) query).verification();
         }
 
+        /**
+         * Views an untyped query as the value-specific query needed to retrieve its result from a
+         * report.
+         */
         @SuppressWarnings("unchecked")
         private static <T extends FactValue> FactQuery<T> castQuery(FactQuery<?> query) {
             return (FactQuery<T>) query;
         }
 
+        /**
+         * Delivers one record after honoring thread interruption and increments the
+         * delivered-record count only after acceptance.
+         */
         void send(KernelRecord record) throws Exception {
             if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
             sink.accept(record);
             count = Math.addExact(count, 1);
         }
 
+        /** Assigns a stable per-call ordinal to the source and emits its begin record. */
         void sourceBegin(SourceAttempt source) throws Exception {
             sourceOrdinals.computeIfAbsent(source, ignored -> sourceOrdinals.size());
-            send(new KernelRecord.SourceBegin(new KernelRecord.SourceRef(0,
-                    sourceOrdinals.get(source)), source.sourceKind()));
+            send(
+                    new KernelRecord.SourceBegin(
+                            new KernelRecord.SourceRef(0, sourceOrdinals.get(source)),
+                            source.sourceKind()));
         }
 
+        /**
+         * Emits the source completion record with its detected format, state, byte count, and
+         * reason.
+         */
         void sourceEnd(SourceAttempt source) throws Exception {
-            send(new KernelRecord.SourceEnd(new KernelRecord.SourceRef(0,
-                    sourceOrdinals.get(source)), source.detectedFormat(), source.state(),
-                    source.sourceByteCount(), List.of(), source.reason()));
+            send(
+                    new KernelRecord.SourceEnd(
+                            new KernelRecord.SourceRef(0, sourceOrdinals.get(source)),
+                            source.detectedFormat(),
+                            source.state(),
+                            source.sourceByteCount(),
+                            List.of(),
+                            source.reason()));
         }
 
+        /**
+         * Emits candidate records for every requested fact using source, probe, and candidate
+         * ordinals.
+         */
         void candidates(ProviderFactReport report) throws Exception {
             for (int factOrdinal = 0; factOrdinal < request.queries().size(); factOrdinal++) {
                 FactQuery<?> query = request.queries().get(factOrdinal);
                 FactResult<?> result = report.result(castQuery(query));
-                java.util.IdentityHashMap<SourceAttempt, Long> ordinals = new java.util.IdentityHashMap<>();
+                // Candidate ordinals are scoped to each source and fact, so repeated evidence from
+                // one source stays contiguous while other sources have independent sequences.
+                java.util.IdentityHashMap<SourceAttempt, Long> ordinals =
+                        new java.util.IdentityHashMap<>();
                 for (ValueCandidate<?> candidate : result.candidates()) {
                     for (FactEvidence evidence : candidate.evidence()) {
                         int probeOrdinal = probeOrdinal(query, evidence);
                         if (probeOrdinal < 0) throw new IllegalStateException("unrequested probe");
                         long candidateOrdinal = ordinals.getOrDefault(evidence.source(), 0L);
                         ordinals.put(evidence.source(), Math.addExact(candidateOrdinal, 1L));
-                        KernelRecord.CandidateRef ref = new KernelRecord.CandidateRef(
-                                new KernelRecord.SourceRef(0, sourceOrdinals.get(evidence.source())),
-                                factOrdinal, probeOrdinal, candidateOrdinal);
+                        KernelRecord.CandidateRef ref =
+                                new KernelRecord.CandidateRef(
+                                        new KernelRecord.SourceRef(
+                                                0, sourceOrdinals.get(evidence.source())),
+                                        factOrdinal,
+                                        probeOrdinal,
+                                        candidateOrdinal);
                         if (candidate.value() instanceof FactValue.StructLayoutValue
                                 || candidate.value() instanceof FactValue.InitializedObjectValue)
-                            send(new KernelRecord.FactCandidate(query, evidence.method(), ref,
-                                    candidate.value(), evidence.location()));
-                        else send(new KernelRecord.ScalarCandidate(query, evidence.method(), ref,
-                                candidate.value(), evidence.location()));
+                            send(
+                                    new KernelRecord.FactCandidate(
+                                            query,
+                                            evidence.method(),
+                                            ref,
+                                            candidate.value(),
+                                            evidence.location()));
+                        else
+                            send(
+                                    new KernelRecord.ScalarCandidate(
+                                            query,
+                                            evidence.method(),
+                                            ref,
+                                            candidate.value(),
+                                            evidence.location()));
                     }
                 }
             }
         }
 
+        /**
+         * Emits diagnostics and the terminal fact record corresponding to each report result state.
+         */
         void facts(ProviderFactReport report) throws Exception {
             for (int ordinal = 0; ordinal < request.queries().size(); ordinal++) {
                 FactQuery<?> query = request.queries().get(ordinal);
@@ -490,16 +713,24 @@ public final class KernelScan {
                     int probeOrdinal = probeOrdinal(query, evidence);
                     if (probeOrdinal < 0) throw new IllegalStateException("unrequested probe");
                     long candidateOrdinal = candidateOrdinal(result, evidence);
-                    end = new KernelRecord.FactEnd.Value(ordinal, query,
-                            new KernelRecord.CandidateRef(new KernelRecord.SourceRef(
-                                    0, sourceOrdinals.get(evidence.source())), ordinal,
-                                    probeOrdinal,
-                                    candidateOrdinal), candidate.evidenceLevel(),
-                            candidate.policySatisfied());
+                    end =
+                            new KernelRecord.FactEnd.Value(
+                                    ordinal,
+                                    query,
+                                    new KernelRecord.CandidateRef(
+                                            new KernelRecord.SourceRef(
+                                                    0, sourceOrdinals.get(evidence.source())),
+                                            ordinal,
+                                            probeOrdinal,
+                                            candidateOrdinal),
+                                    candidate.evidenceLevel(),
+                                    candidate.policySatisfied());
                 } else if (result.state() == FactState.CONFLICT) {
                     end = new KernelRecord.FactEnd.Conflict(ordinal, query);
                 } else if (result.state() == FactState.INVALID) {
-                    end = new KernelRecord.FactEnd.Invalid(ordinal, query, result.diagnostics().size());
+                    end =
+                            new KernelRecord.FactEnd.Invalid(
+                                    ordinal, query, result.diagnostics().size());
                 } else if (result.state() == FactState.FAILED) {
                     end = new KernelRecord.FactEnd.Failed(ordinal, query);
                 } else if (result.state() == FactState.UNSUPPORTED) {
@@ -511,11 +742,19 @@ public final class KernelScan {
             }
         }
 
+        /** Finds the requested probe ordinal for evidence supported by the query. */
         private int probeOrdinal(FactQuery<?> query, FactEvidence evidence) {
-            return evidence.method().supports(query) && requirements.get(request.queries().indexOf(query))
-                    .probes().size() == 1 ? 0 : -1;
+            return evidence.method().supports(query)
+                            && requirements.get(request.queries().indexOf(query)).probes().size()
+                                    == 1
+                    ? 0
+                    : -1;
         }
 
+        /**
+         * Finds the candidate ordinal for evidence within its source, failing if the report does
+         * not contain that evidence.
+         */
         private long candidateOrdinal(FactResult<?> result, FactEvidence target) {
             long ordinal = 0;
             for (ValueCandidate<?> candidate : result.candidates())

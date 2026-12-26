@@ -1,3 +1,7 @@
+/*
+ * Stores streamed layout tokens in a bounded temporary backing store.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.btf;
 
 import io.github.nickji2019.kernelsymbolextractor.api.fact.LayoutShape;
@@ -14,9 +18,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 
-/**
- * Per-call disk comparison of complete layout token sequences; no tree is retained.
- */
+/** Per-call disk comparison of complete layout token sequences; no tree is retained. */
 public final class LayoutTokenStore implements AutoCloseable {
     private final long[] starts;
     private final long[] lengths;
@@ -31,9 +33,13 @@ public final class LayoutTokenStore implements AutoCloseable {
     private int active = -1;
     private boolean different;
     private boolean closed;
+
+    /** Creates token storage sized for the expected number of fact groups. */
     public LayoutTokenStore(int facts) {
         this(facts, Faults.NONE);
     }
+
+    /** Creates token storage with injectable creation, read, write and cleanup fault hooks. */
     public LayoutTokenStore(int facts, Faults faults) {
         if (facts < 0 || faults == null) throw new IllegalArgumentException();
         this.starts = new long[facts];
@@ -42,6 +48,7 @@ public final class LayoutTokenStore implements AutoCloseable {
         this.faults = faults;
     }
 
+    /** Encodes a kernel record into the compact representation stored by this class. */
     private static byte[] encode(KernelRecord record) {
         try {
             ByteArrayOutputStream payload = new ByteArrayOutputStream();
@@ -87,11 +94,13 @@ public final class LayoutTokenStore implements AutoCloseable {
         }
     }
 
+    /** Writes a length-prefixed UTF-8 string to the token stream. */
     private static void string(DataOutputStream out, String value) throws IOException {
         out.writeLong(value.length());
         for (int i = 0; i < value.length(); i++) out.writeChar(value.charAt(i));
     }
 
+    /** Begins token recording for one fact ordinal. */
     public void begin(int factOrdinal) {
         if (closed || active != -1 || factOrdinal < 0 || factOrdinal >= starts.length)
             throw new IllegalStateException("layout candidate state");
@@ -102,6 +111,7 @@ public final class LayoutTokenStore implements AutoCloseable {
         different = false;
     }
 
+    /** Appends a kernel record token to the active fact group. */
     public void token(KernelRecord record) {
         if (closed || active < 0) throw new IllegalStateException("layout candidate state");
         byte[] bytes = encode(record);
@@ -126,9 +136,7 @@ public final class LayoutTokenStore implements AutoCloseable {
         }
     }
 
-    /**
-     * Returns true when this complete candidate equals the first complete candidate.
-     */
+    /** Returns true when this complete candidate equals the first complete candidate. */
     public boolean end() {
         if (active < 0 || closed) throw new IllegalStateException("layout candidate state");
         boolean same;
@@ -144,20 +152,30 @@ public final class LayoutTokenStore implements AutoCloseable {
         return same;
     }
 
+    /** Aborts the active token group and resets its recording state. */
     public void abort() {
         if (active < 0 || closed) throw new IllegalStateException("layout candidate state");
         active = -1;
     }
 
+    /** Checks that the token store is open for the requested operation. */
     private void ensureOpen() {
         if (channel != null) return;
         try {
             faults.beforeCreate();
-            directory = Files.createTempDirectory("kse-layout-",
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+            directory =
+                    Files.createTempDirectory(
+                            "kse-layout-",
+                            PosixFilePermissions.asFileAttribute(
+                                    PosixFilePermissions.fromString("rwx------")));
             file = directory.resolve("tokens");
-            channel = FileChannel.open(file, StandardOpenOption.CREATE_NEW,
-                    StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+            channel =
+                    FileChannel.open(
+                            file,
+                            StandardOpenOption.CREATE_NEW,
+                            StandardOpenOption.READ,
+                            StandardOpenOption.WRITE,
+                            LinkOption.NOFOLLOW_LINKS);
         } catch (IOException problem) {
             try {
                 close();
@@ -169,6 +187,7 @@ public final class LayoutTokenStore implements AutoCloseable {
         }
     }
 
+    /** Writes bytes at an absolute offset in the temporary backing store. */
     private void write(byte[] bytes, long at) throws IOException {
         ByteBuffer buffer = ByteBuffer.wrap(bytes);
         while (buffer.hasRemaining()) {
@@ -177,6 +196,7 @@ public final class LayoutTokenStore implements AutoCloseable {
         }
     }
 
+    /** Reads bytes at an absolute offset from the temporary backing store. */
     private void read(byte[] bytes, long at) throws IOException {
         ByteBuffer buffer = ByteBuffer.wrap(bytes);
         if (Math.addExact(at, bytes.length) > channel.size())
@@ -187,6 +207,7 @@ public final class LayoutTokenStore implements AutoCloseable {
         }
     }
 
+    /** Closes the token store and attempts to delete its temporary backing storage. */
     @Override
     public void close() {
         if (closed) return;
@@ -218,31 +239,34 @@ public final class LayoutTokenStore implements AutoCloseable {
         if (problem != null) throw new Problem(true, problem);
     }
 
+    /** Provides injectable fault points for token-store I/O operations. */
     public interface Faults {
-        Faults NONE = new Faults() {
-        };
+        Faults NONE = new Faults() {};
 
-        default void beforeCreate() throws IOException {
-        }
+        /** Runs before temporary token storage is created. */
+        default void beforeCreate() throws IOException {}
 
-        default void beforeWrite() throws IOException {
-        }
+        /** Runs before bytes are written to token storage. */
+        default void beforeWrite() throws IOException {}
 
-        default void beforeRead() throws IOException {
-        }
+        /** Runs before bytes are read from token storage. */
+        default void beforeRead() throws IOException {}
 
-        default void beforeDelete() throws IOException {
-        }
+        /** Runs before temporary token storage is deleted. */
+        default void beforeDelete() throws IOException {}
     }
 
+    /** Reports a token-store operation failure and whether cleanup caused it. */
     public static final class Problem extends RuntimeException {
         private final boolean cleanup;
 
+        /** Creates a token-store problem with cleanup status and its underlying cause. */
         public Problem(boolean cleanup, Throwable cause) {
             super(cause);
             this.cleanup = cleanup;
         }
 
+        /** Returns whether this problem arose while cleaning up token storage. */
         public boolean cleanup() {
             return cleanup;
         }

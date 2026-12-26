@@ -25,7 +25,7 @@ Add the engine to the application's `build.gradle.kts`.
 
 ```kotlin
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor:0.1.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor:1.0.0")
 }
 ```
 
@@ -36,12 +36,12 @@ already a default repository.
 <dependency>
   <groupId>io.github.nickji2019</groupId>
   <artifactId>kernel-symbol-extractor</artifactId>
-  <version>0.1.0</version>
+  <version>1.0.0</version>
 </dependency>
 ```
 
 Continue with [a first symbol lookup](../tutorials/first-symbol.md) or
-[the five extraction examples](../tutorials/extraction.md).
+[examples for all six providers](../tutorials/extraction.md).
 
 ## Android
 
@@ -61,7 +61,7 @@ In the app's `build.gradle.kts`, use the Android dependency alone.
 
 ```kotlin
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor-android:0.1.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor-android:1.0.0")
 }
 ```
 
@@ -156,4 +156,4 @@ Maven Central alone.
 The repository wrapper uses JDK 21. For Android, also install SDK Platform 37
 and set `ANDROID_HOME`. The [Java sample](../../samples/first-symbol/java)
 and [Android sample](../../samples/first-symbol/android) resolve version
-`0.1.0` directly from Central. You can run them without building KSE locally.
+`1.0.0` directly from Central. You can run them without building KSE locally.

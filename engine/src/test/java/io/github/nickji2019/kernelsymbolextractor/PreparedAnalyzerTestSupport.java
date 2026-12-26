@@ -1,3 +1,7 @@
+/*
+ * Supplies preparation and analysis helpers for prepared analyzer tests.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor;
 
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionFailure;
@@ -15,26 +19,29 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import java.io.IOException;
 import java.util.*;
 
-/**
- * Test-only bridge that expresses legacy fixture roots through the public prepared caller path.
- */
+/** Test-only bridge that expresses legacy fixture roots through the public prepared caller path. */
 public final class PreparedAnalyzerTestSupport {
-    private PreparedAnalyzerTestSupport() {
-    }
+    /** Prevents construction of this test support utility. */
+    private PreparedAnalyzerTestSupport() {}
 
+    /** Prepares one kernel input and returns its preparation outcome. */
     public static PreparationOutcome prepare(KernelInput input) {
         if (input == null) return KernelResources.prepare(null);
         return KernelResources.prepare(source(input));
     }
 
+    /** Prepares the supplied inputs and analyzes them with the standard calls. */
     public static ExtractionOutcome<CombinedFactReport> analyze(
             AnalysisRequest request, KernelInput... inputs) {
         if (inputs == null) return KernelExtractors.analyzer().analyzePrepared(null, List.of());
         return analyze(request, List.of(inputs), List.of());
     }
 
-    public static ExtractionOutcome<CombinedFactReport> analyze(AnalysisRequest request,
-                                                                List<KernelInput> inputs, List<? extends ProviderCall<?>> calls) {
+    /** Runs analysis using the supplied provider calls and inputs. */
+    public static ExtractionOutcome<CombinedFactReport> analyze(
+            AnalysisRequest request,
+            List<KernelInput> inputs,
+            List<? extends ProviderCall<?>> calls) {
         if (request == null || inputs == null || calls == null)
             return KernelExtractors.analyzer().analyzePrepared(null, List.of());
         List<PreparedResources> owners = new ArrayList<>();
@@ -61,13 +68,15 @@ public final class PreparedAnalyzerTestSupport {
                 byInput.put(input, ready.resources());
                 bySelection.put(selection, ready.resources());
             }
-            List<KernelResource> resources = owners.stream().flatMap(owner -> owner.resources().stream()).toList();
+            List<KernelResource> resources =
+                    owners.stream().flatMap(owner -> owner.resources().stream()).toList();
             Map<Arm64Image, UInt64> textOffsets = new IdentityHashMap<>();
             for (KernelInput input : inputs)
                 if (input instanceof KernelInput.AndroidBoot boot) {
                     PreparedResources owner = byInput.get(input);
                     for (KernelResource resource : owner.resources())
-                        if (resource instanceof Arm64Image image) textOffsets.put(image, boot.textImageOffset());
+                        if (resource instanceof Arm64Image image)
+                            textOffsets.put(image, boot.textImageOffset());
                 }
             Map<DeviceTreeChild, FdtBlob> bindings = new IdentityHashMap<>();
             for (DeviceTreeView view : views(request)) {
@@ -75,41 +84,53 @@ public final class PreparedAnalyzerTestSupport {
                     PreparedResources owner = byInput.get(child.input());
                     if (owner == null) continue;
                     for (KernelResource resource : owner.resources())
-                        if (resource instanceof FdtBlob blob
-                                && matches(child, blob)) bindings.put(child, blob);
+                        if (resource instanceof FdtBlob blob && matches(child, blob))
+                            bindings.put(child, blob);
                 }
             }
-            return KernelExtractors.analyzer().analyzePrepared(request, resources,
-                    textOffsets, bindings, calls);
+            return KernelExtractors.analyzer()
+                    .analyzePrepared(request, resources, textOffsets, bindings, calls);
         } finally {
             closeReverse(owners);
         }
     }
 
-    public static ExtractionOutcome<CombinedFactReport> analyze(AnalysisRequest request,
-                                                                List<KernelInput> inputs) {
+    /** Runs analysis using the standard provider calls. */
+    public static ExtractionOutcome<CombinedFactReport> analyze(
+            AnalysisRequest request, List<KernelInput> inputs) {
         return analyze(request, inputs, List.of());
     }
 
+    /** Creates a kernel source corresponding to the input variant. */
     private static KernelSource source(KernelInput input) {
-        if (input instanceof KernelInput.AndroidBoot value) return KernelSource.androidBoot(value.source());
-        if (input instanceof KernelInput.Arm64Image value) return KernelSource.arm64Image(value.source());
-        if (input instanceof KernelInput.Vmlinux value) return KernelSource.elfVmlinux(value.source());
-        if (input instanceof KernelInput.RawBtf value) return KernelSource.rawBtf(value.source(), value.target());
-        if (input instanceof KernelInput.SysfsBtf value) return KernelSource.sysfsBtf(value.source(), value.target());
-        if (input instanceof KernelInput.SystemMap value) return KernelSource.systemMap(value.source());
+        if (input instanceof KernelInput.AndroidBoot value)
+            return KernelSource.androidBoot(value.source());
+        if (input instanceof KernelInput.Arm64Image value)
+            return KernelSource.arm64Image(value.source());
+        if (input instanceof KernelInput.Vmlinux value)
+            return KernelSource.elfVmlinux(value.source());
+        if (input instanceof KernelInput.RawBtf value)
+            return KernelSource.rawBtf(value.source(), value.target());
+        if (input instanceof KernelInput.SysfsBtf value)
+            return KernelSource.sysfsBtf(value.source(), value.target());
+        if (input instanceof KernelInput.SystemMap value)
+            return KernelSource.systemMap(value.source());
         if (input instanceof KernelInput.KallsymsText value)
             return KernelSource.kallsymsText(value.source(), value.space());
-        if (input instanceof KernelInput.ProcKallsyms value) return KernelSource.procKallsyms(value.source());
+        if (input instanceof KernelInput.ProcKallsyms value)
+            return KernelSource.procKallsyms(value.source());
         if (input instanceof KernelInput.RawFdt value) return KernelSource.rawFdt(value.source());
-        if (input instanceof KernelInput.VendorBoot value) return KernelSource.vendorBoot(value.source());
+        if (input instanceof KernelInput.VendorBoot value)
+            return KernelSource.vendorBoot(value.source());
         if (input instanceof KernelInput.Dtbo value) return KernelSource.dtbo(value.source());
         if (input instanceof KernelInput.ElfWithDeviceTrees value)
             return KernelSource.elfWithDeviceTrees(value.source());
         throw new IllegalArgumentException("unsupported test fixture input: " + input);
     }
 
-    private static ExtractionOutcome<CombinedFactReport> preparationTerminal(PreparationOutcome outcome) {
+    /** Converts a preparation terminal into an analysis outcome. */
+    private static ExtractionOutcome<CombinedFactReport> preparationTerminal(
+            PreparationOutcome outcome) {
         if (outcome instanceof PreparationOutcome.Cancelled value)
             return new ExtractionOutcome.Cancelled<>(value.reason());
         if (outcome instanceof PreparationOutcome.Rejected value)
@@ -119,28 +140,37 @@ public final class PreparedAnalyzerTestSupport {
         throw new IllegalArgumentException("unexpected preparation outcome " + outcome);
     }
 
+    /** Builds a rejected outcome with the supplied detail code. */
     private static ExtractionOutcome<CombinedFactReport> rejected(String detailCode) {
-        return new ExtractionOutcome.Rejected<>(RejectionStage.REQUEST_VALIDATION,
-                new ExtractionFailure(new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode(
-                        "request.invalid"), new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode(
-                        detailCode)));
+        return new ExtractionOutcome.Rejected<>(
+                RejectionStage.REQUEST_VALIDATION,
+                new ExtractionFailure(
+                        new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode(
+                                "request.invalid"),
+                        new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode(
+                                detailCode)));
     }
 
+    /** Returns the device tree views requested by the analysis. */
     private static List<DeviceTreeView> views(AnalysisRequest request) {
         List<DeviceTreeView> result = new ArrayList<>();
         for (FactQuery<?> query : request.queries()) {
             if (query instanceof FactQuery.DeviceTreeNode value) result.add(value.view());
             else if (query instanceof FactQuery.DeviceTreeProperty value) result.add(value.view());
-            else if (query instanceof FactQuery.DeviceTreeCompatible value) result.add(value.view());
+            else if (query instanceof FactQuery.DeviceTreeCompatible value)
+                result.add(value.view());
             else if (query instanceof FactQuery.DeviceTreeMemory value) result.add(value.view());
-            else if (query instanceof FactQuery.DeviceTreeReservedMemory value) result.add(value.view());
+            else if (query instanceof FactQuery.DeviceTreeReservedMemory value)
+                result.add(value.view());
             else if (query instanceof FactQuery.PhysicalRegion value) result.add(value.view());
             else if (query instanceof FactQuery.KernelPhysicalLoad value) result.add(value.view());
-            else if (query instanceof FactQuery.KernelPhysicalOffset value) result.add(value.view());
+            else if (query instanceof FactQuery.KernelPhysicalOffset value)
+                result.add(value.view());
         }
         return result;
     }
 
+    /** Returns the children exposed by a device tree view. */
     private static List<DeviceTreeChild> children(DeviceTreeView view) {
         List<DeviceTreeChild> result = new ArrayList<>();
         result.add(view.baseChild());
@@ -148,12 +178,14 @@ public final class PreparedAnalyzerTestSupport {
         return result;
     }
 
+    /** Checks whether a child corresponds to the supplied FDT blob. */
     private static boolean matches(DeviceTreeChild child, FdtBlob blob) {
         if (blob.origin().root() != child.input().source()) return false;
         if (child.usesElfSpan()) return blob.origin().sourceOffset().equals(child.elfOffset());
         return blob.childIndex().isPresent() && blob.childIndex().getAsInt() == child.childIndex();
     }
 
+    /** Closes prepared owners in reverse acquisition order. */
     private static void closeReverse(List<PreparedResources> owners) {
         IOException failure = null;
         for (int i = owners.size() - 1; i >= 0; i--)
@@ -163,11 +195,14 @@ public final class PreparedAnalyzerTestSupport {
                 if (failure == null) failure = closeFailure;
                 else failure.addSuppressed(closeFailure);
             }
-        if (failure != null) throw new IllegalStateException("prepared test owner close failed", failure);
+        if (failure != null)
+            throw new IllegalStateException("prepared test owner close failed", failure);
     }
 
+    /** Captures the input family, source, and declaration used for deduplication. */
     private record InputSelection(Class<?> family, ArtifactSource source, Object declaration) {
 
+        /** Creates a comparable selection key from a kernel input. */
         static InputSelection of(KernelInput input) {
             Object declaration = List.of();
             if (input instanceof KernelInput.AndroidBoot value)
@@ -185,12 +220,16 @@ public final class PreparedAnalyzerTestSupport {
             return new InputSelection(input.getClass(), input.source(), declaration);
         }
 
+        /** Compares this selection key with another object. */
         @Override
         public boolean equals(Object other) {
-            return other instanceof InputSelection value && family == value.family
-                    && source == value.source && declaration.equals(value.declaration);
+            return other instanceof InputSelection value
+                    && family == value.family
+                    && source == value.source
+                    && declaration.equals(value.declaration);
         }
 
+        /** Computes the selection key hash code from its identity fields. */
         @Override
         public int hashCode() {
             return 31 * (31 * family.hashCode() + System.identityHashCode(source))

@@ -1,3 +1,7 @@
+/*
+ * Verifies memory-file preparation, reuse, merge policy, and cleanup on Android.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.android;
 
 import android.os.MemoryFile;
@@ -19,11 +23,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.*;
 
-/**
- * ART-only positional reads over a caller-supplied, synthetic in-memory boot image.
- */
+/** ART-only positional reads over a caller-supplied, synthetic in-memory boot image. */
 @RunWith(AndroidJUnit4.class)
 public final class MemoryFileInstrumentedTest {
+    /**
+     * Checks that interrupted analysis leaves the prepared memory file available for another call.
+     */
     @Test
     public void interruptedAnalysisKeepsPreparedMemoryFileReusable() throws IOException {
         var source = Source.boot(false);
@@ -31,7 +36,8 @@ public final class MemoryFileInstrumentedTest {
         var request = AnalysisRequest.of(query);
         var analyzer = AndroidKernelExtractors.analyzer();
         var prepared = KernelResources.prepare(KernelSource.androidBoot(source));
-        if (!(prepared instanceof PreparationOutcome.Ready ready)) throw new AssertionError(prepared);
+        if (!(prepared instanceof PreparationOutcome.Ready ready))
+            throw new AssertionError(prepared);
         CombinedFactReport report;
         try (var owner = ready.resources()) {
             assertEquals(1, owner.resources().size());
@@ -40,7 +46,9 @@ public final class MemoryFileInstrumentedTest {
             int before = source.reads.get();
             Thread.currentThread().interrupt();
             try {
-                assertTrue(analyzer.analyzePrepared(request, resources) instanceof ExtractionOutcome.Cancelled<?>);
+                assertTrue(
+                        analyzer.analyzePrepared(request, resources)
+                                instanceof ExtractionOutcome.Cancelled<?>);
                 assertTrue(Thread.currentThread().isInterrupted());
             } finally {
                 Thread.interrupted();
@@ -61,22 +69,38 @@ public final class MemoryFileInstrumentedTest {
         assertEquals(SourceState.BTF_ABSENT, report.sources().get(0).state());
     }
 
+    /**
+     * Checks that merged typed candidates keep their policy after the backing memory file closes.
+     */
     @Test
     public void typedCandidatesRetainTheirPolicyWhenMergedAfterClose() throws IOException {
-        var table = ByteBuffer.allocate(45).order(ByteOrder.LITTLE_ENDIAN)
-                .putShort((short) 0xeb9f).put((byte) 1).put((byte) 0)
-                .putInt(24).putInt(0).putInt(16).putInt(16).putInt(5)
-                .putInt(1).putInt(1 << 24).putInt(4).putInt(32)
-                .put(new byte[]{0, 'i', 'n', 't', 0});
+        var table =
+                ByteBuffer.allocate(45)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .putShort((short) 0xeb9f)
+                        .put((byte) 1)
+                        .put((byte) 0)
+                        .putInt(24)
+                        .putInt(0)
+                        .putInt(16)
+                        .putInt(16)
+                        .putInt(5)
+                        .putInt(1)
+                        .putInt(1 << 24)
+                        .putInt(4)
+                        .putInt(32)
+                        .put(new byte[] {0, 'i', 'n', 't', 0});
         var source = new Source(table.array(), false);
         var one = FactQuery.typeSize("int");
         var two = FactQuery.typeSize("int", new VerificationPolicy.RequireIndependentFamilies(2));
         var request = AnalysisRequest.of(one, two);
         var prepared = KernelResources.prepare(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE));
-        if (!(prepared instanceof PreparationOutcome.Ready ready)) throw new AssertionError(prepared);
+        if (!(prepared instanceof PreparationOutcome.Ready ready))
+            throw new AssertionError(prepared);
         CombinedFactReport report;
         try (var owner = ready.resources()) {
-            var outcome = AndroidKernelExtractors.analyzer().analyzePrepared(request, owner.resources());
+            var outcome =
+                    AndroidKernelExtractors.analyzer().analyzePrepared(request, owner.resources());
             if (!(outcome instanceof ExtractionOutcome.Completed<CombinedFactReport> done))
                 throw new AssertionError(outcome);
             report = done.report();
@@ -92,15 +116,18 @@ public final class MemoryFileInstrumentedTest {
             assertEquals(query == one, result.usable());
             assertEquals(1, result.candidates().size());
             assertEquals(4L, result.candidates().get(0).value().value().toBits());
-            assertSame(report.sources().get(0), result.candidates().get(0).evidence().get(0).source());
+            assertSame(
+                    report.sources().get(0), result.candidates().get(0).evidence().get(0).source());
         }
     }
 
+    /** Checks that a preparation read failure closes the memory file exactly once. */
     @Test
     public void preparationReadFailureClosesMemoryFileOnce() {
         var source = Source.boot(true);
         var outcome = KernelResources.prepare(KernelSource.androidBoot(source));
-        if (!(outcome instanceof PreparationOutcome.Failed failed)) throw new AssertionError(outcome);
+        if (!(outcome instanceof PreparationOutcome.Failed failed))
+            throw new AssertionError(outcome);
         assertEquals(FailureStage.RESOURCE, failed.stage());
         assertEquals("resource.read_failed", failed.failure().code().value());
         assertEquals(1, source.opens.get());
@@ -108,6 +135,7 @@ public final class MemoryFileInstrumentedTest {
         assertEquals(1, source.closes.get());
     }
 
+    /** A controllable artifact source used to inject read failures into memory-file tests. */
     private static final class Source implements ArtifactSource {
         private final byte[] bytes;
         private final AtomicInteger opens = new AtomicInteger();
@@ -115,21 +143,26 @@ public final class MemoryFileInstrumentedTest {
         private final AtomicInteger closes = new AtomicInteger();
         private final boolean failRead;
 
+        /** Creates a source over the supplied bytes with optional failure on read. */
         Source(byte[] bytes, boolean failRead) {
             this.bytes = bytes;
             this.failRead = failRead;
         }
 
+        /** Creates the boot-image fixture source used by the test cases. */
         static Source boot(boolean failRead) {
             var boot = ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN);
             boot.put("ANDROID!".getBytes(StandardCharsets.US_ASCII));
             boot.putInt(8, 128).putInt(20, 1584).putInt(40, 4);
             boot.putLong(4096 + 16, 128);
             boot.position(4096 + 56);
-            boot.put(new byte[]{'A', 'R', 'M', 'd'});
+            boot.put(new byte[] {'A', 'R', 'M', 'd'});
             return new Source(boot.array(), failRead);
         }
 
+        /**
+         * Opens a lease over the fixture and optionally applies its configured failure behavior.
+         */
         @Override
         public ReadLease openRead() throws IOException {
             var file = new MemoryFile("synthetic-input", bytes.length);
@@ -137,11 +170,13 @@ public final class MemoryFileInstrumentedTest {
                 file.writeBytes(bytes, 0, 0, bytes.length);
                 opens.incrementAndGet();
                 return new ReadLease() {
+                    /** Returns the fixture size in bytes. */
                     @Override
                     public long size() {
                         return file.length();
                     }
 
+                    /** Reads the requested byte range or raises the configured read failure. */
                     @Override
                     public ByteChunk readFully(long offset, int length) throws IOException {
                         reads.incrementAndGet();
@@ -152,6 +187,7 @@ public final class MemoryFileInstrumentedTest {
                         return ByteChunk.copyOf(ByteBuffer.wrap(buffer).asReadOnlyBuffer());
                     }
 
+                    /** Closes the source and records the close for cleanup assertions. */
                     @Override
                     public void close() {
                         file.close();

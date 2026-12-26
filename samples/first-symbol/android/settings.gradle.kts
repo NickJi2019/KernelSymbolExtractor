@@ -1,3 +1,5 @@
+/* Configures plugin and library repositories for the standalone Android example. */
+
 pluginManagement {
     repositories {
         google()

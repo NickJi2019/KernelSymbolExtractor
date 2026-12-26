@@ -2,23 +2,26 @@
 
 [English](README.md) · **简体中文**
 
+[项目首页](../README_ZH.md) · [快速入门](#快速入门) · [按输入查找](#按手头的文件查找示例) · [CLI](guides/cli_ZH.md) · [API 参考](reference/api_ZH.md)
+
 KSE 从应用提供的数据中读取内核元数据。可以先查一个符号，再用相同的方式指定来源、提交查询、读取报告，
-了解 BTF 类型、初始化对象、设备树和物理布局。本套文档对应 [0.1.0 版](release-notes/0.1.0_ZH.md)，可从 Maven Central 或 [GitHub Packages](guides/installation_ZH.md#github-packages) 安装。
+了解 BTF 类型、初始化对象、设备树、物理布局和 ARM64 指令分析。本套文档对应 [1.0.0 版](release-notes/1.0.0_ZH.md)，可从 Maven Central 或 [GitHub Packages](guides/installation_ZH.md#github-packages) 安装。
 
 ## 快速入门
 
-1. [添加 JVM 或 Android 依赖](guides/installation_ZH.md)。
+1. [添加 JVM 或 Android 依赖](../README_ZH.md#安装)。
 2. [用 Java 查询一个符号](tutorials/first-symbol_ZH.md)，或[在 Android 中显示相同的结果](tutorials/android_ZH.md)。
-3. 使用随附文件[运行五类提取示例](tutorials/extraction_ZH.md)。
+3. [运行六种提取能力的示例](tutorials/extraction_ZH.md)。
 4. [读懂候选值、失败原因和冲突](guides/reading-results_ZH.md)。
 
 ## 按手头的文件查找示例
 
-| 输入 | 完整示例 | 进一步了解 |
+| 输入 | 查询与示例 | 进一步了解 |
 |---|---|---|
 | `System.map` | [查询符号](tutorials/extraction_ZH.md#符号) | [地址空间](reference/inputs_ZH.md#符号文本) |
 | 原始 BTF | [查看类型和枚举](tutorials/extraction_ZH.md#btf-类型) | [预览表头](guides/inspect-metadata_ZH.md#检查独立-btf-表的表头) |
 | `boot.img` | [同时查询符号和类型](tutorials/extraction_ZH.md#启动镜像) | [复用已准备的 Image](guides/reuse-image_ZH.md) |
+| ARM64 Image 或含该镜像的 `boot.img` | [用 Code 判断函数是否返回指定常量](tutorials/extraction_ZH.md#code) | [用 Java 或 Kotlin 编写规则](guides/code-rules_ZH.md) |
 | 启动镜像和符号表 | [读取对象的整数成员](tutorials/extraction_ZH.md#初始化数据) | [Image 地址映射](guides/initialized-data_ZH.md) |
 | DTB | [读取属性和内存范围](tutorials/extraction_ZH.md#设备树) | [容器与叠加层](guides/device-trees_ZH.md) |
 | 含固件内存映射表的 DTB | [按名称读取内存区域](tutorials/extraction_ZH.md#物理布局) | [证据能说明什么](reference/physical-layout_ZH.md#证据边界) |
@@ -35,13 +38,11 @@ KSE 从应用提供的数据中读取内核元数据。可以先查一个符号�
 - [输入格式](reference/inputs_ZH.md)说明支持的来源、压缩方式和格式限制。
 - [证据与验证](reference/evidence-and-verification_ZH.md)解释多份结果一致的含义以及证据等级。
 - [物理布局](reference/physical-layout_ZH.md)说明如何查询内存区域，以及固件声明能证明什么。
+- [CLI 与输出选择](guides/cli_ZH.md)介绍结构化请求与 JSON 报告。
 - [Android 兼容性](tutorials/android_ZH.md#android-兼容性)列出编译 SDK、Java API 和示例的最低平台要求。
-- [版本说明](release-notes/0.1.0_ZH.md)记录发布范围和兼容性变化。
+- [版本说明](release-notes/1.0.0_ZH.md)记录发布范围和兼容性变化。
 
 ## 参与 KSE 开发
-
-当前分支另有[未发布的 Code 规则指南](guides/code-rules_ZH.md)与[兼容变化](release-notes/unreleased_ZH.md)，
-覆盖 Java AST、Kotlin DSL、通用 predicate 与正式 Java SLEIGH 后端；另有[结构化请求／CLI 与自动输出选择](guides/cli_ZH.md)。这些能力不属于上面的 0.1.0 发布教程。
 
 维护者可以从[贡献指南](../CONTRIBUTING_ZH.md)了解构建、测试、模块边界、发布流程和工程规范。
 指南也提供内部计划与历史研究的入口。使用 KSE 时可以跳过这些内容。

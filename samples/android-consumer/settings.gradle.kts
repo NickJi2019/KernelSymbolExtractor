@@ -1,3 +1,5 @@
+/* Resolves KSE from the staged repository for the independent Android consumer. */
+
 pluginManagement {
     repositories {
         google()

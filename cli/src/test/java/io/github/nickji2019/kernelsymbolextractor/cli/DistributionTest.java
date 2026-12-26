@@ -1,3 +1,8 @@
+/*
+ * Checks the built CLI distribution can execute the existing rules in an isolated Java 17
+ * environment.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.cli;
 
 import java.nio.file.*;
@@ -7,10 +12,18 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
+/** Tests the copied command-line distribution outside the source repository. */
 class DistributionTest {
     @TempDir Path work;
-    @Test void copiedDistributionRunsExistingRulesUnderJava17OutsideRepository() throws Exception {
-        Path installed = Path.of(System.getProperty("kse.cli.distribution")), copied = work.resolve("application");
+
+    /**
+     * Checks the copied distribution runs the existing rules under Java 17 without repository
+     * files.
+     */
+    @Test
+    void copiedDistributionRunsExistingRulesUnderJava17OutsideRepository() throws Exception {
+        Path installed = Path.of(System.getProperty("kse.cli.distribution")),
+                copied = work.resolve("application");
         try (var paths = Files.walk(installed)) {
             for (Path path : paths.toList()) {
                 Path destination = copied.resolve(installed.relativize(path));
@@ -18,10 +31,17 @@ class DistributionTest {
                 else Files.copy(path, destination, StandardCopyOption.COPY_ATTRIBUTES);
             }
         }
-        Path request = work.resolve("request.json"), image = work.resolve("image"), symbols = work.resolve("symbols"), report = work.resolve("report.json");
+        Path request = work.resolve("request.json"),
+                image = work.resolve("image"),
+                symbols = work.resolve("symbols"),
+                report = work.resolve("report.json");
         Files.write(image, CliTest.image());
-        Files.writeString(symbols, "ffff000000000000 T _text\nffff000000000100 T task_prio\nffff000000000180 T bpf_get_current_pid_tgid\n");
-        Files.writeString(request, """
+        Files.writeString(
+                symbols,
+                "ffff000000000000 T _text\nffff000000000100 T task_prio\nffff000000000180 T bpf_get_current_pid_tgid\n");
+        Files.writeString(
+                request,
+                """
                 {"format":"kse.request","revision":1,"sources":[{"id":"image","kind":"arm64_image"},{"id":"symbols","kind":"system_map"}],
                  "codeRules":{"includeBuiltins":true},"queries":[
                   {"id":"prio","kind":"member_offset","typeName":"task_struct","memberPath":["prio"],"providers":["arm64_disassembly"]},
@@ -29,20 +49,40 @@ class DistributionTest {
                   {"id":"tgid","kind":"member_offset","typeName":"task_struct","memberPath":["tgid"],"providers":["arm64_disassembly"]}]}
                 """);
         var command = new ArrayList<>(List.of(copied.resolve("bin/kse").toString()));
-        command.addAll(List.of(CliTest.arguments(request, report, Map.of("image", image, "symbols", symbols))));
-        ProcessBuilder builder = new ProcessBuilder(command).directory(work.toFile())
-                .redirectOutput(work.resolve("stdout").toFile()).redirectError(work.resolve("stderr").toFile());
+        command.addAll(
+                List.of(
+                        CliTest.arguments(
+                                request, report, Map.of("image", image, "symbols", symbols))));
+        ProcessBuilder builder =
+                new ProcessBuilder(command)
+                        .directory(work.toFile())
+                        .redirectOutput(work.resolve("stdout").toFile())
+                        .redirectError(work.resolve("stderr").toFile());
         builder.environment().put("JAVA_HOME", System.getProperty("kse.cli.javaHome"));
         Process process = builder.start();
         try {
             assertTrue(process.waitFor(60, TimeUnit.SECONDS));
             assertEquals(0, process.exitValue(), Files.readString(work.resolve("stderr")));
             assertEquals(0, Files.size(work.resolve("stdout")));
-        } finally { if (process.isAlive()) { process.destroyForcibly(); assertTrue(process.waitFor(10, TimeUnit.SECONDS)); } }
-        var root = CliTest.parsed(Files.readAllBytes(report)); assertEquals("completed", root.get("terminal"));
-        var nodes = JsonDocument.array(root.get("nodes"), "$").stream().map(v -> JsonDocument.object(v, "$")).toList();
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS));
+            }
+        }
+        var root = CliTest.parsed(Files.readAllBytes(report));
+        assertEquals("completed", root.get("terminal"));
+        var nodes =
+                JsonDocument.array(root.get("nodes"), "$").stream()
+                        .map(v -> JsonDocument.object(v, "$"))
+                        .toList();
         Set<String> values = new HashSet<>();
-        nodes.stream().filter(n -> "value.offset_value".equals(n.get("node")) && "struct_member".equals(n.get("offsetBase"))).forEach(n -> values.add((String) n.get("value")));
+        nodes.stream()
+                .filter(
+                        n ->
+                                "value.offset_value".equals(n.get("node"))
+                                        && "struct_member".equals(n.get("offsetBase")))
+                .forEach(n -> values.add((String) n.get("value")));
         assertEquals(Set.of("132", "1560", "1564"), values);
         assertTrue(Files.isRegularFile(copied.resolve("LICENSE")));
     }

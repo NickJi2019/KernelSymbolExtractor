@@ -5,14 +5,27 @@
 [Documentation home](../README.md) · [Install KSE](../guides/installation.md) · [API entry points](../reference/api.md)
 
 Run this command from the repository root with JDK 21. It uses Maven
-Central's `0.1.0` release and the [bundled synthetic files](../../samples/first-symbol/shared).
+Central's `1.0.0` release and the [bundled synthetic files](../../samples/first-symbol/shared).
 The files are small enough to read in memory. No device is required.
 
 ```sh
 ./gradlew -q -p samples/first-symbol/java run --args=all
 ```
 
-[Symbols](#symbols) · [BTF](#btf-types) · [Boot image](#boot-image) ·
+This command runs all six providers, followed by streaming scans. Compare these lines with your output.
+
+| Provider | Expected output |
+|---|---|
+| Symbol | `example_start = 0x1020` |
+| BTF | `sizeof(sample) = 8` |
+| Code | `sample_answer.returns_42 = true` |
+| StaticData | `sample_default.counter = 90` |
+| DeviceTree | `model = Example Board` |
+| PhysicalLayout | `DemoPool = 0x2000 size 0x100` |
+
+The boot and physical layout examples deliberately ask for information missing from their inputs, so some lines also report `NO_CANDIDATE`.
+
+[Symbols](#symbols) · [BTF](#btf-types) · [Code](#code) · [Boot image](#boot-image) ·
 [Initialized data](#initialized-data) · [Device tree](#device-tree) ·
 [Physical layout](#physical-layout) · [Streaming scans](#streaming-scans)
 
@@ -64,6 +77,7 @@ public class TryExamples {
         var board = FileSource.file(Path.of("shared/board.dtb"));
         Examples.symbols(map, "example_start", UInt64.fromBits(0x1010));
         Examples.types(types, BtfTarget.AARCH64_LE, "sample", "counter", "Mode", "ACTIVE");
+        Examples.code();
         Examples.boot(boot, "sample_default", "sample");
         Examples.initialized(boot, objects, "sample_default", "sample", UInt64.fromBits(0));
         Examples.tree(board, "/memory@1000", "model");
@@ -197,6 +211,41 @@ Mode.ACTIVE = 7
 
 For a saved sysfs table use `KernelSource.sysfsBtf(input, target)`.
 For ELF vmlinux use `KernelSource.elfVmlinux(input)`.
+
+## Code
+
+`Examples.code()` asks a boolean question. Does every normal return from the synthetic function `sample_answer` produce 42?
+
+The example builds a 512-byte ARM64 Image and a symbol map in memory. The function contains two instructions.
+The rule describes the expected return value. The query uses the same key to retrieve the answer.
+Call `extract` on the configured extractor because the default entry point has no rules.
+
+```java
+public static void code() {
+    // A synthetic ARM64 Image with one function at byte 256.
+    var image = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
+    image.putLong(16, image.capacity());
+    image.putInt(56, 0x644d5241); // ARM64 Image magic
+    image.putInt(256, 0x52800540); // mov w0, #42
+    image.putInt(260, 0xd65f03c0); // ret
+    var symbols = "0000000000001000 T _text\n0000000000001100 T sample_answer\n";
+    var sources = List.of(
+            KernelSource.arm64Image(FirstSymbol.snapshot(image.array())),
+            KernelSource.systemMap(FirstSymbol.snapshot(symbols.getBytes(StandardCharsets.US_ASCII))));
+
+    var query = FactQuery.codePredicate("sample_answer.returns_42");
+    var rule = CodeRules.codePredicate(query.key(), CodePatterns.returnsAll(
+            CodePatterns.scope("sample_answer"), CodePatterns.argument(0), CodePatterns.u32(42)));
+    var extractor = KernelExtractors.withCodeRules(new CodeRuleSet(List.of(rule)));
+    var result = extractor.extract(sources, query).result(query);
+    answer(query.key(), result).ifPresent(flag ->
+            System.out.println(query.key() + " = " + flag.value()));
+}
+```
+
+The output is `sample_answer.returns_42 = true`. Change the sample function's `0x52800540` to `0x52800560` so it returns 43. Leave the rule unchanged and the result becomes `false`. Both answers are usable booleans. If no usable candidate exists, `answer` prints the reason.
+
+See [reading Code reports](../guides/code-provider.md#read) and [authoring rules](../guides/code-rules.md).
 
 ## Boot image
 

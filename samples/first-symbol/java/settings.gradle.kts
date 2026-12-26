@@ -1,3 +1,5 @@
+/* Resolves the standalone Java example from Maven Central. */
+
 dependencyResolutionManagement {
     repositories { mavenCentral() }
 }

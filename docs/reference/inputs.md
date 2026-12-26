@@ -29,8 +29,8 @@ nonzero base at or below the symbol. In the [example](../tutorials/extraction.md
 
 | Input                                    | Factory                    | What to look for                        |
 |------------------------------------------|----------------------------|-----------------------------------------|
-| Android boot v3/v4 with a kernel payload | `androidBoot(source)`      | Embedded BTF and kernel symbols         |
-| ARM64 Image, raw, gzip or legacy LZ4     | `arm64Image(source)`       | Embedded BTF and kernel symbols         |
+| Android boot v3/v4 with a kernel payload | `androidBoot(source)`      | Embedded BTF, kernel symbols and rule-based ARM64 instruction analysis         |
+| ARM64 Image, raw, gzip or legacy LZ4     | `arm64Image(source)`       | Embedded BTF, kernel symbols and rule-based ARM64 instruction analysis         |
 | ELF vmlinux                              | `elfVmlinux(source)`       | BTF section and ELF symbol table        |
 | Standalone BTF bytes                     | `rawBtf(source, target)`   | Types, layouts, members and enumerators |
 | Saved /sys/kernel/btf/vmlinux            | `sysfsBtf(source, target)` | The same type queries as raw BTF        |
@@ -73,6 +73,7 @@ It cannot by itself establish the address used by a running kernel.
 |----------------------------------|---------------------------------------------------------------------|----------------------------------------------------------------------------------------|
 | Symbol address                   | System.map, kallsyms, ELF symbols or an Image with embedded symbols | Use the producer's address space. Hidden addresses cannot be reconstructed from names. |
 | Type size, member offset or enum | Standalone BTF or BTF inside ELF or an Image                        | Missing type information can leave a query unanswered.                                 |
+| Member offset or boolean from instructions | A prepared ARM64 Image and the symbols required by the rule | [Code](../guides/code-provider.md) requires a configured matching rule. ELF code views are unsupported. |
 | Initialized object               | Image bytes, a mapping, a relative symbol and a layout              | All dependencies must agree. See [the example](../guides/initialized-data.md).         |
 | Node or property                 | Selected FDT and any ordered overlays                               | The library cannot choose the active board configuration for you.                      |
 | Named firmware region            | A selected tree with the supported MemoryMap property               | A declaration does not establish a runtime address.                                    |

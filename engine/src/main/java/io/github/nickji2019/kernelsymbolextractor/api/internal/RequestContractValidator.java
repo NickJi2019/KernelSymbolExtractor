@@ -1,3 +1,7 @@
+/*
+ * Validates extraction requests against structural and complexity limits.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
 import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
@@ -11,24 +15,32 @@ import io.github.nickji2019.kernelsymbolextractor.api.probe.FactRequirement;
 
 import java.util.*;
 
-/**
- * Pure request rules used before provider execution and public report construction.
- */
+/** Pure request rules used before provider execution and public report construction. */
 public final class RequestContractValidator {
-    public static final Limits REPORT_LIMITS = new Limits(Integer.MAX_VALUE,
-            Integer.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE,
-            Integer.MAX_VALUE, Integer.MAX_VALUE);
+    public static final Limits REPORT_LIMITS =
+            new Limits(
+                    Integer.MAX_VALUE,
+                    Integer.MAX_VALUE,
+                    Long.MAX_VALUE,
+                    Integer.MAX_VALUE,
+                    Integer.MAX_VALUE,
+                    Integer.MAX_VALUE,
+                    Integer.MAX_VALUE);
     private static final StableCode LIMIT = new StableCode("object.limit");
     private static final StableCode INVALID = new StableCode("request.invalid");
 
-    private RequestContractValidator() {
-    }
+    /** Validates an extraction request while invoking a checkpoint during bounded traversal. */
+    private RequestContractValidator() {}
 
+    /** Returns the stable validation failure code, or null when the request is valid. */
     public static StableCode validate(ExtractionRequestSet request, Limits limits) {
-        return validate(request, limits, () -> {
-        });
+        return validate(request, limits, () -> {});
     }
 
+    /**
+     * Validates request shape, dependency ordering and expression references with cancellation
+     * checkpoints.
+     */
     static StableCode validate(ExtractionRequestSet request, Limits limits, Runnable checkpoint) {
         if (request == null || limits == null || checkpoint == null) return INVALID;
         if (request.facts().size() > limits.facts()) return LIMIT;
@@ -41,7 +53,8 @@ public final class RequestContractValidator {
         long total = 0;
         for (FactRequirement fact : request.facts()) {
             checkpoint.run();
-            if (fact.probes().isEmpty() || fact.probes().size() > limits.probesPerFact()) return LIMIT;
+            if (fact.probes().isEmpty() || fact.probes().size() > limits.probesPerFact())
+                return LIMIT;
             Set<ProbeSpec> uniqueProbes = new HashSet<>();
             for (ProbeSpec probe : fact.probes()) {
                 checkpoint.run();
@@ -75,13 +88,17 @@ public final class RequestContractValidator {
                     if (!(fact.valueType() instanceof FactValueType.AddressType type)
                             || type.addressSpace() != symbol.requestedSpace()) return INVALID;
                 } else if (probe instanceof ProbeSpec.SymbolNeighbor) {
-                    if (!(fact.valueType() instanceof FactValueType.SymbolNeighborType)) return INVALID;
+                    if (!(fact.valueType() instanceof FactValueType.SymbolNeighborType))
+                        return INVALID;
                 } else if (probe instanceof ProbeSpec.BtfStructLayout) {
-                    if (!(fact.valueType() instanceof FactValueType.StructLayoutType)) return INVALID;
+                    if (!(fact.valueType() instanceof FactValueType.StructLayoutType))
+                        return INVALID;
                 } else if (probe instanceof ProbeSpec.InitializedObject) {
-                    if (!(fact.valueType() instanceof FactValueType.InitializedObjectType)) return INVALID;
+                    if (!(fact.valueType() instanceof FactValueType.InitializedObjectType))
+                        return INVALID;
                 } else if (probe instanceof ProbeSpec.DerivedExpression expression) {
-                    if (references(expression.expression(), limits, refs, checkpoint) != null) return INVALID;
+                    if (references(expression.expression(), limits, refs, checkpoint) != null)
+                        return INVALID;
                 }
             }
             for (String reference : refs) {
@@ -93,8 +110,9 @@ public final class RequestContractValidator {
         return dependencyOrder(keys, dependencies, limits.expressionDepth(), checkpoint);
     }
 
-    private static StableCode dependencyOrder(Set<String> keys, Map<String, Set<String>> graph, int maxDepth,
-                                              Runnable checkpoint) {
+    /** Checks dependency graph ordering and depth constraints for the requested fact keys. */
+    private static StableCode dependencyOrder(
+            Set<String> keys, Map<String, Set<String>> graph, int maxDepth, Runnable checkpoint) {
         Map<String, Integer> states = new HashMap<>();
         Map<String, Long> longest = new HashMap<>();
         ArrayDeque<DependencyFrame> pending = new ArrayDeque<>();
@@ -150,8 +168,11 @@ public final class RequestContractValidator {
         return null;
     }
 
-    private static StableCode references(CheckedExpression root, Limits limits, Set<String> result,
-                                         Runnable checkpoint) {
+    /**
+     * Collects and validates fact references in a checked expression under node and depth limits.
+     */
+    private static StableCode references(
+            CheckedExpression root, Limits limits, Set<String> result, Runnable checkpoint) {
         ArrayDeque<Frame> pending = new ArrayDeque<>();
         Set<CheckedExpression> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         pending.add(new Frame(root, 1));
@@ -166,7 +187,8 @@ public final class RequestContractValidator {
             } catch (ArithmeticException overflow) {
                 return LIMIT;
             }
-            if (nodes > limits.expressionNodes() || frame.depth() > limits.expressionDepth()) return LIMIT;
+            if (nodes > limits.expressionNodes() || frame.depth() > limits.expressionDepth())
+                return LIMIT;
             if (node instanceof CheckedExpression.Reference ref) {
                 result.add(ref.key());
                 if (result.size() > limits.evidenceDependencies()) return LIMIT;
@@ -191,21 +213,35 @@ public final class RequestContractValidator {
         return null;
     }
 
-    public record Limits(int facts, int probesPerFact, long totalProbes, int btfDepth,
-                         int expressionNodes, int expressionDepth, int evidenceDependencies) {
+    /** Sets the maximum sizes and nesting depths accepted by request validation. */
+    public record Limits(
+            int facts,
+            int probesPerFact,
+            long totalProbes,
+            int btfDepth,
+            int expressionNodes,
+            int expressionDepth,
+            int evidenceDependencies) {
+        /** Rejects nonpositive or otherwise unsupported request validation limits. */
         public Limits {
-            if (facts < 1 || probesPerFact < 1 || totalProbes < 1 || btfDepth < 1
-                    || expressionNodes < 1 || expressionDepth < 1 || evidenceDependencies < 1)
-                throw new IllegalArgumentException("limits");
+            if (facts < 1
+                    || probesPerFact < 1
+                    || totalProbes < 1
+                    || btfDepth < 1
+                    || expressionNodes < 1
+                    || expressionDepth < 1
+                    || evidenceDependencies < 1) throw new IllegalArgumentException("limits");
         }
     }
 
+    /** Stores one pending fact and traversal depth while walking dependency edges. */
     private static final class DependencyFrame {
         final String key;
         final long depth;
         final java.util.Iterator<String> dependencies;
         long longest = 1;
 
+        /** Initializes a dependency traversal frame with its key, depth and graph. */
         DependencyFrame(String key, long depth, Map<String, Set<String>> graph) {
             this.key = key;
             this.depth = depth;
@@ -213,6 +249,6 @@ public final class RequestContractValidator {
         }
     }
 
-    private record Frame(CheckedExpression expression, long depth) {
-    }
+    /** Stores an expression node and its depth for iterative validation. */
+    private record Frame(CheckedExpression expression, long depth) {}
 }

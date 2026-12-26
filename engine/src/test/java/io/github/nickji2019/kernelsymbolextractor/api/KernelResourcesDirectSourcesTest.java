@@ -1,3 +1,8 @@
+/*
+ * Tests that direct artifact sources preserve their declared facts, coordinates, byte windows,
+ * and failure mapping.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.api;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
@@ -22,34 +27,57 @@ import java.util.function.Function;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+/**
+ * Exercises direct resource factories and reads over synthetic and pinned real artifact sources.
+ */
 final class KernelResourcesDirectSourcesTest {
-    private static void assertPostReadyReadFailure(String message, boolean interrupted,
-                                                   ReadBehavior behavior) throws Exception {
+    /**
+     * Runs a prepared symbol-text read that fails with the selected I/O behavior and checks
+     * interruption and lease cleanup.
+     */
+    private static void assertPostReadyReadFailure(
+            String message, boolean interrupted, ReadBehavior behavior) throws Exception {
         Thread.interrupted();
         byte[] bytes = ascii("0 T name\n");
         AtomicInteger reads = new AtomicInteger();
         AtomicInteger closes = new AtomicInteger();
-        ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override
-            public long size() {
-                return bytes.length;
-            }
+        ArtifactSource source =
+                () ->
+                        new ArtifactSource.ReadLease() {
+                            /** Returns the fixture symbol text length. */
+                            @Override
+                            public long size() {
+                                return bytes.length;
+                            }
 
-            @Override
-            public ByteChunk readFully(long offset, int length) throws IOException {
-                int ordinal = reads.getAndIncrement();
-                return behavior.read(ordinal, java.util.Arrays.copyOfRange(bytes,
-                        Math.toIntExact(offset), Math.toIntExact(offset) + length), length);
-            }
+                            /**
+                             * Applies the selected read behavior to the requested slice of fixture
+                             * symbol text.
+                             */
+                            @Override
+                            public ByteChunk readFully(long offset, int length) throws IOException {
+                                int ordinal = reads.getAndIncrement();
+                                return behavior.read(
+                                        ordinal,
+                                        java.util.Arrays.copyOfRange(
+                                                bytes,
+                                                Math.toIntExact(offset),
+                                                Math.toIntExact(offset) + length),
+                                        length);
+                            }
 
-            @Override
-            public void close() {
-                closes.incrementAndGet();
-            }
-        };
-        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.systemMap(source)));
-        SymbolText resource = assertInstanceOf(SymbolText.class, ready.resources().resources().get(0));
+                            /** Increments the fixture close counter when its lease is released. */
+                            @Override
+                            public void close() {
+                                closes.incrementAndGet();
+                            }
+                        };
+        PreparationOutcome.Ready ready =
+                assertInstanceOf(
+                        PreparationOutcome.Ready.class,
+                        KernelResources.prepare(KernelSource.systemMap(source)));
+        SymbolText resource =
+                assertInstanceOf(SymbolText.class, ready.resources().resources().get(0));
         try {
             IOException failure = assertThrows(IOException.class, () -> resource.readFully(0, 3));
             assertEquals(message, failure.getMessage());
@@ -61,69 +89,132 @@ final class KernelResourcesDirectSourcesTest {
         assertEquals(1, closes.get());
     }
 
+    /**
+     * Returns the pinned artifact fixtures with their hashes, source coordinates, kinds, and
+     * factories.
+     */
     private static List<Fixture> fixedFixtures() {
         return List.of(
-                new Fixture("gki-android15-6.6-2024-08-r7-vmlinux", 173_513_248L,
+                new Fixture(
+                        "gki-android15-6.6-2024-08-r7-vmlinux",
+                        173_513_248L,
                         "7569135032c26cf8035dfaf62993508610d7c996288b42f24bc54787072f357b",
-                        23_548_552L, 5_870_685L, SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
-                        null, source -> KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)),
-                new Fixture("pixel5-live-vmlinux.btf", 5_731_074L,
+                        23_548_552L,
+                        5_870_685L,
+                        SourceKind.RAW_BTF,
+                        DetectedFormat.RAW_BTF,
+                        null,
+                        source -> KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)),
+                new Fixture(
+                        "pixel5-live-vmlinux.btf",
+                        5_731_074L,
                         "757ae35527759c736c1f70b88bcaeda97946e9e77e3aa8d8dd645ae9d0217022",
-                        0, 5_731_074L, SourceKind.SYSFS_BTF_VMLINUX, DetectedFormat.RAW_BTF,
-                        null, source -> KernelSource.sysfsBtf(source, BtfTarget.AARCH64_LE)),
-                new Fixture("aosp-gki66-12996908/System.map", 4_682_565L,
+                        0,
+                        5_731_074L,
+                        SourceKind.SYSFS_BTF_VMLINUX,
+                        DetectedFormat.RAW_BTF,
+                        null,
+                        source -> KernelSource.sysfsBtf(source, BtfTarget.AARCH64_LE)),
+                new Fixture(
+                        "aosp-gki66-12996908/System.map",
+                        4_682_565L,
                         "4363df902a7af6c2ff4a6c9e5431f289a6049d5e845e1e97d029271786907f10",
-                        0, 4_682_565L, SourceKind.SYSTEM_MAP, DetectedFormat.SYMBOL_TEXT,
-                        AddressSpace.STATIC_VIRTUAL, KernelSource::systemMap),
-                new Fixture("issue-301-kallsyms.txt", 19_297_830L,
+                        0,
+                        4_682_565L,
+                        SourceKind.SYSTEM_MAP,
+                        DetectedFormat.SYMBOL_TEXT,
+                        AddressSpace.STATIC_VIRTUAL,
+                        KernelSource::systemMap),
+                new Fixture(
+                        "issue-301-kallsyms.txt",
+                        19_297_830L,
                         "f472f9b83dab30f5fedf83df813018ddd5975b6f7467b551ad8f79e0e5851837",
-                        0, 19_297_830L, SourceKind.KALLSYMS_TEXT, DetectedFormat.SYMBOL_TEXT,
+                        0,
+                        19_297_830L,
+                        SourceKind.KALLSYMS_TEXT,
+                        DetectedFormat.SYMBOL_TEXT,
                         AddressSpace.RUNTIME_VIRTUAL,
                         source -> KernelSource.kallsymsText(source, AddressSpace.RUNTIME_VIRTUAL)),
-                new Fixture("pixel5-proc-kallsyms.txt", 9_299_349L,
+                new Fixture(
+                        "pixel5-proc-kallsyms.txt",
+                        9_299_349L,
                         "31848417b865f8cea0569294205ec49d8496724d59e08d04632f0c5792d00616",
-                        0, 9_299_349L, SourceKind.PROC_KALLSYMS, DetectedFormat.SYMBOL_TEXT,
-                        AddressSpace.RUNTIME_VIRTUAL, KernelSource::procKallsyms));
+                        0,
+                        9_299_349L,
+                        SourceKind.PROC_KALLSYMS,
+                        DetectedFormat.SYMBOL_TEXT,
+                        AddressSpace.RUNTIME_VIRTUAL,
+                        KernelSource::procKallsyms));
     }
 
+    /**
+     * Validates the pinned fixture identity, prepared resource metadata, sampled bytes, and single
+     * open and close.
+     */
     private static void verifyFixedFixture(String relativePath) throws Exception {
-        Fixture fixture = fixedFixtures().stream().filter(item -> item.relativePath().equals(relativePath))
-                .findFirst().orElseThrow();
-        Path defaultInputDirectory = Files.isDirectory(Path.of("build/test-input"))
-                ? Path.of("build/test-input") : Path.of("../build/test-input");
-        Path directory = Path.of(System.getProperty("kse.test.input.dir",
-                defaultInputDirectory.toString())).toAbsolutePath().normalize();
+        Fixture fixture =
+                fixedFixtures().stream()
+                        .filter(item -> item.relativePath().equals(relativePath))
+                        .findFirst()
+                        .orElseThrow();
+        Path defaultInputDirectory =
+                Files.isDirectory(Path.of("build/test-input"))
+                        ? Path.of("build/test-input")
+                        : Path.of("../build/test-input");
+        Path directory =
+                Path.of(System.getProperty("kse.test.input.dir", defaultInputDirectory.toString()))
+                        .toAbsolutePath()
+                        .normalize();
         Path path = directory.resolve(fixture.relativePath());
         assumeTrue(Files.isRegularFile(path), "NOT_RUN: missing fixed A2a fixture " + path);
         long actualSize = Files.size(path);
         String actualSha256 = sha256(path);
-        String identityDiagnostic = "NOT_RUN: A2a fixture oracle not executed because identity differs; path=" +
-                path + ", expectedSize=" + fixture.fileSize() + ", actualSize=" + actualSize +
-                ", expectedSha256=" + fixture.sha256() + ", actualSha256=" + actualSha256;
-        assertAll(identityDiagnostic,
+        String identityDiagnostic =
+                "NOT_RUN: A2a fixture oracle not executed because identity differs; path="
+                        + path
+                        + ", expectedSize="
+                        + fixture.fileSize()
+                        + ", actualSize="
+                        + actualSize
+                        + ", expectedSha256="
+                        + fixture.sha256()
+                        + ", actualSha256="
+                        + actualSha256;
+        assertAll(
+                identityDiagnostic,
                 () -> assertEquals(fixture.fileSize(), actualSize, identityDiagnostic),
                 () -> assertEquals(fixture.sha256(), actualSha256, identityDiagnostic));
         AtomicInteger opens = new AtomicInteger();
         AtomicInteger closes = new AtomicInteger();
-        ArtifactSource source = fileSource(path, fixture.sliceOffset(), fixture.sourceSize(), opens, closes);
+        ArtifactSource source =
+                fileSource(path, fixture.sliceOffset(), fixture.sourceSize(), opens, closes);
         PreparationOutcome outcome = KernelResources.prepare(fixture.factory().apply(source));
-        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class, outcome,
-                fixture.relativePath() + " outcome");
+        PreparationOutcome.Ready ready =
+                assertInstanceOf(
+                        PreparationOutcome.Ready.class,
+                        outcome,
+                        fixture.relativePath() + " outcome");
         assertEquals(1, opens.get(), fixture.relativePath() + " opens");
         assertEquals(1, ready.resources().attempts().size());
         assertSame(source, ready.resources().attempts().get(0).root());
         assertEquals(fixture.kind(), ready.resources().attempts().get(0).sourceKind());
         assertEquals(SourceState.READY, ready.resources().attempts().get(0).state());
         KernelResource resource = ready.resources().resources().get(0);
-        assertEquals(fixture.sourceSize(), resource.size(), fixture.relativePath() + " resource size");
+        assertEquals(
+                fixture.sourceSize(), resource.size(), fixture.relativePath() + " resource size");
         assertSame(source, resource.origin().root());
         assertEquals(fixture.kind(), resource.origin().sourceKind());
         assertEquals(fixture.format(), resource.origin().format());
         assertEquals(UInt64.fromBits(0), resource.origin().sourceOffset());
         assertEquals(UInt64.fromBits(fixture.sourceSize()), resource.origin().sourceLength());
         assertTrue(resource.origin().steps().isEmpty());
-        assertEquals(List.of(new CoordinateMapping.Exact(UInt64.fromBits(0), UInt64.fromBits(0),
-                UInt64.fromBits(fixture.sourceSize()))), resource.origin().mappings());
+        assertEquals(
+                List.of(
+                        new CoordinateMapping.Exact(
+                                UInt64.fromBits(0),
+                                UInt64.fromBits(0),
+                                UInt64.fromBits(fixture.sourceSize()))),
+                resource.origin().mappings());
         if (resource instanceof BtfTable table) {
             assertEquals(BtfTarget.AARCH64_LE, table.target());
             assertEquals(Endianness.LITTLE, table.endianness());
@@ -131,18 +222,38 @@ final class KernelResourcesDirectSourcesTest {
             assertEquals(fixture.addressSpace(), ((SymbolText) resource).addressSpace());
         }
         for (long offset : windows(fixture.sourceSize()))
-            assertArrayEquals(readFile(path, fixture.sliceOffset() + offset, 32),
-                    bytes(resource.readFully(offset, 32)), fixture.relativePath() + " window " + offset);
+            assertArrayEquals(
+                    readFile(path, fixture.sliceOffset() + offset, 32),
+                    bytes(resource.readFully(offset, 32)),
+                    fixture.relativePath() + " window " + offset);
         ready.resources().close();
         assertEquals(1, closes.get(), fixture.relativePath() + " closes");
         assertThrows(IllegalStateException.class, () -> resource.readFully(0, 1));
     }
 
-    private static byte[] btf(boolean bigEndian, int headerLength, int typeOffset,
-                              int typeLength, int stringOffset, int stringLength, int tailBytes) {
-        ByteBuffer buffer = ByteBuffer.allocate(headerLength + Math.max(typeOffset + typeLength,
-                stringOffset + stringLength) + tailBytes).order(bigEndian
-                ? java.nio.ByteOrder.BIG_ENDIAN : java.nio.ByteOrder.LITTLE_ENDIAN);
+    /**
+     * Creates a BTF byte array with the requested endian marker, table offsets, lengths, and
+     * trailing bytes.
+     */
+    private static byte[] btf(
+            boolean bigEndian,
+            int headerLength,
+            int typeOffset,
+            int typeLength,
+            int stringOffset,
+            int stringLength,
+            int tailBytes) {
+        ByteBuffer buffer =
+                ByteBuffer.allocate(
+                                headerLength
+                                        + Math.max(
+                                                typeOffset + typeLength,
+                                                stringOffset + stringLength)
+                                        + tailBytes)
+                        .order(
+                                bigEndian
+                                        ? java.nio.ByteOrder.BIG_ENDIAN
+                                        : java.nio.ByteOrder.LITTLE_ENDIAN);
         buffer.put(0, (byte) (bigEndian ? 0xeb : 0x9f));
         buffer.put(1, (byte) (bigEndian ? 0x9f : 0xeb));
         buffer.put(2, (byte) 1);
@@ -159,13 +270,22 @@ final class KernelResourcesDirectSourcesTest {
         return buffer.array();
     }
 
-    private static void assertAttempt(byte[] bytes, Function<ArtifactSource, KernelSource> factory,
-                                      SourceState state, String code, long length) throws IOException {
+    /**
+     * Prepares the supplied direct source and checks the resulting root attempt state, code,
+     * length, and close count.
+     */
+    private static void assertAttempt(
+            byte[] bytes,
+            Function<ArtifactSource, KernelSource> factory,
+            SourceState state,
+            String code,
+            long length)
+            throws IOException {
         AtomicInteger closes = new AtomicInteger();
         ArtifactSource counted = countedSource(bytes, new AtomicInteger(), closes);
         KernelSource direct = factory.apply(counted);
-        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(direct));
+        PreparationOutcome.Ready ready =
+                assertInstanceOf(PreparationOutcome.Ready.class, KernelResources.prepare(direct));
         assertTrue(ready.resources().resources().isEmpty());
         ResourceAttempt attempt = ready.resources().attempts().get(0);
         assertSame(counted, attempt.root());
@@ -176,21 +296,28 @@ final class KernelResourcesDirectSourcesTest {
         assertEquals(1, closes.get());
     }
 
-    private static ArtifactSource countedSource(byte[] bytes, AtomicInteger opens, AtomicInteger closes) {
+    /** Creates a byte-array source that counts opens and closes for ownership assertions. */
+    private static ArtifactSource countedSource(
+            byte[] bytes, AtomicInteger opens, AtomicInteger closes) {
         return () -> {
             opens.incrementAndGet();
             return new ArtifactSource.ReadLease() {
+                /** Returns the fixture array length as the source size. */
                 @Override
                 public long size() {
                     return bytes.length;
                 }
 
+                /** Copies the requested byte range into an owned chunk. */
                 @Override
                 public ByteChunk readFully(long offset, int length) {
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
-                            .slice().asReadOnlyBuffer());
+                    return ByteChunk.copyOf(
+                            ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
+                                    .slice()
+                                    .asReadOnlyBuffer());
                 }
 
+                /** Increments the fixture close counter when the lease closes. */
                 @Override
                 public void close() {
                     closes.incrementAndGet();
@@ -199,17 +326,27 @@ final class KernelResourcesDirectSourcesTest {
         };
     }
 
-    private static ArtifactSource fileSource(Path path, long sliceOffset, long sourceSize,
-                                             AtomicInteger opens, AtomicInteger closes) {
+    /** Creates a file-backed source exposing the requested slice and recording opens and closes. */
+    private static ArtifactSource fileSource(
+            Path path,
+            long sliceOffset,
+            long sourceSize,
+            AtomicInteger opens,
+            AtomicInteger closes) {
         return () -> {
             opens.incrementAndGet();
             FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
             return new ArtifactSource.ReadLease() {
+                /** Returns the declared slice length as the source size. */
                 @Override
                 public long size() {
                     return sourceSize;
                 }
 
+                /**
+                 * Reads an exact range at the configured file slice offset and fails if the fixture
+                 * ends early.
+                 */
                 @Override
                 public ByteChunk readFully(long offset, int length) throws IOException {
                     ByteBuffer buffer = ByteBuffer.allocate(length);
@@ -222,6 +359,7 @@ final class KernelResourcesDirectSourcesTest {
                     return ByteChunk.copyOf(buffer.asReadOnlyBuffer());
                 }
 
+                /** Records the close and closes the file channel. */
                 @Override
                 public void close() throws IOException {
                     closes.incrementAndGet();
@@ -231,6 +369,7 @@ final class KernelResourcesDirectSourcesTest {
         };
     }
 
+    /** Computes the complete file SHA-256 digest as lowercase hexadecimal. */
     private static String sha256(Path path) throws Exception {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
@@ -244,10 +383,12 @@ final class KernelResourcesDirectSourcesTest {
         return HexFormat.of().formatHex(digest.digest());
     }
 
+    /** Selects the beginning, middle, and ending offsets used for fixture byte comparisons. */
     private static long[] windows(long size) {
-        return new long[]{0, size / 2 - 16, size - 32};
+        return new long[] {0, size / 2 - 16, size - 32};
     }
 
+    /** Reads an exact byte window from the fixture file. */
     private static byte[] readFile(Path path, long offset, int length) throws IOException {
         try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
             ByteBuffer buffer = ByteBuffer.allocate(length);
@@ -259,6 +400,7 @@ final class KernelResourcesDirectSourcesTest {
         }
     }
 
+    /** Copies the remaining bytes in the chunk view into a new array. */
     private static byte[] bytes(ByteChunk chunk) {
         ByteBuffer buffer = chunk.asReadOnlyBuffer();
         byte[] value = new byte[buffer.remaining()];
@@ -266,15 +408,21 @@ final class KernelResourcesDirectSourcesTest {
         return value;
     }
 
+    /** Encodes fixture text as US-ASCII bytes. */
     private static byte[] ascii(String text) {
         return text.getBytes(StandardCharsets.US_ASCII);
     }
 
+    /**
+     * Checks that source factories freeze declarations and reject invalid parameter combinations
+     * without opening the source.
+     */
     @Test
     void sourceFactoriesFreezeDeclarationsAndRejectInvalidCombinationsWithoutOpening() {
-        ArtifactSource source = () -> {
-            throw new AssertionError("factory must not open");
-        };
+        ArtifactSource source =
+                () -> {
+                    throw new AssertionError("factory must not open");
+                };
         KernelSource raw = KernelSource.rawBtf(source, BtfTarget.AARCH64_LE);
         KernelSource sysfs = KernelSource.sysfsBtf(source, BtfTarget.AARCH64_BE);
         KernelSource systemMap = KernelSource.systemMap(source);
@@ -297,13 +445,26 @@ final class KernelResourcesDirectSourcesTest {
         assertTrue(boot.addressSpace().isEmpty());
         assertThrows(ModelConstructionException.class, () -> KernelSource.rawBtf(source, null));
         assertThrows(ModelConstructionException.class, () -> KernelSource.sysfsBtf(source, null));
-        assertThrows(ModelConstructionException.class,
+        assertThrows(
+                ModelConstructionException.class,
                 () -> KernelSource.kallsymsText(source, AddressSpace.IMAGE_RELATIVE));
-        assertThrows(ModelConstructionException.class,
+        assertThrows(
+                ModelConstructionException.class,
                 () -> KernelSource.kallsymsText(source, AddressSpace.PHYSICAL));
-        assertThrows(ModelConstructionException.class, () -> KernelSource.rawBtf(null, BtfTarget.AARCH64_LE));
-        assertArrayEquals(new Class<?>[]{Arm64Image.class, BtfTable.class, SymbolText.class,
-                        ElfSymbolTable.class, ElfDataRegion.class, FdtBlob.class, IomemText.class, EmbeddedKallsymsTable.class},
+        assertThrows(
+                ModelConstructionException.class,
+                () -> KernelSource.rawBtf(null, BtfTarget.AARCH64_LE));
+        assertArrayEquals(
+                new Class<?>[] {
+                    Arm64Image.class,
+                    BtfTable.class,
+                    SymbolText.class,
+                    ElfSymbolTable.class,
+                    ElfDataRegion.class,
+                    FdtBlob.class,
+                    IomemText.class,
+                    EmbeddedKallsymsTable.class
+                },
                 KernelResource.class.getPermittedSubclasses());
         assertEquals(0, BtfTable.class.getConstructors().length);
         assertEquals(0, SymbolText.class.getConstructors().length);
@@ -311,14 +472,18 @@ final class KernelResourcesDirectSourcesTest {
         assertEquals(0, ElfDataRegion.class.getConstructors().length);
     }
 
+    /** Checks exact owners and coordinates for synthetic direct resources. */
     @Test
     void syntheticDirectResourcesHaveExactOwnerAndCoordinates() throws Exception {
         byte[] btf = btf(false, 24, 0, 0, 0, 1, 4);
         AtomicInteger btfOpens = new AtomicInteger();
         AtomicInteger btfCloses = new AtomicInteger();
         ArtifactSource btfSource = countedSource(btf, btfOpens, btfCloses);
-        PreparationOutcome.Ready btfReady = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.rawBtf(btfSource, BtfTarget.AARCH64_LE)));
+        PreparationOutcome.Ready btfReady =
+                assertInstanceOf(
+                        PreparationOutcome.Ready.class,
+                        KernelResources.prepare(
+                                KernelSource.rawBtf(btfSource, BtfTarget.AARCH64_LE)));
         PreparedResources btfOwner = btfReady.resources();
         BtfTable table = assertInstanceOf(BtfTable.class, btfOwner.resources().get(0));
         assertEquals(Endianness.LITTLE, table.endianness());
@@ -327,8 +492,13 @@ final class KernelResourcesDirectSourcesTest {
         assertEquals(25, table.size());
         assertSame(btfSource, table.origin().root());
         assertEquals(DetectedFormat.RAW_BTF, table.origin().format());
-        assertEquals(List.of(new CoordinateMapping.Exact(UInt64.fromBits(0), UInt64.fromBits(0),
-                UInt64.fromBits(table.size()))), table.origin().mappings());
+        assertEquals(
+                List.of(
+                        new CoordinateMapping.Exact(
+                                UInt64.fromBits(0),
+                                UInt64.fromBits(0),
+                                UInt64.fromBits(table.size()))),
+                table.origin().mappings());
         assertSame(btfSource, btfOwner.attempts().get(0).root());
         assertEquals(UInt64.fromBits(table.size()), btfOwner.attempts().get(0).sourceLength());
         assertArrayEquals(java.util.Arrays.copyOf(btf, 25), bytes(table.readFully(0, 25)));
@@ -341,16 +511,25 @@ final class KernelResourcesDirectSourcesTest {
         AtomicInteger textOpens = new AtomicInteger();
         AtomicInteger textCloses = new AtomicInteger();
         ArtifactSource textSource = countedSource(text, textOpens, textCloses);
-        PreparationOutcome.Ready textReady = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.kallsymsText(textSource, AddressSpace.STATIC_VIRTUAL)));
+        PreparationOutcome.Ready textReady =
+                assertInstanceOf(
+                        PreparationOutcome.Ready.class,
+                        KernelResources.prepare(
+                                KernelSource.kallsymsText(
+                                        textSource, AddressSpace.STATIC_VIRTUAL)));
         PreparedResources textOwner = textReady.resources();
         SymbolText symbols = assertInstanceOf(SymbolText.class, textOwner.resources().get(0));
         assertEquals(AddressSpace.STATIC_VIRTUAL, symbols.addressSpace());
         assertEquals(DetectedFormat.SYMBOL_TEXT, symbols.origin().format());
         assertEquals(text.length, symbols.size());
         assertSame(textSource, symbols.origin().root());
-        assertEquals(List.of(new CoordinateMapping.Exact(UInt64.fromBits(0), UInt64.fromBits(0),
-                UInt64.fromBits(text.length))), symbols.origin().mappings());
+        assertEquals(
+                List.of(
+                        new CoordinateMapping.Exact(
+                                UInt64.fromBits(0),
+                                UInt64.fromBits(0),
+                                UInt64.fromBits(text.length))),
+                symbols.origin().mappings());
         assertArrayEquals(text, bytes(symbols.readFully(0, text.length)));
         textOwner.close();
         assertEquals(1, textOpens.get());
@@ -358,64 +537,106 @@ final class KernelResourcesDirectSourcesTest {
         assertThrows(IllegalStateException.class, () -> symbols.readFully(0, 1));
     }
 
+    /** Checks mapping of direct-resource read failures and preservation of the caller interrupt. */
     @Test
     void directResourceReadsMapSourceFailuresAndPreserveCancellationInterrupt() throws Exception {
-        assertPostReadyReadFailure("resource.read_failed", false, new ReadBehavior() {
-            @Override
-            public ByteChunk read(int ordinal, byte[] bytes, int length) throws IOException {
-                if (ordinal == 1) throw new IOException("late source read");
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes, 0, length).slice().asReadOnlyBuffer());
-            }
-        });
-        assertPostReadyReadFailure("input.source_contract", false, new ReadBehavior() {
-            @Override
-            public ByteChunk read(int ordinal, byte[] bytes, int length) {
-                if (ordinal == 1) return ByteChunk.copyOf(ByteBuffer.wrap(new byte[length - 1])
-                        .asReadOnlyBuffer());
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes, 0, length).slice().asReadOnlyBuffer());
-            }
-        });
-        assertPostReadyReadFailure("input.source_contract", false, new ReadBehavior() {
-            @Override
-            public ByteChunk read(int ordinal, byte[] bytes, int length) {
-                if (ordinal == 1) return null;
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes, 0, length).slice().asReadOnlyBuffer());
-            }
-        });
-        assertPostReadyReadFailure("resource.read_failed", true, new ReadBehavior() {
-            @Override
-            public ByteChunk read(int ordinal, byte[] bytes, int length) {
-                if (ordinal == 1) Thread.currentThread().interrupt();
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes, 0, length).slice().asReadOnlyBuffer());
-            }
-        });
+        assertPostReadyReadFailure(
+                "resource.read_failed",
+                false,
+                new ReadBehavior() {
+                    /** Returns the requested fixture window unchanged. */
+                    @Override
+                    public ByteChunk read(int ordinal, byte[] bytes, int length)
+                            throws IOException {
+                        if (ordinal == 1) throw new IOException("late source read");
+                        return ByteChunk.copyOf(
+                                ByteBuffer.wrap(bytes, 0, length).slice().asReadOnlyBuffer());
+                    }
+                });
+        assertPostReadyReadFailure(
+                "input.source_contract",
+                false,
+                new ReadBehavior() {
+                    /** Throws the configured I/O failure for this read ordinal. */
+                    @Override
+                    public ByteChunk read(int ordinal, byte[] bytes, int length) {
+                        if (ordinal == 1)
+                            return ByteChunk.copyOf(
+                                    ByteBuffer.wrap(new byte[length - 1]).asReadOnlyBuffer());
+                        return ByteChunk.copyOf(
+                                ByteBuffer.wrap(bytes, 0, length).slice().asReadOnlyBuffer());
+                    }
+                });
+        assertPostReadyReadFailure(
+                "input.source_contract",
+                false,
+                new ReadBehavior() {
+                    /** Returns a short chunk to exercise exact-length validation. */
+                    @Override
+                    public ByteChunk read(int ordinal, byte[] bytes, int length) {
+                        if (ordinal == 1) return null;
+                        return ByteChunk.copyOf(
+                                ByteBuffer.wrap(bytes, 0, length).slice().asReadOnlyBuffer());
+                    }
+                });
+        assertPostReadyReadFailure(
+                "resource.read_failed",
+                true,
+                new ReadBehavior() {
+                    /**
+                     * Interrupts the current thread and returns the fixture bytes to exercise
+                     * cancellation mapping.
+                     */
+                    @Override
+                    public ByteChunk read(int ordinal, byte[] bytes, int length) {
+                        if (ordinal == 1) Thread.currentThread().interrupt();
+                        return ByteChunk.copyOf(
+                                ByteBuffer.wrap(bytes, 0, length).slice().asReadOnlyBuffer());
+                    }
+                });
     }
 
+    /**
+     * Exercises BTF table behavior when a read fails after preparation has already returned a ready
+     * resource.
+     */
     @Test
     void btfTablePostReadyReadFailureUsesDeclaredIOException() throws Exception {
         byte[] bytes = btf(false, 24, 0, 0, 0, 1, 4);
         AtomicBoolean failReads = new AtomicBoolean();
         AtomicInteger closes = new AtomicInteger();
-        ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override
-            public long size() {
-                return bytes.length;
-            }
+        ArtifactSource source =
+                () ->
+                        new ArtifactSource.ReadLease() {
+                            /** Returns the declared size of the BTF test source. */
+                            @Override
+                            public long size() {
+                                return bytes.length;
+                            }
 
-            @Override
-            public ByteChunk readFully(long offset, int length) throws IOException {
-                if (failReads.get()) throw new IOException("post-ready BTF read");
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
-                        .slice().asReadOnlyBuffer());
-            }
+                            /** Reads the requested byte range from this test fixture. */
+                            @Override
+                            public ByteChunk readFully(long offset, int length) throws IOException {
+                                if (failReads.get()) throw new IOException("post-ready BTF read");
+                                return ByteChunk.copyOf(
+                                        ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
+                                                .slice()
+                                                .asReadOnlyBuffer());
+                            }
 
-            @Override
-            public void close() {
-                closes.incrementAndGet();
-            }
-        };
-        PreparationOutcome.Ready ready = assertInstanceOf(PreparationOutcome.Ready.class,
-                KernelResources.prepare(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)));
+                            /**
+                             * Closes this test source and records or applies its configured close
+                             * behavior.
+                             */
+                            @Override
+                            public void close() {
+                                closes.incrementAndGet();
+                            }
+                        };
+        PreparationOutcome.Ready ready =
+                assertInstanceOf(
+                        PreparationOutcome.Ready.class,
+                        KernelResources.prepare(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)));
         BtfTable table = assertInstanceOf(BtfTable.class, ready.resources().resources().get(0));
         failReads.set(true);
         IOException failure = assertThrows(IOException.class, () -> table.readFully(0, 1));
@@ -424,105 +645,171 @@ final class KernelResourcesDirectSourcesTest {
         assertEquals(1, closes.get());
     }
 
+    /**
+     * Checks that content errors remain attached to ready attempts and execution errors close
+     * before returning an outcome.
+     */
     @Test
-    void contentFailuresRemainReadyAttemptsAndExecutionFailuresCloseBeforeOutcome() throws Exception {
-        assertAttempt(new byte[0], source -> KernelSource.rawBtf(source, BtfTarget.AARCH64_LE),
-                SourceState.EMPTY, "input.empty", 0);
-        assertAttempt(new byte[]{1, 2, 3}, source -> KernelSource.rawBtf(source, BtfTarget.AARCH64_LE),
-                SourceState.FORMAT_UNSUPPORTED, "input.format_unsupported", 3);
-        assertAttempt(btf(false, 24, 0, 0, 0, 1, 0),
+    void contentFailuresRemainReadyAttemptsAndExecutionFailuresCloseBeforeOutcome()
+            throws Exception {
+        assertAttempt(
+                new byte[0],
+                source -> KernelSource.rawBtf(source, BtfTarget.AARCH64_LE),
+                SourceState.EMPTY,
+                "input.empty",
+                0);
+        assertAttempt(
+                new byte[] {1, 2, 3},
+                source -> KernelSource.rawBtf(source, BtfTarget.AARCH64_LE),
+                SourceState.FORMAT_UNSUPPORTED,
+                "input.format_unsupported",
+                3);
+        assertAttempt(
+                btf(false, 24, 0, 0, 0, 1, 0),
                 source -> KernelSource.rawBtf(source, BtfTarget.AARCH64_BE),
-                SourceState.TARGET_MISMATCH, "btf.target_mismatch", 25);
-        assertAttempt(ascii("\n \t\n"), KernelSource::systemMap,
-                SourceState.SYMBOL_ABSENT, "symbol.no_table", 4);
-        assertAttempt(ascii("bad\n0 T later\n"), KernelSource::systemMap,
-                SourceState.SOURCE_CORRUPT, "symbol.text_malformed", 14);
+                SourceState.TARGET_MISMATCH,
+                "btf.target_mismatch",
+                25);
+        assertAttempt(
+                ascii("\n \t\n"),
+                KernelSource::systemMap,
+                SourceState.SYMBOL_ABSENT,
+                "symbol.no_table",
+                4);
+        assertAttempt(
+                ascii("bad\n0 T later\n"),
+                KernelSource::systemMap,
+                SourceState.SOURCE_CORRUPT,
+                "symbol.text_malformed",
+                14);
 
         AtomicInteger readCloses = new AtomicInteger();
-        ArtifactSource readFailure = () -> new ArtifactSource.ReadLease() {
-            @Override
-            public long size() {
-                return 32;
-            }
+        ArtifactSource readFailure =
+                () ->
+                        new ArtifactSource.ReadLease() {
+                            /** Returns the declared size of the first content-failure fixture. */
+                            @Override
+                            public long size() {
+                                return 32;
+                            }
 
-            @Override
-            public ByteChunk readFully(long offset, int length) throws IOException {
-                throw new IOException("read");
-            }
+                            /** Reads the requested byte range from this test fixture. */
+                            @Override
+                            public ByteChunk readFully(long offset, int length) throws IOException {
+                                throw new IOException("read");
+                            }
 
-            @Override
-            public void close() {
-                readCloses.incrementAndGet();
-            }
-        };
-        PreparationOutcome.Failed read = assertInstanceOf(PreparationOutcome.Failed.class,
-                KernelResources.prepare(KernelSource.systemMap(readFailure)));
+                            /**
+                             * Closes this test source and records or applies its configured close
+                             * behavior.
+                             */
+                            @Override
+                            public void close() {
+                                readCloses.incrementAndGet();
+                            }
+                        };
+        PreparationOutcome.Failed read =
+                assertInstanceOf(
+                        PreparationOutcome.Failed.class,
+                        KernelResources.prepare(KernelSource.systemMap(readFailure)));
         assertEquals(FailureStage.RESOURCE, read.stage());
         assertEquals("resource.read_failed", read.failure().code().value());
         assertEquals(1, readCloses.get());
 
         AtomicInteger shortCloses = new AtomicInteger();
-        ArtifactSource shortRead = () -> new ArtifactSource.ReadLease() {
-            @Override
-            public long size() {
-                return 32;
-            }
+        ArtifactSource shortRead =
+                () ->
+                        new ArtifactSource.ReadLease() {
+                            /** Returns the size of the fixture whose execution read fails. */
+                            @Override
+                            public long size() {
+                                return 32;
+                            }
 
-            @Override
-            public ByteChunk readFully(long offset, int length) {
-                return ByteChunk.copyOf(ByteBuffer.wrap(new byte[length - 1]).asReadOnlyBuffer());
-            }
+                            /** Reads the requested byte range from this test fixture. */
+                            @Override
+                            public ByteChunk readFully(long offset, int length) {
+                                return ByteChunk.copyOf(
+                                        ByteBuffer.wrap(new byte[length - 1]).asReadOnlyBuffer());
+                            }
 
-            @Override
-            public void close() {
-                shortCloses.incrementAndGet();
-            }
-        };
-        PreparationOutcome.Failed contract = assertInstanceOf(PreparationOutcome.Failed.class,
-                KernelResources.prepare(KernelSource.systemMap(shortRead)));
+                            /**
+                             * Closes this test source and records or applies its configured close
+                             * behavior.
+                             */
+                            @Override
+                            public void close() {
+                                shortCloses.incrementAndGet();
+                            }
+                        };
+        PreparationOutcome.Failed contract =
+                assertInstanceOf(
+                        PreparationOutcome.Failed.class,
+                        KernelResources.prepare(KernelSource.systemMap(shortRead)));
         assertEquals(FailureStage.COORDINATION, contract.stage());
         assertEquals("input.source_contract", contract.failure().code().value());
         assertEquals(1, shortCloses.get());
 
-        PreparationOutcome.Failed open = assertInstanceOf(PreparationOutcome.Failed.class,
-                KernelResources.prepare(KernelSource.procKallsyms(() -> {
-                    throw new IOException("open");
-                })));
+        PreparationOutcome.Failed open =
+                assertInstanceOf(
+                        PreparationOutcome.Failed.class,
+                        KernelResources.prepare(
+                                KernelSource.procKallsyms(
+                                        () -> {
+                                            throw new IOException("open");
+                                        })));
         assertEquals(FailureStage.RESOURCE, open.stage());
         assertEquals("resource.open_failed", open.failure().code().value());
     }
 
+    /** Checks the pinned GKI BTF fixture fingerprint and selected byte windows. */
     @Test
     void realGkiBtfKeepsItsFingerprintAndByteWindows() throws Exception {
         verifyFixedFixture("gki-android15-6.6-2024-08-r7-vmlinux");
     }
 
+    /** Checks the pinned Pixel sysfs BTF fixture fingerprint and selected byte windows. */
     @Test
     void realPixelSysfsBtfKeepsItsFingerprintAndByteWindows() throws Exception {
         verifyFixedFixture("pixel5-live-vmlinux.btf");
     }
 
+    /** Checks the pinned AOSP System.map fingerprint and selected byte windows. */
     @Test
     void realAospSystemMapKeepsItsFingerprintAndByteWindows() throws Exception {
         verifyFixedFixture("aosp-gki66-12996908/System.map");
     }
 
+    /** Checks the pinned issue 301 kallsyms fingerprint and selected byte windows. */
     @Test
     void realIssue301KallsymsKeepsItsFingerprintAndByteWindows() throws Exception {
         verifyFixedFixture("issue-301-kallsyms.txt");
     }
 
+    /** Checks the pinned Pixel proc kallsyms fingerprint and selected byte windows. */
     @Test
     void realPixelProcKallsymsKeepsItsFingerprintAndByteWindows() throws Exception {
         verifyFixedFixture("pixel5-proc-kallsyms.txt");
     }
 
+    /** Supplies a per-read transformation for the direct-source failure cases. */
     private interface ReadBehavior {
+        /** Returns the supplied bytes for the selected read ordinal. */
         ByteChunk read(int ordinal, byte[] bytes, int length) throws IOException;
     }
 
-    private record Fixture(String relativePath, long fileSize, String sha256,
-                           long sliceOffset, long sourceSize, SourceKind kind, DetectedFormat format,
-                           AddressSpace addressSpace, Function<ArtifactSource, KernelSource> factory) {
-    }
+    /**
+     * Describes a pinned source fixture, its identity, declared range, resource metadata, and
+     * source factory.
+     */
+    private record Fixture(
+            String relativePath,
+            long fileSize,
+            String sha256,
+            long sliceOffset,
+            long sourceSize,
+            SourceKind kind,
+            DetectedFormat format,
+            AddressSpace addressSpace,
+            Function<ArtifactSource, KernelSource> factory) {}
 }

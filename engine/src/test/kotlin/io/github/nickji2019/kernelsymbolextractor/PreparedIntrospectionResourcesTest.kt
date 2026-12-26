@@ -1,3 +1,7 @@
+/*
+ * Tests ownership and semantic classification of prepared introspection resources.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor
 
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
@@ -10,19 +14,24 @@ import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.Embedded
 import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.SymbolProblem
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
-import org.junit.jupiter.api.Assertions.*
-import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
 
+/** Checks prepared resource reuse, resource semantics, and locator failure reporting. */
 class PreparedIntrospectionResourcesTest {
+    /**
+     * Verifies a prepared kallsyms child reuses its image occurrence and is excluded as BTF input.
+     */
     @Test
     fun preparedKallsymsChildReusesItsImageOccurrenceAndDoesNotBecomeBtfInput() {
         val bytes = imageWithKallsymsAndBtf()
         val opens = AtomicInteger()
         val closes = AtomicInteger()
-        val prepared = KernelResources.prepare(KernelSource.arm64Image(source(bytes, opens, closes)))
+        val prepared =
+            KernelResources.prepare(KernelSource.arm64Image(source(bytes, opens, closes)))
         assertTrue(prepared is PreparationOutcome.Ready, prepared.toString())
         val owner = (prepared as PreparationOutcome.Ready).resources()
         val image = owner.resources().filterIsInstance<Arm64Image>().single()
@@ -36,13 +45,17 @@ class PreparedIntrospectionResourcesTest {
         var retained: CombinedFactReport? = null
         try {
             val btfReport =
-                completed(KernelExtractors.analyzer().analyzePrepared(AnalysisRequest.of(btf), owner.resources()))
+                completed(
+                    KernelExtractors.analyzer()
+                        .analyzePrepared(AnalysisRequest.of(btf), owner.resources()))
             assertTrue(btfReport.result(btf).usable(), btfReport.result(btf).toString())
             assertEquals(4, btfReport.result(btf).candidates().single().value().value().toBits())
             assertEquals(1, btfReport.attempts().size)
             for (selection in listOf(listOf(image, table), listOf(image), listOf(table))) {
                 val report =
-                    completed(KernelExtractors.analyzer().analyzePrepared(AnalysisRequest.of(symbol), selection))
+                    completed(
+                        KernelExtractors.analyzer()
+                            .analyzePrepared(AnalysisRequest.of(symbol), selection))
                 val result = report.result(symbol)
                 assertTrue(result.usable(), result.toString())
                 assertEquals(0x1800, result.candidates().single().value().value().toBits())
@@ -56,9 +69,14 @@ class PreparedIntrospectionResourcesTest {
             owner.close()
         }
         assertEquals(1, closes.get())
-        assertEquals(0x1800, retained!!.result(symbol).candidates().single().value().value().toBits())
+        assertEquals(
+            0x1800, retained!!.result(symbol).candidates().single().value().value().toBits())
     }
 
+    /**
+     * Verifies independent physical tables participate without multiplying parent and child
+     * occurrences.
+     */
     @Test
     fun physicallyIndependentTablesParticipateWithoutParentChildAmplification() {
         for (secondAddress in listOf(0x1800L, 0x1810L)) {
@@ -66,26 +84,33 @@ class PreparedIntrospectionResourcesTest {
             val second = imageWithKallsymsAndBtf(8192, secondAddress)
             second.copyInto(bytes, 4096 + 64, 64, 1500)
             val closes = AtomicInteger()
-            val prepared = KernelResources.prepare(KernelSource.arm64Image(source(bytes, AtomicInteger(), closes)))
+            val prepared =
+                KernelResources.prepare(
+                    KernelSource.arm64Image(source(bytes, AtomicInteger(), closes)))
             assertTrue(prepared is PreparationOutcome.Ready, prepared.toString())
             val owner = (prepared as PreparationOutcome.Ready).resources()
             try {
                 val parent = owner.resources().filterIsInstance<Arm64Image>().single()
                 val tables = owner.resources().filterIsInstance<EmbeddedKallsymsTable>()
                 assertEquals(2, tables.size)
-                val query = FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL)
-                // Selecting the parent still includes its other occurrence when one child is also selected.
-                val report = completed(
-                    KernelExtractors.analyzer()
-                        .analyzePrepared(AnalysisRequest.of(query), listOf(parent, tables.first()))
-                )
+                val query =
+                    FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL)
+                // Selecting the parent still includes its other occurrence when one child is also
+                // selected.
+                val report =
+                    completed(
+                        KernelExtractors.analyzer()
+                            .analyzePrepared(
+                                AnalysisRequest.of(query), listOf(parent, tables.first())))
                 val result = report.result(query)
                 assertTrue(result.complete(), result.toString())
                 if (secondAddress == 0x1800L) {
                     assertTrue(result.usable(), result.toString())
                     assertEquals(1, result.candidates().size)
                     assertEquals(2, result.candidates().single().evidence().size)
-                    assertEquals(VerificationLevel.SINGLE_SOURCE, result.candidates().single().evidenceLevel())
+                    assertEquals(
+                        VerificationLevel.SINGLE_SOURCE,
+                        result.candidates().single().evidenceLevel())
                 } else {
                     assertEquals(FactState.CONFLICT, result.state())
                     assertEquals(2, result.candidates().size)
@@ -100,11 +125,14 @@ class PreparedIntrospectionResourcesTest {
         }
     }
 
+    /** Verifies iomem is treated as read-only text without implicit kernel-load semantics. */
     @Test
     fun iomemIsAReadOnlyTextResourceWithoutImplicitKernelLoadSemantics() {
-        val text = "00001000-00001fff : System RAM\n  00001200-000012ff : Kernel code\n".toByteArray()
+        val text =
+            "00001000-00001fff : System RAM\n  00001200-000012ff : Kernel code\n".toByteArray()
         val closes = AtomicInteger()
-        val prepared = KernelResources.prepare(KernelSource.iomem(source(text, AtomicInteger(), closes)))
+        val prepared =
+            KernelResources.prepare(KernelSource.iomem(source(text, AtomicInteger(), closes)))
         assertTrue(prepared is PreparationOutcome.Ready)
         val owner = (prepared as PreparationOutcome.Ready).resources()
         try {
@@ -120,43 +148,58 @@ class PreparedIntrospectionResourcesTest {
         assertEquals(1, closes.get())
     }
 
+    /**
+     * Verifies a locator limit retains its library failure reason instead of being attributed to
+     * the source contract.
+     */
     @Test
     fun locatorLimitRetainsItsLibraryReasonInsteadOfBlamingTheSourceContract() {
-        val reader = object : BoundedReader {
-            override val size = 4096L
-            override fun readFully(offset: Long, length: Int): ByteChunk =
-                throw SymbolProblem(SourceState.LIMIT_EXCEEDED, "symbol.scan_limit")
-        }
-        val index = EmbeddedKallsymsParser.locate(
-            EmbeddedImage(
-                reader, 4096, 4096,
-                Endianness.LITTLE, DetectedFormat.ARM64_IMAGE, emptyList()
-            ), SourceKind.ARM64_IMAGE, OperationCheckpoint()
-        )
+        val reader =
+            object : BoundedReader {
+                override val size = 4096L
+
+                /** Returns a typed limit-exceeded symbol failure for locator reads. */
+                override fun readFully(offset: Long, length: Int): ByteChunk =
+                    throw SymbolProblem(SourceState.LIMIT_EXCEEDED, "symbol.scan_limit")
+            }
+        val index =
+            EmbeddedKallsymsParser.locate(
+                EmbeddedImage(
+                    reader, 4096, 4096, Endianness.LITTLE, DetectedFormat.ARM64_IMAGE, emptyList()),
+                SourceKind.ARM64_IMAGE,
+                OperationCheckpoint())
         assertEquals(SourceState.LIMIT_EXCEEDED, index.data.state)
         assertEquals("symbol.scan_limit", index.data.reason)
         assertNull(index.located)
     }
 
+    /** Extracts the completed combined report from an extraction outcome for assertions. */
     private fun completed(outcome: ExtractionOutcome<CombinedFactReport>): CombinedFactReport {
         assertTrue(outcome is ExtractionOutcome.Completed, outcome.toString())
         return (outcome as ExtractionOutcome.Completed).report()
     }
 
-    private fun source(bytes: ByteArray, opens: AtomicInteger, closes: AtomicInteger) = ArtifactSource {
-        opens.incrementAndGet()
-        object : ArtifactSource.ReadLease {
-            override fun size() = bytes.size.toLong()
-            override fun readFully(offset: Long, length: Int) = ByteChunk.copyOf(
-                ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer()
-            )
+    /** Creates a counted artifact source over bytes. */
+    private fun source(bytes: ByteArray, opens: AtomicInteger, closes: AtomicInteger) =
+        ArtifactSource {
+            opens.incrementAndGet()
+            object : ArtifactSource.ReadLease {
+                /** Returns the source's byte length. */
+                override fun size() = bytes.size.toLong()
 
-            override fun close() {
-                closes.incrementAndGet()
+                /** Reads the specified source range. */
+                override fun readFully(offset: Long, length: Int) =
+                    ByteChunk.copyOf(
+                        ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
+
+                /** Closes the counted source and records the close. */
+                override fun close() {
+                    closes.incrementAndGet()
+                }
             }
         }
-    }
 
+    /** Builds an image fixture containing kallsyms and BTF at the requested size. */
     private fun imageWithKallsymsAndBtf(size: Int = 4096, initTask: Long = 0x1800): ByteArray {
         val bytes = ByteArray(size)
         val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -180,13 +223,11 @@ class PreparedIntrospectionResourcesTest {
             bytes[cursor++] = 0
         }
         val indexAt = (cursor + 7) and -8
-        for (index in offsets.indices) buffer.putShort(indexAt + index * 2, offsets[index].toShort())
+        for (index in offsets.indices) buffer.putShort(
+            indexAt + index * 2, offsets[index].toShort())
         val addressAt = (indexAt + 512 + 7) and -8
         longArrayOf(0x1000, initTask, 0x1000 + size.toLong()).forEachIndexed { index, address ->
-            buffer.putLong(
-                addressAt + index * 8,
-                address
-            )
+            buffer.putLong(addressAt + index * 8, address)
         }
         val strings = byteArrayOf(0, 'i'.code.toByte(), 'n'.code.toByte(), 't'.code.toByte(), 0)
         buffer.position(2048)

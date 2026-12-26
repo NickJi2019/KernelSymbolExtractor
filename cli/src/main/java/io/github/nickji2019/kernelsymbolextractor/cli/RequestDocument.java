@@ -1,3 +1,7 @@
+/*
+ * Defines the CLI request model and binds its declared sources and queries to runtime artifacts.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.cli;
 
 import io.github.nickji2019.kernelsymbolextractor.api.*;
@@ -10,8 +14,23 @@ import java.util.*;
 
 /** CLI-owned syntax and bindings; it is not another engine request model. */
 record RequestDocument(Map<String, Object> syntax, List<Source> sources) {
-    RequestDocument { syntax = Collections.unmodifiableMap(new LinkedHashMap<>(syntax)); sources = List.copyOf(sources); }
-    record Source(String id, SourceKind kind, BtfTarget target, AddressSpace space, UInt64 textImageOffset) {
+    /**
+     * Validates the declared sources, code rules, and query identifiers when constructing the
+     * document.
+     */
+    RequestDocument {
+        syntax = Collections.unmodifiableMap(new LinkedHashMap<>(syntax));
+        sources = List.copyOf(sources);
+    }
+
+    /** Declares a named source and the routing metadata needed to build its kernel input. */
+    record Source(
+            String id,
+            SourceKind kind,
+            BtfTarget target,
+            AddressSpace space,
+            UInt64 textImageOffset) {
+        /** Routes a bound artifact through this declaration as a kernel source. */
         KernelSource route(ArtifactSource source) {
             return switch (kind) {
                 case ANDROID_BOOT -> KernelSource.androidBoot(source);
@@ -29,6 +48,8 @@ record RequestDocument(Map<String, Object> syntax, List<Source> sources) {
                 case IOMEM -> KernelSource.iomem(source);
             };
         }
+
+        /** Creates the device-tree kernel input represented by this source declaration. */
         KernelInput treeInput(ArtifactSource source) {
             return switch (kind) {
                 case RAW_FDT -> KernelInput.rawFdt(source);
@@ -39,32 +60,57 @@ record RequestDocument(Map<String, Object> syntax, List<Source> sources) {
             };
         }
     }
-    record Bound(AnalysisRequest request, CodeRuleSet rules, List<String> queryIds,
-                 Map<String, KernelSource> sources, Map<String, ArtifactSource> artifacts,
-                 Map<String, DeviceTreeView> views) {
+
+    /** Contains the validated request and its resolved source, artifact, and view bindings. */
+    record Bound(
+            AnalysisRequest request,
+            CodeRuleSet rules,
+            List<String> queryIds,
+            Map<String, KernelSource> sources,
+            Map<String, ArtifactSource> artifacts,
+            Map<String, DeviceTreeView> views) {
+        /** Validates the bound request components and freezes their collections. */
         Bound {
-            queryIds = List.copyOf(queryIds); sources = Collections.unmodifiableMap(new LinkedHashMap<>(sources));
-            artifacts = Collections.unmodifiableMap(new LinkedHashMap<>(artifacts)); views = Collections.unmodifiableMap(new LinkedHashMap<>(views));
+            queryIds = List.copyOf(queryIds);
+            sources = Collections.unmodifiableMap(new LinkedHashMap<>(sources));
+            artifacts = Collections.unmodifiableMap(new LinkedHashMap<>(artifacts));
+            views = Collections.unmodifiableMap(new LinkedHashMap<>(views));
         }
+
+        /** Returns artifact identity to declared source identifier mappings. */
         Map<ArtifactSource, String> sourceIds() {
             var ids = new IdentityHashMap<ArtifactSource, String>();
-            artifacts.forEach((id, source) -> {
-                if (ids.put(source, id) != null) throw JsonDocument.bad("request.aliased_source_binding", "$.sources");
-            });
+            artifacts.forEach(
+                    (id, source) -> {
+                        if (ids.put(source, id) != null)
+                            throw JsonDocument.bad("request.aliased_source_binding", "$.sources");
+                    });
             return ids;
         }
     }
+
+    /** Validates that request references and bindings are mutually consistent. */
     Bound validate() {
         Map<String, ArtifactSource> placeholders = new LinkedHashMap<>();
         for (Source source : sources) placeholders.put(source.id(), new UnboundSource());
         return bind(placeholders);
     }
+
+    /** Resolves this document's source declarations against the supplied artifacts. */
     Bound bind(Map<String, ArtifactSource> artifacts) {
-        if (!artifacts.keySet().equals(new LinkedHashSet<>(sources.stream().map(Source::id).toList())))
+        if (!artifacts
+                .keySet()
+                .equals(new LinkedHashSet<>(sources.stream().map(Source::id).toList())))
             throw JsonDocument.bad("request.source_bindings", "$.sources");
         return RequestCodec.bind(this, artifacts);
     }
+
+    /** Represents a declared artifact source before the corresponding file is bound. */
     private static final class UnboundSource implements ArtifactSource {
-        @Override public ReadLease openRead() throws IOException { throw new IOException("source.unbound"); }
+        /** Rejects reads until the declared source has been bound to an artifact. */
+        @Override
+        public ReadLease openRead() throws IOException {
+            throw new IOException("source.unbound");
+        }
     }
 }

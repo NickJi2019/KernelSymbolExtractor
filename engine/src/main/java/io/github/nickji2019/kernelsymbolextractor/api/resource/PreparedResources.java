@@ -1,3 +1,7 @@
+/*
+ * Owns prepared resource views, root-source reads and release operations for one preparation.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
@@ -14,10 +18,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Single owner for a prepared root lease, derived resources, and preparation scratch.
- * Resources returned by {@link #resources()} are borrowed views: keep this owner open while they
- * are read or used by a blocking analysis. Closing waits for admitted reads and analysis borrows,
- * then releases owned resources in reverse acquisition order.
+ * Single owner for a prepared root lease, derived resources, and preparation scratch. Resources
+ * returned by {@link #resources()} are borrowed views: keep this owner open while they are read or
+ * used by a blocking analysis. Closing waits for admitted reads and analysis borrows, then releases
+ * owned resources in reverse acquisition order.
  */
 public final class PreparedResources implements AutoCloseable {
     private final List<KernelResource> resources = new ArrayList<>();
@@ -33,8 +37,15 @@ public final class PreparedResources implements AutoCloseable {
     private int active;
     private IOException closeFailure;
     private Error closeFatal;
-    PreparedResources(List<ResourceAttempt> attempts, Reader reader, List<Releaser> releases,
-                      long rootSourceSize) {
+
+    /**
+     * Creates a prepared resource owner with its attempts, reader, cleanup actions and root size.
+     */
+    PreparedResources(
+            List<ResourceAttempt> attempts,
+            Reader reader,
+            List<Releaser> releases,
+            long rootSourceSize) {
         this.attempts = List.copyOf(ModelSupport.require(attempts, "attempts"));
         this.reader = ModelSupport.require(reader, "reader");
         this.releases = List.copyOf(ModelSupport.require(releases, "releases"));
@@ -42,62 +53,90 @@ public final class PreparedResources implements AutoCloseable {
         this.rootSourceSize = rootSourceSize;
     }
 
+    /** Checks that a resource range is contained in the root source. */
     private static void validateResourceRange(long size, long sourceOffset) {
         if (size < 0 || sourceOffset < 0 || (size > 0 && sourceOffset > Long.MAX_VALUE - size))
             throw new IllegalArgumentException("size/sourceOffset");
     }
 
+    /** Maps an internal read fault to the IOException exposed by resource reads. */
     private static IOException publicReadFailure(PreparedResourcesAccess.ReadFault fault) {
-        String code = switch (fault.kind()) {
-            case READ -> "resource.read_failed";
-            case DENIED -> "input.denied";
-            case SOURCE_CONTRACT -> "input.source_contract";
-            case RESOURCE -> "resource.scratch_failed";
-            case CANCELLED -> "resource.read_failed";
-        };
+        String code =
+                switch (fault.kind()) {
+                    case READ -> "resource.read_failed";
+                    case DENIED -> "input.denied";
+                    case SOURCE_CONTRACT -> "input.source_contract";
+                    case RESOURCE -> "resource.scratch_failed";
+                    case CANCELLED -> "resource.read_failed";
+                };
         if (fault.kind() == PreparedResourcesAccess.ReadFaultKind.CANCELLED)
             Thread.currentThread().interrupt();
         return new IOException(code, fault.getCause());
     }
 
-    Arm64Image addArm64Image(ResourceOrigin origin, long size, UInt64 declaredImageSize,
-                             Endianness endianness, long sourceOffset) {
+    /** Adds an ARM64 image view to this owner and records its source range. */
+    Arm64Image addArm64Image(
+            ResourceOrigin origin,
+            long size,
+            UInt64 declaredImageSize,
+            Endianness endianness,
+            long sourceOffset) {
         validateResourceRange(size, sourceOffset);
-        Arm64Image resource = new Arm64Image(this, origin, size, declaredImageSize, endianness, sourceOffset);
+        Arm64Image resource =
+                new Arm64Image(this, origin, size, declaredImageSize, endianness, sourceOffset);
         addResource(resource);
         return resource;
     }
 
-    BtfTable addBtfTable(ResourceOrigin origin, long size, BtfTarget target,
-                         Endianness endianness, long sourceOffset) {
+    /** Adds a BTF view to this owner using the default section index. */
+    BtfTable addBtfTable(
+            ResourceOrigin origin,
+            long size,
+            BtfTarget target,
+            Endianness endianness,
+            long sourceOffset) {
         return addBtfTable(origin, size, target, endianness, sourceOffset, -1);
     }
 
-    BtfTable addBtfTable(ResourceOrigin origin, long size, BtfTarget target,
-                         Endianness endianness, long sourceOffset, int sectionIndex) {
+    /** Adds an ELF BTF view to this owner with its section index. */
+    BtfTable addBtfTable(
+            ResourceOrigin origin,
+            long size,
+            BtfTarget target,
+            Endianness endianness,
+            long sourceOffset,
+            int sectionIndex) {
         validateResourceRange(size, sourceOffset);
-        BtfTable resource = new BtfTable(this, origin, size, target, endianness, sourceOffset, sectionIndex);
+        BtfTable resource =
+                new BtfTable(this, origin, size, target, endianness, sourceOffset, sectionIndex);
         addResource(resource);
         return resource;
     }
 
-    SymbolText addSymbolText(ResourceOrigin origin, long size, AddressSpace addressSpace,
-                             long sourceOffset) {
+    /** Adds a symbol text view with its address space and root-source offset. */
+    SymbolText addSymbolText(
+            ResourceOrigin origin, long size, AddressSpace addressSpace, long sourceOffset) {
         validateResourceRange(size, sourceOffset);
         SymbolText resource = new SymbolText(this, origin, size, addressSpace, sourceOffset);
         addResource(resource);
         return resource;
     }
 
-    EmbeddedKallsymsTable addEmbeddedKallsymsTable(Arm64Image image, long count,
-                                                   EmbeddedKallsymsTable.Encoding encoding, List<EvidenceLocation.ArtifactByteRange> regions,
-                                                   Object metadata) {
+    /** Adds an embedded kallsyms descriptor associated with the supplied image. */
+    EmbeddedKallsymsTable addEmbeddedKallsymsTable(
+            Arm64Image image,
+            long count,
+            EmbeddedKallsymsTable.Encoding encoding,
+            List<EvidenceLocation.ArtifactByteRange> regions,
+            Object metadata) {
         if (image.owner() != this) throw new IllegalArgumentException("foreign parent Image");
-        EmbeddedKallsymsTable table = new EmbeddedKallsymsTable(image, count, encoding, regions, metadata);
+        EmbeddedKallsymsTable table =
+                new EmbeddedKallsymsTable(image, count, encoding, regions, metadata);
         addResource(table);
         return table;
     }
 
+    /** Adds an iomem text resource to this owner. */
     IomemText addIomemText(ResourceOrigin origin, long size) {
         validateResourceRange(size, 0);
         IomemText resource = new IomemText(this, origin, size);
@@ -105,8 +144,13 @@ public final class PreparedResources implements AutoCloseable {
         return resource;
     }
 
-    FdtBlob addFdtBlob(ResourceOrigin origin, long size, long sourceOffset,
-                       Integer childIndex, FdtBlob.DtboEntry entry) {
+    /** Adds a device-tree blob view with its root-source and optional DTBO metadata. */
+    FdtBlob addFdtBlob(
+            ResourceOrigin origin,
+            long size,
+            long sourceOffset,
+            Integer childIndex,
+            FdtBlob.DtboEntry entry) {
         validateResourceRange(size, sourceOffset);
         FdtBlob resource = new FdtBlob(this, origin, size, sourceOffset, childIndex, entry);
         synchronized (lock) {
@@ -116,12 +160,30 @@ public final class PreparedResources implements AutoCloseable {
         return resource;
     }
 
-    ElfSymbolTable addElfSymbolTable(ResourceOrigin origin, long size, int sectionIndex,
-                                     String sectionName, int elfMachine, Endianness endianness, long sourceOffset,
-                                     Object support) {
+    /**
+     * Adds an ELF symbol table together with the parser support metadata needed for companion
+     * sections.
+     */
+    ElfSymbolTable addElfSymbolTable(
+            ResourceOrigin origin,
+            long size,
+            int sectionIndex,
+            String sectionName,
+            int elfMachine,
+            Endianness endianness,
+            long sourceOffset,
+            Object support) {
         validateResourceRange(size, sourceOffset);
-        ElfSymbolTable resource = new ElfSymbolTable(this, origin, size, sectionIndex, sectionName,
-                elfMachine, endianness, sourceOffset);
+        ElfSymbolTable resource =
+                new ElfSymbolTable(
+                        this,
+                        origin,
+                        size,
+                        sectionIndex,
+                        sectionName,
+                        elfMachine,
+                        endianness,
+                        sourceOffset);
         synchronized (lock) {
             elfCompanions.put(resource, ModelSupport.require(support, "support"));
         }
@@ -129,21 +191,40 @@ public final class PreparedResources implements AutoCloseable {
         return resource;
     }
 
+    /** Returns the companion data retained for an ELF symbol table, if present. */
     Object elfCompanion(ElfSymbolTable resource) {
         synchronized (lock) {
             return elfCompanions.get(resource);
         }
     }
 
-    ElfDataRegion addElfDataRegion(ResourceOrigin origin, long size, int sectionIndex,
-                                   String sectionName, int elfMachine, Endianness endianness, UInt64 address, long sourceOffset) {
+    /** Adds an ELF data section with its address and root-source range. */
+    ElfDataRegion addElfDataRegion(
+            ResourceOrigin origin,
+            long size,
+            int sectionIndex,
+            String sectionName,
+            int elfMachine,
+            Endianness endianness,
+            UInt64 address,
+            long sourceOffset) {
         validateResourceRange(size, sourceOffset);
-        ElfDataRegion resource = new ElfDataRegion(this, origin, size, sectionIndex, sectionName,
-                elfMachine, endianness, address, sourceOffset);
+        ElfDataRegion resource =
+                new ElfDataRegion(
+                        this,
+                        origin,
+                        size,
+                        sectionIndex,
+                        sectionName,
+                        elfMachine,
+                        endianness,
+                        address,
+                        sourceOffset);
         addResource(resource);
         return resource;
     }
 
+    /** Registers a resource with this owner after checking ownership and range constraints. */
     private void addResource(KernelResource resource) {
         synchronized (lock) {
             if (closing || closed) throw new IllegalStateException("resources are closing");
@@ -152,8 +233,8 @@ public final class PreparedResources implements AutoCloseable {
     }
 
     /**
-     * Returns an immutable snapshot of the resource views prepared from this root.
-     * The views remain owned by this object and are not detached copies.
+     * Returns an immutable snapshot of the resource views prepared from this root. The views remain
+     * owned by this object and are not detached copies.
      *
      * @return resource views in preparation order
      */
@@ -164,16 +245,20 @@ public final class PreparedResources implements AutoCloseable {
     }
 
     /**
+     * Lists the outcomes of preparing this root input.
+     *
      * @return immutable preparation attempts for this root
      */
     public List<ResourceAttempt> attempts() {
         return attempts;
     }
 
+    /** Returns the total byte size of the root artifact source. */
     long rootSourceSize() {
         return rootSourceSize;
     }
 
+    /** Admits the current thread to perform a read while the owner remains open. */
     void admitCall() {
         Thread current = Thread.currentThread();
         synchronized (lock) {
@@ -186,8 +271,10 @@ public final class PreparedResources implements AutoCloseable {
         }
     }
 
+    /** Releases one admitted read call for its calling thread. */
     void releaseCall(Thread caller) {
-        if (Thread.currentThread() != caller) throw new IllegalStateException("borrow thread changed");
+        if (Thread.currentThread() != caller)
+            throw new IllegalStateException("borrow thread changed");
         synchronized (lock) {
             Integer count = borrowers.get(caller);
             if (count == null || count == 0) throw new IllegalStateException("borrow not active");
@@ -198,14 +285,20 @@ public final class PreparedResources implements AutoCloseable {
         }
     }
 
+    /** Reads a resource range on behalf of a thread that has already been admitted. */
     ByteChunk readAdmitted(long sourceOffset, long size, long offset, int length, Thread caller)
             throws IOException {
-        if (Thread.currentThread() != caller) throw new IllegalStateException("borrow thread changed");
+        if (Thread.currentThread() != caller)
+            throw new IllegalStateException("borrow thread changed");
         synchronized (lock) {
             if (closed || borrowers.getOrDefault(caller, 0) == 0)
                 throw new IllegalStateException("borrow is not active");
-            if (length < 1 || length > ByteChunk.MAX_BYTES || offset < 0 || offset > size ||
-                    (long) length > size - offset) throw new IllegalArgumentException("read range");
+            if (length < 1
+                    || length > ByteChunk.MAX_BYTES
+                    || offset < 0
+                    || offset > size
+                    || (long) length > size - offset)
+                throw new IllegalArgumentException("read range");
         }
         ByteChunk block;
         try {
@@ -218,18 +311,25 @@ public final class PreparedResources implements AutoCloseable {
         } catch (ArithmeticException overflow) {
             throw new IOException("input.invalid_range", overflow);
         }
-        if (block == null || block.size() != length) throw new PreparedResourcesAccess.ReadFault(
-                PreparedResourcesAccess.ReadFaultKind.SOURCE_CONTRACT,
-                new IOException("prepared reader returned null or a short block"));
+        if (block == null || block.size() != length)
+            throw new PreparedResourcesAccess.ReadFault(
+                    PreparedResourcesAccess.ReadFaultKind.SOURCE_CONTRACT,
+                    new IOException("prepared reader returned null or a short block"));
         return block;
     }
 
-    ByteChunk readResource(long sourceOffset, long size, long offset, int length) throws IOException {
+    /** Reads a resource-relative range after validating it against the view and root source. */
+    ByteChunk readResource(long sourceOffset, long size, long offset, int length)
+            throws IOException {
         Thread current = Thread.currentThread();
         synchronized (lock) {
             if (closing || closed) throw new IllegalStateException("resources are closed");
-            if (length < 1 || length > ByteChunk.MAX_BYTES || offset < 0 || offset > size ||
-                    (long) length > size - offset) throw new IllegalArgumentException("read range");
+            if (length < 1
+                    || length > ByteChunk.MAX_BYTES
+                    || offset < 0
+                    || offset > size
+                    || (long) length > size - offset)
+                throw new IllegalArgumentException("read range");
             Integer count = borrowers.get(current);
             if (active == Integer.MAX_VALUE || (count != null && count == Integer.MAX_VALUE))
                 throw new IllegalStateException("too many active resource reads");
@@ -248,7 +348,8 @@ public final class PreparedResources implements AutoCloseable {
                     throw publicReadFailure(fault);
                 throw cause;
             }
-            if (block == null || block.size() != length) throw new IOException("input.source_contract");
+            if (block == null || block.size() != length)
+                throw new IOException("input.source_contract");
             return block;
         } finally {
             synchronized (lock) {
@@ -262,11 +363,11 @@ public final class PreparedResources implements AutoCloseable {
     }
 
     /**
-     * Closes the prepared root lease after active borrowers have returned.
-     * Calls from a thread currently borrowing this owner are rejected to avoid self-deadlock.
-     * Repeated calls are safe and repeat any recorded cleanup failure.
+     * Closes the prepared root lease after active borrowers have returned. Calls from a thread
+     * currently borrowing this owner are rejected to avoid self-deadlock. Repeated calls are safe
+     * and repeat any recorded cleanup failure.
      *
-     * @throws IOException           if one or more owned resources fail to close
+     * @throws IOException if one or more owned resources fail to close
      * @throws IllegalStateException if called by an active borrower or reentrant close
      */
     @Override
@@ -283,11 +384,12 @@ public final class PreparedResources implements AutoCloseable {
             if (closing) {
                 if (closingThread == Thread.currentThread())
                     throw new IllegalStateException("reentrant owner close");
-                while (!closed) try {
-                    lock.wait();
-                } catch (InterruptedException ignored) {
-                    interrupted = true;
-                }
+                while (!closed)
+                    try {
+                        lock.wait();
+                    } catch (InterruptedException ignored) {
+                        interrupted = true;
+                    }
                 if (interrupted) Thread.currentThread().interrupt();
                 if (closeFatal != null) throw closeFatal;
                 if (closeFailure != null) throw closeFailure;
@@ -295,11 +397,12 @@ public final class PreparedResources implements AutoCloseable {
             }
             closing = true;
             closingThread = Thread.currentThread();
-            while (active != 0) try {
-                lock.wait();
-            } catch (InterruptedException ignored) {
-                interrupted = true;
-            }
+            while (active != 0)
+                try {
+                    lock.wait();
+                } catch (InterruptedException ignored) {
+                    interrupted = true;
+                }
         }
         IOException failure = null;
         Error fatal = null;
@@ -332,13 +435,17 @@ public final class PreparedResources implements AutoCloseable {
         if (failure != null) throw failure;
     }
 
+    /** Reads bytes from the root source for a requested offset and length. */
     @FunctionalInterface
     interface Reader {
+        /** Reads bytes from the root source for the requested range. */
         ByteChunk read(long offset, int length) throws IOException;
     }
 
+    /** Releases an owned resource or backing source. */
     @FunctionalInterface
     interface Releaser {
+        /** Closes the owned backing resource. */
         void close() throws IOException;
     }
 }

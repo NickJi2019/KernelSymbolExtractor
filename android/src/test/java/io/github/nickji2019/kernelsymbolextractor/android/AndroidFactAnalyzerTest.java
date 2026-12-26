@@ -1,3 +1,8 @@
+/*
+ * Tests Android fact analysis over prepared artifacts and checks cancellation and independent
+ * provider behavior.
+ */
+
 package io.github.nickji2019.kernelsymbolextractor.android;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
@@ -16,20 +21,21 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.Assert.*;
 import static org.junit.Assume.assumeTrue;
 
-/**
- * Android facade uses the same blocking fact report as ordinary JVM callers.
- */
+/** Android facade uses the same blocking fact report as ordinary JVM callers. */
 public final class AndroidFactAnalyzerTest {
+    /** Creates an artifact source backed by the specified test path. */
     private static ArtifactSource fileSource(Path path) {
         return () -> {
             RandomAccessFile file = new RandomAccessFile(path.toFile(), "r");
             long size = file.length();
             return new ArtifactSource.ReadLease() {
+                /** Returns the file size exposed by this source. */
                 @Override
                 public long size() {
                     return size;
                 }
 
+                /** Reads the requested file range. */
                 @Override
                 public ByteChunk readFully(long offset, int length) throws java.io.IOException {
                     byte[] bytes = new byte[length];
@@ -38,6 +44,7 @@ public final class AndroidFactAnalyzerTest {
                     return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
                 }
 
+                /** Closes the file-backed source. */
                 @Override
                 public void close() throws java.io.IOException {
                     file.close();
@@ -46,6 +53,7 @@ public final class AndroidFactAnalyzerTest {
         };
     }
 
+    /** Analyzes a prepared boot source with the supplied request. */
     private static ExtractionOutcome<CombinedFactReport> analyzePreparedBoot(
             AnalysisRequest request, ArtifactSource source) {
         PreparationOutcome preparation = KernelResources.prepare(KernelSource.androidBoot(source));
@@ -60,18 +68,27 @@ public final class AndroidFactAnalyzerTest {
         }
         try (PreparedResources owner = ready.resources()) {
             List<KernelResource> resources = owner.resources();
-            var offsets = resources.stream().filter(Arm64Image.class::isInstance)
-                    .map(Arm64Image.class::cast).collect(java.util.stream.Collectors.toMap(
-                            image -> image, image -> UInt64.fromBits(0)));
-            return AndroidKernelExtractors.analyzer().analyzePrepared(request, resources, offsets, List.of());
+            var offsets =
+                    resources.stream()
+                            .filter(Arm64Image.class::isInstance)
+                            .map(Arm64Image.class::cast)
+                            .collect(
+                                    java.util.stream.Collectors.toMap(
+                                            image -> image, image -> UInt64.fromBits(0)));
+            return AndroidKernelExtractors.analyzer()
+                    .analyzePrepared(request, resources, offsets, List.of());
         } catch (java.io.IOException failure) {
-            return new ExtractionOutcome.Failed<>(FailureStage.CLEANUP,
-                    new ExtractionFailure(new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode(
-                            "analysis.cleanup_failed"), new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode(
-                            "test.owner_close_failed")));
+            return new ExtractionOutcome.Failed<>(
+                    FailureStage.CLEANUP,
+                    new ExtractionFailure(
+                            new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode(
+                                    "analysis.cleanup_failed"),
+                            new io.github.nickji2019.kernelsymbolextractor.api.id.StableCode(
+                                    "test.owner_close_failed")));
         }
     }
 
+    /** Checks that the real A301SO input yields layout, symbol, and initialized-object facts. */
     @Test
     public void realA301soReturnsLayoutSymbolAndInitializedObject() {
         String text = System.getenv("KSE_TEST_BOOT_IMAGE");
@@ -90,10 +107,13 @@ public final class AndroidFactAnalyzerTest {
         assertEquals(1496L, report.result(pid).candidates().get(0).value().value().toBits());
         assertEquals(176L, report.result(size).candidates().get(0).value().value().toBits());
         assertTrue(report.result(object).usable());
-        assertEquals(176L, report.result(object).candidates().get(0).value().value().byteSize().toBits());
+        assertEquals(
+                176L,
+                report.result(object).candidates().get(0).value().value().byteSize().toBits());
         assertEquals(3, report.attempts().size());
     }
 
+    /** Checks that a missing layout preserves symbol facts and avoids reading the image. */
     @Test
     public void missingLayoutKeepsSymbolAndDoesNotReadImage() {
         String text = System.getenv("KSE_TEST_BOOT_IMAGE");
@@ -112,18 +132,25 @@ public final class AndroidFactAnalyzerTest {
         assertEquals(request, report.request());
     }
 
+    /** Checks that an already-interrupted call returns without opening its source. */
     @Test
     public void preInterruptedCallDoesNotOpenSource() {
         AtomicInteger opens = new AtomicInteger();
-        ArtifactSource source = () -> {
-            opens.incrementAndGet();
-            throw new AssertionError();
-        };
-        AnalysisRequest request = AnalysisRequest.of(FactQuery.symbol("init_cred",
-                AddressSpace.TEXT_RELATIVE, new VerificationPolicy.RequireIndependentFamilies(1)));
+        ArtifactSource source =
+                () -> {
+                    opens.incrementAndGet();
+                    throw new AssertionError();
+                };
+        AnalysisRequest request =
+                AnalysisRequest.of(
+                        FactQuery.symbol(
+                                "init_cred",
+                                AddressSpace.TEXT_RELATIVE,
+                                new VerificationPolicy.RequireIndependentFamilies(1)));
         Thread.currentThread().interrupt();
         try {
-            assertTrue(analyzePreparedBoot(request, source) instanceof ExtractionOutcome.Cancelled<?>);
+            assertTrue(
+                    analyzePreparedBoot(request, source) instanceof ExtractionOutcome.Cancelled<?>);
             assertEquals(0, opens.get());
         } finally {
             Thread.interrupted();
