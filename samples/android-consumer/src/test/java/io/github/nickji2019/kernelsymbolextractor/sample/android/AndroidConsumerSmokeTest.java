@@ -111,10 +111,14 @@ public final class AndroidConsumerSmokeTest {
                 .analyzePrepared(request, List.of());
         assertTrue(outcome instanceof ExtractionOutcome.Completed<?>);
         CombinedFactReport report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
-        assertEquals(FactState.UNSUPPORTED, report.result(query).state());
-        assertFalse(report.result(query).usable());
-        assertEquals(FactAttempt.State.UNAVAILABLE, report.result(query).attempts().get(0).state());
-        assertEquals("code.rule_unsupported", report.result(query).attempts().get(0).reason().value());
+        var result = report.result(query);
+        assertEquals(FactState.NO_CANDIDATE, result.state());
+        assertFalse(result.usable());
+        assertTrue(result.candidates().isEmpty());
+        assertEquals(1, result.attempts().size());
+        FactAttempt attempt = result.attempts().get(0);
+        assertEquals(FactAttempt.State.NO_INPUT, attempt.state());
+        assertEquals("analysis.no_input", attempt.reason().value());
     }
 
     @Test public void stagedSymbolScanUsesMainArtifact() throws Exception {

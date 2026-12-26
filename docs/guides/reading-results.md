@@ -60,6 +60,10 @@ before requesting more sources.
 
 ## Diagnose a result
 
+Use `state()`, `usable()` and the structured diagnostic codes for program
+logic. The printed representation of an object is for inspection and may
+change across versions.
+
 Continue with `answer` from the type-size example. A damaged source can
 contribute recovered observations alongside ordinary results from another
 source. Keep those observations separate when reporting a usable value.

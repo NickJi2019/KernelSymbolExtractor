@@ -75,7 +75,7 @@ public final class AndroidConsumerSmoke {
     private AndroidConsumerSmoke() {}
 
     public static void verifyPreparedStaticDataFacade() {
-        ExtractionOutcome<ProviderFactReport> outcome = extractPreparedStaticData(null, null, null, null);
+        ExtractionOutcome<ProviderFactReport> outcome = KernelExtractors.extractStaticData(null, null, null, null);
         if (!(outcome instanceof ExtractionOutcome.Rejected<ProviderFactReport> rejected)
                 || rejected.stage() != RejectionStage.REQUEST_VALIDATION
                 || !"request.invalid/object.null".equals(rejected.failure().detailCode().value()))
@@ -114,7 +114,7 @@ public final class AndroidConsumerSmoke {
             throw new IllegalStateException("prepared Image setup failed: " + preparation);
         try (PreparedResources owner = ready.resources()) {
             Arm64Image image = (Arm64Image) owner.resources().get(0);
-            ExtractionOutcome<ProviderFactReport> decoded = extractPreparedStaticData(
+            ExtractionOutcome<ProviderFactReport> decoded = KernelExtractors.extractStaticData(
                     request, image, dependencies, UInt64.fromBits(0));
             if (!(decoded instanceof ExtractionOutcome.Completed<ProviderFactReport> completed)
                     || completed.report().result(object).state() != FactState.VALUE
@@ -384,10 +384,10 @@ public final class AndroidConsumerSmoke {
         if (!(outcome instanceof PreparationOutcome.Ready ready))
             throw new IllegalStateException("ELF preparation failed: " + outcome);
         try (PreparedResources owner = ready.resources()) {
-            if (owner.resources().size() != 4) throw new IllegalStateException("ELF view count");
+            if (owner.resources().size() != 3) throw new IllegalStateException("ELF view count");
             if (!owner.attempts().stream().skip(1).map(ResourceAttempt::childIndex)
                     .collect(Collectors.toList())
-                    .equals(List.of(2, 3, 5, 6))) throw new IllegalStateException("ELF attempt order");
+                    .equals(List.of(2, 3, 6))) throw new IllegalStateException("ELF attempt order");
             ElfSymbolTable symbols = null; ElfDataRegion data = null; BtfTable btf = null;
             for (KernelResource resource : owner.resources()) {
                 if (resource instanceof ElfSymbolTable value) symbols = value;
@@ -575,7 +575,7 @@ public final class AndroidConsumerSmoke {
     }
 
     private static CombinedFactReport completedReport(AnalysisRequest request, List<? extends KernelResource> inputs) {
-        var outcome = analyzePrepared(request, inputs, List.of());
+        var outcome = AndroidKernelExtractors.analyzer().analyzePrepared(request, inputs, List.of());
         if (!(outcome instanceof ExtractionOutcome.Completed<CombinedFactReport> done))
             throw new IllegalStateException("metadata analysis did not complete: " + outcome);
         return done.report();

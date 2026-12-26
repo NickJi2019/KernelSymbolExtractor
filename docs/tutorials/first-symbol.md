@@ -13,7 +13,7 @@ loads the bundled file and prints `0x1020`.
 
 ## Add the lookup to your own project
 
-Start with a Java 17 project that has the [main dependency](../../README.md#consumer-requirements).
+Start with a Java 17 project that has the [main dependency](../../README.md#installation).
 This example uses invented symbols and a small, local text file.
 
 Create `System.map` in your working directory with these two lines.

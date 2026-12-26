@@ -1,7 +1,7 @@
 # When to prepare resources yourself
 
 For one request, including several queries over one input, use
-[direct extraction](../../README.md#direct-extraction). It closes its own views.
+[direct extraction](../../README.md#quick-start). It closes its own views.
 
 Prepare explicitly when you need to select a child, inspect bytes or reuse
 a decoded image across calls.

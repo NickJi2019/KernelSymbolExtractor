@@ -510,9 +510,9 @@ public final class JavaConsumerSmoke {
         if (!(outcome instanceof PreparationOutcome.Ready ready))
             throw new IllegalStateException("ELF preparation failed: " + outcome);
         try (PreparedResources owner = ready.resources()) {
-            if (owner.resources().size() != 4) throw new IllegalStateException("ELF view count");
+            if (owner.resources().size() != 3) throw new IllegalStateException("ELF view count");
             if (!owner.attempts().stream().skip(1).map(ResourceAttempt::childIndex).toList()
-                    .equals(List.of(2, 3, 5, 6))) throw new IllegalStateException("ELF attempt order");
+                    .equals(List.of(2, 3, 6))) throw new IllegalStateException("ELF attempt order");
             ElfSymbolTable symbols = null; ElfDataRegion data = null; BtfTable btf = null;
             for (KernelResource resource : owner.resources()) {
                 if (resource instanceof ElfSymbolTable value) symbols = value;

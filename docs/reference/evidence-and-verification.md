@@ -34,6 +34,16 @@ Within a family, observations using the same recipe count together. Multiple
 inputs alone do not establish independent evidence when they use the same
 method.
 
+## Policy arguments
+
+| Policy | Accepted arguments |
+|---|---|
+| `RequireIndependentFamilies(minimum)` | 1 through 5 inclusive |
+| `AllowIndependentRecipes(family, minimum)` | A non-null family other than `DERIVED` and a minimum of at least 2 |
+
+Invalid arguments raise `ModelConstructionException` during construction.
+A valid threshold can still exceed the evidence available for a query.
+
 ## When to request stronger verification
 
 The default for queries such as `typeSize` is

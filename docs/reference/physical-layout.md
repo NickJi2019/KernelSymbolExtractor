@@ -89,9 +89,8 @@ if (preparation instanceof PreparationOutcome.Ready ready) {
 
 For Android, replace `KernelExtractors.analyzer()` with
 `AndroidKernelExtractors.analyzer()`. Both facades block until the complete
-report or a typed rejected, failed, or cancelled outcome is returned. Public
-isolated examples are in the Java and Android consumer projects under
-`samples/`.
+report or a typed rejected, failed, or cancelled outcome is returned. For examples of how to bind the input, see the
+[Java and Android consumer sources](../../CONTRIBUTING.md#verify-artifact-resolution).
 
 ## Evidence limits
 

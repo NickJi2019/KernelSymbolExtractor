@@ -1,6 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.sample;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;

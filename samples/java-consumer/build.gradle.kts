@@ -136,6 +136,7 @@ if (externalIsolatedJavaConsumerBuild) {
 val kseVersion = providers.gradleProperty("kseVersion").get()
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("io.github.nickji2019:kernel-symbol-extractor:$kseVersion")
 }
 

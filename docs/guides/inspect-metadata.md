@@ -24,9 +24,15 @@ if (outcome instanceof PreparationOutcome.Ready ready) {
             return;
         }
         ByteChunk header = table.readFully(0, 24);
+        var bytes = header.asReadOnlyBuffer();
+        System.out.printf("BTF magic bytes = %02x %02x, version = %d%n",
+                bytes.get(0) & 0xff, bytes.get(1) & 0xff, bytes.get(2) & 0xff);
     }
 }
 ```
+
+For little-endian BTF version 1, expect `BTF magic bytes = 9f eb, version = 1`.
+This preview reads only the fixed header.
 
 ## Preview a symbol file
 
@@ -50,10 +56,15 @@ if (symbols instanceof PreparationOutcome.Ready ready) {
         int length = (int) Math.min(64L, text.size());
         if (length > 0) {
             ByteChunk prefix = text.readFully(0, length);
+            System.out.print(java.nio.charset.StandardCharsets.US_ASCII
+                    .decode(prefix.asReadOnlyBuffer()));
         }
     }
 }
 ```
+
+The tutorial file fits in 64 bytes, so both lines should appear.
+The example assumes ASCII text.
 
 ## Find symbol sections in vmlinux
 

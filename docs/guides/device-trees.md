@@ -66,8 +66,23 @@ selected child to the exact blob. A missing binding skips the whole view.
 DeviceTreeChild child = DeviceTreeChild.index(KernelInput.vendorBoot(vendorBoot), selectedIndex);
 FactQuery.DeviceTreeProperty property = FactQuery.deviceTreeProperty(
     DeviceTreeView.base(child), "/chosen", "bootargs");
-var propertyResult = KernelExtractors.analyzer().analyzePrepared(
+var analysis = KernelExtractors.analyzer().analyzePrepared(
     AnalysisRequest.of(property), List.of(), Map.of(), Map.of(child, base), List.of());
+if (!(analysis instanceof ExtractionOutcome.Completed<CombinedFactReport> completed)) {
+    System.err.println(analysis);
+    return;
+}
+var result = completed.report().result(property);
+if (result.usable()) {
+    byte[] bytes = result.candidates().get(0).value().bytes();
+    System.out.println("bootargs length in bytes = " + bytes.length);
+} else {
+    System.err.println(result.state());
+    result.diagnostics().forEach(System.err::println);
+}
 ```
+
+The length includes any trailing NUL. Decode the bytes according to the
+property type. The example prints only the length to avoid logging boot arguments.
 
 For ELF selection by byte offset, see [firmware regions](../reference/physical-layout.md).

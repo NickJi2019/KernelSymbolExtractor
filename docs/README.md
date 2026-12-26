@@ -2,7 +2,7 @@
 
 ## Start here
 
-- [Install the library](../README.md#consumer-requirements)
+- [Install the library](../README.md#installation)
 - [Java: read a symbol from a two-line file](tutorials/first-symbol.md)
 - [Android: read the same file from assets](tutorials/android.md)
 - [How a source becomes a result](explanation/extraction-model.md)

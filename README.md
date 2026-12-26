@@ -12,11 +12,23 @@ The first release version is `0.1.0`. The repository contains two artifacts:
 | Engine | `io.github.nickji2019:kernel-symbol-extractor:0.1.0` | Java API and Kotlin/JVM implementation for symbols, BTF, initialized data, device trees, and physical layout. |
 | Android facade | `io.github.nickji2019:kernel-symbol-extractor-android:0.1.0` | Android-facing APIs; depends on the engine artifact. |
 
-The engine targets Java 17 bytecode. The Android artifact requires Android API
-31 or later. Both artifacts use the Apache License 2.0. This checkout does not
-establish whether a release is available from a public Maven repository.
+Both artifacts use the Apache License 2.0. This checkout does not establish
+whether a release is available from a public Maven repository.
 
-## Use a local build
+## Installation
+
+| Task | Environment |
+| --- | --- |
+| Use the engine on the JVM | Java 17 or later |
+| Build the engine locally | JDK 21. No Android SDK is needed for the engine publication task. |
+| Build the Android library | JDK 21 and Android SDK Platform 37 |
+| Use the Android example | Java 17 compatibility, `compileSdk` 37 or later and `minSdk` 31 |
+
+The Android example uses API 31 as its baseline. The engine and facade
+ship no native libraries. ARM64 describes the [input image](docs/reference/inputs.md#format-boundaries),
+not the processor required to run the app. See [Android compatibility](docs/tutorials/android.md#android-compatibility).
+
+### Use a local build
 
 With JDK 21, install the engine in your local Maven repository:
 
@@ -54,8 +66,8 @@ dependencies {
 ```
 
 Android applications can use
-`io.github.nickji2019:kernel-symbol-extractor-android:0.1.0` instead. Set
-`compileSdk` to 37 or later and `minSdk` to at least 31.
+`io.github.nickji2019:kernel-symbol-extractor-android:0.1.0` instead.
+The facade brings in the engine transitively.
 
 ## Try the examples
 
@@ -70,9 +82,10 @@ build the Android sample:
 The Java example prints `0x1020`. To install the Android sample on a device,
 follow [the Android tutorial](docs/tutorials/android.md#run-the-bundled-app).
 
-## Look up a symbol
+## Quick start
 
-The [Java tutorial](docs/tutorials/first-symbol.md) shows a complete example
+The [Java tutorial](docs/tutorials/first-symbol.md) shows how to supply the
+`ArtifactSource source` used below. It includes a complete example
 using a small System.map file. The same lookup runs in the
 [Android tutorial](docs/tutorials/android.md).
 

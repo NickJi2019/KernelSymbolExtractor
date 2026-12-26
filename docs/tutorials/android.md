@@ -1,8 +1,20 @@
 # Look up a symbol on Android
 
-Use the [Android dependency](../../README.md#consumer-requirements). This
+Use the [Android dependency](../../README.md#installation). This
 example reads a small app asset and displays a static address. It needs no
 device kernel access or storage permission.
+
+## Android compatibility
+
+The sample uses Java 17, `compileSdk = 37` and `minSdk = 31`. The AAR
+requires `minCompileSdk = 37`. Its generated manifest declares a minimum
+of 1, so the manifest alone cannot tell you which Java APIs the app needs.
+
+Use API 31 or later for this setup. The sample's compiled DEX calls
+`List.copyOf`, `Set.copyOf` and `Map.copyOf`, available on Android from API 31.
+Running on earlier versions would require separate compatibility checks.
+The library ships no ABI-specific native code. The sample can target a
+device or emulator regardless of the architecture of the kernel file.
 
 ## Run the bundled app
 
@@ -14,7 +26,7 @@ the [sample app](../../samples/first-symbol/android).
 ./gradlew -p samples/first-symbol/android assembleDebug
 ```
 
-With one arm64 Android device (API 31 or later) connected, run
+With one Android device or emulator (API 31 or later) connected, run
 `./gradlew -p samples/first-symbol/android installDebug` and open **First Symbol**.
 The activity should display `0x1020`. The example shares its
 [lookup class](../../samples/first-symbol/common/example/FirstSymbol.java)
