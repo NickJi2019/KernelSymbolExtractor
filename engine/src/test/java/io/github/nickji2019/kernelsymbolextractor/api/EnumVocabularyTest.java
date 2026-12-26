@@ -31,14 +31,14 @@ final class EnumVocabularyTest {
         assertNames(DetectedFormat.values(), "UNKNOWN", "ANDROID_BOOT", "ARM64_IMAGE", "RAW_BTF", "ELF",
                 "GZIP", "LZ4_LEGACY", "SYMBOL_TEXT", "FDT", "VENDOR_BOOT", "DTBO",
                 "ELF_SYMBOL_TABLE", "ELF_DATA_REGION", "IOMEM_TEXT");
-        assertNames(EvidenceFamily.values(), "TYPE_INFO", "SYMBOL_TABLE", "RUNTIME_OBSERVATION", "IMAGE_METADATA", "IMAGE_DATA", "DERIVED");
+        assertNames(EvidenceFamily.values(), "TYPE_INFO", "SYMBOL_TABLE", "RUNTIME_OBSERVATION", "IMAGE_METADATA", "IMAGE_DATA", "DERIVED", "CODE_ANALYSIS");
         assertNames(ProviderTerminalState.values(), "NOT_APPLICABLE", "COMPLETED", "FAILED");
         assertNames(VerificationLevel.values(), "SINGLE_SOURCE", "SAME_METHOD", "CROSS_METHOD");
         assertNames(DiagnosticSeverity.values(), "INFO", "WARNING", "ERROR");
         assertNames(RejectionStage.values(), "REQUEST_VALIDATION", "INPUT_ACQUISITION");
         assertNames(FailureStage.values(), "NATIVE_INTEGRITY", "NATIVE_INITIALIZATION", "COORDINATION", "RECONCILIATION", "CLEANUP", "RESOURCE", "INTERNAL_INVARIANT");
         assertNames(CancellationReason.values(), "CALLER_REQUEST");
-        assertNames(ProviderKind.values(), "BTF", "SYMBOL", "STATIC_DATA", "DEVICE_TREE", "PHYSICAL_LAYOUT");
+        assertNames(ProviderKind.values(), "BTF", "SYMBOL", "STATIC_DATA", "DEVICE_TREE", "PHYSICAL_LAYOUT", "ARM64_DISASSEMBLY");
         assertNames(ModelConstructionException.Reason.values(), "NULL_FIELD", "NULL_ELEMENT", "COLLECTION_HARD_LIMIT", "INVALID_VALUE", "DUPLICATE_KEY");
     }
 }

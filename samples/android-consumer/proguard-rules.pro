@@ -1,0 +1,7 @@
+# Backend/JNI retention must come from the AAR.
+-keep class io.github.nickji2019.kernelsymbolextractor.sample.android.CodeBackendSmoke {
+    public static void verify();
+}
+# Instrumentation and the tested APK share the stdlib dependency. The AndroidX runner
+# references its original names from the other APK, outside R8's application graph.
+-keep class kotlin.** { *; }

@@ -23,6 +23,7 @@ public final class ProviderProbeCatalog {
             case STATIC_DATA -> probe instanceof ProbeSpec.InitializedObject;
             case DEVICE_TREE -> false;
             case PHYSICAL_LAYOUT -> false;
+            case ARM64_DISASSEMBLY -> probe instanceof ProbeSpec.MemberOffset;
         };
     }
 
@@ -33,6 +34,7 @@ public final class ProviderProbeCatalog {
             case STATIC_DATA -> EvidenceFamily.IMAGE_DATA;
             case DEVICE_TREE -> EvidenceFamily.IMAGE_METADATA;
             case PHYSICAL_LAYOUT -> EvidenceFamily.IMAGE_METADATA;
+            case ARM64_DISASSEMBLY -> EvidenceFamily.CODE_ANALYSIS;
         };
     }
 }

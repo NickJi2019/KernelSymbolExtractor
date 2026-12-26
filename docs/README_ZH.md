@@ -40,5 +40,8 @@ KSE 从应用提供的数据中读取内核元数据。可以先查一个符号�
 
 ## 参与 KSE 开发
 
+当前分支另有[未发布的 Code 规则指南](guides/code-rules_ZH.md)与[兼容变化](release-notes/unreleased_ZH.md)，
+覆盖 Java AST、Kotlin DSL 和隔离 SLEIGH 验证；不属于上面的 0.1.0 发布教程。
+
 维护者可以从[贡献指南](../CONTRIBUTING_ZH.md)了解构建、测试、模块边界、发布流程和工程规范。
 指南也提供内部计划与历史研究的入口。使用 KSE 时可以跳过这些内容。

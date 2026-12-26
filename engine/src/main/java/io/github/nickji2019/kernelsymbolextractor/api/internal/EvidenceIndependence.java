@@ -4,6 +4,9 @@ import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
+import io.github.nickji2019.kernelsymbolextractor.api.code.MemberOffsetRule;
 
 /**
  * Internal shared verification accounting: rule labels do not make reused physical proof independent.
@@ -38,7 +41,8 @@ public final class EvidenceIndependence {
         for (int i = 0; i < parent.length; i++)
             for (int j = 0; j < i; j++) {
                 FactEvidence a = evidence.get(i), b = evidence.get(j);
-                if (a.family() == b.family() && a.method().recipeCode().equals(b.method().recipeCode()))
+                if (a.family() == b.family() && (a.family()==EvidenceFamily.CODE_ANALYSIS
+                        ? !separateCode(a,b) : a.method().recipeCode().equals(b.method().recipeCode())))
                     parent[root(parent, i)] = root(parent, j);
             }
         int count = 0;
@@ -52,5 +56,25 @@ public final class EvidenceIndependence {
             index = parent[index];
         }
         return index;
+    }
+
+    private static boolean separateCode(FactEvidence a, FactEvidence b) {
+        if(!(a instanceof CandidateEvidence ca) || !(b instanceof CandidateEvidence cb)
+                || ca.codeRule().isEmpty() || cb.codeRule().isEmpty()) return false;
+        var ma=ca.codeRule().get().mapping();var mb=cb.codeRule().get().mapping();
+        if(ma.isEmpty() || mb.isEmpty() || ma.get().resourceOrigin().root()!=mb.get().resourceOrigin().root()
+                || !ma.equals(mb)) return false;
+        Set<Long> left=codeSites(ca);Set<Long> right=codeSites(cb);
+        if(left.isEmpty() || right.isEmpty()) return false;
+        return left.stream().noneMatch(right::contains);
+    }
+    private static Set<Long> codeSites(CandidateEvidence evidence) {
+        Set<Long> result=new HashSet<>();
+        var observation=evidence.codeRule().orElseThrow();
+        var output=((MemberOffsetRule)observation.rule()).output();
+        for(int index:evidence.codeSelection().orElseThrow().witnessIndexes())
+            for(var pc:observation.semanticProof().orElseThrow().witnesses().get(index).offsetBindingSites().get(output))
+                for(var word:observation.instructions()) if(word.textRelativePc().equals(pc)) result.add(word.imageOffset().toBits());
+        return result;
     }
 }

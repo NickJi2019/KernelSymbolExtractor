@@ -8,11 +8,13 @@
 
 ## Android 兼容性
 
-示例使用 Java 17、`compileSdk = 37` 和 `minSdk = 31`。该 AAR
+本教程的已发布 0.1.0 示例使用 Java 17、`compileSdk = 37` 和 `minSdk = 31`。该版 AAR
 要求 `minCompileSdk = 37`。它生成的清单声明最低版本为 1，因此仅凭清单无法判断应用需要哪些 Java API。
 
 采用此配置时，请使用 API 31 或更高版本。示例编译后的 DEX 会调用 `List.copyOf`、`Set.copyOf` 和 `Map.copyOf`。这些方法从 Android API 31 起可用。若要在更早的版本上运行，还需单独检查兼容性。
-该库不包含特定 ABI 的原生代码。可以选择任意符合版本要求的设备或模拟器运行示例，与内核文件的架构无关。
+已发布的 0.1.0 不包含特定 ABI 的原生代码。可以选择任意符合版本要求的设备或模拟器运行示例，与内核文件的架构无关。
+
+当前未发布源码的 Android AAR 已明确声明 `minSdk = 31`，并加入 arm64-v8a SLEIGH native；Code 使用同一核心 `KernelExtractors.withCodeRules(...)` 入口。该变化不改变下面从 Maven Central 获取的 0.1.0 示例，详见[Code 指南](../guides/code-rules_ZH.md)。
 
 ## 运行附带的应用
 

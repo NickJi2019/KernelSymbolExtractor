@@ -1,0 +1,119 @@
+package io.github.nickji2019.kernelsymbolextractor
+
+import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
+import io.github.nickji2019.kernelsymbolextractor.api.code.*
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRoot.SystemRegister.SP_EL0
+import io.github.nickji2019.kernelsymbolextractor.api.code.RulePattern.UseKind.SUBTRACT_RESULT
+import io.github.nickji2019.kernelsymbolextractor.api.code.dsl.*
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+
+class CodeRuleDslTest {
+    @Test fun prioPidTgidMatchJavaAst() {
+        val rules = codeRules {
+            val prio = offset("prio")
+            val prioRelation = inFunction("task_prio") {
+                val task = argument(0)
+                returnsAll(load32(task + prio) - u32(100))
+            }
+            memberOffset("task_struct", "prio", offset = prio, where = prioRelation)
+            val pid = offset("pid")
+            val tgid = offset("tgid")
+            val packedReturns = inFunction("bpf_get_current_pid_tgid") {
+                val task = systemRegister(SP_EL0)
+                val packed = signExtend64(load32(task + pid)) or (zeroExtend64(load32(task + tgid)) shl 32)
+                returnsAll {
+                    case(task.isZero(), bits64(-22))
+                    case(task.isNonZero(), packed)
+                }
+            }
+            val packed = allOf(packedReturns, differentOffsets(pid, tgid))
+            memberOffset("task_struct", "pid", pid, packed)
+            memberOffset("task_struct", "tgid", tgid, packed)
+        }
+        assertEquals(CodeRuleModelTest.existingRules(), rules)
+    }
+    @Test fun multipleCallersMatchJavaRelations() {
+        val rules=codeRules {
+            val prio=offset("prio")
+            val helper=inFunction("task_prio") { val task=argument(0); returnsAll(load32(task+prio)-u32(100)) }
+            val caller=inFunction("caller",callees=listOf("task_prio")) {
+                val task=argument(0);callArgument("sink",0,load32(task+prio)-u32(100))
+            }
+            val inline=inFunction("inline") { val task=argument(1);valueAt(SUBTRACT_RESULT,load32(task+prio)-u32(100)) }
+            memberOffset("task_struct","prio",prio,helper)
+            memberOffset("task_struct","prio",prio,caller)
+            memberOffset("task_struct","prio",prio,inline)
+        }
+        val prio=CodePatterns.offset("prio")
+        val value=CodePatterns.subtract(CodePatterns.load32(prio),CodePatterns.u32(100))
+        val expected=CodeRuleSet(listOf(
+            CodeRules.memberOffset("task_struct","prio",prio,CodePatterns.returnsAll(
+                CodePatterns.scope("task_prio"),CodePatterns.argument(0),value)),
+            CodeRules.memberOffset("task_struct","prio",prio,CodePatterns.callArgument(
+                CodePatterns.scope("caller","task_prio"),CodePatterns.argument(0),"sink",0,value)),
+            CodeRules.memberOffset("task_struct","prio",prio,CodePatterns.valueAt(
+                CodePatterns.scope("inline"),CodePatterns.argument(1),SUBTRACT_RESULT,value))
+        ))
+        assertEquals(expected,rules)
+    }
+    @Test fun terminalMustOccurExactlyOnce() {
+        assertThrows(ModelConstructionException::class.java) { codeRules { inFunction("f") { argument(0) } } }
+        assertThrows(ModelConstructionException::class.java) {
+            codeRules { val x=offset("x"); inFunction("f") { val t=argument(0);returnsAll(load32(t+x));returnsAll(load32(t+x)) } }
+        }
+    }
+    @Test fun crossFunctionCapturesAreRejectedEvenWithSameSymbol() {
+        lateinit var captured: ScopedRoot
+        assertThrows(ModelConstructionException::class.java) {
+            codeRules {
+                val x=offset("x")
+                inFunction("f") { captured=argument(0); returnsAll(load32(captured+x)) }
+                inFunction("f") { returnsAll(load32(captured+x)) }
+            }
+        }
+    }
+    @Test fun leafCannotCombineDifferentObjectRoots() {
+        assertThrows(ModelConstructionException::class.java) {
+            codeRules { val x=offset("x");inFunction("f") { returnsAll(load32(argument(0)+x)-load32(argument(1)+x)) } }
+        }
+    }
+    @Test fun guardMustBelongToTheValueRoot() {
+        assertThrows(ModelConstructionException::class.java) {
+            codeRules { val x=offset("x");inFunction("f") {
+                val a=argument(0);val b=argument(1);returnsAll { case(a.isNonZero(),load32(b+x)) }
+            } }
+        }
+    }
+    @Test fun escapedBuildersCloseOnSuccessAndOnException() {
+        lateinit var escaped: CodeRulesBuilder
+        var executions=0
+        val snapshot=codeRules { escaped=this; executions++ }
+        assertEquals(1,executions);assertTrue(snapshot.rules().isEmpty())
+        assertThrows(ModelConstructionException::class.java) { escaped.offset("later") }
+        val failure=IllegalStateException("caller failure")
+        val actual=assertThrows(IllegalStateException::class.java) { codeRules { escaped=this;throw failure } }
+        assertSame(failure,actual)
+        assertThrows(ModelConstructionException::class.java) { escaped.offset("later") }
+    }
+    @Test fun escapedFunctionAndCasesCloseIndependently() {
+        lateinit var function: FunctionRulesBuilder
+        lateinit var cases: ReturnCasesBuilder
+        lateinit var root: ScopedRoot
+        lateinit var value: ScopedExpr
+        codeRules { val x=offset("x");inFunction("f") {
+            function=this;root=argument(0);value=load32(root+x)
+            returnsAll { cases=this;case(root.isNonZero(),value) }
+            assertThrows(ModelConstructionException::class.java) { cases.u32(0) }
+        } }
+        assertThrows(ModelConstructionException::class.java) { function.argument(0) }
+        assertThrows(ModelConstructionException::class.java) { root.isZero() }
+        assertThrows(ModelConstructionException::class.java) { value shl 1 }
+        assertThrows(ModelConstructionException::class.java) { cases.case(root.isNonZero(),value) }
+    }
+    @Test fun inFunctionDoesNotRegisterFinalRuleAndNamesAreRuleLocal() {
+        val set=codeRules { val x=offset("x");inFunction("f") { returnsAll(load32(argument(0)+x)) } }
+        assertTrue(set.rules().isEmpty())
+        assertEquals(CodePatterns.offset("x"),CodePatterns.offset("x"))
+    }
+}

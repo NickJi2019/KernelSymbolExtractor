@@ -9,5 +9,6 @@ public enum ProviderKind {
     SYMBOL,
     STATIC_DATA,
     DEVICE_TREE,
-    PHYSICAL_LAYOUT
+    PHYSICAL_LAYOUT,
+    ARM64_DISASSEMBLY
 }

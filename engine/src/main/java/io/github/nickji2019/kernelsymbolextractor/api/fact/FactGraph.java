@@ -3,6 +3,8 @@ package io.github.nickji2019.kernelsymbolextractor.api.fact;
 import io.github.nickji2019.kernelsymbolextractor.api.CheckedInterval;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
+import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 
 import java.util.*;
@@ -16,6 +18,12 @@ final class FactGraph {
     }
 
     static void validateQueryResult(FactQuery<?> query, FactResult<?> result) {
+        for(FactAttempt attempt:result.attempts()) {
+            Optional<CodeRuleObservation> code=attempt instanceof FactAttempt.FromSource from?from.codeRule()
+                    :attempt instanceof FactAttempt.FromProvider from?from.codeRule():Optional.empty();
+            if(code.isPresent() && (!code.get().rule().target().matches(query)
+                    || !codeDependenciesPresent(code.get(),result))) invalid("codeAttempt");
+        }
         for (RecoveredCandidate<?> recovered : result.recoveredCandidates()) {
             if (!recovered.query().equals(query) || !query.valueClass().isInstance(recovered.value())
                     || recovered.evidence().source().providerAttempt().kind() != ProviderKind.BTF
@@ -29,6 +37,21 @@ final class FactGraph {
             invalid("partial");
         for (ValueCandidate<?> candidate : result.candidates()) {
             if (!query.valueClass().isInstance(candidate.value())) invalid("result");
+            for(FactEvidence evidence:candidate.evidence()) if(evidence instanceof CandidateEvidence ordinary
+                    && ordinary.codeRule().isPresent()) {
+                var observation=ordinary.codeRule().get();
+                if(!observation.rule().target().matches(query) || !(candidate.value() instanceof FactValue.OffsetValue)) invalid("codeTarget");
+                var value=(FactValue.OffsetValue)candidate.value();
+                if(value.offsetBase()!=OffsetBase.STRUCT_MEMBER) invalid("codeOffsetBase");
+                var output=((MemberOffsetRule)observation.rule()).output();
+                var witnesses=observation.semanticProof().orElseThrow().witnesses();
+                List<Integer> selected=new ArrayList<>();
+                for(int i=0;i<witnesses.size();i++) if(value.value().equals(witnesses.get(i).offsetBindings().get(output))) selected.add(i);
+                if(!ordinary.codeSelection().orElseThrow().witnessIndexes().equals(selected)
+                        || !codeDependenciesPresent(observation,result)
+                        || result.attempts().stream().noneMatch(a->a instanceof FactAttempt.FromSource from
+                        && from.source()==ordinary.source() && from.codeRule().orElse(null)==observation)) invalid("codeSelection");
+            }
             if (query instanceof FactQuery.PhysicalRegion region) {
                 if (!(candidate.value() instanceof FactValue.PhysicalRegionValue value)
                         || !value.label().equals(region.label())) invalid("result");
@@ -60,6 +83,20 @@ final class FactGraph {
         }
     }
 
+    private static boolean codeDependenciesPresent(CodeRuleObservation observation, FactResult<?> result) {
+        if(!observation.complete() && result.complete()) return false;
+        for(var dependency:observation.dependencies()) {
+            boolean included=result.supportingFacts().stream().anyMatch(merged->merged.query().equals(dependency.query())
+                    && merged.result().attempts().containsAll(dependency.result().attempts())
+                    && merged.result().diagnostics().containsAll(dependency.result().diagnostics())
+                    && (dependency.result().complete() || !merged.result().complete())
+                    && dependency.result().candidates().stream().allMatch(candidate->merged.result().candidates().stream()
+                    .anyMatch(value->value.value().equals(candidate.value()) && value.evidence().containsAll(candidate.evidence()))));
+            if(!included) return false;
+        }
+        return true;
+    }
+
     static Ledger close(Iterable<? extends FactResult<?>> roots,
                         Iterable<ProviderAttempt> initialAttempts, Iterable<SourceAttempt> initialSources) {
         ArrayList<ProviderAttempt> attempts = new ArrayList<>();
@@ -89,8 +126,10 @@ final class FactGraph {
                 for (FactAttempt attempt : result.attempts()) {
                     if (attempt instanceof FactAttempt.FromProvider fromProvider) {
                         add(fromProvider.provider(), attempts, knownAttempts);
+                        fromProvider.codeRule().ifPresent(code->code.dependencies().forEach(dep->work.push(dep.result())));
                     } else if (attempt instanceof FactAttempt.FromSource fromSource) {
                         addSource(fromSource.source(), attempts, sources, knownAttempts, knownSources);
+                        fromSource.codeRule().ifPresent(code->code.dependencies().forEach(dep->work.push(dep.result())));
                         fromSource.viewProvenance().ifPresent(path -> addView(path, attempts, sources,
                                 knownAttempts, knownSources, visitedViews));
                     }

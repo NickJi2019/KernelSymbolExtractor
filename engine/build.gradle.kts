@@ -5,6 +5,9 @@ plugins {
     signing
 }
 
+apply(from = "sleigh.gradle.kts")
+apply(from = "sleigh-test.gradle.kts")
+
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
@@ -44,6 +47,7 @@ val allocationAgent = tasks.register<Jar>("byteChunkAllocationAgentJar") {
 
 tasks.test {
     useJUnitPlatform()
+    exclude("**/PackagedSleighTest.class")
     val agent = allocationAgent.get().archiveFile.get().asFile
     dependsOn(allocationAgent)
     inputs.file(agent)

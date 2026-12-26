@@ -1,0 +1,45 @@
+package io.github.nickji2019.kernelsymbolextractor.sample.android;
+
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRules;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import java.nio.*;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+/** Public API smoke entry retained in the shrunk application, not a library implementation copy. */
+public final class CodeBackendSmoke {
+    private CodeBackendSmoke() {}
+    private static ArtifactSource bytes(byte[] data) {
+        return () -> new ArtifactSource.ReadLease() {
+            public long size() { return data.length; }
+            public ByteChunk readFully(long at,int count) {
+                return ByteChunk.copyOf(ByteBuffer.wrap(data,Math.toIntExact(at),count).slice().asReadOnlyBuffer());
+            }
+            public void close() {}
+        };
+    }
+    public static void verify() {
+        var image=ByteBuffer.allocate(768).order(ByteOrder.LITTLE_ENDIAN);
+        image.putLong(16,768).putInt(56,0x644d5241);
+        int[] prio={0xb9408400,0x51019000,0xd65f03c0};
+        int[] ids={0xd5384108,0xb40000a8,0xb9461d09,0xb9861908,0xaa098100,0xd65f03c0,0x928002a0,0xd65f03c0};
+        for(int i=0;i<prio.length;i++) image.putInt(256+i*4,prio[i]);
+        for(int i=0;i<ids.length;i++) image.putInt(384+i*4,ids[i]);
+        var symbols=("ffff000000000000 T _text\nffff000000000100 T task_prio\n"+
+                "ffff000000000180 T bpf_get_current_pid_tgid\n").getBytes(StandardCharsets.US_ASCII);
+        var queries=new FactQuery.MemberOffset[]{FactQuery.memberOffset("task_struct","prio",ProviderKind.ARM64_DISASSEMBLY),
+                FactQuery.memberOffset("task_struct","pid",ProviderKind.ARM64_DISASSEMBLY),
+                FactQuery.memberOffset("task_struct","tgid",ProviderKind.ARM64_DISASSEMBLY)};
+        var report=KernelExtractors.withCodeRules(CodeRules.builtin()).extract(List.of(
+                KernelSource.arm64Image(bytes(image.array())),KernelSource.systemMap(bytes(symbols))),queries);
+        long[] expected={132,0x618,0x61c};
+        for(int i=0;i<queries.length;i++) {
+            var result=report.result(queries[i]);
+            if(!result.complete() || !result.usable() || result.candidates().size()!=1
+                    || result.candidates().get(0).value().value().toBits()!=expected[i])
+                throw new AssertionError("Packaged Code result mismatch: "+result);
+        }
+    }
+}

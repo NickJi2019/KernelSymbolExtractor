@@ -57,9 +57,9 @@ public final class FactTargetProjection {
             }
             if (attempt instanceof FactAttempt.FromSource from)
                 attempts.add(new FactAttempt.FromSource(query, from.source(), from.state(), from.reason(),
-                        from.viewProvenance()));
+                        from.viewProvenance(),from.codeRule()));
             else if (attempt instanceof FactAttempt.FromProvider from)
-                attempts.add(new FactAttempt.FromProvider(query, from.provider(), from.state(), from.reason()));
+                attempts.add(new FactAttempt.FromProvider(query, from.provider(), from.state(), from.reason(),from.codeRule()));
             else if (original.equals(query)) attempts.add(new FactAttempt.NoInput(query, attempt.reason()));
         }
         for (ValueCandidate<?> candidate : input.candidates()) {
@@ -125,8 +125,10 @@ public final class FactTargetProjection {
         if (attempt.state() != FactAttempt.State.CANDIDATE && attempt.state() != FactAttempt.State.MISS) return false;
         if (attempt instanceof FactAttempt.FromSource from)
             return from.source().state() == SourceState.READY
+                    && from.codeRule().map(io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleObservation::complete).orElse(true)
                     && from.source().providerAttempt().terminal() == ProviderTerminalState.COMPLETED;
-        return attempt instanceof FactAttempt.FromProvider from && from.provider().terminal() == ProviderTerminalState.COMPLETED;
+        return attempt instanceof FactAttempt.FromProvider from && from.provider().terminal() == ProviderTerminalState.COMPLETED
+                && from.codeRule().map(io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleObservation::complete).orElse(true);
     }
 
     public static void checkMergeInterrupted() {

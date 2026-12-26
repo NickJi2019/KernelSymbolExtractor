@@ -43,6 +43,22 @@ show where to close them.
 | Format interpretation                    | Relevant provider in `:engine` | Consume prepared views and return evidence.            |
 | Android entry point or packaging         | `:android`                     | Depend on `:engine`; keep Android types in the facade. |
 
+## Code integration on this branch (unreleased)
+
+`api.code` owns immutable Java rules and evidence. `api.code.dsl` supplies Kotlin authoring scopes,
+then freezes the same AST. `KernelExtractor` holds configuration; `KernelAnalyzer` uses the existing
+prepare/borrow/ledger flow. `internal.provider.code` owns relation evaluation and per-call word/lift caches,
+depending only on the neutral `internal.bridge.Aarch64Decoder` SPI. Observations enter the existing
+`ObservationBatch`, `FactGraph` and reconciliation flow; `EvidenceIndependence` owns support grouping.
+
+The production SLEIGH adapter lives in `engine/internal/sleigh`, with JNI in `engine/src/main/cpp`.
+`engine/sleigh.gradle.kts` owns the fixed source, SLA, host native and service packaging. The Android
+AAR builds arm64-v8a native code from the same JNI and reuses the engine service. There is no new
+module or second adapter; `sleighTest` only decorates production code for fault injection. Native contexts
+close before resource borrows end; the VM library belongs to the classloader. The authoritative diagram
+and platform boundary remain in the [Code design](../plan/code-provider-design.md#m4-正式后端装载与平台打包).
+See the [rule guide](../guides/code-rules.md) for authoring and verification.
+
 ## API compatibility
 
 For `0.x` versions, use documented public entry points and recompile when

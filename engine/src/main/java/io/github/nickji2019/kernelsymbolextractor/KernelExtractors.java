@@ -1,6 +1,8 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
 import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.code.*;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordSink;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
@@ -160,6 +162,18 @@ public final class KernelExtractors {
     }
 
     static CombinedFactReport extractConfigured(List<? extends KernelSource> sources, FactQuery<?>... queries) {
+        return extractConfigured(new CodeRuleSet(List.of()),sources,queries);
+    }
+
+    /** Creates explicit immutable Code configuration; no input or native library is opened here. */
+    public static KernelExtractor withCodeRules(CodeRuleSet base,CodeRule... additional) {
+        ModelSupport.require(base,"rules");ModelSupport.require(additional,"additionalRules");
+        ArrayList<CodeRule> rules=new ArrayList<>(base.rules());
+        for(CodeRule rule:additional) rules.add(ModelSupport.require(rule,"rule"));
+        return new KernelExtractor(new CodeRuleSet(rules));
+    }
+
+    static CombinedFactReport extractConfigured(CodeRuleSet rules,List<? extends KernelSource> sources, FactQuery<?>... queries) {
         if (sources == null) throw new ModelConstructionException(
                 ModelConstructionException.Reason.NULL_FIELD, "sources");
         if (queries == null) throw new ModelConstructionException(
@@ -219,7 +233,7 @@ public final class KernelExtractors {
                 }
             }
             if (terminal == null) {
-                ExtractionOutcome<CombinedFactReport> analyzed = analyzer().analyzePrepared(request, resources,
+                ExtractionOutcome<CombinedFactReport> analyzed = new KernelAnalyzer(rules).analyzePrepared(request, resources,
                         java.util.Map.of(), java.util.Map.of(), List.of(), emptyRootAttempts);
                 if (analyzed instanceof ExtractionOutcome.Completed<CombinedFactReport> completed) {
                     report = completed.report();
@@ -845,6 +859,7 @@ public final class KernelExtractors {
     private static boolean supports(ProviderKind kind, FactQuery<?> query) {
         if (query == null || !query.providers().allows(kind)) return false;
         return switch (kind) {
+            case ARM64_DISASSEMBLY -> false; // Code observations are collected by the configured coordinator.
             case BTF -> query.factKind() == FactKind.MEMBER_OFFSET || query.factKind() == FactKind.TYPE_SIZE
                     || query.factKind() == FactKind.STRUCT_LAYOUT || query.factKind() == FactKind.ENUM_VALUE;
             case SYMBOL -> query.factKind() == FactKind.SYMBOL_LOOKUP

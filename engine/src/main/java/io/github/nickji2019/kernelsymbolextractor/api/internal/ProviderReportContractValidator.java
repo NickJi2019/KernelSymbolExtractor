@@ -58,7 +58,7 @@ public final class ProviderReportContractValidator {
             case BTF, SYMBOL -> validBtfOrSymbol(provider, expected, checkpoint);
             case STATIC_DATA -> validStaticData(provider, expected, checkpoint);
             case DEVICE_TREE -> false;
-            case PHYSICAL_LAYOUT -> false;
+            case PHYSICAL_LAYOUT, ARM64_DISASSEMBLY -> false;
         };
     }
 

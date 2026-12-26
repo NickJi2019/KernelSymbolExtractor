@@ -1,6 +1,8 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
 import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleSet;
+import io.github.nickji2019.kernelsymbolextractor.internal.provider.code.CodeRuleCoordinator;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
@@ -31,6 +33,9 @@ import static io.github.nickji2019.kernelsymbolextractor.internal.session.Analyz
  * Blocking coordination of caller-selected providers with one final fact projection.
  */
 public final class KernelAnalyzer {
+    private final CodeRuleSet codeRules;
+    public KernelAnalyzer() { this(new CodeRuleSet(List.of())); }
+    KernelAnalyzer(CodeRuleSet codeRules) { this.codeRules=codeRules; }
     private static ExtractionOutcome<CombinedFactReport> preparedExternalFailure(
             ExtractionOutcome<CombinedFactReport> outcome) {
         if (outcome instanceof ExtractionOutcome.Rejected<CombinedFactReport> rejected
@@ -356,7 +361,7 @@ public final class KernelAnalyzer {
             return resourceFailure();
         }
         try {
-            FactDependencyGraph graph = EngineBridge.planPreparedAnalysis(request);
+            FactDependencyGraph graph = CodeRuleCoordinator.plan(EngineBridge.planPreparedAnalysis(request),codeRules);
             graph.recordPreparationAttempts(emptyRootAttempts);
             AnalysisRequest planned = graph.getPlannedRequest();
             String bindingFailure = validatePreparedBindings(planned, fdtBindings);
@@ -374,6 +379,9 @@ public final class KernelAnalyzer {
             }
 
             ArrayList<KernelResource> eligible = new ArrayList<>();
+            boolean hasCode=CodeRuleCoordinator.requested(request,codeRules);
+            if(hasCode) for(KernelResource resource:selected) if(resource instanceof Arm64Image
+                    && eligible.stream().noneMatch(existing->existing==resource)) eligible.add(resource);
             ArrayList<PreparedStep> steps = new ArrayList<>();
             IdentityHashMap<KernelResource, Boolean> scheduledSymbols = new IdentityHashMap<>();
             for (KernelResource resource : selected) {
@@ -535,6 +543,11 @@ public final class KernelAnalyzer {
                     } catch (RuntimeException invalid) {
                         return preparedReportInvalid();
                     }
+                }
+                if(hasCode) {
+                    CombinedFactReport dependencies=graph.mergePlanned();
+                    for(ObservationBatch observation:CodeRuleCoordinator.collect(request,codeRules,selected,dependencies,borrow))
+                        graph.record(observation);
                 }
                 if (Thread.currentThread().isInterrupted())
                     return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);

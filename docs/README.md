@@ -43,6 +43,10 @@ For other inputs, [check format support](reference/inputs.md),
 
 ## Develop KSE
 
+The current branch also has an [unreleased Code rule guide](guides/code-rules.md) and
+[compatibility notes](release-notes/unreleased.md), covering the Java AST, Kotlin DSL
+and isolated SLEIGH verification. These are separate from the 0.1.0 tutorials above.
+
 [CONTRIBUTING](../CONTRIBUTING.md) is the maintainer entry point for builds,
 tests, module boundaries, publishing and engineering practices. Internal plans
 and historical research are linked there; callers do not need them to use the library.

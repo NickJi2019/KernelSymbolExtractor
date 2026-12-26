@@ -7,5 +7,6 @@ public enum EvidenceFamily {
     RUNTIME_OBSERVATION,
     IMAGE_METADATA,
     IMAGE_DATA,
-    DERIVED
+    DERIVED,
+    CODE_ANALYSIS
 }

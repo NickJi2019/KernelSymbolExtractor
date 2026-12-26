@@ -39,6 +39,17 @@ flowchart TD
 | 格式解释 | `:engine` 中的相关提供者 | 读取已准备的视图并返回证据。 |
 | Android 入口或打包 | `:android` | 依赖于 `:engine`。Android 类型保留在封装层。 |
 
+## 当前分支的 Code 接线（未发布）
+
+`api.code` 是规则与证据的不可变 Java owner；`api.code.dsl` 只负责 Kotlin 编写作用域并冻结为同一 AST。
+`KernelExtractor` 只持规则配置，`KernelAnalyzer` 沿既有 prepare/borrow/账本执行。
+`internal.provider.code` 拥有统一关系求值与每次调用的读字／lift 缓存，依赖中性 `internal.bridge.Aarch64Decoder`。
+Code 输出进入既有 `ObservationBatch`、`FactGraph` 与 reconciliation；独立性仍由 `EvidenceIndependence` 判断。
+
+SLEIGH 正式适配器位于 `engine/internal/sleigh`，JNI 位于 `engine/src/main/cpp`；`engine/sleigh.gradle.kts` 统一固定来源、SLA、host native 和 service 打包。Android AAR 从同一 JNI 构建 arm64-v8a native，复用 engine service；没有新 Gradle module 或第二适配器。`sleighTest` 只装饰正式实现注入故障。native context 在资源 borrow 释放前关闭，VM library 由 classloader 拥有。
+完整调用链图及后续平台边界维护在[唯一 Code 设计](../plan/code-provider-design.md#m4-正式后端装载与平台打包)，
+编写与验证入口见[规则指南](../guides/code-rules_ZH.md)。
+
 ## API 兼容性
 
 对于 `0.x` 版本，请使用文档说明的公共入口，并在升级时重新编译。即使 Java 可见性允许访问，也应将包含 `internal` 的包视为实现细节。不同 `0.x` 版本之间不保证二进制兼容性。

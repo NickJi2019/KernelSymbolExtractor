@@ -19,6 +19,12 @@ index to find the class responsible for each step.
 
 ## Read the API documentation
 
+Unreleased source adds `KernelExtractors.withCodeRules`, `KernelExtractor`, the `api.code`
+Java AST/factories and `api.code.dsl.codeRules` for Kotlin authoring. See the
+[structured rule guide](../guides/code-rules.md). `CodeRuleObservation`, `CodeSemanticProof`
+and `CodeWitnessSelection` integrate with existing reports; [unreleased notes](../release-notes/unreleased.md)
+describe record and enum compatibility changes. The 0.1.0 Javadoc below does not contain these APIs.
+
 Download the 0.1.0 Javadoc for the
 [engine](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/0.1.0/kernel-symbol-extractor-0.1.0-javadoc.jar)
 or [Android facade](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor-android/0.1.0/kernel-symbol-extractor-android-0.1.0-javadoc.jar).

@@ -10,15 +10,17 @@ device kernel access or storage permission.
 
 ## Android compatibility
 
-The sample uses Java 17, `compileSdk = 37` and `minSdk = 31`. The AAR
+The published 0.1.0 sample uses Java 17, `compileSdk = 37` and `minSdk = 31`. The AAR
 requires `minCompileSdk = 37`. Its generated manifest declares a minimum
 of 1, so the manifest alone cannot tell you which Java APIs the app needs.
 
 Use API 31 or later for this setup. The sample's compiled DEX calls
 `List.copyOf`, `Set.copyOf` and `Map.copyOf`, available on Android from API 31.
 Running on earlier versions would require separate compatibility checks.
-The library ships no ABI-specific native code. The sample can target a
+Published 0.1.0 ships no ABI-specific native code. The sample can target a
 device or emulator regardless of the architecture of the kernel file.
+
+The unreleased source AAR now declares `minSdk = 31` and includes arm64-v8a SLEIGH native code. Code uses the same core `KernelExtractors.withCodeRules(...)` entry point. This does not change the Maven Central 0.1.0 sample below; see the [Code guide](../guides/code-rules.md).
 
 ## Run the bundled app
 
