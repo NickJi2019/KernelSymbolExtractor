@@ -9,16 +9,9 @@ import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
 import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
 import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
 import io.github.nickji2019.kernelsymbolextractor.api.RejectionStage;
-import io.github.nickji2019.kernelsymbolextractor.api.ScalarWidth;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfData;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeFunctionWindow;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationId;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodePatterns;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRules;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeSymbolBinding;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
@@ -58,7 +51,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.CoordinateMapping;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfCodeRegion;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfDataRegion;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfSymbolTable;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
@@ -89,29 +81,7 @@ import java.util.zip.GZIPOutputStream;
 public final class JavaConsumerSmoke {
     private JavaConsumerSmoke() {}
 
-    /** Public-model example; execution is Android-only because the decoder is platform supplied. */
-    public static CodeMemberRelationQuery commQuery(long textImageOffset, long callerStart,
-            long callerEnd, long target) {
-        return commQuery(textImageOffset, callerStart, callerEnd, "strscpy_pad", target);
-    }
-
-    public static CodeMemberRelationQuery commQuery(long textImageOffset, long callerStart,
-            long callerEnd, String targetSymbol, long target) {
-        return new CodeMemberRelationQuery(UInt64.fromBits(textImageOffset),
-                Set.of(CodeMemberRelationId.COMM), List.of(new CodeSymbolBinding(
-                CodeMemberRelationId.COMM, "TARGET", targetSymbol, UInt64.fromBits(target),
-                SymbolAddressCoordinate.TEXT_RELATIVE, SymbolSource.CALLER_ASSERTION, true)),
-                List.of(new CodeFunctionWindow(CodeMemberRelationId.COMM,
-                "bpf_get_current_comm", UInt64.fromBits(callerStart), UInt64.fromBits(callerEnd),
-                SymbolAddressCoordinate.TEXT_RELATIVE)), "same prepared Image");
-    }
-
     public static void main(String[] args) {
-        CodeMemberRelationQuery comm = commQuery(0, 64, 80, 128);
-        if (!comm.relationIds().equals(Set.of(CodeMemberRelationId.COMM))
-                || !comm.functionWindows().get(0).symbolName().equals("bpf_get_current_comm")
-                || !comm.symbolBindings().get(0).role().equals("TARGET"))
-            throw new IllegalStateException("COMM public-model example mismatch");
         if (!verifyExternalProviderAnalyzerContract())
             throw new IllegalStateException("external provider analyzer contract failed");
         DeviceTreeScanSmoke.verify();
@@ -543,24 +513,21 @@ public final class JavaConsumerSmoke {
             if (owner.resources().size() != 4) throw new IllegalStateException("ELF view count");
             if (!owner.attempts().stream().skip(1).map(ResourceAttempt::childIndex).toList()
                     .equals(List.of(2, 3, 5, 6))) throw new IllegalStateException("ELF attempt order");
-            ElfSymbolTable symbols = null; ElfCodeRegion code = null; ElfDataRegion data = null; BtfTable btf = null;
+            ElfSymbolTable symbols = null; ElfDataRegion data = null; BtfTable btf = null;
             for (KernelResource resource : owner.resources()) {
                 if (resource instanceof ElfSymbolTable value) symbols = value;
-                else if (resource instanceof ElfCodeRegion value) code = value;
                 else if (resource instanceof ElfDataRegion value) data = value;
                 else if (resource instanceof BtfTable value) btf = value;
             }
-            if (symbols == null || code == null || data == null || btf == null)
+            if (symbols == null || data == null || btf == null)
                 throw new IllegalStateException("ELF public view types");
             if (symbols.sectionIndex() != 3 || symbols.elfMachine() != 183
                     || symbols.addressSpace() != AddressSpace.STATIC_VIRTUAL
-                    || code.sectionIndex() != 5 || data.sectionIndex() != 6 || btf.sectionIndex().orElse(-1) != 2)
+                    || data.sectionIndex() != 6 || btf.sectionIndex().orElse(-1) != 2)
                 throw new IllegalStateException("ELF section metadata");
             verifyElfCoordinates(btf, source, 556, 25, DetectedFormat.RAW_BTF,
                     ArtifactConversionOperation.ELF_BTF_SECTION);
             verifyElfCoordinates(symbols, source, 581, 24, DetectedFormat.ELF_SYMBOL_TABLE,
-                    ArtifactConversionOperation.ELF_SECTION_SLICE);
-            verifyElfCoordinates(code, source, 606, 16, DetectedFormat.ELF_CODE_REGION,
                     ArtifactConversionOperation.ELF_SECTION_SLICE);
             verifyElfCoordinates(data, source, 622, 16, DetectedFormat.ELF_DATA_REGION,
                     ArtifactConversionOperation.ELF_SECTION_SLICE);
@@ -568,10 +535,6 @@ public final class JavaConsumerSmoke {
             requireBytes(new byte[] { 0, 0, 0, 0 }, bytes(btf.readFully(21, 4)), "ELF BTF end boundary");
             requireBytes(new byte[] { 0, 0, 0, 0 }, bytes(symbols.readFully(0, 4)), "ELF symbol sentinel");
             requireBytes(new byte[] { 0, 0, 0, 0 }, bytes(symbols.readFully(20, 4)), "ELF symbol end boundary");
-            requireBytes(new byte[] { 0x7f, 0x7e, 0x7d, 0x7c }, bytes(code.readFully(0, 4)), "ELF code prefix");
-            requireBytes(new byte[] { 0x7b, 0x7a, 0x79, 0x78, 0x77, 0x76, 0x75, 0x74 },
-                    bytes(code.readFully(4, 8)), "ELF overlapping code window");
-            requireBytes(new byte[] { 0x70 }, bytes(code.readFully(15, 1)), "ELF code end boundary");
             requireBytes(new byte[] { 16, 17, 18, 19 }, bytes(data.readFully(0, 4)), "ELF data prefix");
             requireBytes(new byte[] { 28, 29, 30, 31 }, bytes(data.readFully(12, 4)), "ELF data random window");
             requireBytes(new byte[] { 31 }, bytes(data.readFully(15, 1)), "ELF data end boundary");
@@ -656,16 +619,12 @@ public final class JavaConsumerSmoke {
         var single = KernelExtractors.extract(directSource, directQuery);
         var multiple = KernelExtractors.extract(List.of(directSource,
                 KernelSource.rawBtf(resourceSource(table, directCloses), BtfTarget.AARCH64_LE)), directQuery);
-        var callerRule = CodeRules.memberOffset("example", "length", CodePatterns.returnedLoad(
-                "example_length", CodePatterns.argument(0), ScalarWidth.U32));
-        var configured = KernelExtractors.withCodeRules(CodeRules.builtin(), callerRule)
-                .extract(directSource, directQuery);
-        for (var materialized : List.of(single, multiple, configured)) {
+        for (var materialized : List.of(single, multiple)) {
             var directResult = materialized.result(directQuery);
             if (!directResult.usable() || directResult.candidates().get(0).value().value().toBits() != 4)
                 throw new IllegalStateException("direct extraction example failed: " + directResult);
         }
-        if (directCloses.get() != 4) throw new IllegalStateException("direct calls leaked a source lease");
+        if (directCloses.get() != 3) throw new IllegalStateException("direct calls leaked a source lease");
 
         var closes = new AtomicInteger();
         CombinedFactReport typed;

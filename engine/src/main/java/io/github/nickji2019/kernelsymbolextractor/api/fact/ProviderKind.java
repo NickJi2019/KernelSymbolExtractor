@@ -6,7 +6,6 @@ package io.github.nickji2019.kernelsymbolextractor.api.fact;
 public enum ProviderKind {
     BTF,
     SYMBOL,
-    ARM64_DISASSEMBLY,
     STATIC_DATA,
     DEVICE_TREE,
     PHYSICAL_LAYOUT

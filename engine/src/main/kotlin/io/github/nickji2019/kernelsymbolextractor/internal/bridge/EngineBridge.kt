@@ -10,14 +10,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.UInt64
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentQuery
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentReport
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeInput
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationQuery
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationReport
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRange
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeScanSummary
-import io.github.nickji2019.kernelsymbolextractor.api.code.OffsetPattern
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordSink
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView
 import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest
@@ -59,10 +51,6 @@ import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.Embedded
 import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.EmbeddedKallsymsParser
 import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.SymbolAllocationFailure
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.btf.BtfScanCoordinator
-import io.github.nickji2019.kernelsymbolextractor.internal.provider.code.CodeCallArgumentCoordinator
-import io.github.nickji2019.kernelsymbolextractor.internal.provider.code.CodeMemberDecoder
-import io.github.nickji2019.kernelsymbolextractor.internal.provider.code.CodeMemberRelationCoordinator
-import io.github.nickji2019.kernelsymbolextractor.internal.provider.code.CodeScanCoordinator
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree.DeviceTreeScanCoordinator
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.staticdata.StaticDataExtractionCoordinator
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.symbol.SymbolExtractionCoordinator
@@ -204,11 +192,6 @@ object EngineBridge {
                             operation = ArtifactConversionOperation.ELF_SECTION_SLICE
                             outputSize = view.size
                         }
-                        ElfResourceSpec.Type.CODE -> {
-                            format = DetectedFormat.ELF_CODE_REGION
-                            operation = ArtifactConversionOperation.ELF_SECTION_SLICE
-                            outputSize = view.size
-                        }
                         ElfResourceSpec.Type.DATA -> {
                             format = DetectedFormat.ELF_DATA_REGION
                             operation = ArtifactConversionOperation.ELF_SECTION_SLICE
@@ -227,9 +210,6 @@ object EngineBridge {
                         ElfResourceSpec.Type.SYMBOLS -> PreparedResourcesAccess.addElfSymbolTable(prepared,
                             origin, view.size, s.index, view.name, classified.machine, classified.endianness,
                             s.offset, view.support!!.toPreparedSupport(root.size))
-                        ElfResourceSpec.Type.CODE -> PreparedResourcesAccess.addElfCodeRegion(prepared, origin,
-                            view.size, s.index, view.name, classified.machine, classified.endianness,
-                            UInt64.fromBits(s.address), s.offset)
                         ElfResourceSpec.Type.DATA -> PreparedResourcesAccess.addElfDataRegion(prepared, origin,
                             view.size, s.index, view.name, classified.machine, classified.endianness,
                             UInt64.fromBits(s.address), s.offset)
@@ -753,88 +733,5 @@ object EngineBridge {
     fun extractStaticData(request: ExtractionRequestSet?, input: StaticDataInput?): ExtractionOutcome<ProviderReport> =
         StaticDataExtractionCoordinator.extract(request, input, StandardLimits.btfCompact)
 
-    @JvmStatic
-    fun scanCode(input: CodeInput, range: CodeRange, factory: Aarch64Decoder.Factory,
-        sink: KernelRecordSink): ExtractionOutcome<CodeScanSummary> =
-        CodeScanCoordinator.scan(input, range, factory, sink)
 
-    @JvmStatic
-    fun scanPreparedCode(image: Arm64Image, textImageOffset: UInt64, range: CodeRange,
-        factory: Aarch64Decoder.Factory, sink: KernelRecordSink,
-        borrow: PreparedResourcesAccess.CallBorrow): ExtractionOutcome<CodeScanSummary> =
-        CodeScanCoordinator.scanPrepared(image, textImageOffset, range, factory, sink, borrow)
-
-    @JvmStatic
-    fun discoverCodeFunctionBounds(resource: KernelResource, borrow: PreparedResourcesAccess.CallBorrow,
-        startPc: Long, startByte: Long, endPc: Long, decoder: Aarch64Decoder): CodeFunctionBounds =
-        io.github.nickji2019.kernelsymbolextractor.internal.provider.code.CodePatternRuntime.discoverBounds(
-            resource, borrow, startPc, startByte, endPc, decoder)
-
-    @JvmStatic
-    fun evaluateCodePattern(resource: KernelResource, borrow: PreparedResourcesAccess.CallBorrow,
-        startPc: Long, startByte: Long, endPc: Long, pattern: OffsetPattern,
-        calleePc: Long?, decoder: Aarch64Decoder): CodePatternEvaluation =
-        io.github.nickji2019.kernelsymbolextractor.internal.provider.code.CodePatternRuntime.evaluate(
-            resource, borrow, startPc, startByte, endPc, pattern, calleePc, decoder)
-
-    @JvmStatic
-    fun analyzeCodeMemberRelations(image: Arm64Image, query: CodeMemberRelationQuery,
-        factory: Aarch64Decoder.Factory, borrow: PreparedResourcesAccess.CallBorrow):
-        ExtractionOutcome<CodeMemberRelationReport> =
-        CodeMemberRelationCoordinator.analyze(image, query, adaptCodeMemberFactory(factory), borrow)
-
-    @JvmStatic
-    fun analyzeCodeCallArgument(image: Arm64Image, query: CodeCallArgumentQuery,
-        factory: Aarch64Decoder.Factory, borrow: PreparedResourcesAccess.CallBorrow):
-        ExtractionOutcome<CodeCallArgumentReport> =
-        CodeCallArgumentCoordinator.analyze(image, query, factory, borrow)
-
-    private fun adaptCodeMemberFactory(factory: Aarch64Decoder.Factory): CodeMemberDecoder.Factory =
-        CodeMemberDecoder.Factory {
-            when (val opened = factory.open()) {
-                is Aarch64Decoder.OpenResult.Failed -> CodeMemberDecoder.OpenResult.Failed(
-                    CodeMemberDecoder.Failure.valueOf(opened.failure().name))
-                is Aarch64Decoder.OpenResult.Ready -> handoffCodeMemberDecoder(opened.decoder())
-            }
-        }
-
-    internal fun handoffCodeMemberDecoder(decoder: Aarch64Decoder,
-        wrap: (Aarch64Decoder) -> CodeMemberDecoder = ::codeMemberDecoderAdapter):
-        CodeMemberDecoder.OpenResult = try {
-        CodeMemberDecoder.OpenResult.Ready(wrap(decoder))
-    } catch (_: RuntimeException) {
-        failedCodeMemberHandoff(decoder)
-    } catch (_: OutOfMemoryError) {
-        failedCodeMemberHandoff(decoder)
-    }
-
-    private fun failedCodeMemberHandoff(decoder: Aarch64Decoder): CodeMemberDecoder.OpenResult {
-        val closed = try { decoder.close() }
-        catch (_: RuntimeException) { null }
-        catch (_: OutOfMemoryError) { null }
-        return CodeMemberDecoder.OpenResult.HandoffFailed(
-            closed !is Aarch64Decoder.CloseResult.Closed)
-    }
-
-    private fun codeMemberDecoderAdapter(decoder: Aarch64Decoder): CodeMemberDecoder =
-        object : CodeMemberDecoder {
-            override fun decodeOne(encodedWordLe: Int, pcBits: Long,
-                imageOffsetBits: Long): CodeMemberDecoder.Step {
-                val step = decoder.decodeOne(encodedWordLe, pcBits)
-                if (step is Aarch64Decoder.Step.Failed) return CodeMemberDecoder.Step.Failed(
-                    CodeMemberDecoder.Failure.valueOf(step.failure().name))
-                return try {
-                    CodeMemberDecoder.Step.Record(CodeDecoderProjection.project(encodedWordLe,
-                        pcBits, imageOffsetBits, step))
-                } catch (_: IllegalArgumentException) {
-                    CodeMemberDecoder.Step.Failed(CodeMemberDecoder.Failure.DECODE_FAILED)
-                }
-            }
-
-            override fun close(): CodeMemberDecoder.CloseResult = when (val closed = decoder.close()) {
-                is Aarch64Decoder.CloseResult.Closed -> CodeMemberDecoder.CloseResult.Closed
-                is Aarch64Decoder.CloseResult.Failed -> CodeMemberDecoder.CloseResult.Failed(
-                    CodeMemberDecoder.Failure.valueOf(closed.failure().name))
-            }
-        }
 }

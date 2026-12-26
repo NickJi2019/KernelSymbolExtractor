@@ -17,7 +17,6 @@ public final class ProviderProbeCatalog {
                     || probe instanceof ProbeSpec.BtfStructLayout;
             case SYMBOL -> probe instanceof ProbeSpec.SymbolAddress
                     || probe instanceof ProbeSpec.SymbolNeighbor;
-            case ARM64_DISASSEMBLY -> false;
             case STATIC_DATA -> probe instanceof ProbeSpec.InitializedObject;
             case DEVICE_TREE -> false;
             case PHYSICAL_LAYOUT -> false;
@@ -28,7 +27,6 @@ public final class ProviderProbeCatalog {
         return switch (ModelSupport.require(kind, "kind")) {
             case BTF -> EvidenceFamily.TYPE_INFO;
             case SYMBOL -> EvidenceFamily.SYMBOL_TABLE;
-            case ARM64_DISASSEMBLY -> EvidenceFamily.CODE_ANALYSIS;
             case STATIC_DATA -> EvidenceFamily.IMAGE_DATA;
             case DEVICE_TREE -> EvidenceFamily.IMAGE_METADATA;
             case PHYSICAL_LAYOUT -> EvidenceFamily.IMAGE_METADATA;

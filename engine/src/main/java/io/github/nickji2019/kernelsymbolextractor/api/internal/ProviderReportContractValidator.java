@@ -76,7 +76,6 @@ public final class ProviderReportContractValidator {
         if (expected.isEmpty() || !validBudgets(provider, checkpoint)) return false;
         return switch (provider.kind()) {
             case BTF, SYMBOL -> validBtfOrSymbol(provider, expected, checkpoint);
-            case ARM64_DISASSEMBLY -> false;
             case STATIC_DATA -> validStaticData(provider, expected, checkpoint);
             case DEVICE_TREE -> false;
             case PHYSICAL_LAYOUT -> false;

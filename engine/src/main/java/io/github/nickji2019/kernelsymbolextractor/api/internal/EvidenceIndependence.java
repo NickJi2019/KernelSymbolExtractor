@@ -1,7 +1,5 @@
 package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeAddressMapping;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleObservation;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceFamily;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactEvidence;
@@ -37,8 +35,8 @@ public final class EvidenceIndependence {
         for (int i = 0; i < parent.length; i++) parent[i] = i;
         for (int i = 0; i < parent.length; i++) for (int j = 0; j < i; j++) {
             FactEvidence a = evidence.get(i), b = evidence.get(j);
-            if (a.family() == b.family() && (a.method().recipeCode().equals(b.method().recipeCode())
-                    || reusedCodeProof(a, b))) parent[root(parent, i)] = root(parent, j);
+            if (a.family() == b.family() && a.method().recipeCode().equals(b.method().recipeCode()))
+                parent[root(parent, i)] = root(parent, j);
         }
         int count = 0;
         for (int i = 0; i < parent.length; i++) if (root(parent, i) == i) count++;
@@ -47,16 +45,5 @@ public final class EvidenceIndependence {
     private static int root(int[] parent, int index) {
         while (parent[index] != index) { parent[index] = parent[parent[index]]; index = parent[index]; }
         return index;
-    }
-    private static boolean reusedCodeProof(FactEvidence first, FactEvidence second) {
-        if (!(first instanceof CandidateEvidence a) || !(second instanceof CandidateEvidence b)
-                || a.codeRule().isEmpty() || b.codeRule().isEmpty()) return false;
-        CodeRuleObservation x = a.codeRule().get(), y = b.codeRule().get();
-        if (x.mapping().isEmpty() || y.mapping().isEmpty()
-                || x.instructions().isEmpty() || y.instructions().isEmpty()) return false;
-        CodeAddressMapping xm = x.mapping().get(), ym = y.mapping().get();
-        // Root identity and the actual resource mapping preserve caller provenance without hashes.
-        if (xm.resourceOrigin().root() != ym.resourceOrigin().root() || !xm.equals(ym)) return false;
-        return x.instructions().containsAll(y.instructions()) || y.instructions().containsAll(x.instructions());
     }
 }

@@ -12,7 +12,7 @@ internal data class ElfResourceAttemptSpec(
 internal data class ElfResourceSpec(
     val type: Type, val section: ElfSectionDirectory.Section, val name: String,
     val size: Long, val btfSize: Long = size, val support: ElfSymbolCompanion? = null,
-) { enum class Type { BTF, SYMBOLS, CODE, DATA } }
+) { enum class Type { BTF, SYMBOLS, DATA } }
 internal data class ElfSymbolSpan(val index: Int, val nameOffset: Long, val name: String?, val type: Long,
     val flags: Long, val address: Long, val offset: Long, val size: Long, val link: Long, val info: Long,
     val alignment: Long, val entrySize: Long, val validRange: Boolean)
@@ -157,10 +157,10 @@ internal object ElfVmlinuxResourceClassifier {
                     } catch (_: Throwable) { Pair(SourceState.SOURCE_CORRUPT, "input.elf_corrupt") }
                 }
                 if (failure != null) attempts += sectionAttempt(s, dir, failure.first, failure.second)
-                else {
-                    val type = if (isCode) ElfResourceSpec.Type.CODE else ElfResourceSpec.Type.DATA
+                else if (!isCode) {
                     try {
-                        views += ElfResourceSpec(type, s, dir.name(s, checkpoint, maxSectionNameChars), s.size)
+                        views += ElfResourceSpec(ElfResourceSpec.Type.DATA, s,
+                            dir.name(s, checkpoint, maxSectionNameChars), s.size)
                         attempts += sectionAttempt(s, dir, SourceState.READY, "resource.ready")
                     } catch (failure: ElfSectionDirectory.Invalid) {
                         attempts += sectionAttempt(s, dir, failure.state, failure.reason)

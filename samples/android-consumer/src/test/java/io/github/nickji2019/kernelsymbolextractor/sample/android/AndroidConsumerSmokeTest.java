@@ -7,18 +7,9 @@ import io.github.nickji2019.kernelsymbolextractor.android.AndroidBtfProvider;
 import io.github.nickji2019.kernelsymbolextractor.android.AndroidKernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
-import io.github.nickji2019.kernelsymbolextractor.api.RejectionStage;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeInput;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationId;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationResult;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRange;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRelationDiagnostic;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRelationStatus;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeScanSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactAttempt;
@@ -28,7 +19,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.fact.FactState;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderFactReport;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy;
-import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
@@ -56,43 +46,6 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class AndroidConsumerSmokeTest {
-    @Test public void stagedMemberAnalysisRejectsNullInputBeforeNativeWork() {
-        var outcome = AndroidKernelExtractors.analyzeCodeMemberRelations(null, null);
-        assertTrue(outcome instanceof ExtractionOutcome.Rejected<?>);
-        var rejected = (ExtractionOutcome.Rejected<?>) outcome;
-        assertEquals(RejectionStage.REQUEST_VALIDATION, rejected.stage());
-        assertEquals("code_member_relation.null", rejected.failure().detailCode().value());
-    }
-
-    private enum CapabilityGap { RELATION, BINDINGS, UNCLASSIFIED }
-
-    private static CapabilityGap classify(CodeMemberRelationResult result) {
-        if (result.usable() || result.status() != CodeRelationStatus.INSUFFICIENT_EVIDENCE)
-            return CapabilityGap.UNCLASSIFIED;
-        for (var diagnostic : result.diagnostics()) {
-            switch (diagnostic.code().value()) {
-                case "code_member_relation.recipe_not_implemented": return CapabilityGap.RELATION;
-                case "code_member_relation.symbol_binding_pending": return CapabilityGap.BINDINGS;
-            }
-        }
-        return CapabilityGap.UNCLASSIFIED;
-    }
-
-    @Test public void stagedMemberDiagnosticsClassifyByCodeEvenWithMisleadingText() {
-        String missing = "code_member_relation.recipe_not_implemented";
-        String pending = "code_member_relation.symbol_binding_pending";
-        var cases = java.util.Map.of(missing, CapabilityGap.RELATION, pending, CapabilityGap.BINDINGS,
-                "code_member_relation.incomplete", CapabilityGap.UNCLASSIFIED,
-                "example.unknown", CapabilityGap.UNCLASSIFIED);
-        cases.forEach((code, expected) -> {
-            var diagnostic = new CodeRelationDiagnostic(new StableCode(code),
-                    code.equals(missing) ? pending : missing, null, null, null);
-            var result = new CodeMemberRelationResult(CodeMemberRelationId.PID,
-                    CodeRelationStatus.INSUFFICIENT_EVIDENCE, List.of(), List.of(diagnostic), false);
-            assertEquals(code, expected, classify(result));
-        });
-    }
-
     @Test public void stagedDeviceTreeScanUsesBlockingAndroidFacade() {
         AndroidConsumerSmoke.verifyDeviceTreeScanContract();
     }
@@ -221,56 +174,6 @@ public final class AndroidConsumerSmokeTest {
             assertEquals(before, files.filter(path -> path.getFileName().toString()
                     .startsWith("kse-image-")).count());
         }
-    }
-
-    @Test public void stagedCallArgumentFacadeIsLinkedInPackagedAndroidArtifact() {
-        AndroidConsumerSmoke.verifyCodeCallArgumentFacadeIsLinked();
-    }
-
-    @Test public void stagedCodeFacadeIsCallableWithoutNativeHostLibrary() {
-        byte[] image = new byte[128];
-        System.arraycopy("ARMd".getBytes(java.nio.charset.StandardCharsets.US_ASCII),
-                0, image, 56, 4);
-        ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).putInt(64, 0xd5384100);
-        AtomicInteger closes = new AtomicInteger();
-        ArtifactSource source = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return image.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
-                return ByteChunk.copyOf(ByteBuffer.wrap(java.util.Arrays.copyOfRange(
-                        image, (int) offset, (int) offset + length)).asReadOnlyBuffer());
-            }
-            @Override public void close() { closes.incrementAndGet(); }
-        };
-        ExtractionOutcome<CodeScanSummary> scanned = AndroidKernelExtractors.scanCode(
-                new CodeInput.Arm64Image(source, UInt64.fromBits(0)),
-                new CodeRange(UInt64.fromBits(64), UInt64.fromBits(68)), record -> {});
-        assertEquals(FailureStage.NATIVE_INITIALIZATION,
-                ((ExtractionOutcome.Failed<CodeScanSummary>) scanned).stage());
-        assertEquals("code.native_unavailable",
-                ((ExtractionOutcome.Failed<CodeScanSummary>) scanned).failure().detailCode().value());
-        assertEquals(1, closes.get());
-
-        byte[] boot = new byte[4096 + image.length];
-        System.arraycopy("ANDROID!".getBytes(java.nio.charset.StandardCharsets.US_ASCII),
-                0, boot, 0, 8);
-        ByteBuffer.wrap(boot).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(8, image.length).putInt(20, 1580).putInt(40, 4);
-        System.arraycopy(image, 0, boot, 4096, image.length);
-        AtomicInteger bootCloses = new AtomicInteger();
-        ArtifactSource bootSource = () -> new ArtifactSource.ReadLease() {
-            @Override public long size() { return boot.length; }
-            @Override public ByteChunk readFully(long offset, int length) {
-                return ByteChunk.copyOf(ByteBuffer.wrap(java.util.Arrays.copyOfRange(
-                        boot, (int) offset, (int) offset + length)).asReadOnlyBuffer());
-            }
-            @Override public void close() { bootCloses.incrementAndGet(); }
-        };
-        CodeInput bootInput = new CodeInput.AndroidBoot(bootSource, UInt64.fromBits(0));
-        ExtractionOutcome<CodeScanSummary> bootOutcome = AndroidKernelExtractors.scanCode(
-                bootInput, new CodeRange(UInt64.fromBits(64), UInt64.fromBits(68)), record -> {});
-        assertEquals(FailureStage.NATIVE_INITIALIZATION,
-                ((ExtractionOutcome.Failed<CodeScanSummary>) bootOutcome).stage());
-        assertEquals(1, bootCloses.get());
     }
 
     @Test public void stagedFacadeConvertsExtractsAndMergesJavaObjects() throws Exception {

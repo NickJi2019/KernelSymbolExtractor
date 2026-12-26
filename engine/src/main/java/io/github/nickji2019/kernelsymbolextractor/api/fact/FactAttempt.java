@@ -1,7 +1,6 @@
 package io.github.nickji2019.kernelsymbolextractor.api.fact;
 
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleObservation;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import java.util.Optional;
@@ -16,12 +15,7 @@ public sealed interface FactAttempt permits FactAttempt.FromSource,
     enum State { CANDIDATE, MISS, UNAVAILABLE, FAILED, SKIPPED, NO_INPUT }
 
     record FromSource(FactQuery<?> query, SourceAttempt source, State state,
-            StableCode reason, Optional<ViewProvenance> viewProvenance,
-            Optional<CodeRuleObservation> codeRule) implements FactAttempt {
-        public FromSource(FactQuery<?> query, SourceAttempt source, State state,
-                StableCode reason, Optional<ViewProvenance> viewProvenance) {
-            this(query, source, state, reason, viewProvenance, Optional.empty());
-        }
+            StableCode reason, Optional<ViewProvenance> viewProvenance) implements FactAttempt {
         public FromSource(FactQuery<?> query, SourceAttempt source, State state, StableCode reason) {
             this(query, source, state, reason, Optional.empty());
         }
@@ -31,8 +25,6 @@ public sealed interface FactAttempt permits FactAttempt.FromSource,
             ModelSupport.require(state, "state");
             ModelSupport.require(reason, "reason");
             ModelSupport.require(viewProvenance, "viewProvenance");
-            ModelSupport.require(codeRule, "codeRule");
-            if (codeRule.isPresent() && source.providerAttempt().kind() != ProviderKind.ARM64_DISASSEMBLY) invalid();
             if (state == State.NO_INPUT || !query.scope().equals(source.scope())) invalid();
             if (viewProvenance.isPresent() && !containsSource(viewProvenance.get(), source)) invalid();
         }
@@ -49,13 +41,8 @@ public sealed interface FactAttempt permits FactAttempt.FromSource,
     }
 
     record FromProvider(FactQuery<?> query, ProviderAttempt provider, State state,
-            StableCode reason, Optional<CodeRuleObservation> codeRule) implements FactAttempt {
-        public FromProvider(FactQuery<?> query, ProviderAttempt provider, State state, StableCode reason) {
-            this(query, provider, state, reason, Optional.empty());
-        }
+            StableCode reason) implements FactAttempt {
         public FromProvider {
-            ModelSupport.require(codeRule, "codeRule");
-            if (codeRule.isPresent() && provider.kind() != ProviderKind.ARM64_DISASSEMBLY) invalid();
             ModelSupport.require(query, "query");
             ModelSupport.require(provider, "provider");
             ModelSupport.require(state, "state");

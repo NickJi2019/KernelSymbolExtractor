@@ -14,9 +14,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
 import io.github.nickji2019.kernelsymbolextractor.api.RejectionStage;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRule;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleSet;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRules;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordSink;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
@@ -118,40 +115,10 @@ public final class KernelExtractors {
      */
     public static CombinedFactReport extract(List<? extends KernelSource> sources,
             FactQuery<?>... queries) {
-        return extractConfigured(CodeRules.builtin(), sources, queries);
+        return extractConfigured(sources, queries);
     }
 
-    /**
-     * Creates a configuration using only the supplied code proof descriptions.
-     * A description is a structural analysis rule, not a claim that a kernel implements it.
-     *
-     * @param rules ordered descriptions to use
-     * @return an immutable configuration snapshot
-     */
-    public static KernelExtractor withCodeRules(CodeRule... rules) {
-        return withCodeRules(new CodeRuleSet(List.of()), rules);
-    }
-
-    /**
-     * Creates a configuration by appending descriptions to an immutable base snapshot.
-     *
-     * @param base starting ordered rule snapshot
-     * @param additional descriptions appended in argument order
-     * @return a new immutable configuration snapshot
-     */
-    public static KernelExtractor withCodeRules(CodeRuleSet base, CodeRule... additional) {
-        if (base == null || additional == null) throw new ModelConstructionException(
-                ModelConstructionException.Reason.NULL_FIELD, "rules");
-        ArrayList<CodeRule> copied = new ArrayList<>(base.rules());
-        for (CodeRule rule : additional) {
-            if (rule == null) throw new ModelConstructionException(ModelConstructionException.Reason.NULL_ELEMENT, "rule");
-            copied.add(rule);
-        }
-        return new KernelExtractor(new CodeRuleSet(copied));
-    }
-
-    static CombinedFactReport extractConfigured(CodeRuleSet rules, List<? extends KernelSource> sources,
-            FactQuery<?>... queries) {
+    static CombinedFactReport extractConfigured(List<? extends KernelSource> sources, FactQuery<?>... queries) {
         if (sources == null) throw new ModelConstructionException(
                 ModelConstructionException.Reason.NULL_FIELD, "sources");
         if (queries == null) throw new ModelConstructionException(
@@ -211,8 +178,8 @@ public final class KernelExtractors {
                 }
             }
             if (terminal == null) {
-                ExtractionOutcome<CombinedFactReport> analyzed = analyzer().analyzePrepared(request, resources, java.util.Map.of(), java.util.Map.of(),
-                        List.of(), emptyRootAttempts, rules);
+                ExtractionOutcome<CombinedFactReport> analyzed = analyzer().analyzePrepared(request, resources,
+                        java.util.Map.of(), java.util.Map.of(), List.of(), emptyRootAttempts);
                 if (analyzed instanceof ExtractionOutcome.Completed<CombinedFactReport> completed) {
                     report = completed.report();
                 } else if (analyzed instanceof ExtractionOutcome.Rejected<CombinedFactReport> rejected) {
@@ -878,7 +845,6 @@ public final class KernelExtractors {
             case PHYSICAL_LAYOUT -> query.factKind() == FactKind.PHYSICAL_REGION
                     || query.factKind() == FactKind.KERNEL_PHYSICAL_LOAD
                     || query.factKind() == FactKind.KERNEL_PHYSICAL_OFFSET;
-            case ARM64_DISASSEMBLY -> false;
         };
     }
 

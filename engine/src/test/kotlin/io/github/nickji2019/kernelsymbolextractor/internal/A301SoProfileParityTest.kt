@@ -7,9 +7,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeInput
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRange
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeScanSummary
 import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue
@@ -18,16 +15,12 @@ import io.github.nickji2019.kernelsymbolextractor.api.fact.MemberResult
 import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec
 import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationLevel
 import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy
-import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord
-import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource
 import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind
 import io.github.nickji2019.kernelsymbolextractor.api.resource.StaticDataInput
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput
-import io.github.nickji2019.kernelsymbolextractor.internal.bridge.Aarch64Decoder
-import io.github.nickji2019.kernelsymbolextractor.internal.provider.code.CodeScanCoordinator
 import io.github.nickji2019.kernelsymbolextractor.internal.session.ExtractionCoordinator
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -226,39 +219,4 @@ internal class A301SoProfileParityTest {
         assertEquals(46_126_472L, symbols.result(symbol).candidates().single().value().value().toBits())
     }
 
-    @Test fun codeScanReadsRemoveWaiterFromActualBootPayload() {
-        val text = System.getenv("KSE_TEST_BOOT_IMAGE")
-        assumeTrue(text != null && Files.isRegularFile(Path.of(text)))
-        val image = Path.of(text!!)
-        val anchors = listOf("remove_waiter", "rt_mutex_adjust_prio_chain")
-        val policy = VerificationPolicy.RequireIndependentFamilies(1)
-        val queries = anchors.map { FactQuery.symbol(it, AddressSpace.TEXT_RELATIVE, policy) }
-        val symbols = (LegacySymbolOracle.symbols().extract(AnalysisRequest(queries),
-            SymbolInput.AndroidBoot(fileSource(image))) as ExtractionOutcome.Completed).report()
-        val start = (symbols.result(queries[0]).candidates().single().value() as FactValue.AddressValue)
-            .value().toBits()
-        val end = (symbols.result(queries[1]).candidates().single().value() as FactValue.AddressValue)
-            .value().toBits()
-        assertTrue(start == 0x17773f0L && end == 0x1777904L)
-        val words = mutableListOf<KernelRecord.CodeWord>()
-        val outcome = CodeScanCoordinator.scan(CodeInput.AndroidBoot(fileSource(image), UInt64.fromBits(0)),
-            CodeRange(UInt64.fromBits(start), UInt64.fromBits(end)), Aarch64Decoder.Factory {
-                Aarch64Decoder.OpenResult.Ready(object : Aarch64Decoder {
-                    override fun decodeOne(encodedWordLe: Int, pcBits: Long): Aarch64Decoder.Step =
-                        Aarch64Decoder.Step.Decoded(if (encodedWordLe == 0xd5384114.toInt())
-                            Aarch64Decoder.Instruction(pcBits, Aarch64Decoder.Mnemonic.MRS, listOf(
-                                Aarch64Decoder.Register.plain(20, Aarch64Decoder.Width.X64,
-                                    Aarch64Decoder.Role.GENERAL),
-                                Aarch64Decoder.SystemRegister(Aarch64Decoder.SystemRegisterName.SP_EL0)))
-                        else Aarch64Decoder.Instruction(pcBits, Aarch64Decoder.Mnemonic.OTHER, emptyList()))
-                    override fun close() = Aarch64Decoder.CloseResult.Closed()
-                })
-            }, KernelRecordSink { if (it is KernelRecord.CodeWord) words.add(it) })
-        val summary = (outcome as ExtractionOutcome.Completed<*>).report() as CodeScanSummary
-        assertTrue(summary.rawCoverageComplete())
-        assertEquals((end - start) / 4, summary.emittedWords())
-        assertEquals(0xd5384114.toInt(), words.single { it.record().textRelativePc().toBits() ==
-            0x1777430L }.record().encodedWordLeBits())
-
-    }
 }

@@ -172,7 +172,7 @@ public final class FactDependencyGraph {
             case SYSTEM_MAP, KALLSYMS_TEXT, PROC_KALLSYMS -> provider == ProviderKind.SYMBOL;
             case RAW_FDT, VENDOR_BOOT, DTBO, ELF_DEVICE_TREES -> provider == ProviderKind.DEVICE_TREE;
             case ANDROID_BOOT, ARM64_IMAGE, ELF_VMLINUX -> provider == ProviderKind.BTF
-                    || provider == ProviderKind.SYMBOL || provider == ProviderKind.ARM64_DISASSEMBLY
+                    || provider == ProviderKind.SYMBOL
                     || provider == ProviderKind.STATIC_DATA;
         };
     }

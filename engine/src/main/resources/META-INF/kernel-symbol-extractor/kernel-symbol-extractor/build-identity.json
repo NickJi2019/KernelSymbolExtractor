@@ -1,0 +1,8 @@
+{
+  "groupId": "${groupId}",
+  "rootArtifactId": "kernel-symbol-extractor",
+  "version": "${version}",
+  "distributionKind": "LOCAL",
+  "sourceTreeState": "UNKNOWN",
+  "sourceCommit": null
+}

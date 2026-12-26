@@ -90,14 +90,10 @@ final class FactGraph {
                 for (FactAttempt attempt : result.attempts()) {
                     if (attempt instanceof FactAttempt.FromProvider fromProvider) {
                         add(fromProvider.provider(), attempts, knownAttempts);
-                        fromProvider.codeRule().ifPresent(rule -> rule.dependencies().forEach(
-                                dependency -> work.push(dependency.result())));
                     } else if (attempt instanceof FactAttempt.FromSource fromSource) {
                         addSource(fromSource.source(), attempts, sources, knownAttempts, knownSources);
                         fromSource.viewProvenance().ifPresent(path -> addView(path, attempts, sources,
                                 knownAttempts, knownSources, visitedViews));
-                        fromSource.codeRule().ifPresent(rule -> rule.dependencies().forEach(
-                                dependency -> work.push(dependency.result())));
                     }
                 }
                 for (ValueCandidate<?> candidate : result.candidates()) work.push(candidate);
@@ -114,9 +110,6 @@ final class FactGraph {
                     addSource(evidence.source(), attempts, sources, knownAttempts, knownSources);
                     work.push(evidence.location());
                     for (SupportObservation support : evidence.supports()) work.push(support);
-                    if (evidence instanceof CandidateEvidence ordinary)
-                        ordinary.codeRule().ifPresent(rule -> rule.dependencies().forEach(
-                                dependency -> work.push(dependency.result())));
                 }
             } else if (item instanceof SupportObservation observation) {
                 if (!visitedObservations.add(observation)) continue;

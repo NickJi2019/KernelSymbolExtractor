@@ -2,20 +2,9 @@ package io.github.nickji2019.kernelsymbolextractor.android;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelAnalyzer;
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
-import io.github.nickji2019.kernelsymbolextractor.KernelScan;
-import io.github.nickji2019.kernelsymbolextractor.android.internal.AndroidDecoderFactory;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentReport;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeInput;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationReport;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRange;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeScanSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordSink;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
 
 /**
@@ -62,41 +51,4 @@ public final class AndroidKernelExtractors {
         return KernelExtractors.scanDeviceTree(base, overlays, sink);
     }
 
-    /**
-     * Scans the selected range and finishes decoder and lease cleanup before returning.
-     *
-     * @param input caller-supplied source and mapping
-     * @param range half-open range to scan
-     * @param sink synchronous recipient of scan records
-     * @return the terminal outcome, with coverage counts on completion
-     */
-    public static ExtractionOutcome<CodeScanSummary> scanCode(CodeInput input,
-            CodeRange range, KernelRecordSink sink) {
-        return KernelScan.scanCodeInternal(input, range, sink, new AndroidDecoderFactory());
-    }
-
-    /**
-     * Evaluates one call-argument query and releases the borrowed image before returning.
-     *
-     * @param image prepared image whose owner remains open during the call
-     * @param query caller's query for this image
-     * @return the terminal outcome, with the query report on completion
-     */
-    public static ExtractionOutcome<CodeCallArgumentReport> analyzeCodeCallArgument(
-            Arm64Image image, CodeCallArgumentQuery query) {
-        return KernelScan.analyzeCodeCallArgumentInternal(image, query, new AndroidDecoderFactory());
-    }
-
-    /**
-     * Evaluates one relation query and releases the borrowed image before returning.
-     *
-     * @param image prepared image whose owner remains open during the call
-     * @param query caller's query for this image
-     * @return the terminal outcome, with the query report on completion
-     */
-    public static ExtractionOutcome<CodeMemberRelationReport> analyzeCodeMemberRelations(
-            Arm64Image image, CodeMemberRelationQuery query) {
-        return KernelScan.analyzeCodeMemberRelationsInternal(image, query,
-                new AndroidDecoderFactory());
-    }
 }

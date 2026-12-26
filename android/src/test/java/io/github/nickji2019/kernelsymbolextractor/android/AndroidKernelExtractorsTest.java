@@ -5,8 +5,6 @@ import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleObservation;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
@@ -94,22 +92,6 @@ public final class AndroidKernelExtractorsTest {
             assertEquals(1, ((ExtractionOutcome.Completed<AnalysisSummary>) scan)
                     .report().emittedRecordCount());
         }
-    }
-
-    @Test public void androidAnalyzerReturnsTypedNoInputFact() {
-        FactQuery.MemberOffset query = FactQuery.memberOffset("task_struct", "pid");
-        ExtractionOutcome<CombinedFactReport> outcome = AndroidKernelExtractors.analyzer()
-                .analyzePrepared(AnalysisRequest.of(query), List.of());
-        assertTrue(String.valueOf(outcome), outcome instanceof ExtractionOutcome.Completed<?>);
-        FactResult<FactValue.OffsetValue> result = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome)
-                .report().result(query);
-        assertEquals(FactState.NO_CANDIDATE, result.state());
-        assertEquals(FactAttempt.State.SKIPPED, result.attempts().get(0).state());
-        var ruleAttempt = (FactAttempt.FromProvider) result.attempts().get(0);
-        assertEquals("code.no_input", ruleAttempt.reason().value());
-        assertEquals(io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleObservation.Terminal.NO_INPUT,
-                ruleAttempt.codeRule().orElseThrow().terminal());
-        assertFalse(result.usable());
     }
 
     @Test public void androidProviderAdapterDeclaresTypedQuerySupport() throws Exception {

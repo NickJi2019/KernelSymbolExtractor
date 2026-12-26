@@ -2,7 +2,6 @@ package io.github.nickji2019.kernelsymbolextractor.api.provider;
 
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeWordRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.DamageObservation;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceMethod;
@@ -55,14 +54,6 @@ public interface KernelRecord {
     /** A tentative raw record; SourceEnd determines whether it remains valid. */
     record SymbolMatch(SourceRef source, SymbolRecord record) implements KernelRecord {
         public SymbolMatch {
-            ModelSupport.require(source, "source");
-            ModelSupport.require(record, "record");
-        }
-    }
-
-    /** Tentative until SourceEnd is READY and the outer outcome is Completed. */
-    record CodeWord(SourceRef source, CodeWordRecord record) implements KernelRecord {
-        public CodeWord {
             ModelSupport.require(source, "source");
             ModelSupport.require(record, "record");
         }

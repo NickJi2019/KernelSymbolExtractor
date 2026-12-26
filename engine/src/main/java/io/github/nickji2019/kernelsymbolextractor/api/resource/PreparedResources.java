@@ -101,13 +101,6 @@ public final class PreparedResources implements AutoCloseable {
     Object elfCompanion(ElfSymbolTable resource) {
         synchronized (lock) { return elfCompanions.get(resource); }
     }
-    ElfCodeRegion addElfCodeRegion(ResourceOrigin origin, long size, int sectionIndex,
-            String sectionName, int elfMachine, Endianness endianness, UInt64 address, long sourceOffset) {
-        validateResourceRange(size, sourceOffset);
-        ElfCodeRegion resource = new ElfCodeRegion(this, origin, size, sectionIndex, sectionName,
-                elfMachine, endianness, address, sourceOffset);
-        addResource(resource); return resource;
-    }
     ElfDataRegion addElfDataRegion(ResourceOrigin origin, long size, int sectionIndex,
             String sectionName, int elfMachine, Endianness endianness, UInt64 address, long sourceOffset) {
         validateResourceRange(size, sourceOffset);

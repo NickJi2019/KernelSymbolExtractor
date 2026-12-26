@@ -8,9 +8,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
 import io.github.nickji2019.kernelsymbolextractor.api.RejectionStage;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeInput;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleSet;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRules;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
@@ -44,7 +41,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.StaticDataInput;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
-import io.github.nickji2019.kernelsymbolextractor.internal.provider.code.*;
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree.OverlayComposer;
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree.PreparedDeviceTreeProvider;
 import io.github.nickji2019.kernelsymbolextractor.internal.session.*;
@@ -124,15 +120,6 @@ public final class KernelAnalyzer {
             List<? extends KernelResource> resources, Map<Arm64Image, UInt64> textImageOffsets,
             Map<DeviceTreeChild, FdtBlob> deviceTreeBindings,
             List<? extends ProviderCall<?>> externalCalls, List<ResourceAttempt> emptyRootAttempts) {
-        return analyzePrepared(request, resources, textImageOffsets, deviceTreeBindings, externalCalls,
-                emptyRootAttempts, CodeRules.builtin());
-    }
-
-    ExtractionOutcome<CombinedFactReport> analyzePrepared(AnalysisRequest request,
-            List<? extends KernelResource> resources, Map<Arm64Image, UInt64> textImageOffsets,
-            Map<DeviceTreeChild, FdtBlob> deviceTreeBindings,
-            List<? extends ProviderCall<?>> externalCalls, List<ResourceAttempt> emptyRootAttempts,
-            CodeRuleSet rules) {
         if (request == null || resources == null || textImageOffsets == null
                 || deviceTreeBindings == null || externalCalls == null)
             return rejected("request.invalid");
@@ -177,7 +164,7 @@ public final class KernelAnalyzer {
             return resourceFailure();
         }
         try {
-            FactDependencyGraph graph = CodeRuleCoordinator.plan(EngineBridge.planPreparedAnalysis(request), rules);
+            FactDependencyGraph graph = EngineBridge.planPreparedAnalysis(request);
             graph.recordPreparationAttempts(emptyRootAttempts);
             AnalysisRequest planned = graph.getPlannedRequest();
             String bindingFailure = validatePreparedBindings(planned, fdtBindings);
@@ -206,9 +193,7 @@ public final class KernelAnalyzer {
                     steps.add(new PreparedStep(symbolView, ProviderKind.SYMBOL, symbols));
                 }
                 AnalysisRequest btf = supportedPreparedRequest(planned, KernelExtractors.btf(), resource);
-                boolean code = CodeRuleCoordinator.accepts(resource) && request.queries().stream()
-                        .anyMatch(query -> rules.rules().stream().anyMatch(rule -> CodeRuleCoordinator.applies(query, rule)));
-                if ((btf != null || code) && eligible.stream().noneMatch(item -> item == resource)) eligible.add(resource);
+                if (btf != null && eligible.stream().noneMatch(item -> item == resource)) eligible.add(resource);
                 if (btf != null) steps.add(new PreparedStep(resource, ProviderKind.BTF, btf));
             }
             List<FdtBlob> typedBlobs = completePreparedFdtBlobs(planned, fdtBindings);
@@ -275,14 +260,6 @@ public final class KernelAnalyzer {
                             borrow, checkpoint, compositions, KernelAnalyzer.class.getClassLoader()));
                     observations.addAll(collectPreparedPhysicalLayout(planned, observations, borrow,
                             checkpoint, compositions, KernelAnalyzer.class.getClassLoader()));
-                }
-
-                if (request.queries().stream().anyMatch(query -> query instanceof FactQuery.MemberOffset
-                        && query.providers().allows(ProviderKind.ARM64_DISASSEMBLY))) {
-                    for (ObservationBatch observation : observations) graph.record(observation);
-                    observations.clear();
-                    CombinedFactReport codeDependencies = graph.mergePlanned();
-                    observations.addAll(CodeRuleCoordinator.collect(request, rules, selected, codeDependencies, borrow));
                 }
 
                 boolean hasMappedStaticData = planned.queries().stream().anyMatch(query ->
@@ -366,8 +343,6 @@ public final class KernelAnalyzer {
                     }
                 }
             }
-        } catch (CodeRuleCoordinator.CleanupFailure cleanup) {
-            return failed(FailureStage.CLEANUP, "resource.cleanup_failed");
         } catch (AnalyzerOutcomeException stopped) {
             @SuppressWarnings("unchecked")
             ExtractionOutcome<CombinedFactReport> outcome =
@@ -699,8 +674,6 @@ public final class KernelAnalyzer {
         if (input instanceof BtfInput.Raw raw) return raw.source();
         if (input instanceof SymbolInput symbols) return symbols.source();
         if (input instanceof StaticDataInput data) return data.source();
-        if (input instanceof CodeInput.Arm64Image image) return image.source();
-        if (input instanceof CodeInput.AndroidBoot boot) return boot.source();
         return null;
     }
 

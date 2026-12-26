@@ -7,7 +7,7 @@ import java.io.IOException;
  * Keep that owner open while reading or passing a resource to a blocking analysis call.
  */
 public sealed interface KernelResource permits Arm64Image, BtfTable, SymbolText,
-        ElfSymbolTable, ElfCodeRegion, ElfDataRegion, FdtBlob, IomemText, EmbeddedKallsymsTable {
+        ElfSymbolTable, ElfDataRegion, FdtBlob, IomemText, EmbeddedKallsymsTable {
     /** @return provenance and conversion history for this resource view */
     ResourceOrigin origin();
 

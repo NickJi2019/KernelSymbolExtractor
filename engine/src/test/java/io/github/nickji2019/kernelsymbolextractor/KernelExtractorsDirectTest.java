@@ -266,23 +266,6 @@ final class KernelExtractorsDirectTest {
         assertEquals(FailureStage.CLEANUP.name(), actual.stage());
     }
 
-    @Test void excludedExternalProviderIsNeverInvokedOrAllowedToInvalidateTheCall() {
-        AtomicInteger calls = new AtomicInteger();
-        var query = FactQuery.typeSize("int", ProviderKind.BTF);
-        KernelEvidenceProvider<String> excluded = new KernelEvidenceProvider<>() {
-            @Override public ProviderKind kind() { return ProviderKind.ARM64_DISASSEMBLY; }
-            @Override public boolean supports(FactQuery<?> q, String input) { return true; }
-            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
-                calls.incrementAndGet();
-                throw new AssertionError("excluded provider executed");
-            }
-        };
-        var outcome = KernelExtractors.analyzer().analyzePrepared(AnalysisRequest.of(query),
-                java.util.List.of(), java.util.List.of(new ProviderCall<>(excluded, "fixture")));
-        assertInstanceOf(ExtractionOutcome.Completed.class, outcome);
-        assertEquals(0, calls.get());
-    }
-
     @Test void readFailureWithFatalPreReadyClosePreservesTheFatalIdentity() {
         InternalError fatal = new InternalError("close VM error");
         AtomicInteger closes = new AtomicInteger();

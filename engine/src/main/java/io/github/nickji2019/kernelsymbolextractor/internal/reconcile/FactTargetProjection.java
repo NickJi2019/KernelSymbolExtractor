@@ -1,7 +1,6 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.reconcile;
 
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleObservation;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReportProjectionBridge;
@@ -65,9 +64,9 @@ public final class FactTargetProjection {
             if (provider != null && !query.providers().allows(provider)) { excluded = true; continue; }
             if (attempt instanceof FactAttempt.FromSource from)
                 attempts.add(new FactAttempt.FromSource(query, from.source(), from.state(), from.reason(),
-                        from.viewProvenance(), from.codeRule()));
+                        from.viewProvenance()));
             else if (attempt instanceof FactAttempt.FromProvider from)
-                attempts.add(new FactAttempt.FromProvider(query, from.provider(), from.state(), from.reason(), from.codeRule()));
+                attempts.add(new FactAttempt.FromProvider(query, from.provider(), from.state(), from.reason()));
             else if (original.equals(query)) attempts.add(new FactAttempt.NoInput(query, attempt.reason()));
         }
         for (ValueCandidate<?> candidate : input.candidates()) {
@@ -130,8 +129,7 @@ public final class FactTargetProjection {
         if (attempt.state() != FactAttempt.State.CANDIDATE && attempt.state() != FactAttempt.State.MISS) return false;
         if (attempt instanceof FactAttempt.FromSource from)
             return from.source().state() == SourceState.READY
-                    && from.source().providerAttempt().terminal() == ProviderTerminalState.COMPLETED
-                    && from.codeRule().map(CodeRuleObservation::complete).orElse(true);
+                    && from.source().providerAttempt().terminal() == ProviderTerminalState.COMPLETED;
         return attempt instanceof FactAttempt.FromProvider from && from.provider().terminal() == ProviderTerminalState.COMPLETED;
     }
     public static void checkMergeInterrupted() {

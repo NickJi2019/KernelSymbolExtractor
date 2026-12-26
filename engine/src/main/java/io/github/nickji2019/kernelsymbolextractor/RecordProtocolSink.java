@@ -2,9 +2,6 @@ package io.github.nickji2019.kernelsymbolextractor;
 
 import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRange;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeScanSummary;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeWordRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceMethod;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
@@ -48,8 +45,6 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     private KernelRecord.CandidateRef activeLayout;
     private KernelRecord.CandidateRef abortedLayout;
     private boolean layoutRootSeen;
-    private final CodeRange codeRange;
-    private final UInt64 textImageOffset;
     private final KernelRecordSink downstream;
     private final Map<KernelRecord.SourceRef, SourceState> sources = new HashMap<>();
     private final List<KernelRecord.SourceEnd> pendingSourceEnds = new ArrayList<>();
@@ -64,10 +59,6 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     private boolean downstreamFailed;
     private LayoutTokenStore.Problem layoutProblem;
     private long count;
-    private long codeWords;
-    private long recognizedWords;
-    private long otherWords;
-    private long undecodedWords;
 
     RecordProtocolSink(AnalysisRequest request, KernelRecordSink downstream) {
         this(request, downstream, false);
@@ -89,8 +80,6 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         this.rawFacts = rawBtf ? java.util.stream.IntStream.range(0, request.queries().size())
                 .mapToObj(ignored -> new RawFactState()).toArray(RawFactState[]::new) : null;
         this.layouts = rawBtf ? new LayoutTokenStore(request.queries().size(), layoutFaults) : null;
-        this.codeRange = null;
-        this.textImageOffset = null;
         this.downstream = downstream;
     }
 
@@ -100,19 +89,6 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         this.directBtfKind = null;
         this.rawFacts = null;
         this.layouts = null;
-        this.codeRange = null;
-        this.textImageOffset = null;
-        this.downstream = downstream;
-    }
-
-    RecordProtocolSink(CodeRange range, UInt64 textImageOffset, KernelRecordSink downstream) {
-        this.request = null;
-        this.rawBtf = false;
-        this.directBtfKind = null;
-        this.rawFacts = null;
-        this.layouts = null;
-        this.codeRange = range;
-        this.textImageOffset = textImageOffset;
         this.downstream = downstream;
     }
 
@@ -172,30 +148,13 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         }
         if (!providerBegun) throw bad();
         if (record instanceof KernelRecord.SymbolMatch match) {
-            if (request != null || codeRange != null || providerKind != ProviderKind.SYMBOL || providerEnded
+            if (request != null || providerKind != ProviderKind.SYMBOL || providerEnded
                     || !open(match.source())) throw bad();
-            return;
-        }
-        if (record instanceof KernelRecord.CodeWord word) {
-            if (codeRange == null || providerKind != ProviderKind.ARM64_DISASSEMBLY
-                    || providerEnded || !open(word.source()) || word.source().sourceOrdinal() != 0
-                    || codeWords >= codeRange.wordCount()) throw bad();
-            long expectedPc = codeRange.start().toBits() + codeWords * 4;
-            long expectedOffset = textImageOffset.toBits() + expectedPc;
-            if (Long.compareUnsigned(expectedPc, codeRange.start().toBits()) < 0
-                    || Long.compareUnsigned(expectedOffset, textImageOffset.toBits()) < 0
-                    || word.record().textRelativePc().toBits() != expectedPc
-                    || word.record().imageOffset().toBits() != expectedOffset) throw bad();
-            codeWords++;
-            if (word.record().decode() instanceof CodeWordRecord.Decode.Recognized) recognizedWords++;
-            else if (word.record().decode() instanceof CodeWordRecord.Decode.Other) otherWords++;
-            else undecodedWords++;
             return;
         }
         if (record instanceof KernelRecord.SourceBegin begin) {
             if (providerEnded || begin.source().providerOrdinal() != 0
-                    || sources.containsKey(begin.source()) || (codeRange != null
-                    && (begin.source().sourceOrdinal() != 0 || !sources.isEmpty()))
+                    || sources.containsKey(begin.source())
                     || (rawBtf && (providerKind != ProviderKind.BTF
                     || begin.kind() != directBtfKind
                     || begin.source().sourceOrdinal() != sources.size()))) throw bad();
@@ -348,8 +307,6 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
                 for (RawFactState state : rawSourceFacts.get(end.source())) state.partial = true;
                 checkRawSourceEnd(end.source());
             }
-            if (codeRange != null && end.state() == SourceState.READY
-                    && codeWords != codeRange.wordCount()) throw bad();
             sources.put(end.source(), end.state());
             counts.merge(end.state(), 1L, Long::sum);
             return;
@@ -396,26 +353,10 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     }
 
     boolean valid(AnalysisSummary summary) {
-        return codeRange == null && !failed && providerEnded && (!rawBtf || !sources.isEmpty())
+        return !failed && providerEnded && (!rawBtf || !sources.isEmpty())
                 && factsEnded.size() == (request == null ? 0 : request.queries().size())
                 && count == summary.emittedRecordCount() && counts.equals(summary.sourceCounts())
                 && summary.providers().equals(java.util.List.of(new ProviderSummary(
-                        providerKind, providerEnd.terminal(), providerEnd.reason())));
-    }
-
-    boolean valid(CodeScanSummary summary) {
-        if (codeRange == null || failed || !providerEnded || sources.size() != 1
-                || providerKind != ProviderKind.ARM64_DISASSEMBLY
-                || !summary.range().equals(codeRange)
-                || summary.emittedWords() != codeWords
-                || summary.recognizedWords() != recognizedWords
-                || summary.otherWords() != otherWords
-                || summary.undecodedWords() != undecodedWords
-                || summary.rawCoverageComplete() != (sources.get(new KernelRecord.SourceRef(0, 0))
-                        == SourceState.READY && codeWords == codeRange.wordCount())) return false;
-        AnalysisSummary analysis = summary.analysis();
-        return count == analysis.emittedRecordCount() && counts.equals(analysis.sourceCounts())
-                && analysis.providers().equals(java.util.List.of(new ProviderSummary(
                         providerKind, providerEnd.terminal(), providerEnd.reason())));
     }
 

@@ -9,32 +9,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
 import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
 import io.github.nickji2019.kernelsymbolextractor.api.RejectionStage;
-import io.github.nickji2019.kernelsymbolextractor.api.ScalarWidth;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.code.Aarch64Instruction;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentGrade;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentRegister;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentReport;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentSite;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentSiteState;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallArgumentTerminal;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallFunctionWindow;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeCallSymbolBinding;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeFunctionWindow;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeInput;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationId;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationReport;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemberRelationResult;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodePatterns;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRange;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRelationStatus;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRelationTerminal;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRules;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeScanSummary;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeSymbolBinding;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeWordRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.CandidateEvidence;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
@@ -71,7 +46,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.CoordinateMapping;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfCodeRegion;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfDataRegion;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfSymbolTable;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
@@ -99,259 +73,6 @@ import java.util.zip.GZIPOutputStream;
 
 public final class AndroidConsumerSmoke {
     private AndroidConsumerSmoke() {}
-
-    public static CodeMemberRelationQuery commQuery(long textImageOffset, long callerStart,
-            long callerEnd, long target) {
-        return commQuery(textImageOffset, callerStart, callerEnd, "strscpy_pad", target);
-    }
-
-    public static CodeMemberRelationQuery commQuery(long textImageOffset, long callerStart,
-            long callerEnd, String targetSymbol, long target) {
-        return new CodeMemberRelationQuery(UInt64.fromBits(textImageOffset),
-                Set.of(CodeMemberRelationId.COMM), List.of(new CodeSymbolBinding(
-                CodeMemberRelationId.COMM, "TARGET", targetSymbol, UInt64.fromBits(target),
-                SymbolAddressCoordinate.TEXT_RELATIVE, SymbolSource.CALLER_ASSERTION, true)),
-                List.of(new CodeFunctionWindow(CodeMemberRelationId.COMM,
-                "bpf_get_current_comm", UInt64.fromBits(callerStart), UInt64.fromBits(callerEnd),
-                SymbolAddressCoordinate.TEXT_RELATIVE)), "same prepared Image");
-    }
-
-    public static ExtractionOutcome<CombinedFactReport> analyzePrepared(
-            AnalysisRequest request, List<? extends KernelResource> resources,
-            List<? extends ProviderCall<?>> calls) {
-        return AndroidKernelExtractors.analyzer().analyzePrepared(request, resources, calls);
-    }
-
-    public static ExtractionOutcome<CombinedFactReport> analyzePreparedWithImageOffsets(
-            AnalysisRequest request, List<? extends KernelResource> resources,
-            java.util.Map<Arm64Image, UInt64> textImageOffsets,
-            List<? extends ProviderCall<?>> calls) {
-        return AndroidKernelExtractors.analyzer().analyzePrepared(request, resources, textImageOffsets, calls);
-    }
-
-    public static ExtractionOutcome<CodeCallArgumentReport> analyzeCodeCallArgument(
-            Arm64Image image, CodeCallArgumentQuery query) {
-        return AndroidKernelExtractors.analyzeCodeCallArgument(image, query);
-    }
-
-    public static ExtractionOutcome<CodeMemberRelationReport> analyzeCodeMemberRelations(
-            Arm64Image image, CodeMemberRelationQuery query) {
-        return AndroidKernelExtractors.analyzeCodeMemberRelations(image, query);
-    }
-
-    public static void verifyCodeCallArgumentFacadeIsLinked() {
-        ExtractionOutcome<CodeCallArgumentReport> outcome = analyzeCodeCallArgument(null, null);
-        if (!(outcome instanceof ExtractionOutcome.Rejected<CodeCallArgumentReport> rejected)
-                || rejected.stage() != RejectionStage.REQUEST_VALIDATION
-                || !"code_call_argument.null".equals(rejected.failure().detailCode().value()))
-            throw new IllegalStateException("Android call-argument facade is not linked: " + outcome);
-    }
-
-    public static void verifyCodeReportsSurviveResourceClose() {
-        byte[] bytes = resourceImage(256);
-        ByteBuffer words = ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        words.putInt(64, 0xd5384114).putInt(68, 0xf943c288).putInt(72, 0x911e0288)
-                .putInt(76, 0xc89ffd15).putInt(80, 0xd65f03c0)
-                .putInt(96, 0xd5384108).putInt(100, 0xf943c114).putInt(104, 0xd65f03c0)
-                .putInt(128, 0xd2824680).putInt(132, 0x94000003);
-        AtomicInteger closes = new AtomicInteger();
-        CodeMemberRelationReport memberReport;
-        CodeCallArgumentReport callReport;
-        Arm64Image image;
-        try (PreparedResources owner = prepareOne(
-                KernelSource.arm64Image(resourceSource(bytes, closes)))) {
-            image = (Arm64Image) owner.resources().get(0);
-            CodeMemberRelationQuery memberQuery = new CodeMemberRelationQuery(UInt64.fromBits(0),
-                    Set.of(CodeMemberRelationId.CRED), List.of(), List.of(
-                    new CodeFunctionWindow(CodeMemberRelationId.CRED, "commit_creds",
-                            UInt64.fromBits(64), UInt64.fromBits(84),
-                            SymbolAddressCoordinate.TEXT_RELATIVE),
-                    new CodeFunctionWindow(CodeMemberRelationId.CRED, "prepare_creds",
-                            UInt64.fromBits(96), UInt64.fromBits(108),
-                            SymbolAddressCoordinate.IMAGE_OFFSET)), null);
-            ExtractionOutcome<CodeMemberRelationReport> member = analyzeCodeMemberRelations(image, memberQuery);
-            if (!(member instanceof ExtractionOutcome.Completed<CodeMemberRelationReport> completed))
-                throw new IllegalStateException("CRED facade did not complete: " + member);
-            memberReport = completed.report();
-
-            CodeCallArgumentQuery callQuery = new CodeCallArgumentQuery(UInt64.fromBits(0), List.of(
-                    new CodeCallSymbolBinding("TEXT", "_text", UInt64.fromBits(0),
-                            SymbolAddressCoordinate.KERNEL_VIRTUAL, SymbolSource.CALLER_ASSERTION, true),
-                    new CodeCallSymbolBinding("CALLER", "caller", UInt64.fromBits(128),
-                            SymbolAddressCoordinate.TEXT_RELATIVE, SymbolSource.CALLER_ASSERTION, true),
-                    new CodeCallSymbolBinding("TARGET", "target", UInt64.fromBits(144),
-                            SymbolAddressCoordinate.TEXT_RELATIVE, SymbolSource.CALLER_ASSERTION, true)),
-                    List.of(new CodeCallFunctionWindow("caller", UInt64.fromBits(128),
-                            UInt64.fromBits(136), SymbolAddressCoordinate.TEXT_RELATIVE)),
-                    "same prepared Image", "caller", "target", CodeCallArgumentRegister.X0);
-            callReport = completedCallArgument(image, callQuery).report();
-        } catch (IOException failure) {
-            throw new IllegalStateException("Code report resource close failed", failure);
-        }
-        if (closes.get() != 1) throw new IllegalStateException("Code report source close count");
-
-        CodeMemberRelationResult relation = memberReport.relations().get(0);
-        if (memberReport.terminal() != CodeRelationTerminal.COMPLETE
-                || relation.status() != CodeRelationStatus.MATCH || !relation.usable()
-                || relation.candidates().size() != 1
-                || relation.candidates().get(0).byteOffset().toBits() != 0x780L
-                || relation.candidates().get(0).observations().size() != 3
-                || relation.candidates().get(0).observations().stream().anyMatch(observation ->
-                        observation.encodedWordsLe().isEmpty()))
-            throw new IllegalStateException("closed-owner CRED report mismatch: " + memberReport);
-        if (callReport.terminal() != CodeCallArgumentTerminal.PARTIAL || callReport.sites().size() != 1
-                || callReport.sites().get(0).callPc().toBits() != 132
-                || callReport.sites().get(0).targetPc().toBits() != 144
-                || callReport.sites().get(0).candidates().size() != 1
-                || callReport.sites().get(0).candidates().get(0).rawValue().toBits() != 0x1234
-                || callReport.sites().get(0).frontiers().stream().noneMatch(frontier ->
-                        frontier.reasonCode().equals("all_paths_unproved")))
-            throw new IllegalStateException("closed-owner call report mismatch: " + callReport);
-        boolean rejectedAfterClose = false;
-        try {
-            image.readFully(64, 4);
-        } catch (IllegalStateException expected) {
-            rejectedAfterClose = true;
-        } catch (IOException failure) {
-            throw new IllegalStateException("Code report post-close read type", failure);
-        }
-        if (!rejectedAfterClose) throw new IllegalStateException("Code report image remained readable");
-    }
-
-    public static void verifyMoveWideDecoderParity() {
-        int[] vectors = { 0x12800000, 0x129fffe4, 0x92a24681, 0xd2824681,
-                0xf2f579a1, 0xaa0103e0, 0x52c00001, 0x12c00001 };
-        byte[] imageBytes = resourceImage(128);
-        ByteBuffer imageView = ByteBuffer.wrap(imageBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        for (int index = 0; index < vectors.length; index++)
-            imageView.putInt(64 + index * 4, vectors[index]);
-
-        AtomicInteger scanCloses = new AtomicInteger();
-        java.util.ArrayList<KernelRecord.CodeWord> words = new java.util.ArrayList<>();
-        ExtractionOutcome<CodeScanSummary> scanned = AndroidKernelExtractors.scanCode(
-                new CodeInput.Arm64Image(resourceSource(imageBytes, scanCloses), UInt64.fromBits(0)),
-                new CodeRange(UInt64.fromBits(64), UInt64.fromBits(96)), record -> {
-                    if (record instanceof KernelRecord.CodeWord word) words.add(word);
-                });
-        if (!(scanned instanceof ExtractionOutcome.Completed<CodeScanSummary> completed))
-            throw new IllegalStateException("move-wide scan did not complete: " + scanned);
-        CodeScanSummary summary = completed.report();
-        if (summary.emittedWords() != 8 || summary.recognizedWords() != 6
-                || summary.otherWords() != 0 || summary.undecodedWords() != 2
-                || !summary.rawCoverageComplete() || words.size() != 8 || scanCloses.get() != 1)
-            throw new IllegalStateException("move-wide scan coverage mismatch: " + summary);
-        Aarch64Instruction.Mnemonic[] mnemonics = { Aarch64Instruction.Mnemonic.MOVN,
-                Aarch64Instruction.Mnemonic.MOVN, Aarch64Instruction.Mnemonic.MOVN,
-                Aarch64Instruction.Mnemonic.MOVZ, Aarch64Instruction.Mnemonic.MOVK,
-                Aarch64Instruction.Mnemonic.MOV };
-        int[] registers = { 0, 4, 1, 1, 1 };
-        int[] immediates = { 0, 0xffff, 0x1234, 0x1234, 0xabcd };
-        int[] shifts = { 0, 0, 16, 0, 48 };
-        Aarch64Instruction.Width[] widths = { Aarch64Instruction.Width.W32,
-                Aarch64Instruction.Width.W32, Aarch64Instruction.Width.X64,
-                Aarch64Instruction.Width.X64, Aarch64Instruction.Width.X64 };
-        for (int index = 0; index < words.size(); index++) {
-            CodeWordRecord record = words.get(index).record();
-            if (record.encodedWordLeBits() != vectors[index]
-                    || record.textRelativePc().toBits() != 64L + index * 4L
-                    || record.imageOffset().toBits() != 64L + index * 4L)
-                throw new IllegalStateException("move-wide scan coordinate mismatch at " + index);
-            if (index >= mnemonics.length) {
-                if (!(record.decode() instanceof CodeWordRecord.Decode.Undecoded))
-                    throw new IllegalStateException("reserved W32 lane was accepted at " + index);
-                continue;
-            }
-            if (!(record.decode() instanceof CodeWordRecord.Decode.Recognized recognized)
-                    || recognized.instruction().mnemonic() != mnemonics[index])
-                throw new IllegalStateException("move-wide classification mismatch at " + index);
-            if (index < 5) {
-                var operands = recognized.instruction().operands();
-                if (operands.size() != 2
-                        || !(operands.get(0) instanceof Aarch64Instruction.Register register)
-                        || register.number() != registers[index] || register.width() != widths[index]
-                        || !(operands.get(1) instanceof Aarch64Instruction.MoveWideImmediate immediate)
-                        || immediate.imm16() != immediates[index] || immediate.shift() != shifts[index])
-                    throw new IllegalStateException("move-wide typed operands mismatch at " + index);
-            } else {
-                var operands = recognized.instruction().operands();
-                if (operands.size() != 2
-                        || !(operands.get(0) instanceof Aarch64Instruction.Register destination)
-                        || destination.number() != 0 || destination.width() != Aarch64Instruction.Width.X64
-                        || !(operands.get(1) instanceof Aarch64Instruction.Register source)
-                        || source.number() != 1 || source.width() != Aarch64Instruction.Width.X64)
-                    throw new IllegalStateException("register MOV typed operands mismatch");
-            }
-        }
-
-        byte[] queryBytes = resourceImage(128);
-        ByteBuffer.wrap(queryBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                .putInt(64, 0x12800000).putInt(68, 0x94000003);
-        AtomicInteger queryCloses = new AtomicInteger();
-        ArtifactSource querySource = resourceSource(queryBytes, queryCloses);
-        Arm64Image image = null;
-        try (PreparedResources owner = prepareOne(
-                KernelSource.arm64Image(querySource))) {
-            image = (Arm64Image) owner.resources().get(0);
-            if (image.origin().root() != querySource)
-                throw new IllegalStateException("move-wide query source identity mismatch");
-            CodeCallArgumentReport noCall = completedCallArgument(image, callQuery(68)).report();
-            if (noCall.terminal() != CodeCallArgumentTerminal.COMPLETE
-                    || !noCall.sites().isEmpty() || !noCall.diagnostics().isEmpty())
-                throw new IllegalStateException("MOVN-only window was not complete: " + noCall);
-
-            CodeCallArgumentReport withCall = completedCallArgument(image, callQuery(72)).report();
-            if (withCall.terminal() != CodeCallArgumentTerminal.PARTIAL || withCall.sites().size() != 1)
-                throw new IllegalStateException("MOVN call window terminal mismatch: " + withCall);
-            CodeCallArgumentSite site = withCall.sites().get(0);
-            if (site.callPc().toBits() != 68 || site.targetPc().toBits() != 80
-                    || site.argumentRegister() != CodeCallArgumentRegister.X0
-                    || site.state() != CodeCallArgumentSiteState.UNRESOLVED
-                    || site.candidates().size() != 1
-                    || site.candidates().get(0).rawValue().toBits() != 0x00000000ffffffffL
-                    || site.candidates().get(0).grade() != CodeCallArgumentGrade.SITE_LOCAL_CONSTANT
-                    || site.frontiers().stream().noneMatch(frontier ->
-                            frontier.reasonCode().equals("all_paths_unproved")))
-                throw new IllegalStateException("MOVN call candidate mismatch: " + site);
-        } catch (IOException failure) {
-            throw new IllegalStateException("move-wide query owner close failed", failure);
-        }
-        if (queryCloses.get() != 1) throw new IllegalStateException("move-wide query close count");
-        boolean rejectedAfterClose = false;
-        try {
-            image.readFully(64, 4);
-        } catch (IllegalStateException expected) {
-            rejectedAfterClose = true;
-        } catch (IOException failure) {
-            throw new IllegalStateException("move-wide post-close read type", failure);
-        }
-        if (!rejectedAfterClose) throw new IllegalStateException("move-wide image remained readable after close");
-    }
-
-    private static ExtractionOutcome.Completed<CodeCallArgumentReport> completedCallArgument(
-            Arm64Image image, CodeCallArgumentQuery query) {
-        ExtractionOutcome<CodeCallArgumentReport> outcome = analyzeCodeCallArgument(image, query);
-        if (!(outcome instanceof ExtractionOutcome.Completed<CodeCallArgumentReport> completed))
-            throw new IllegalStateException("call-argument analysis did not complete: " + outcome);
-        return completed;
-    }
-
-    private static CodeCallArgumentQuery callQuery(long callerEnd) {
-        return new CodeCallArgumentQuery(UInt64.fromBits(0), List.of(
-                new CodeCallSymbolBinding("TEXT", "_text", UInt64.fromBits(0),
-                        SymbolAddressCoordinate.KERNEL_VIRTUAL, SymbolSource.CALLER_ASSERTION, true),
-                new CodeCallSymbolBinding("CALLER", "caller", UInt64.fromBits(64),
-                        SymbolAddressCoordinate.TEXT_RELATIVE, SymbolSource.CALLER_ASSERTION, true),
-                new CodeCallSymbolBinding("TARGET", "target", UInt64.fromBits(80),
-                        SymbolAddressCoordinate.TEXT_RELATIVE, SymbolSource.CALLER_ASSERTION, true)),
-                List.of(new CodeCallFunctionWindow("caller", UInt64.fromBits(64),
-                        UInt64.fromBits(callerEnd), SymbolAddressCoordinate.TEXT_RELATIVE)),
-                "same prepared Image", "caller", "target", CodeCallArgumentRegister.X0);
-    }
-
-    public static ExtractionOutcome<ProviderFactReport> extractPreparedStaticData(
-            AnalysisRequest request, Arm64Image image, FactReport dependencies, UInt64 textImageOffset) {
-        return KernelExtractors.extractStaticData(request, image, dependencies, textImageOffset);
-    }
 
     public static void verifyPreparedStaticDataFacade() {
         ExtractionOutcome<ProviderFactReport> outcome = extractPreparedStaticData(null, null, null, null);
@@ -667,24 +388,21 @@ public final class AndroidConsumerSmoke {
             if (!owner.attempts().stream().skip(1).map(ResourceAttempt::childIndex)
                     .collect(Collectors.toList())
                     .equals(List.of(2, 3, 5, 6))) throw new IllegalStateException("ELF attempt order");
-            ElfSymbolTable symbols = null; ElfCodeRegion code = null; ElfDataRegion data = null; BtfTable btf = null;
+            ElfSymbolTable symbols = null; ElfDataRegion data = null; BtfTable btf = null;
             for (KernelResource resource : owner.resources()) {
                 if (resource instanceof ElfSymbolTable value) symbols = value;
-                else if (resource instanceof ElfCodeRegion value) code = value;
                 else if (resource instanceof ElfDataRegion value) data = value;
                 else if (resource instanceof BtfTable value) btf = value;
             }
-            if (symbols == null || code == null || data == null || btf == null)
+            if (symbols == null || data == null || btf == null)
                 throw new IllegalStateException("ELF public view types");
             if (symbols.sectionIndex() != 3 || symbols.elfMachine() != 183
                     || symbols.addressSpace() != AddressSpace.STATIC_VIRTUAL
-                    || code.sectionIndex() != 5 || data.sectionIndex() != 6 || btf.sectionIndex().orElse(-1) != 2)
+                    || data.sectionIndex() != 6 || btf.sectionIndex().orElse(-1) != 2)
                 throw new IllegalStateException("ELF section metadata");
             verifyElfCoordinates(btf, source, 556, 25, DetectedFormat.RAW_BTF,
                     ArtifactConversionOperation.ELF_BTF_SECTION);
             verifyElfCoordinates(symbols, source, 581, 24, DetectedFormat.ELF_SYMBOL_TABLE,
-                    ArtifactConversionOperation.ELF_SECTION_SLICE);
-            verifyElfCoordinates(code, source, 606, 16, DetectedFormat.ELF_CODE_REGION,
                     ArtifactConversionOperation.ELF_SECTION_SLICE);
             verifyElfCoordinates(data, source, 622, 16, DetectedFormat.ELF_DATA_REGION,
                     ArtifactConversionOperation.ELF_SECTION_SLICE);
@@ -692,10 +410,6 @@ public final class AndroidConsumerSmoke {
             requireBytes(new byte[] { 0, 0, 0, 0 }, bytes(btf.readFully(21, 4)), "ELF BTF end boundary");
             requireBytes(new byte[] { 0, 0, 0, 0 }, bytes(symbols.readFully(0, 4)), "ELF symbol sentinel");
             requireBytes(new byte[] { 0, 0, 0, 0 }, bytes(symbols.readFully(20, 4)), "ELF symbol end boundary");
-            requireBytes(new byte[] { 0x7f, 0x7e, 0x7d, 0x7c }, bytes(code.readFully(0, 4)), "ELF code prefix");
-            requireBytes(new byte[] { 0x7b, 0x7a, 0x79, 0x78, 0x77, 0x76, 0x75, 0x74 },
-                    bytes(code.readFully(4, 8)), "ELF overlapping code window");
-            requireBytes(new byte[] { 0x70 }, bytes(code.readFully(15, 1)), "ELF code end boundary");
             requireBytes(new byte[] { 16, 17, 18, 19 }, bytes(data.readFully(0, 4)), "ELF data prefix");
             requireBytes(new byte[] { 28, 29, 30, 31 }, bytes(data.readFully(12, 4)), "ELF data random window");
             requireBytes(new byte[] { 31 }, bytes(data.readFully(15, 1)), "ELF data end boundary");
@@ -780,16 +494,12 @@ public final class AndroidConsumerSmoke {
         var single = KernelExtractors.extract(directSource, directQuery);
         var multiple = KernelExtractors.extract(List.of(directSource,
                 KernelSource.rawBtf(resourceSource(table, directCloses), BtfTarget.AARCH64_LE)), directQuery);
-        var callerRule = CodeRules.memberOffset("example", "length", CodePatterns.returnedLoad(
-                "example_length", CodePatterns.argument(0), ScalarWidth.U32));
-        var configured = KernelExtractors.withCodeRules(CodeRules.builtin(), callerRule)
-                .extract(directSource, directQuery);
-        for (var materialized : List.of(single, multiple, configured)) {
+        for (var materialized : List.of(single, multiple)) {
             var directResult = materialized.result(directQuery);
             if (!directResult.usable() || directResult.candidates().get(0).value().value().toBits() != 4)
                 throw new IllegalStateException("direct extraction example failed: " + directResult);
         }
-        if (directCloses.get() != 4) throw new IllegalStateException("direct calls leaked a source lease");
+        if (directCloses.get() != 3) throw new IllegalStateException("direct calls leaked a source lease");
 
         var closes = new AtomicInteger();
         CombinedFactReport typed;

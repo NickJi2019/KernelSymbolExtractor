@@ -309,8 +309,6 @@ public final class PreparedResourcesAccess {
             if (!(support instanceof CallBorrow.ElfSupport frozen))
                 throw new IllegalArgumentException("missing ELF companion metadata");
             elfSupport = frozen;
-        } else if (resource instanceof ElfCodeRegion code) {
-            owner = code.owner(); sourceOffset = code.sourceOffset();
         } else if (resource instanceof ElfDataRegion data) {
             owner = data.owner(); sourceOffset = data.sourceOffset();
         } else if (resource instanceof FdtBlob blob) {
@@ -408,13 +406,6 @@ public final class PreparedResourcesAccess {
         if (!(support instanceof CallBorrow.ElfSupport frozen))
             throw new IllegalArgumentException("missing ELF companion metadata");
         return frozen.parserMetadata();
-    }
-    @InternalEngineApi
-    public static ElfCodeRegion addElfCodeRegion(PreparedResources owner, ResourceOrigin origin,
-            long size, int sectionIndex, String sectionName, int machine, Endianness endianness,
-            UInt64 address, long sourceOffset) {
-        return owner.addElfCodeRegion(origin, size, sectionIndex, sectionName, machine,
-                endianness, address, sourceOffset);
     }
     @InternalEngineApi
     public static ElfDataRegion addElfDataRegion(PreparedResources owner, ResourceOrigin origin,
