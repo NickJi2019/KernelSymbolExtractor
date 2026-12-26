@@ -70,10 +70,11 @@ in your user-level Gradle configuration.
 
 ## GitHub Release
 
-The same workflow runs two jobs in order.
+One `publish` job on `ubuntu-24.04` runs the release steps in order:
 
-1. `publish` builds both CLI ZIPs with standard `:cli:distZip :cli-android:distZip` tasks before submitting signed libraries to the two Maven registries. It selects the versioned JAR/AAR directly from each module's `build/nmcp/m2` and the CLI ZIPs from `build/distributions`, saving all four in the same run's `release-assets`.
-2. `release` downloads those `release-assets` and uses [softprops/action-gh-release](https://github.com/softprops/action-gh-release) to attach the following four files to `v<version>`. The release body lists the two Maven coordinates, CLI runtime requirements and documentation links. Only this job has repository contents write permission.
+1. Build both CLI ZIPs with standard `:cli:distZip :cli-android:distZip` tasks.
+2. Gradle signing/nmcp/maven-publish uploads the two signed libraries to Central and GitHub Packages.
+3. [softprops/action-gh-release](https://github.com/softprops/action-gh-release) attaches the four files directly from the same workspace to `v<version>`, without cross-job artifact transfer. The publish job has both packages:write and contents:write; publishing credentials are injected only into the Maven upload step. PR/main builds also run on Ubuntu.
 
 | Attachment | Purpose | Maven publication |
 |---|---|---|
@@ -88,9 +89,7 @@ GitHub creates a missing tag at the build commit and leaves existing tags in
 place. On a rerun, softprops can publish a draft, update release notes and
 add missing assets. It leaves attachments with matching names untouched.
 
-If `publish` succeeded and `release` failed, resolve the issue and **rerun only
-the `release` job** in the original run to avoid repeating the Maven upload.
-GitHub Release assets may be available before Central finishes publishing.
+If Maven uploads succeeded but the Release step failed, inspect both Maven registries first. Add missing attachments on the GitHub Release page instead of rerunning the entire publish job and resubmitting the same version. GitHub Release assets may be available before Central finishes publishing.
 
 ## Troubleshooting
 

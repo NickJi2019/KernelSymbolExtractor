@@ -12,13 +12,11 @@ permissions:
 jobs:
   publish:
     if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
-      contents: read
+      contents: write
       packages: write
-    outputs:
-      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
@@ -58,56 +56,29 @@ jobs:
           publishAggregationToCentralPortal
           publishAllPublicationsToGitHubPackagesRepository
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-assets
-          path: |
-            engine/build/nmcp/m2/**/kernel-symbol-extractor-${{ steps.version.outputs.version }}.jar
-            android/build/nmcp/m2/**/kernel-symbol-extractor-android-${{ steps.version.outputs.version }}.aar
-            cli/build/distributions/kse-${{ steps.version.outputs.version }}.zip
-            cli-android/build/distributions/kse-android-${{ steps.version.outputs.version }}.zip
-          if-no-files-found: error
-
-  release:
-    needs: publish
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    env:
-      VERSION: ${{ needs.publish.outputs.version }}
-      JAR: kernel-symbol-extractor-${{ needs.publish.outputs.version }}.jar
-      AAR: kernel-symbol-extractor-android-${{ needs.publish.outputs.version }}.aar
-      JVM_CLI: kse-${{ needs.publish.outputs.version }}.zip
-      ANDROID_CLI: kse-android-${{ needs.publish.outputs.version }}.zip
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: release-assets
-          path: release
-
       - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
-          tag_name: v${{ env.VERSION }}
+          tag_name: v${{ steps.version.outputs.version }}
           target_commitish: ${{ github.sha }}
-          name: Kernel Symbol Extractor ${{ env.VERSION }}
-          prerelease: ${{ contains(env.VERSION, '-') }}
+          name: Kernel Symbol Extractor ${{ steps.version.outputs.version }}
+          prerelease: ${{ contains(steps.version.outputs.version, '-') }}
           generate_release_notes: true
           overwrite_files: false
           fail_on_unmatched_files: true
           files: |
-            release/**/${{ env.JAR }}
-            release/**/${{ env.AAR }}
-            release/**/${{ env.JVM_CLI }}
-            release/**/${{ env.ANDROID_CLI }}
+            engine/build/nmcp/m2/**/kernel-symbol-extractor-${{ steps.version.outputs.version }}.jar
+            android/build/nmcp/m2/**/kernel-symbol-extractor-android-${{ steps.version.outputs.version }}.aar
+            cli/build/distributions/kse-${{ steps.version.outputs.version }}.zip
+            cli-android/build/distributions/kse-android-${{ steps.version.outputs.version }}.zip
           body: |
             ## Maven Central
 
-            - JVM · [`io.github.nickji2019:kernel-symbol-extractor:${{ env.VERSION }}`](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/${{ env.VERSION }}/)
-            - Android · [`io.github.nickji2019:kernel-symbol-extractor-android:${{ env.VERSION }}`](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor-android/${{ env.VERSION }}/)
+            - JVM · [`io.github.nickji2019:kernel-symbol-extractor:${{ steps.version.outputs.version }}`](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/${{ steps.version.outputs.version }}/)
+            - Android · [`io.github.nickji2019:kernel-symbol-extractor-android:${{ steps.version.outputs.version }}`](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor-android/${{ steps.version.outputs.version }}/)
 
             ## CLI downloads
 
-            - JVM CLI (Java 17+) · `kse-${{ env.VERSION }}.zip`
-            - Android shell CLI (API 31+) · `kse-android-${{ env.VERSION }}.zip`
+            - JVM CLI (Java 17+) · `kse-${{ steps.version.outputs.version }}.zip`
+            - Android shell CLI (API 31+) · `kse-android-${{ steps.version.outputs.version }}.zip`
 
             [Documentation](${{ github.server_url }}/${{ github.repository }}/blob/main/docs/README.md) · [简体中文](${{ github.server_url }}/${{ github.repository }}/blob/main/docs/README_ZH.md) · [Maven workflow](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})

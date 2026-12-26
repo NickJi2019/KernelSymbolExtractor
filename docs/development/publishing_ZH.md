@@ -46,10 +46,11 @@
 
 ## GitHub Release
 
-同一个工作流依次运行两个任务。
+发布流程在 `ubuntu-24.04` 上的单个 `publish` job 内顺序完成：
 
-1. `publish` 通过标准 `:cli:distZip :cli-android:distZip` 构建两个 CLI ZIP，再将签名库提交到两个 Maven 仓库。当前版本的 JAR／AAR 直接从各模块 `build/nmcp/m2` 选取，CLI ZIP 直接从各模块 `build/distributions` 选取，一起保存为同次运行的 `release-assets`。
-2. `release` 下载同次运行的 `release-assets`，通过 [softprops/action-gh-release](https://github.com/softprops/action-gh-release) 将下表四个附件发布到 `v<version>`。发布说明列出两个 Maven 坐标、两种 CLI 的运行要求和文档链接。只有该 job 有仓库内容写权限。
+1. 用标准 `:cli:distZip :cli-android:distZip` 构建两个 CLI ZIP。
+2. Gradle signing／nmcp／maven-publish 将两个签名库上传到 Central 和 GitHub Packages。
+3. [softprops/action-gh-release](https://github.com/softprops/action-gh-release) 直接读取同一 workspace 的四个文件并附加到 `v<version>`，不做跨 job 产物上传下载。publish job 同时拥有 packages:write 和 contents:write；发布凭据仅注入 Maven 上传步骤。PR／main 普通构建同样使用 Ubuntu。
 
 | 附件 | 用途 | Maven 发布 |
 |---|---|---|
@@ -62,7 +63,7 @@ CLI 模块没有 `maven-publish` 或 Maven publication，只作为 Release 附�
 
 缺少标签时，GitHub 为本次构建的提交创建标签。已有标签的指向保持不变。重跑时，softprops 可以发布草稿、更新发布说明和补齐缺失的附件，已有同名附件不会被覆盖。
 
-如果 `publish` 已成功，只有 `release` 失败，处理问题后请在原运行中**单独重跑 `release`**，避免重复上传到 Maven。GitHub Release 附件可能先于 Central 开放下载。
+若 Maven 上传已成功而 Release 步骤失败，先检查两个 Maven 仓库的实际状态；在 GitHub Release 页面补齐缺失附件，不直接重跑整个发布 job，以免重复上传同版本。GitHub Release 附件可能先于 Central 开放下载。
 
 ## 故障排查
 

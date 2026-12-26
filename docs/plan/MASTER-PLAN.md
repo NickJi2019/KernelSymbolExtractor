@@ -19,6 +19,14 @@
 
 整理纠正 T2-VENDOR-01：用户删除SLEIGH相关和engine／android／cli构建脚本，要求先思考直接引入源码，取代T1继续构建／文档收尾入口。保留已暂存删除和其它改动，停止后续consumer任务；删除前T1组合构建已退出0，不代表删除后的工作树可构建。当前仅评估固定Java runtime源码纳入KSE内部源目录、源码层消除宿主依赖、标准Java17编译及固定SLA资源；尚未批准或实施导入。官方独立库[提议3652](https://github.com/NationalSecurityAgency/ghidra/issues/3652)仍为Future，[SoftwareModeling构建](https://github.com/NationalSecurityAgency/ghidra/blob/master/Ghidra/Framework/SoftwareModeling/build.gradle)带Project／Graph依赖。已有固定源码清单186文件、37614行，是调查起点而非独立编译闭包。缓存官方AARCH64.sla为495266 bytes／SHA256 `7d48076e27f5cd81d24be3dbbf21ea2e5cc3b84f9559e03e6446908d19f804c5`，不同于旧已验证资源495279 bytes／`4413de530fd253a480416a1e10a7b503dcc868fbfdff6a7a6f42035d306486df`；不得静默互换或移用旧语义PASS。
 
+## T11 · 单 job Ubuntu 发布（已实施）
+
+T11-CORRECTION-01：用户指出双发布 job 和 macOS runner 的排队成本，立即修正；原 macOS 为早期 native 构建遗留，Java SLEIGH 正式路径已无 host native 构建要求。build／publish 均改 ubuntu-24.04，发布只保留一个 job，顺序完成 CLI ZIP、两库签名上传、四个 GitHub Release 附件。删除 upload/download-artifact 中转、跨 job outputs／needs 和单独 release job；同一 workspace 原路径直接交给已有 softprops action，保留准确版本和同名不覆盖。Maven Central／GitHub Packages 是两个实际仓库目的地，保留各自上传任务，不是两次发布到同一仓库。
+
+沿用现有 Gradle／AGP／Java21 打包，不增加 runner 矩阵、任务、测试或验证流程。合并后的 publish job 具有 contents:write 和 packages:write；Secrets 仍只注入 Maven 上传步骤。双语说明删除独立重跑 release job 的旧指引。按既有 main 修正授权提交推送，不建标签、不触发实际发布。
+
+T11-RESULT-01：build 与 publish runner 均为 ubuntu-24.04，发布 workflow 仅一个 job；附件直接使用同 workspace 的 JAR／AAR／两个 CLI ZIP，已移除 artifact 中转及跨 job 变量。双语操作说明同步。仅做 YAML 解析及 diff 静态核对，不运行 Gradle、测试或远端发布。本次为前述已授权 main 交付的 CI 配置修正，随提交推送；当前新配置的 Ubuntu 远端执行结果尚未取得。
+
 ## T10 · 去掉 CI 的重复验证（已实施）
 
 T10-CORRECTION-01：用户指出推送后 CI 仍有大量 verify／test，立即修正实际 workflow 入口。此前只删 Gradle 自定义门，保留了 CI 的测试／consumer 前置步骤，未完整贯彻简化要求。发布 workflow 删除 engine／SLEIGH／Android／CLI test/check、本地 Consumer 仓库发布和两个独立 consumer 步骤；PR／main CI 改为普通四类产物构建，不再执行测试或上传测试报告。不新增替代验证门，不触发发布。
