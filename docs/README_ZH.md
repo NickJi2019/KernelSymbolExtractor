@@ -3,7 +3,7 @@
 [English](README.md) · **简体中文**
 
 KSE 从应用提供的数据中读取内核元数据。可以先查一个符号，再用相同的方式指定来源、提交查询、读取报告，
-了解 BTF 类型、初始化对象、设备树和物理布局。本套文档对应 Maven Central 上的 [0.1.0 版](release-notes/0.1.0_ZH.md)。
+了解 BTF 类型、初始化对象、设备树和物理布局。本套文档对应 [0.1.0 版](release-notes/0.1.0_ZH.md)，可从 Maven Central 或 [GitHub Packages](guides/installation_ZH.md#github-packages) 安装。
 
 ## 快速入门
 

@@ -5,7 +5,8 @@
 KSE answers questions about kernel metadata supplied by your application.
 Start with one symbol lookup, then reuse the same source/query/report model
 for BTF types, initialized data, device trees and physical layout.
-These pages cover [version 0.1.0](release-notes/0.1.0.md) on Maven Central.
+These pages cover [version 0.1.0](release-notes/0.1.0.md), available from
+Maven Central and [GitHub Packages](guides/installation.md#github-packages).
 
 ## Get started
 
