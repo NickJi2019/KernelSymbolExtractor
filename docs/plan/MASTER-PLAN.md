@@ -41,14 +41,15 @@ flowchart TD
 按用户要求，在 [Publish Maven Central](../../.github/workflows/publish-maven-central.yml) 中使用两个 job。Maven 触发条件、坐标、签名、上传任务和权限保持不变。
 
 - 按 GitHub Actions 的[同次运行制品传递](https://docs.github.com/en/actions/how-tos/writing-workflows/choosing-what-your-workflow-does/storing-and-sharing-data-from-a-workflow)和[单独重跑 job](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)机制，`publish` 输出版本号、保存 JAR 和 AAR，`release` 通过 `needs` 取得版本和成功状态，下载本次制品。取消跨工作流触发、运行编号输入和运行身份查询。
-- 仅 `release` 获得仓库内容写权限。它直接将同次运行的 JAR 和 AAR 附到 GitHub Release，并在本地计算 SHA-256。按用户要求取消 Central 的 POM 查询、SHA-1 比对和重试，GitHub Release 可能先于 Central 公开下载。保留标签与提交核对，保留完整 Release，拒绝冲突标签、草稿和不完整附件。GitHub 发布失败时只重跑 `release`。本地验证不上传，完整链路待下次正式发布验证。
+- 仅 `release` 获得仓库内容写权限。按用户要求采用 [softprops/action-gh-release v3.1.1](https://github.com/softprops/action-gh-release/blob/v3.1.1/action.yml)，固定提交。由 Action 创建缺失标签、生成变更说明并上传本次构建的两个指定文件。正文保留 Maven 坐标、中英文文档和运行链接，取消手写摘要。缺文件失败，同名附件不覆盖。无需等待 Central 同步。
+- [GitHub 已有标签会忽略目标提交](https://docs.github.com/en/rest/releases/releases#create-a-release)，Action 还会复用草稿和改写已有正文。因此仅保留发布前核对，拒绝冲突标签、草稿和不完整 Release，已完整发布时跳过。GitHub 发布失败时只重跑 `release`。本地验证不上传，完整链路待下次正式发布验证。
 
 ```mermaid
 flowchart TD
     Publish[publish · 提交到 Maven Central] --> Artifacts[输出版本并保存 JAR 和 AAR]
     Artifacts --> Release[release · 下载本次制品]
     Release --> Tag[核对版本标签与已有 Release]
-    Tag --> Attach[发布 GitHub Release 和附件]
+    Tag --> Attach[softprops · 发布说明和两个附件]
 ```
 
 0.1.0 的运行没有保存制品。一次性补发只允许已核实的运行 `51882538745`、提交 `46de83f2b3cc0cddb9737cc138fa42de0d06f13d`、版本 `0.1.0` 和已记录的两个 Central 文件摘要，已通过[独立补发任务](https://github.com/NickJi2019/KernelSymbolExtractor/actions/runs/51887970989)创建 [v0.1.0](https://github.com/NickJi2019/KernelSymbolExtractor/releases/tag/v0.1.0)。公开下载的两个附件均与版本说明中的 SHA-256 一致，补发特例已删除。补标触发的旧上传任务已在 SDK 准备阶段取消，未执行 Maven 上传。

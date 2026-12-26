@@ -27,9 +27,10 @@
 同一个工作流依次运行两个任务。
 
 1. `publish` 向 Central 提交签名制品，输出版本号，并将本次构建的核心库 JAR 和 Android AAR 保存为 `release-assets`。
-2. `release` 从同次运行下载 `release-assets`，直接把 JAR 和 AAR 附到 `v<version>` 对应的 GitHub Release，并在本地计算两个文件的 SHA-256，写入发布说明。只有这个任务有仓库内容写权限。缺少标签时，它会为本次提交创建标签。
+2. `release` 从同次运行下载 `release-assets`，使用 [softprops/action-gh-release](https://github.com/softprops/action-gh-release) 将 JAR 和 AAR 发布到 `v<version>`。发布说明包含两个 Maven 坐标、中英文文档链接和 GitHub 自动生成的变更记录。只有这个任务有仓库内容写权限。
 
-GitHub Release 可能在 Maven Central 完成发布前就已上线。如果 `publish` 已成功，只有 `release` 失败，请在原运行中**单独重跑 `release`**。遇到标签指向冲突、草稿或附件缺失时，请先人工核对。不要重跑整个工作流，以免重复上传同一版本。
+缺少标签时，任务为本次构建的提交创建标签。已有完整 Release 时跳过发布。遇到标签指向冲突、已有草稿或附件缺失时，任务停止。
+如果 `publish` 已成功，只有 `release` 失败，处理问题后请在原运行中**单独重跑 `release`**，避免重复上传到 Maven。GitHub Release 附件可能先于 Central 开放下载。
 
 ## 故障排查
 

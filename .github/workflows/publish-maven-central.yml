@@ -92,60 +92,53 @@ jobs:
   release:
     needs: publish
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.publish.outputs.version }}
+      JAR: kernel-symbol-extractor-${{ needs.publish.outputs.version }}.jar
+      AAR: kernel-symbol-extractor-android-${{ needs.publish.outputs.version }}.aar
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: release-assets
           path: release
 
-      - name: Publish GitHub Release
-        working-directory: release
+      - name: Check existing tag and release
+        id: check
         shell: bash
         env:
-          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.publish.outputs.version }}
         run: |
-          tag="v$VERSION"
-          jar="kernel-symbol-extractor-$VERSION.jar"
-          aar="kernel-symbol-extractor-android-$VERSION.aar"
-          [[ -s "$jar" && -s "$aar" && ! -L "$jar" && ! -L "$aar" ]] || { echo "::error::Missing release files"; exit 1; }
+          ref="refs/tags/v$VERSION"
+          sha=$(git ls-remote --sort=refname "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$ref" "$ref^{}" | tail -1 | cut -f1)
+          [[ -z "$sha" || "$sha" == "$GITHUB_SHA" ]] || { echo "::error::$ref points to another commit"; exit 1; }
 
-          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag")
-          if jq -e --arg ref "refs/tags/$tag" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
-            echo "Using existing tag $tag"
-          else
-            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
-          fi
-          if [[ "$(gh api "repos/$GH_REPO/commits/refs/tags/$tag" --jq .sha)" != "$GITHUB_SHA" ]]; then
-            echo "::error::$tag points to a different commit"
-            exit 1
-          fi
-          if existing=$(gh release view "$tag" --json isDraft,assets 2>/dev/null); then
-            jq -e --arg jar "$jar" --arg aar "$aar" '
-              .isDraft == false and ([.assets[].name] | contains([$jar, $aar]))
-            ' <<< "$existing" >/dev/null || { echo "::error::Check the draft or incomplete release"; exit 1; }
-            echo "Release $tag already exists"
-            exit 0
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -c --arg tag "v$VERSION" '.[] | select(.tag_name == $tag)')
+          if [[ -n "$existing" ]]; then
+            jq -es 'all(.[]; .draft == false and ([env.JAR, env.AAR] - [.assets[].name] == []))' <<< "$existing" >/dev/null ||
+              { echo "::error::Check the draft or incomplete release"; exit 1; }
+            echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
-          central=https://repo.maven.apache.org/maven2/io/github/nickji2019
-          cat > notes.md <<EOF
-          ## Maven Central
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
+        if: steps.check.outputs.skip != 'true'
+        with:
+          tag_name: v${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: Kernel Symbol Extractor ${{ env.VERSION }}
+          prerelease: ${{ contains(env.VERSION, '-') }}
+          generate_release_notes: true
+          overwrite_files: false
+          fail_on_unmatched_files: true
+          files: |
+            release/${{ env.JAR }}
+            release/${{ env.AAR }}
+          body: |
+            ## Maven Central
 
-          - JVM · [\`io.github.nickji2019:kernel-symbol-extractor:$VERSION\`]($central/kernel-symbol-extractor/$VERSION/)
-          - Android · [\`io.github.nickji2019:kernel-symbol-extractor-android:$VERSION\`]($central/kernel-symbol-extractor-android/$VERSION/)
+            - JVM · [`io.github.nickji2019:kernel-symbol-extractor:${{ env.VERSION }}`](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/${{ env.VERSION }}/)
+            - Android · [`io.github.nickji2019:kernel-symbol-extractor-android:${{ env.VERSION }}`](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor-android/${{ env.VERSION }}/)
 
-          [Documentation](https://github.com/$GH_REPO/blob/main/docs/README.md) · [简体中文](https://github.com/$GH_REPO/blob/main/docs/README_ZH.md) · [Maven workflow](https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID)
-
-          ## SHA-256
-
-          EOF
-          sha256sum "$jar" "$aar" | sed 's/^/    /' >> notes.md
-          flags=()
-          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$tag" --verify-tag --title "Kernel Symbol Extractor $VERSION" \
-            --notes-file notes.md "${flags[@]}" "$jar" "$aar"
+            [Documentation](${{ github.server_url }}/${{ github.repository }}/blob/main/docs/README.md) · [简体中文](${{ github.server_url }}/${{ github.repository }}/blob/main/docs/README_ZH.md) · [Maven workflow](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
