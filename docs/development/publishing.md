@@ -5,7 +5,7 @@
 The `Publish Maven Central` GitHub Actions workflow can be run manually from
 `main` or by pushing a `v<version>` tag that matches `VERSION_NAME` in
 `gradle.properties`. GradleUp nmcp aggregates the signed engine and Android
-publications into one Central Portal deployment and submits it for automatic publication. A successful workflow can end at
+publications into one Central Portal deployment and submits it for automatic publication. The `publish` job can finish at
 `PUBLISHING`; confirm `PUBLISHED` in the Portal and check public downloads
 before announcing availability.
 
@@ -42,18 +42,19 @@ Its SDK package name is `platforms;android-37.0` (not `platforms;android-37`).
 
 ## GitHub Release
 
-After nmcp succeeds, the Maven job saves the engine JAR, Android AAR and
-version in the `release-assets` Actions artifact. [GitHub Release](../../.github/workflows/github-release.yml)
-runs separately after a successful Maven workflow. It downloads those files
-from that run and checks Central's POMs and published checksums before
-attaching the original binaries to `v<version>` at the Maven run's commit.
-The repository token creates missing tags without starting another Maven run.
-A conflicting tag, draft or incomplete release requires manual inspection.
+The same workflow runs two jobs in order.
 
-If Central is still distributing files after the bounded retries, rerun only
-**GitHub Release**. You can also dispatch it from `main` with the successful
-Maven run's numeric `run_id` while its artifact is retained. Do not rerun
-the Maven upload for an already published version.
+1. `publish` submits the signed artifacts to Central, outputs the version and
+   saves the engine JAR and Android AAR from this build as `release-assets`.
+2. `release` downloads both files, checks Central's POMs and published checksums,
+   then attaches the original files to the GitHub Release for `v<version>`.
+   Only this job can write repository contents. It creates a missing tag at
+   the commit used for this run.
+
+If `publish` succeeded and `release` failed, **rerun only the `release` job**
+in the original run. Wait for public downloads if Central is still distributing
+the files. Inspect conflicting tags, drafts or incomplete releases first.
+Rerunning the entire workflow would repeat the Maven upload.
 
 ## Troubleshooting
 

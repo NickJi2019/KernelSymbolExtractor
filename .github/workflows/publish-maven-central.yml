@@ -13,6 +13,8 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      version: ${{ steps.release.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
@@ -36,8 +38,8 @@ jobs:
         run: |
           set -euo pipefail
           version="$(sed -n 's/^VERSION_NAME=//p' gradle.properties)"
-          if [[ -z "$version" ]]; then
-            echo "VERSION_NAME is missing from gradle.properties" >&2
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]; then
+            echo "Missing or invalid VERSION_NAME in gradle.properties" >&2
             exit 1
           fi
 
@@ -78,7 +80,6 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           mkdir release
-          printf '%s\n' "$VERSION" > release/version.txt
           cp "engine/build/libs/engine-$VERSION.jar" "release/kernel-symbol-extractor-$VERSION.jar"
           cp android/build/outputs/aar/android-release.aar "release/kernel-symbol-extractor-android-$VERSION.aar"
 
@@ -87,3 +88,74 @@ jobs:
           name: release-assets
           path: release/
           if-no-files-found: error
+
+  release:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: release
+
+      - name: Publish GitHub Release
+        working-directory: release
+        shell: bash
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          jar="kernel-symbol-extractor-$VERSION.jar"
+          aar="kernel-symbol-extractor-android-$VERSION.aar"
+          [[ -s "$jar" && -s "$aar" && ! -L "$jar" && ! -L "$aar" ]] || { echo "::error::Missing release files"; exit 1; }
+
+          central=https://repo.maven.apache.org/maven2/io/github/nickji2019
+          for file in "$jar" "$aar"; do
+            module=${file%-$VERSION.*}
+            base="$central/$module/$VERSION"
+            for url in "$base/$module-$VERSION.pom" "$base/$file.sha1"; do
+              curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 15 \
+                --max-time 15 --retry-max-time 480 "$url" -o "${url##*/}"
+            done
+            echo "$(cat "$file.sha1")  $file" | sha1sum --check -
+          done
+
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag")
+          if jq -e --arg ref "refs/tags/$tag" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
+            echo "Using existing tag $tag"
+          else
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          if [[ "$(gh api "repos/$GH_REPO/commits/refs/tags/$tag" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "::error::$tag points to a different commit"
+            exit 1
+          fi
+          if existing=$(gh release view "$tag" --json isDraft,assets 2>/dev/null); then
+            jq -e --arg jar "$jar" --arg aar "$aar" '
+              .isDraft == false and ([.assets[].name] | contains([$jar, $aar]))
+            ' <<< "$existing" >/dev/null || { echo "::error::Check the draft or incomplete release"; exit 1; }
+            echo "Release $tag already exists"
+            exit 0
+          fi
+
+          cat > notes.md <<EOF
+          ## Maven Central
+
+          - JVM · [\`io.github.nickji2019:kernel-symbol-extractor:$VERSION\`]($central/kernel-symbol-extractor/$VERSION/)
+          - Android · [\`io.github.nickji2019:kernel-symbol-extractor-android:$VERSION\`]($central/kernel-symbol-extractor-android/$VERSION/)
+
+          [Documentation](https://github.com/$GH_REPO/blob/main/docs/README.md) · [简体中文](https://github.com/$GH_REPO/blob/main/docs/README_ZH.md) · [Maven workflow](https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID)
+
+          ## SHA-256
+
+          EOF
+          sha256sum "$jar" "$aar" | sed 's/^/    /' >> notes.md
+          flags=()
+          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$tag" --verify-tag --title "Kernel Symbol Extractor $VERSION" \
+            --notes-file notes.md "${flags[@]}" "$jar" "$aar"

@@ -2,7 +2,7 @@
 
 [English](publishing.md) · **简体中文**
 
-`Publish Maven Central` GitHub Actions 工作流可从 `main` 手动运行，也可通过推送与 `gradle.properties` 中 `VERSION_NAME` 匹配的 `v<version>` 标签来触发。GradleUp nmcp 会将已签名的核心库和 Android 发布内容汇总为一次 Central Portal 部署，并提交以自动发布。工作流成功结束时状态可能为 `PUBLISHING`。请在 Portal 中确认状态为 `PUBLISHED`，并在宣布可用前检查公开下载。
+`Publish Maven Central` GitHub Actions 工作流可从 `main` 手动运行，也可通过推送与 `gradle.properties` 中 `VERSION_NAME` 匹配的 `v<version>` 标签来触发。GradleUp nmcp 会将已签名的核心库和 Android 发布内容汇总为一次 Central Portal 部署，并提交以自动发布。`publish` 任务成功结束时状态可能为 `PUBLISHING`。请在 Portal 中确认状态为 `PUBLISHED`，并在宣布可用前检查公开下载。
 
 运行工作流前，请配置以下仓库 Actions secrets：
 
@@ -24,15 +24,12 @@
 
 ## GitHub Release
 
-nmcp 成功后，Maven 任务会把核心库 JAR、Android AAR 和版本号保存为
-`release-assets`。Maven 工作流成功结束后，[GitHub Release 工作流](../../.github/workflows/github-release.yml)
-会从这次运行取出文件，检查 Central 上的 POM 和制品校验值，再把原始二进制文件附到
-`v<version>` 对应的 Release。标签指向 Maven 发布时的提交。缺少标签时使用仓库内置令牌创建，
-不会再次触发 Maven 工作流。遇到标签指向冲突、草稿或附件缺失时，先人工核对。
+同一个工作流依次运行两个任务。
 
-如果重试结束时 Central 仍在同步，只需重跑 **GitHub Release**。在 Actions 制品保留期内，
-也可以从 `main` 手动运行该工作流，填写成功发布 Maven 的那次运行编号 `run_id`。
-已发布的版本不要重新上传到 Maven。
+1. `publish` 向 Central 提交签名制品，输出版本号，并将本次构建的核心库 JAR 和 Android AAR 保存为 `release-assets`。
+2. `release` 下载这两个文件，核对 Central 上的 POM 和制品校验值，然后将原文件附到 `v<version>` 对应的 GitHub Release。只有这个任务有仓库内容写权限。缺少标签时，它会为本次提交创建标签。
+
+如果 `publish` 已成功，只有 `release` 失败，请在原运行中**单独重跑 `release`**。如果 Central 仍在同步，请等到文件可下载。遇到标签指向冲突、草稿或附件缺失时，请先人工核对。不要重跑整个工作流，以免重复上传同一版本。
 
 ## 故障排查
 
