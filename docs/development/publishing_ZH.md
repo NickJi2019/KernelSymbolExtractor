@@ -29,7 +29,8 @@
 1. `publish` 向 Central 提交签名制品，输出版本号，并将本次构建的核心库 JAR 和 Android AAR 保存为 `release-assets`。
 2. `release` 从同次运行下载 `release-assets`，使用 [softprops/action-gh-release](https://github.com/softprops/action-gh-release) 将 JAR 和 AAR 发布到 `v<version>`。发布说明包含两个 Maven 坐标、中英文文档链接和 GitHub 自动生成的变更记录。只有这个任务有仓库内容写权限。
 
-缺少标签时，任务为本次构建的提交创建标签。已有完整 Release 时跳过发布。遇到标签指向冲突、已有草稿或附件缺失时，任务停止。
+缺少标签时，GitHub 为本次构建的提交创建标签。已有标签的指向保持不变。重跑时，softprops 可以发布草稿、更新发布说明和补齐缺失的附件，已有同名附件不会被覆盖。
+
 如果 `publish` 已成功，只有 `release` 失败，处理问题后请在原运行中**单独重跑 `release`**，避免重复上传到 Maven。GitHub Release 附件可能先于 Central 开放下载。
 
 ## 故障排查

@@ -104,26 +104,7 @@ jobs:
           name: release-assets
           path: release
 
-      - name: Check existing tag and release
-        id: check
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ref="refs/tags/v$VERSION"
-          sha=$(git ls-remote --sort=refname "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$ref" "$ref^{}" | tail -1 | cut -f1)
-          [[ -z "$sha" || "$sha" == "$GITHUB_SHA" ]] || { echo "::error::$ref points to another commit"; exit 1; }
-
-          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -c --arg tag "v$VERSION" '.[] | select(.tag_name == $tag)')
-          if [[ -n "$existing" ]]; then
-            jq -es 'all(.[]; .draft == false and ([env.JAR, env.AAR] - [.assets[].name] == []))' <<< "$existing" >/dev/null ||
-              { echo "::error::Check the draft or incomplete release"; exit 1; }
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
-        if: steps.check.outputs.skip != 'true'
         with:
           tag_name: v${{ env.VERSION }}
           target_commitish: ${{ github.sha }}
