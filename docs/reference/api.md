@@ -12,7 +12,7 @@ index to find the class responsible for each step.
 | Extract facts with preparation managed by the library | `KernelExtractors` | [First lookup](../tutorials/first-symbol.md) |
 | Declare input kind and supply immutable bytes | `KernelSource`, `ArtifactSource` | [Inputs](inputs.md) |
 | Configure an extractor with a rule set | `KernelExtractors.withCodeRules`, `KernelExtractor` | [Use Code](../guides/code-provider.md) |
-| Declare rules and match targets | `CodeRules`, `CodeTarget`, `CodeTarget.matches` | [Java factories and Kotlin DSL](../guides/code-rules.md) |
+| Declare rules and match targets | `CodeRules`, `CodeTarget`, `FactQuery.matchesCodeTarget` | [Java factories and Kotlin DSL](../guides/code-rules.md) |
 | Ask typed questions and inspect candidates | `FactQuery`, `FactReport` | [Reading results](../guides/reading-results.md) |
 | Trace rule attempts and candidate evidence | `CodeRuleObservation`, `CodeSemanticProof`, `CodeWitnessSelection` | [Read the report](../guides/code-provider.md#read) |
 | Inspect results or opt into output selection | `FactReport.result`, `FactReport.output`, `FactOutput` | [Output selection and CLI](../guides/cli.md) |

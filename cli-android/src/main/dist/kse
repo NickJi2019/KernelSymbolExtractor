@@ -1,0 +1,17 @@
+#!/system/bin/sh
+
+if [ "$(/system/bin/getprop ro.build.version.sdk)" -lt 31 ]; then
+    echo "cli.android_api_31_required" >&2
+    exit 2
+fi
+
+KSE_HOME=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit 3
+KSE_TEMP=${KSE_TMPDIR:-${TMPDIR:-/data/local/tmp}}
+if [ ! -d "$KSE_TEMP" ] || [ ! -w "$KSE_TEMP" ]; then
+    echo "cli.temp_directory_unwritable" >&2
+    exit 3
+fi
+
+CLASSPATH="$KSE_HOME/lib/kse.jar" exec /system/bin/app_process \
+    "-Djava.io.tmpdir=$KSE_TEMP" /system/bin \
+    io.github.nickji2019.kernelsymbolextractor.cli.Main "$@"

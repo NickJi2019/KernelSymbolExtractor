@@ -2,18 +2,21 @@
 
 [English](module-boundaries.md) · **简体中文**
 
-此仓库包含三个 Gradle 模块。`:engine` 包含 Java API 和
+此仓库包含四个 Gradle 模块。`:engine` 包含 Java API 和
 Kotlin/JVM 实现。`:android` 提供面向 Android 的入口，并依赖于
 `:engine`。`:cli` 是独立 Java 17 application，单向依赖 engine 与固定 Jackson Core；它拥有 JSON 文档、文件绑定和快照，不进入 AAR，也不新增 Maven 发布坐标。
+
+`:cli-android` 只负责 API 31+ shell 的 DEX 打包与启动脚本，依赖 `:cli`，共用文档协议及执行实现；不依赖 Android facade，不发布 Maven artifact。
 
 ```mermaid
 flowchart TD
     Android[Android application] --> Facade[Android facade]
     Facade --> Engine[Engine]
     JVM[Java or Kotlin/JVM application] --> Engine
-    CLI[CLI JSON and file owner] --> Engine
+    Shell[Android shell distribution] --> CLI[CLI JSON and file owner]
+    CLI --> Engine
     Engine --> Prepare[Prepare source views]
-    Prepare --> Providers[Read metadata]
+    Prepare --> Providers[Metadata and Code providers]
     Providers --> Report[Typed report]
     Report --> Select[Optional output selection]
     Report --> CLI
@@ -28,6 +31,8 @@ flowchart TD
 | 增量读取选定输入 | `KernelScan`（`:engine`） |
 | 实现提供者 | `api.provider`（`:engine`） |
 | 向 Android 调用方公开 API | `:android` |
+| 输出选择与原报告追溯 | `FactReport.output`, `api.fact`（`:engine`） |
+| JSON文档、文件绑定与命令行 | `:cli` |
 
 提供者负责解释输入字节并提供证据。报告组装会归并候选值并记录分歧。应用负责决定是否使用和保存结果。格式解析应放在相关提供者中，并通过资源准备共享容器处理逻辑。
 
@@ -43,15 +48,35 @@ flowchart TD
 | 格式解释 | `:engine` 中的相关提供者 | 读取已准备的视图并返回证据。 |
 | Android 入口或打包 | `:android` | 依赖于 `:engine`。Android 类型保留在封装层。 |
 
-## 当前分支的 Code 接线（未发布）
+## Code 接线（1.0.0，未发布）
 
-`api.code` 是规则与证据的不可变 Java owner；`api.code.dsl` 只负责 Kotlin 编写作用域并冻结为同一 AST。
+`api.code` 定义不可变规则、目标、语义证明与见证选择。`api.code.dsl` 将 Kotlin 写法转换为同一棵规则树。
+`api.fact` 负责按查询作用域匹配目标，并通过 `CodeRuleObservation` 将规则与支撑事实关联。
+构造证据时检查种类和见证索引，组装报告时检查候选值、完整见证集合和来源关联。
+
+```text
+api.code.dsl -> api.code <- api.fact
+```
+
+图中只画直接依赖。`api.code` 仍通过 `api.resource` 间接依赖 `api.fact`。
+
 `KernelExtractor` 只持规则配置，`KernelAnalyzer` 沿既有 prepare/borrow/账本执行。
-`internal.provider.code` 拥有统一关系求值与每次调用的读字／lift 缓存，依赖中性 `internal.bridge.Aarch64Decoder`。
+`internal.provider.code` 拥有统一关系求值与每次调用的读字／lift 缓存，依赖中性 `internal.decoder.Aarch64Decoder`。
 Code 输出进入既有 `ObservationBatch`、`FactGraph` 与 reconciliation；独立性仍由 `EvidenceIndependence` 判断。
 
-SLEIGH 正式适配器位于 `engine/internal/sleigh`，使用私有 Java runtime。`engine/sleigh.gradle.kts` 管固定源码与 SLA，`engine/sleigh-java.gradle.kts` 负责编译、裁剪、包名隔离并嵌入普通 engine JAR。Android 通过同版本 Maven 依赖复用该 JAR；运行时不需要 native 库、NDK 或 ABI filter。每个 decoder 独占线程约束的 Java runtime，在释放输入 borrow 前关闭。`src/sleighOracle` 仅是显式 JNI 差分测试对照，不进入发布物。
-正式替换的边界与验收结果见[唯一计划 J2](../plan/MASTER-PLAN.md)。
+`CodeRules.builtin()` 保留内置目录入口，当前返回空规则集。`samples/code-rules` 拥有 PRIO／PID／TGID 的 Java 与 JSON 示例，由调用者显式传入。这些 Android 5.10 ARM64 示例未经广泛验证，暂不纳入 builtin。规则模型和 DSL 测试对应各自的 API 包，提供者测试归 `internal.provider.code`，后端与打包测试归 `internal.decoder.sleigh`。共享测试数据仅在测试源码的 `testing` 包内。
+
+```mermaid
+flowchart LR
+    Provider[internal.provider.code] --> SPI[internal.decoder]
+    Adapter[decoder.sleigh] --> SPI
+    Adapter --> Vendor[sleigh.vendor]
+    Adapter --> Support[sleigh.support]
+    Vendor --> Support
+```
+
+SLEIGH 正式适配器位于 `internal.decoder.sleigh`。`engine/src/sleigh/java` 保存已迁入 KSE 私有包的 Ghidra Java 源码，由普通 Java 任务直接编译；原已验证 SLA 和上游许可作为静态资源。Android 通过同版本 Maven 依赖复用 engine JAR；运行时不需要 native 库、NDK 或 ABI filter。每个 decoder 独占线程约束的 Java runtime，在释放输入 borrow 前关闭。旧下载、裁剪、重定位和 JNI 对照构建入口已退役，见[来源记录](../../engine/src/main/resources/META-INF/kernel-symbol-extractor/sleigh/README.md)及唯一计划 T2。
+当前源码集成与验收结果见[唯一计划 T2](../plan/MASTER-PLAN.md)。
 编写与验证入口见[规则指南](../guides/code-rules_ZH.md)。
 
 `FactReport.output` 是默认关闭的纯输出投影；`OutputSelector` 复用同一独立性分组，只选择原正常候选。原report状态和可用性不变，冲突选择用独立`FactOutputState.CONFLICT_WITH_USABLE_VALUE`表示。CLI codec只用白名单公共record/accessor，不读取engine internal，也不重新投票；详见[CLI与输出指南](../guides/cli_ZH.md)。

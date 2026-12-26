@@ -4,11 +4,15 @@
 
 package io.github.nickji2019.kernelsymbolextractor.cli;
 
+import static java.util.stream.Collectors.collectingAndThen;
+import static java.util.stream.Collectors.toList;
+
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.*;
+
 import java.io.IOException;
 import java.util.*;
 
@@ -100,7 +104,13 @@ record RequestDocument(Map<String, Object> syntax, List<Source> sources) {
     Bound bind(Map<String, ArtifactSource> artifacts) {
         if (!artifacts
                 .keySet()
-                .equals(new LinkedHashSet<>(sources.stream().map(Source::id).toList())))
+                .equals(
+                        new LinkedHashSet<>(
+                                sources.stream()
+                                        .map(Source::id)
+                                        .collect(
+                                                collectingAndThen(
+                                                        toList(), Collections::unmodifiableList)))))
             throw JsonDocument.bad("request.source_bindings", "$.sources");
         return RequestCodec.bind(this, artifacts);
     }

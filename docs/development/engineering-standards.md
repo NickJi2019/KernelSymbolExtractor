@@ -25,16 +25,7 @@
 
 ## 3. Repository 与依赖方向
 
-```mermaid
-flowchart LR
-  Consumer[typed request consumer] --> Facade[Android facade]
-  Facade --> API[public immutable Java API]
-  Facade --> Engine[Kotlin JVM engine]
-  Engine --> API
-  Engine --> Providers[BTF and symbol providers]
-  Engine --> Report[neutral evidence report]
-  Report --> Consumer
-```
+当前模块图和职责表以[模块边界](module-boundaries_ZH.md)为唯一结构入口；此处只维护依赖纪律。
 
 - API/engine/provider 禁止 import downstream consumer、consumer-specific business rule、执行后端、UI 或 caller-owned
   schema。
@@ -71,7 +62,7 @@ flowchart LR
   count；公开对象不提供`ExtractionLimits`或operation deadline。caller负责超时与调度，库在可中断的有界阶段响应中断。checked
   arithmetic溢出为typed failure。
 - `ABSENT`、`DENIED`、`REDACTED`、`EMPTY`、`CORRUPT`、`UNSUPPORTED`、`FAILED`、`CONFLICT` 和 `CANCELLED` 不得坍缩成默认值或成功。
-- first-success、majority vote、kernel-family offset default 和旧实现自动 fallback 禁止进入 production。
+- provider与原始归并不得用first-success、majority vote、kernel-family offset default或旧实现fallback掩盖冲突。已批准的`FactReport.output(query, true)`是显式输出投影，保留原报告及冲突状态，合同见[输出指南](../guides/cli_ZH.md#默认关闭的自动选值)。
 - 取消／关闭顺序：停止并 join 使用者 → unmap/close channel → close FD → 删除 temp。report 不得引用 live buffer 或 mapping。
 
 ## 7. 验证与证据

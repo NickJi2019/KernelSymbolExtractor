@@ -58,7 +58,7 @@ class ReportVariantsTest {
                             List.of(member),
                             "providers",
                             List.of("arm64_disassembly")));
-        List<CodeRule> rules = new ArrayList<>();
+        List<CodeRule> rules = new ArrayList<>(example.TaskRules.create().rules());
         for (String function : List.of("remove_waiter", "task_prio", "missing")) {
             queries.add(Map.of("id", function, "kind", "code_predicate", "key", function));
             rules.add(
@@ -72,7 +72,7 @@ class ReportVariantsTest {
         root.put("queries", queries);
         root.put(
                 "codeRules",
-                Map.of("includeBuiltins", true, "rules", ModelNodes.tree(rules, Map.of())));
+                Map.of("rules", ModelNodes.tree(rules, Map.of())));
         var encoded = new ByteArrayOutputStream();
         JsonDocument.write(encoded, root);
         var document = RequestCodec.read(new ByteArrayInputStream(encoded.toByteArray()));
@@ -132,12 +132,24 @@ class ReportVariantsTest {
                                 n ->
                                         "value.flag_value".equals(n.get("node"))
                                                 && Boolean.FALSE.equals(n.get("value"))));
-        assertTrue(
-                nodes.stream()
-                        .anyMatch(
-                                n ->
-                                        "code_rule_observation".equals(n.get("node"))
-                                                && Boolean.FALSE.equals(n.get("complete"))));
+        var observations =
+                nodes.stream().filter(n -> "code_rule_observation".equals(n.get("node"))).toList();
+        assertTrue(observations.stream().anyMatch(n -> Boolean.FALSE.equals(n.get("complete"))));
+        assertTrue(observations.stream().anyMatch(n -> "match".equals(n.get("terminal"))));
+        for (var node : observations) {
+            assertEquals(
+                    List.of(
+                            "id",
+                            "node",
+                            "rule",
+                            "terminal",
+                            "complete",
+                            "instructions",
+                            "dependencies",
+                            "mapping",
+                            "semanticProof"),
+                    List.copyOf(node.keySet()));
+        }
         assertTrue(nodes.stream().anyMatch(n -> "code_witness_selection".equals(n.get("node"))));
         assertTrue(
                 nodes.stream()

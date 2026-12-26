@@ -4,19 +4,53 @@
 
 package io.github.nickji2019.kernelsymbolextractor.cli;
 
+import static java.util.stream.Collectors.collectingAndThen;
+import static java.util.stream.Collectors.toList;
+
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CodeRuleObservation;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
+
 import java.lang.reflect.*;
 import java.util.*;
 
 /** Fixed document vocabulary. Only listed public accessors/constructors may cross this boundary. */
 final class ModelNodes {
-    record Shape(Class<?> type, String tag, RecordComponent[] fields) {}
+    /** Describes the tagged JSON representation of a model record type. */
+    record Shape(Class<?> type, String tag, Field[] fields) {}
+
+    /** Explicit vocabulary fields use accessors available on both Java and Android API 31. */
+    record Field(Method accessor) {
+        /** Returns the stable JSON field name for this record component. */
+        String getName() {
+            return accessor.getName();
+        }
+
+        /** Returns the accessor used to read this record component. */
+        Method getAccessor() {
+            return accessor;
+        }
+
+        /** Returns the runtime class of this record component. */
+        Class<?> getType() {
+            return accessor.getReturnType();
+        }
+
+        /** Returns the generic type of this record component. */
+        Type getGenericType() {
+            return accessor.getGenericReturnType();
+        }
+
+        /** Returns the record class that declares this component. */
+        Class<?> getDeclaringType() {
+            return accessor.getDeclaringClass();
+        }
+    }
 
     static final Map<Class<?>, Shape> TYPES = new LinkedHashMap<>();
     static final Map<String, Shape> TAGS = new LinkedHashMap<>();
@@ -371,13 +405,18 @@ final class ModelNodes {
 
     /** Registers a record type with its JSON tag and component names. */
     private static void record(Class<?> type, String tag, String fields) {
-        RecordComponent[] components = type.getRecordComponents();
-        if (components == null
-                || !String.join(
-                                ",",
-                                Arrays.stream(components).map(RecordComponent::getName).toList())
-                        .equals(fields))
-            throw new ExceptionInInitializerError("document.model_shape_changed");
+        String[] names = fields.isEmpty() ? new String[0] : fields.split(",");
+        Field[] components = new Field[names.length];
+        Class<?>[] parameters = new Class<?>[names.length];
+        try {
+            for (int i = 0; i < names.length; i++) {
+                components[i] = new Field(type.getMethod(names[i]));
+                parameters[i] = components[i].getType();
+            }
+            type.getConstructor(parameters);
+        } catch (ReflectiveOperationException failure) {
+            throw new ExceptionInInitializerError(failure);
+        }
         Shape shape = new Shape(type, tag, components);
         if (TYPES.put(type, shape) != null || TAGS.put(tag, shape) != null)
             throw new ExceptionInInitializerError("document.duplicate_tag");
@@ -427,7 +466,7 @@ final class ModelNodes {
         Shape shape = TYPES.get(value.getClass());
         if (shape == null) throw new IllegalStateException("document.unsupported_model_node");
         fields.put("node", shape.tag());
-        for (RecordComponent field : shape.fields()) {
+        for (Field field : shape.fields()) {
             try {
                 fields.put(field.getName(), field.getAccessor().invoke(value));
             } catch (ReflectiveOperationException failure) {
@@ -456,9 +495,13 @@ final class ModelNodes {
                     collection instanceof Set<?>
                             ? collection.stream()
                                     .sorted(Comparator.comparing(v -> String.valueOf(scalar(v))))
-                                    .toList()
+                                    .collect(
+                                            collectingAndThen(
+                                                    toList(), Collections::unmodifiableList))
                             : List.copyOf(collection);
-            return ordered.stream().map(item -> tree(item, sources)).toList();
+            return ordered.stream()
+                    .map(item -> tree(item, sources))
+                    .collect(collectingAndThen(toList(), Collections::unmodifiableList));
         }
         LinkedHashMap<String, Object> fields = new LinkedHashMap<>();
         fields(value).forEach((key, item) -> fields.put(key, tree(item, sources)));
@@ -556,7 +599,7 @@ final class ModelNodes {
         Object[] args = new Object[shape.fields().length];
         Class<?>[] types = new Class<?>[args.length];
         for (int i = 0; i < args.length; i++) {
-            RecordComponent field = shape.fields()[i];
+            Field field = shape.fields()[i];
             types[i] = field.getType();
             Object input = fields.get(field.getName());
             if (!fields.containsKey(field.getName())) {

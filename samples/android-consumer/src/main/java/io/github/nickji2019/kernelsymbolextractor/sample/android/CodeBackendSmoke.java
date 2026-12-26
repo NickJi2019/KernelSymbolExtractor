@@ -4,6 +4,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.sample.android;
 
+import example.TaskRules;
+
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import static io.github.nickji2019.kernelsymbolextractor.api.code.CodePatterns.*;
@@ -71,7 +73,7 @@ public final class CodeBackendSmoke {
         var absent = FactQuery.codePredicate("task_prio.reads_sp_el0");
         var report =
                 KernelExtractors.withCodeRules(
-                                CodeRules.builtin(),
+                                TaskRules.create(),
                                 CodeRules.codePredicate(
                                         read.key(),
                                         exists(

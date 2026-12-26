@@ -9,7 +9,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 
 import java.util.Optional;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleObservation;
 
 /** One typed query's relationship to an attempted provider call or source. */
 public sealed interface FactAttempt
@@ -118,7 +117,7 @@ public sealed interface FactAttempt
             ModelSupport.require(codeRule, "codeRule");
             if (codeRule.isPresent()
                     && (source.providerAttempt().kind() != ProviderKind.ARM64_DISASSEMBLY
-                            || !codeRule.get().rule().target().matches(query))) invalid();
+                            || !query.matchesCodeTarget(codeRule.get().rule().target()))) invalid();
             if (state == State.NO_INPUT || !query.scope().equals(source.scope())) invalid();
             if (viewProvenance.isPresent() && !containsSource(viewProvenance.get(), source))
                 invalid();
@@ -174,7 +173,7 @@ public sealed interface FactAttempt
             ModelSupport.require(codeRule, "codeRule");
             if (codeRule.isPresent()
                     && (provider.kind() != ProviderKind.ARM64_DISASSEMBLY
-                            || !codeRule.get().rule().target().matches(query))) invalid();
+                            || !query.matchesCodeTarget(codeRule.get().rule().target()))) invalid();
             if (state == State.NO_INPUT) invalid();
         }
     }

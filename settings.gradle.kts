@@ -1,3 +1,5 @@
+/* Declares KSE modules, dependency repositories and Maven Central publishing settings. */
+
 pluginManagement {
     repositories {
         google()
@@ -32,4 +34,5 @@ include(
     ":engine",
     ":android",
     ":cli",
+    ":cli-android",
 )

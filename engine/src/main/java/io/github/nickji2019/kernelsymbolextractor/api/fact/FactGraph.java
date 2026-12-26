@@ -7,8 +7,6 @@ package io.github.nickji2019.kernelsymbolextractor.api.fact;
 import io.github.nickji2019.kernelsymbolextractor.api.CheckedInterval;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase;
-import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 
 import java.util.*;
@@ -32,7 +30,7 @@ final class FactGraph {
                                     ? from.codeRule()
                                     : Optional.empty();
             if (code.isPresent()
-                    && (!code.get().rule().target().matches(query)
+                    && (!query.matchesCodeTarget(code.get().rule().target())
                             || !codeDependenciesPresent(code.get(), result)))
                 invalid("codeAttempt");
         }
@@ -54,31 +52,9 @@ final class FactGraph {
                 if (evidence instanceof CandidateEvidence ordinary
                         && ordinary.codeRule().isPresent()) {
                     var observation = ordinary.codeRule().get();
-                    if (!observation.rule().target().matches(query)) invalid("codeTarget");
-                    var witnesses = observation.semanticProof().orElseThrow().witnesses();
-                    List<Integer> selected = new ArrayList<>();
-                    if (observation.rule() instanceof MemberOffsetRule member) {
-                        if (!(candidate.value() instanceof FactValue.OffsetValue))
-                            invalid("codeTarget");
-                        var value = (FactValue.OffsetValue) candidate.value();
-                        if (value.offsetBase() != OffsetBase.STRUCT_MEMBER)
-                            invalid("codeOffsetBase");
-                        for (int i = 0; i < witnesses.size(); i++)
-                            if (value.value()
-                                    .equals(witnesses.get(i).offsetBindings().get(member.output())))
-                                selected.add(i);
-                    } else {
-                        if (!(candidate.value() instanceof FactValue.FlagValue))
-                            invalid("codeTarget");
-                        var value = (FactValue.FlagValue) candidate.value();
-                        for (int i = 0; i < witnesses.size(); i++)
-                            if (witnesses
-                                    .get(i)
-                                    .predicateValue()
-                                    .equals(Optional.of(value.value()))) selected.add(i);
-                    }
-                    if (!ordinary.codeSelection().orElseThrow().witnessIndexes().equals(selected)
-                            || !codeDependenciesPresent(observation, result)
+                    observation.validateCandidate(
+                            query, candidate.value(), ordinary.codeSelection().orElseThrow());
+                    if (!codeDependenciesPresent(observation, result)
                             || result.attempts().stream()
                                     .noneMatch(
                                             a ->
@@ -131,6 +107,8 @@ final class FactGraph {
             CodeRuleObservation observation, FactResult<?> result) {
         if (!observation.complete() && result.complete()) return false;
         for (var dependency : observation.dependencies()) {
+            // A merged dependency may contain extra evidence. Check that it retains the original
+            // evidence rather than requiring equal reports.
             boolean included =
                     result.supportingFacts().stream()
                             .anyMatch(

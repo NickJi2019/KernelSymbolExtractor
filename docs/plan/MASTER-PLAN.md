@@ -1,6 +1,204 @@
 # KSE 当前计划
 
+## 当前状态与整理批次
+
+当前工作位于 canonical checkout 的 `main`。本轮用户明确授权提交并推送现有改动，取代各已完成批次实施期间的禁止 commit／push 限制；不授权创建发布标签、手动运行发布 workflow 或上传 Maven。历史批次的提交／推送状态仅记录当时事实，当前提交身份以 Git 历史为准。
+
+| 工作 | 当前状态与权威入口 |
+|---|---|
+| Java SLEIGH、统一AST／DSL、predicate | 已实现并完成适用本地门；见下方J2、P1记录及[规则指南](../guides/code-rules_ZH.md) |
+| 请求／报告JSON、CLI、自动输出选择 | 已完成；见C1／C2及[CLI指南](../guides/cli_ZH.md) |
+| 1.0.0发布收尾 | 未发布；远端CI未运行，实际签名／上传尚待执行。T1已删除自定义验签门并接入CLI标准测试；旧工具失败保留为历史，不据删除检查标PASS |
+| 当前实施 | T9 builtin 入口与 CLI 开关保留，目录为空；Android 5.10 ARM64 三规则仅留 samples，相关 39 项通过，未发布。 |
+
+整理沿革 T1-20261226-01：用户要求“先代码和文档整理”。按M级文档结构整理、S级机械代码排版实施：范围为CLI生产Java、输出投影与独立性分组Java、双语CONTRIBUTING／模块边界／发布及规则指南、工程规范和本计划。动机是新增代码密集语句不易阅读，旧两模块／无SDK／0.1.0本地consumer说明与实现不符，历史R1暂停容易误读。沿既有文档规范的读者路径分工：CONTRIBUTING拥有构建和验证导航，模块边界拥有结构图，规则／CLI指南拥有使用合同，计划拥有状态与实际证据；只复用既有机制，不新增库或抽象。代码仅格式化，不优化imports或重写算法；验证Java token一致、diff与内部链接，语义token有差异即先定位。发布、签名修复、CI改动、新规则和独立审查不在本批；不自动commit或push。
+
 合并沿革 MAIN-20261226-01：用户在P1／C1／C2完成后明确要求“合并到main”，授权保存当前开发线所需的本地提交及main合并，取代前述各批实施期间禁止commit／merge的限制；不授权push、tag或发布。目标为canonical checkout的本地main，合并前工作树干净且main为当前研究分支祖先，采用fast-forward保留全部已有历史。当前Java SLEIGH、predicate、CLI、输出选择及对应构建／文档一起纳入；实际验证沿用下方已完成门，无合并冲突时不重复同一源码的全量测试。独立审查沿用户既有豁免保持WAIVED；R1签名验收和远端CI仍未通过／未执行，不将本地合并写成1.0.0可发布证明。提交与合并身份由Git历史记录。
+
+整理纠正 T1-GRADLE-01：用户指出新增Gradle存在大量不必要验证并要求删除，立即暂停排版，取代T1“构建任务不变”的范围限制。删除code-consumer-verification.gradle.kts的手写publication staging／manifest重复哈希／GPG再验签／嵌套Gradle空缓存包装，删除android-consumer-runtime.gradle.kts的自建AVD流程，删除CLI固定依赖重复扫描、普通打包前runtime反射／jdeps扫描及sample重复manifest检查。标准maven-publish拥有本地Consumer仓库输出，Gradle signing拥有签名，consumer直接用标准test／assembleRelease／connectedReleaseAndroidTest；不增加第二层包装，不改变坐标、版本、签名身份和实际测试。沿既有Gradle插件机制收敛owner，保留固定SLEIGH输入、适配锚点、许可、运行时边界和外置clean保护。旧verifySignedReleaseArtifacts失败记录保留为历史，不再作为已删除工具的发布阻断；实际签名及远端发布仍须成功，不能由删除检查得出PASS。同步workflow与双语维护者入口；只验证受影响配置、任务图和标准本地产物／consumer路径，不重复设备全量测试，不发布。
+
+整理纠正 T2-VENDOR-01：用户删除SLEIGH相关和engine／android／cli构建脚本，要求先思考直接引入源码，取代T1继续构建／文档收尾入口。保留已暂存删除和其它改动，停止后续consumer任务；删除前T1组合构建已退出0，不代表删除后的工作树可构建。当前仅评估固定Java runtime源码纳入KSE内部源目录、源码层消除宿主依赖、标准Java17编译及固定SLA资源；尚未批准或实施导入。官方独立库[提议3652](https://github.com/NationalSecurityAgency/ghidra/issues/3652)仍为Future，[SoftwareModeling构建](https://github.com/NationalSecurityAgency/ghidra/blob/master/Ghidra/Framework/SoftwareModeling/build.gradle)带Project／Graph依赖。已有固定源码清单186文件、37614行，是调查起点而非独立编译闭包。缓存官方AARCH64.sla为495266 bytes／SHA256 `7d48076e27f5cd81d24be3dbbf21ea2e5cc3b84f9559e03e6446908d19f804c5`，不同于旧已验证资源495279 bytes／`4413de530fd253a480416a1e10a7b503dcc868fbfdff6a7a6f42035d306486df`；不得静默互换或移用旧语义PASS。
+
+## MAIN-20261226-02 · 保存并推送当前工作
+
+用户授权将当前全部改动保存为提交并推送 main；不新增或重跑验证流程。保留已有本地提交和隔壁结构整理，使用普通 commit／fast-forward push，不 force push、不建 tag、不触发 workflow_dispatch。发布 workflow 只监听 v* 标签或手动触发；推送 main 可能运行仓库原有 Verify workflow，不等于发布。
+
+规则工件问题仅提出后续建议，未实施新坐标或模块：待有经过验证、可独立维护的规则时，可将具体规则作为可选 Maven 工件，由 caller 显式依赖并传入 withCodeRules；核心不反向依赖规则包。当前 builtin 为空，不发布空工件，Android 5.10 ARM64 三规则仍留 samples。具体分类、版本兼容及工件身份留待实际规则范围确定后设计。
+
+## T9 · 保留空 builtin 入口（已实施）
+
+T9-CORRECTION-01：用户纠正 T8 的移除范围：builtin 机制及入口保留，但当前目录为空；已有 PRIO／PID／TGID 仅适用于 Android 5.10 ARM64，且未经广泛验证，因此暂时不纳入 builtin，继续留 samples。立即取代 T8 删除 builtin API／CLI 开关的执行入口，不恢复三规则。以后内部按实际需求细分，当前只保留私有 BuiltinCodeRules owner，不预建分类 API 或层级；沿用已有审查豁免、不发布。
+
+恢复 `CodeRules.builtin()`→私有空目录，CLI includeBuiltins 缺省 false、true 时合并当前空目录；规范化请求展开后写 false 和实际 rules，与旧合同一致。schema 恢复布尔字段。sample Java／JSON 显式调用不变，README／规则指南／迁移说明注明平台范围和未广泛验证，不把针对 sample 的合成测试当作泛化支持。仅验证 CodeRuleModelTest 与相关 CLI 回归，不重复 SLEIGH、BTF、Android 或设备验证。
+
+T9-RESULT-01：空 builtin API／私有目录及 CLI 开关／schema／规范化输出已恢复，samples 中三规则不回流正式实现。CodeRuleModelTest 13、CLI 26 共 39 通过，失败／错误／跳过均 0；覆盖目录为空且不可修改、includeBuiltins=true 仍为空、和显式 sample 合用时仅得到 sample 三条规则、非法布尔拒绝与读写规范化。样例 README／Java 注释及双语指南／迁移说明均注明仅 Android 5.10 ARM64、未经广泛验证，未来分类不预实现。未运行无关测试或设备矩阵，未发布／提交／推送。
+
+## T8 · 规则由 samples 显式提供（已实施）
+
+T8-APPROVAL-01：用户要求将内置规则从库代码移出，并立即纠正目录为 samples；不创建 examples。当时按移除未发布的 `CodeRules.builtin()`、私有 BuiltinCodeRules 和 CLI includeBuiltins 开关实施（现由 T9 恢复空入口），三条既有 PRIO／PID／TGID 规则原样迁到 `samples/code-rules`。不推导新规则、不发布，沿用已有独立审查豁免。更正生效于当前直接执行入口。
+
+沿既有 CodeRuleSet／AST 的 caller-owned 规则边界及 samples/first-symbol 的共享示例源码模式：样例 Java owner 为 `example.TaskRules.create()`，普通公开 builders 构造原 AST；对应完整 CLI 请求 JSON 放在同一 sample 中，调用者显式提交 codeRules.rules。库／CLI 正式源码和 Maven 产物不包含样例或内核符号规则；engine／SLEIGH／CLI 测试以 test source dir 编译同一份 Java 示例，独立 consumer 用各自 test/main source dir 读取同一 sample，不创建规则副本或回退入口。Kotlin 既有 DSL 用例与 Java sample 比较同一 AST。CLI 的读写／schema 删除 includeBuiltins，旧字段按未知字段拒绝；报告布局及其余节点语义不变。当前版本尚未发布，API／wire 删除写入 1.0.0 迁移说明。
+
+仅验证受影响 Code model/provider、SLEIGH、CLI 与打包及 API31 sample 请求，不运行 BTF、engine 全量或无关模块。Gradle 仅增加普通示例 test source/resource directories 和 consumer source dir；不新增测试任务、发布物或依赖。
+
+```mermaid
+flowchart LR
+    Samples[samples/code-rules Java and JSON] --> Caller[Caller supplies CodeRuleSet or request]
+    Caller --> Engine[Generic AST and engine]
+    Caller --> CLI[CLI explicit codeRules.rules]
+    Tests[Existing Code and CLI tests] --> Samples
+```
+
+T8-RESULT-01：三规则原样移至 `samples/code-rules/java/example/TaskRules.java`，完整显式 CLI 请求位于 `samples/code-rules/requests/task-offsets.json`，README 说明 caller 编译／绑定。Java 与 JSON 的 AST 一致性、Kotlin DSL 与 Java 示例一致性均由现有相关测试覆盖。移除 builtin API／实现及 CLI 开关，schema 与规范化请求同步删除字段；非法旧开关按未知字段拒绝。独立 Java／Android sample consumer 显式编译同一份 sample。1.0.0 迁移说明和双语指南／模块边界同步。历史章节内的 builtin 行为均以本节为准。
+
+验证实际计数：Code model／evidence／provider／DSL 定向 32、SLEIGH 49、正式 JAR 3、CLI 26、JVM 分发 1，合计 111 通过，失败／错误／跳过均 0。两个 CLI ZIP 重新打包成功；生产 engine／CLI JAR 没有 sample 类，engine .class 不含原规则函数名，CLI schema 没有旧开关。API31 普通 shell 使用 checked-in sample JSON 完成文件输出（exit 0）：PRIO=132、PID=1560、TGID=1564。未运行 engine／BTF 全量、独立 Maven consumer 或 Android facade 测试；未新增规则、未发布／提交／推送。
+
+## T7 · GitHub Release 的 CLI 附件（已实施）
+
+T7-APPROVAL-01：用户授权将 JVM／Android shell CLI 发行包接入 GitHub Release 附件，Maven 仍只发 engine／android 两个库，Gradle 简单且先不发布。仅扩展现有 workflow 产物链及双语发布说明，沿用已有独立审查豁免；不改变坐标、版本、签名 owner、Maven 任务和现有验证范围。
+
+沿用 Gradle application／distribution 的 `:cli:distZip`、`:cli-android:distZip`，以及已有 upload-artifact→download-artifact→softprops/action-gh-release 链路。构建 ZIP 在远端发布步骤前完成，原路径加入同次运行 `release-assets`，release job 用当前版本准确匹配四个附件，保留缺失匹配失败和同名不覆盖；不增加拷贝脚本、验证任务或插件。CLI 模块不启用 maven-publish，因此不进入 Central／GitHub Packages 的 Maven publication。只做两个标准 ZIP 打包和 workflow／路径静态核对，不运行无关测试或触发远端操作。
+
+```mermaid
+flowchart LR
+    Libraries[engine JAR and Android AAR] --> Maven[Central and GitHub Packages]
+    Libraries --> Assets[Same-run release-assets]
+    JVM[cli distZip] --> Assets
+    Android[cli-android distZip] --> Assets
+    Assets --> Release[GitHub Release with four attachments]
+```
+
+T7-RESULT-01：现有发布 workflow 已在上传 Maven 前执行两个标准 distZip，四个当前版本附件通过同次 release-assets 传递，release job 明确包含两个 ZIP 且发布说明注明运行要求。双语 publishing 指南同步。`:cli:distZip :cli-android:distZip` exit 0，实际文件为 `cli/build/distributions/kse-1.0.0.zip`、`cli-android/build/distributions/kse-android-1.0.0.zip`；YAML 解析及四附件／任务／同次依赖静态核对通过，git diff --check 通过。首轮 DEX 因 iCloud 编号 class 失败，只清除已确认仓内、未跟踪的相关 build 副本后重建成功；未新增 Gradle 逻辑、依赖或验证任务。没有运行任何测试任务、Maven 上传或远端工作流，未提交／推送／tag／发布。
+
+## T6 · CLI 直接输出（已实施）
+
+T6-APPROVAL-01：用户明确要求输出直接写、保留不覆盖已有文件、删除临时报告／硬链接，输入快照不变；仅验证 CLI 与 Android shell，不发布。该决定取代 T5-SHELL-OUTPUT-01 及历史 C1b 的完整后可见保证，沿用已有审查豁免。复用 JDK/Android 标准 Files.newOutputStream(CREATE_NEW) 的原子创建语义，不增加依赖或 Gradle 任务。文件只在执行资源清理后打开，stdout 由 caller 拥有。输出失败可留下不完整文件／流，保留现场，不删改既有目标；写入开始后不重开、不覆盖，也不追加失败 JSON。
+
+`Main` 先取得完成报告或具名失败封套，再打开唯一输出流；私有 `CliOutput` 只拥有新建文件流或借用 stdout。文件流关闭、stdout 仅 flush 并检查 PrintStream 错误；输入 SnapshotSources 不作修改。更新现有输出测试与双语使用说明；验证现有 CLI 测试及 API 31 shell 的三字段文件输出、第二次运行不覆盖、stdout 三条相关路径。
+
+```mermaid
+flowchart LR
+    Input[Unchanged input snapshots] --> Execute[Existing extraction and cleanup]
+    Execute --> Document[Completed report or failure envelope]
+    Document --> File[CREATE_NEW file stream]
+    Document --> Stdout[Borrowed stdout]
+```
+
+T6-RESULT-01：CLI 现有测试加输出失败不追加文档回归共 25 通过、0 失败／错误／跳过。Android shell 发行目录及 ZIP 构建成功。API 31 arm64 普通 adb shell：直接写文件 exit 0，PRIO=132、PID=1560、TGID=1564，三项 outputUsable=true；同一目标再次执行 exit 2／output.exists，前后完整字节一致；stdout 再执行 exit 0 并输出同一三字段结果。首轮 DEX 被再次出现的两个仓内 CLI build 编号副本阻断，确认未跟踪且无 symlink 后定点删除，再构建通过；没有增加 Gradle 检查或执行 clean。未运行 engine／BTF／Android facade 测试，输入快照源码不变，未发布／提交／推送。双语指南已同步直接写语义和部分文件限制。
+
+## T5 · Android shell CLI（已实施）
+
+T5-APPROVAL-01：用户授权 Android shell API 31+ CLI，共用现有请求／报告格式，Gradle 保持简单，仅做最小相关验证，不发布；沿用已有独立审查豁免，不启动额外审查。保留隔壁 T3／T4 的当前结构及改动。
+
+复用 [AOSP app_process](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/cmds/app_process/app_main.cpp) 的 main／CLASSPATH 入口及 AGP 的普通 DEX 打包，不手写 D8／R8 流水线。新增仅打包的 `:cli-android` application 模块依赖 `:cli`，不依赖 Android facade；其 APK 是 DEX 和资源容器，发行目录改名为 `lib/kse.jar`，无需安装 App。Gradle distribution 插件拥有 `installDist`／`distZip`；薄 shell launcher 提供 API 检查、明确临时目录与 `app_process` 启动。无新 Maven 坐标或运行时库。AGP 自动完成语言 backport；实际 API 31 smoke 若暴露库 API 缺口，定点修正 CLI，不能把 minSdk 提高冒充支持。
+
+`ModelNodes` 继续按既有显式字段清单登记有序文档节点，改用普通 public accessor 方法的返回类型／泛型及 canonical constructor，不使用 API 34 的 RecordComponent 元数据；同一 owner 同时驱动读写与 schema，字段顺序及 wire 格式不变。shell 的 `KSE_TMPDIR`（否则 TMPDIR／/data/local/tmp）只经启动参数配置本进程 java.io.tmpdir，CLI 拥有随机输入快照并在返回前清理；当前报告写入行为已由 T6 改为 CREATE_NEW 直接输出。只运行相关 CLI 回归和 API 31 上既有 PRIO／PID／TGID 请求到输出 smoke，不跑 BTF、engine 全量或 Android facade 测试。
+
+```mermaid
+flowchart LR
+    CLI[Shared CLI and wire format] --> Engine[Engine and Java SLEIGH]
+    Package[cli-android AGP packaging] --> CLI
+    Package --> DEX[DEX and resources container]
+    Launcher[Shell launcher] --> ART[app_process API 31+]
+    DEX --> ART
+    ART --> Main[Existing CLI Main]
+```
+
+T5-COMPAT-01：首次 CLI 测试被仓内 iCloud 编号 class 副本阻断，只清理已确认仓内、未跟踪的相关 build 副本；随后 24 项通过。API 31 smoke 两轮暴露 Path.of／Stream.toList 的库 API 缺口后暂停重试并检查调用链：统一将 CLI 路径构造改为 Paths.get，限长输入改为普通 read 循环，Stream.toList 改为 API 31 collector 并保留不可修改及 nullable 元素语义。没有引入 core-library desugaring 依赖或修改 engine。另移除发行 JAR 的只读文件权限设置，避免 Gradle installDist 无法覆盖自身产物；不恢复旧打包检查。
+
+T5-RESULT-01：`:cli:test` 实际 24 通过、0 失败／错误／跳过；`:cli-android:installDist :cli-android:distZip` 成功。API 31 arm64 模拟器中 shell `--help` 及既有三字段请求到完整 `kse.report` JSON 成功（exit 0），PRIO=132、PID=1560、TGID=1564，三项 outputUsable 均为 true。原先的 API 34 record 元数据依赖已移除，无新增运行时依赖。未运行 engine／BTF／Android facade 测试、未运行设备矩阵或独立审查、未发布／提交／推送。
+
+T5-SHELL-OUTPUT-01（历史，已由 T6 直接输出取代）：该模拟器的 shell SELinux 拒绝 file link，直接文件输出按原语义返回 cli.io／exit 3，不降低原子不覆盖合同。Android 用法默认 `--output -` 配合主机或设备 shell 重定向，同一请求和报告格式保持不变；caller-owned 重定向不声明原子可见性。权限足够时仍可使用原文件模式。对应双语指南已明确，验证不把这个权限失败写成通过。
+
+## T3 内部职责整理
+
+按用户确定的职责树迁移，保留 T2 的 SLA、来源许可、求值逻辑和公开签名。对照 Java ServiceLoader 的 SPI 与实现分离、Parnas 信息隐藏和无环依赖原则，服务注册跟随 SPI 的二进制名，适配状态归后端，第三方源码只引用叶子支持包。沿用现有源码集和打包任务，不引入依赖。规则目录用同包非公开类，测试共享数据移到测试源码。同步 Gradle 测试过滤、服务文件、R8 和双语文档。验证包路径、引用、公开签名、引擎测试和打包。公开模型解耦另行设计。
+
+```mermaid
+flowchart LR
+    Code[internal.provider.code] --> SPI[internal.decoder]
+    Adapter[decoder.sleigh] --> SPI
+    Adapter --> Vendor[sleigh.vendor]
+    Vendor --> Support[sleigh.support]
+    Adapter --> Support
+```
+
+T3 验证：迁移前后 engine JAR 用 javap 对照非 internal 的公开类型及其 public/protected 描述符，排除 iCloud 编号副本后相同。541 个源码包路径匹配，160 个上游文件仅在 vendor，二进制和源码 JAR 均无旧后端目录。CLI 首轮受编号 class 干扰，清理本次模块生成目录中的编号副本后通过。首次 SLEIGH 任务缺少 JDK 17，显式指定本机 JDK 17 后通过。全量 engine 误包含无关 BTF 长测，已中止（143），不计为通过。定向测试 Code 35、SLEIGH 49、打包 3、CLI 24，合计 111 通过，失败／错误／跳过均为 0。Android assembleRelease 通过，未运行设备测试。未提交、推送或发布。
+
+## T4 · 解除 api.code 与 api.fact 的直接双向引用（已实施）
+
+**目标**：规则作者无需引用报告类型。保留强类型规则、候选证据、失败终态、依赖引用与 CLI 文档格式。范围仅限两个包之间的方向，不承诺整个 API 包图无环。T3 的内部移动不依赖本方案。公开变更已在 1.0.0 发布前获批。
+
+**改前依赖与取舍**：`CodeTarget.matches(FactQuery)` 及两个实现依赖查询和作用域；`CodeRuleObservation` 还引用 `SupportingFact`。反向引用集中在 `CandidateEvidence`、`FactAttempt`、`FactGraph`。沿用项目现有 FactQuery/FactResult 类型配对。参考 [Parnas 的信息隐藏](https://www.cs.lafayette.edu/~gexia/cs301/resources/parnas.html) 与 [Android API 的包依赖原则](https://source.android.com/docs/setup/contribute/api-guidelines)，让查询一侧负责解释作用域，规则只声明目标。保留报告到规则的单向依赖，避免把任意实现或类型转换引入证据记录。另建 evidence 包后若它仍引用 SupportingFact，只会转移环。无需新框架或运行时注册。
+
+```mermaid
+flowchart LR
+    Consumer[Java / DSL / CLI] --> Fact[api.fact 查询与报告]
+    Consumer --> Code[api.code 规则与证明]
+    Fact --> Code
+    Provider[internal.provider.code] --> Fact
+    Provider --> Code
+```
+
+1. `CodeTarget` 保持 sealed，`MemberTarget`、`PredicateTarget` 只保留不可变身份。三个类型移除 `matches(FactQuery)`，在 `FactQuery` 增加 `default boolean matchesCodeTarget(CodeTarget target)`。迁移 `target.matches(query)` 到 `query.matchesCodeTarget(target)`。沿用现有种类、字段及 kernelImage 作用域判断，其他查询或空目标返回 false。provider 选择仍由协调器负责。
+2. 仅将 `CodeRuleObservation`（连同嵌套 Terminal）移至 `api.fact`，保留组件顺序、构造校验和依赖对象身份。`CodeWitnessSelection` 与其余不依赖报告的证明值留在 `api.code`。新记录提供两个包级校验方法。第一阶段由 `CandidateEvidence` 构造器传入 factKind 和 selection，核对种类、MATCH 终态、证明存在性和索引边界。第二阶段由 `FactGraph` 在组图时传入真实查询、候选值和 selection，核对目标、值类型、偏移基准和精确见证集合。来源、尝试关联、依赖可达性和图一致性留在图层。两阶段均不增加公开字段，不提前或延后原异常。保留原异常原因与字段路径，禁止通过重建记录丢失引用相等性。
+3. 同批更新 `FactAttempt` 两个记录、`CodeRuleCoordinator`、`FactTargetProjection`、`OutputSelector`、CLI `ModelNodes` 和相关测试及双语迁移说明。CLI 保持 `code_rule_observation`、字段名、枚举及排序。现有 Java 调用需更改 import、匹配调用并重新编译；旧类名与方法描述符会失效，Optional 泛型擦除不能保证兼容。旧包不保留回指 fact 的别名。
+4. 验收：扫描 Java/Kotlin 源码并以编译后的类依赖复核两包间只剩 fact → code，检查间接路径是否引入新环。对照改动前后公开签名清单，白名单仅含上述变化。覆盖两类目标的匹配与不匹配、作用域、同源重复与冲突、无值终态、错误索引、依赖与来源错配、合并及输出投影。运行 Java/Kotlin、打包和 Android 消费样例及 CLI JSON 金样对照。
+
+T4 独立复审：首轮指出构造器缺少查询与值，已修订第 2 点为分阶段校验。复审确认阻断 0，用户随后授权实施 T4。
+
+### 本地验证
+
+- Java/Kotlin 源码和 JAR 的 `jdeps` 均确认两个包间只剩 `api.fact → api.code` 的直接引用。既有的 `CodeAddressMapping → ResourceOrigin` 让包图仍可经过 `api.resource` 回到 `api.fact`，例如 `StaticDataInput.AndroidBootWithFacts` 持有 `FactReport`。未调整资源接口。
+- 对比前后 `javap -protected -s`，归一化观察记录及其嵌套类型的包名、移除三个旧匹配声明和新增一个默认方法后，其他公开签名与描述符差异为零。见[迁移说明](../release-notes/1.0.0_ZH.md)。
+- 定向 engine 49、SLEIGH 49、打包测试 3、CLI 24、本地 Maven 消费端 Java 1 和 Android 13 全部通过。CLI 测试断言观察节点的有序字段与终态。Android 模块清理编号 class 后，消费端 Release APK 构建成功，R8 有 Kotlin 元数据解析警告。未运行设备测试，未签名发布 Maven 制品。
+
+## Java SLEIGH 源码直接集成（T2）
+
+T2-APPROVAL-01：用户明确批准必要Java SLEIGH源码直接引入，保留原SLA及公共合同，使用已有PRIO／PID／TGID验证，Gradle简单且不新增独立审查、不发布。取代T2仅评估和停止实现限制。固定上游仍为`8ca9077040cc43cd790babcfccf19475622a3e9a`，原SLA摘要保持`4413de530fd253a480416a1e10a7b503dcc868fbfdff6a7a6f42035d306486df`。直接维护必要源码和小范围源码适配，不在日常构建下载Ghidra、生成补丁、裁剪或改包名。
+
+T2实施边界：`engine/src/sleigh/java`保存私有命名空间中的上游派生源码与现有runtime入口；`engine/src/main/resources/META-INF/kernel-symbol-extractor/sleigh`保存固定SLA、许可与来源；原adapter只调整内部类型接线，public api／DSL冻结。重新编写engine／android／cli的简洁模块脚本，发布元数据和坐标保留，不恢复已删的SLEIGH脚本或冗余gate；标准sourceSets、JavaCompile、Jar、JUnit、maven-publish承担各自职责。源码层移除GUI、数据库、初始化、语言编译等宿主依赖；遇到真正执行依赖则保留正确实现，不用空stub。取消、线程约束、预算和具名失败保留。构建期源码依赖调查只用于本次移植，结果为可直接阅读／编译的源码，不进入新的生成流水线。参考官方SoftwareModeling依赖结构与Apache-2.0条款：复用runtime实现与固定语义数据，不复用整个应用模块；来源和修改说明随源码及发布物保留。阶段依次为独立Java17编译、provider旧规则测试、JAR与Android标准构建／consumer验证；实际通过再记录，不沿用旧产物PASS。独立审查按用户要求WAIVED。
+
+T2-COMPILE-01：前两轮源码编译失败后暂停扩展，定位根因：首轮暴露原bytecode裁剪隐藏的宿主字段／分支、内联常量和嵌套构造器差异；第二轮是迁移ContextCache.putInt时误匹配上游注释中的旧签名，形成重复片段。先定点清除该片段及收拢源码接口，再重试编译，不放宽错误或引入官方JAR兜底。
+
+```mermaid
+flowchart LR
+  Source[Vendored Java sources] --> Compile[Standard Java 17 compilation]
+  Compile --> Engine[Engine JAR and private SLEIGH adapter]
+  SLA[Fixed validated SLA and notices] --> Engine
+  Engine --> Rules[Existing AST DSL and provider]
+  Engine --> Android[Android facade via same-version dependency]
+```
+
+T2-VERIFY-SCOPE-01：用户纠正“没动btf就别测了”，立即停止正在执行的 :engine:test 全量轮次；该轮测试进程按要求终止（exit 143），不记为通过或产品失败。后续仅运行既有 SLEIGH／PRIO／PID／TGID、正式打包及相关 consumer 测试，不再执行未改动的 BTF、Android facade 全量测试。
+
+T2-PACKAGE-01：Android consumer 首轮 R8 因仓内既有 iCloud 空格数字 .class 副本报 duplicate class；只读核查 1011 个匹配项均为仓内 build 目录下未跟踪文件、无越界或 symlink，按 AGENTS.md §8 删除这些副本后重新打包。不新增 Gradle 检查、不做全目录 clean、不修改 BTF 源码或运行其测试。
+
+T2-RETIRE-01：正式源码纳入后退役原 src/sleighRuntime 生成输入及仅由已删除脚本启动的 src/sleighOracle／src/sleighDifferentialTest，避免保留失效入口；历史源码仍可按 Git 提交查看，旧差分结果保留为历史，不计入本批验证。当前验证继续使用已有 sleighTest／packagedSleighTest 和标准 consumer 测试，无新增门禁脚本。
+
+### T2 交付与验证（2026-12-26）
+
+必要 Java SLEIGH 已直接纳入 `engine/src/sleigh/java`：160 个上游派生文件及 3 个 KSE wrapper，使用私有 `vendor` namespace；普通 `compileJava --release 17` 接回原 `SleighDecoderFactory`。源码头记录上游原路径，固定 revision、适配说明、LICENSE／NOTICE 及原 SLA 放在 `engine/src/main/resources/META-INF/kernel-symbol-extractor/sleigh/`，随 JAR／sources JAR 分发。SLA 仍为 495279 bytes，摘要见上方 T2-APPROVAL-01。只去除应用启动、数据库／compiler spec 等宿主依赖；不引入 Ghidra／Guava 运行时依赖，不新增规则。
+
+旧四个 SLEIGH Gradle 脚本、源码生成输入和失效 JNI 对照入口已退役；新的 engine／android／cli 脚本保留标准编译、打包、发布插件和已有测试入口。CI 去掉 JDK 25、SLA 编译工具及源码准备步骤。没有新验证框架、独立审查或发布操作。公开 Java 文件已有排版改动经 token 比较与 HEAD 一致；AST、Kotlin DSL 和 builtin 规则未作功能修改。模块边界、双语构建／规则说明、release notes 及 NOTICE 已同步。
+
+| 本批实际执行 | 通过 | 失败 | 错误 | 跳过 |
+|---|---:|---:|---:|---:|
+| `:engine:sleighTest`，含 Java/Kotlin DSL、PRIO、PID/TGID、既有 predicate 与失败／资源用例 | 49 | 0 | 0 | 0 |
+| `:engine:packagedSleighTest`，正式 JAR、SPI、规则及并发上下文 | 3 | 0 | 0 | 0 |
+| `:cli:distributionTest`，Java 17 上仓外发行包请求到报告完整路径 | 1 | 0 | 0 | 0 |
+| Java 17 独立 Maven consumer，`test --tests '*CodeBackendSmokeTest'` | 1 | 0 | 0 | 0 |
+| Android 独立 Maven consumer，API 31 arm64 模拟器，`connectedReleaseAndroidTest` 的 `CodeBackendInstrumentedTest` | 1 | 0 | 0 | 0 |
+
+普通 `publishAllPublicationsToConsumerRepository` 只写仓内 `build/consumer-repository`；consumer 显式指定 `kseVersion=1.0.0` 和该目录，经 `--refresh-dependencies` 解析。Android 使用 release R8 构建。重复 class 清理后重新打包并重跑 JAR／CLI／consumer；最终 JAR、AAR 内无空格数字副本，sources JAR 包含全部 160 个派生 source 文件，engine／sources JAR 均包含来源许可及同一 SLA，无旧 shaded 类或 native 库。没有新增测试任务来实现这些核对。
+
+| 本地最终产物 | SHA-256 |
+|---|---|
+| `kernel-symbol-extractor-1.0.0.jar` | `6cda09f62628276cb7aab692c2c003e63034d4ad6f7db79bd1b981b7e143d8bc` |
+| `kernel-symbol-extractor-1.0.0-sources.jar` | `8e7eebea65e31a515b7c4df0a872862162ad51c79e65d2eda5b657455582e984` |
+| `kernel-symbol-extractor-android-1.0.0.aar` | `5324b09737a5ffdde5e2a13087c04c372d24ff82f50f61c77cb2703f4ed1d2a6` |
+
+BTF／engine 全量轮次已按用户纠正中止，不计入本批通过；Android facade 全量测试未运行。本批只声明上述既有合成输入和 API 31 模拟器 Code 路径，不声称真实内核镜像或实体设备端到端通过。Android R8 输出 Kotlin metadata 解析警告，但构建及 instrumentation 均退出 0；没有顺带升级工具链或处理无关警告。远端 CI、签名发布、Maven Central／GitHub 上传未执行；未 commit／push／tag。
 
 ## 统一请求／报告、CLI 与自动输出选择（C1／C2已完成，未发布）
 
@@ -122,7 +320,7 @@ flowchart LR
 
 请求预算在CLI内集中定义并测试边界：8MiB UTF-8、深度64、单字符串64KiB、sources最多64、queries最多1024；Code规则继续受现有AST更严格限制。报告writer按图表迭代写出、保留共享节点，不静默截断任何集合。预算拒绝返回具名错误，不产生看似完整的部分JSON文件。
 
-CLI对输入只读，先做有界私有快照后再提供稳定ReadLease；普通文件读取有大小／总量上限（实现前按现有image与decompression上限对齐），不把读取前后mtime相同当作快照证明。快照固定后多次borrow读取同一字节；不声称捕获了caller源文件某一原子版本。CLI拥有快照及prepared资源：执行停止／join→关闭prepared／leases→删除私有快照→发布完整报告；cleanup失败为硬失败。调用线程中断沿现有取消机制传播，CLI shutdown hook请求取消并等待收束，不使用轮询工作流。
+CLI对输入只读，先做有界私有快照后再提供稳定ReadLease；普通文件读取有大小／总量上限（实现前按现有image与decompression上限对齐），不把读取前后mtime相同当作快照证明。快照固定后多次borrow读取同一字节；不声称捕获了caller源文件某一原子版本。CLI拥有快照及prepared资源：执行停止／join→关闭prepared／leases→删除私有快照→直接写报告（T6）；cleanup失败为硬失败。调用线程中断沿现有取消机制传播，CLI shutdown hook请求取消并等待收束，不使用轮询工作流。
 
 输出文件在同目录临时文件完整写出后提交，不覆盖已存在目标；stdout只作为单一JSON流，失败时不补第二个JSON对象。输出目标不得与输入相同。临时文件失败清理；标准流由宿主拥有、不关闭。CLI打包用Gradle application distribution，当前只构建本地分发，不增加发布任务。
 
@@ -215,7 +413,7 @@ C1a-TEST-02：第二轮17项16通过/1失败，同一gate连续两次失败，�
 
 C1a-TEST-03：修正损坏范围后单项通过，随后`:cli:test` 17项全通过、failure/error/skip=0；覆盖16类query、13类source、6种provider选择模型、旧三字段实际Java后端、predicate真假／缺scope、冲突、PARTIAL恢复/损坏、共享引用和相等但不同身份、边界拒绝。request/report schema已由固定141条公开record描述生成并打包；报告导入不支持。结束C1a，进入C1b。
 
-C1b实施细化：新增`Main`（参数、退出码与宿主标准流）、`SnapshotSources`（唯一私有快照owner）、`CliExecution`（现有public prepare/analyzePrepared绑定）、`AtomicOutput`（完整文件发布）。只接收普通文件，磁盘快照每来源最多512MiB、一次总量最多1GiB，分块复制并检查中断；该caller预算不提高engine现有128MiB eager image/decompression等内部限制，较大ELF仍由现有streaming边界决定。所有准备attempt在封套独立保存；public analyzePrepared没有emptyRootAttempts参数，CLI不调用package-private入口、不伪造provider证据。DT按root对象身份和childIndex或精确ELF span绑定，未找到保持未绑定，拒绝歧义；textImageOffset仅按明确source字段绑定对应Arm64Image。执行返回前关闭prepared与快照，report不读取已关闭资源。
+C1b实施细化：新增`Main`（参数、退出码与宿主标准流）、`SnapshotSources`（唯一私有快照owner）、`CliExecution`（现有public prepare/analyzePrepared绑定）、`CliOutput`（T6 已取代 AtomicOutput；直接新建文件或借用 stdout）。只接收普通文件，磁盘快照每来源最多512MiB、一次总量最多1GiB，分块复制并检查中断；该caller预算不提高engine现有128MiB eager image/decompression等内部限制，较大ELF仍由现有streaming边界决定。所有准备attempt在封套独立保存；public analyzePrepared没有emptyRootAttempts参数，CLI不调用package-private入口、不伪造provider证据。DT按root对象身份和childIndex或精确ELF span绑定，未找到保持未绑定，拒绝歧义；textImageOffset仅按明确source字段绑定对应Arm64Image。执行返回前关闭prepared与快照，report不读取已关闭资源。
 
 C1b-TEST-01：`:cli:test` 23通过、0失败/错误/跳过；`:cli:distributionTest` 1通过、0失败/错误/跳过。六provider同一请求均有可用事实，CLI JSON与同一公开Java调用导出一致；旧三字段132/1560/1564仅是既有合成向量预期。vendor_boot child1、overlay及缺失child2分别验证；快照稳定性、已有/竞争输出不覆盖、断管／取消／错误码和安全失败封套通过。分发复制到测试临时位置、cwd离开仓库，在Java17进程执行三字段成功；未上传任何artifact。C1b完成，进入C2。
 
@@ -241,7 +439,7 @@ C2-TEST-03：兼容性修正后定点组合命令退出0（2m31s）。`:engine:t
 
 作者自检：原默认合同、predicate false、依赖冲突与自身冲突、精确分数／混合组、旧Java方法描述符及Android17类库边界逐项保留；精确运算只用JDK BigInteger内部，不引入概率模型／JSON依赖到engine。独立审查继续按用户要求WAIVED。执行本节不需要重复批准已确认的输出重载与算法。
 
-Main保留阻塞调用；shutdown hook只中断调用线程并通过latch等待其清理结束，常规返回卸载hook，不创建轮询线程。正常Java中断返回130；OS终止信号最终进程码仍由JVM/OS决定。文件输出以同目录临时文件写完并关闭后使用createLink原子创建不存在的目标，再删除临时链接，目标已存在时拒绝；不支持hard link的目标文件系统返回具名I/O失败，不做可能覆盖的fallback。若发布后的临时链接删除失败，目标仍是完整文档，退出3并报告cleanup失败；不删除已发布目标来掩盖清理错误。stdout先写私有临时文件、完成后复制到宿主流，不关闭宿主流；断管返回3，不追加第二个JSON对象。schema补入硬失败封套，局部进程测试覆盖六provider、退出码／准确视图、快照稳定性、取消和分发脱离仓库启动。C1b阶段尚未实现选择时`--auto-select`退出2；C2已接入，当前行为由输出投影和上述退出码合同决定。
+Main保留阻塞调用；shutdown hook只中断调用线程并通过latch等待其清理结束，常规返回卸载hook，不创建轮询线程。正常Java中断返回130；OS终止信号最终进程码仍由JVM/OS决定。文件与 stdout 输出合同现由 T6 拥有，旧临时报告／hard link 发布方案已退役。schema补入硬失败封套，局部进程测试覆盖六provider、退出码／准确视图、快照稳定性、取消和分发脱离仓库启动。C1b阶段尚未实现选择时`--auto-select`退出2；C2已接入，当前行为由输出投影和上述退出码合同决定。
 
 ## G2B 通用 predicate 实施（P1，已完成）
 
@@ -355,7 +553,9 @@ JVM实际运行证据为本机macOS arm64/Java17，Android为上述两种arm64�
 J2-READINESS-01：用户追问AST／DSL是否承载完整需求，复核源码确认当前CodeRule仅permits MemberOffsetRule、target返回MemberTarget；RulePattern无Exists，Witness无predicateValue且要求offsetBindings非空。G2B的普通predicate／代码形态与闭域absence仍仅设计，未实施。J2完成只表示既有三字段与后端替换验收完成，不表示原需求全集完成；此前“剩下仅发布链路”判断过宽，在此纠正。若1.0.0范围包含用户已提出的旧43499相关形态判定，则先补齐已设计的通用predicate模型／Java与Kotlin入口／报告链路，再冻结公共sealed/record合同；不在本次问答中实施，也不推导新规则。15目标目前只验证PRIO、PID、TGID，其余可表达性未据此获证。
 
 
-## 1.0.0 发布收尾（R1，暂停；历史上下文）
+## 历史：R1发布设计与J1评估
+
+以下保留被J2、P1、C1／C2及T1取代的设计与执行经过。旧命令、审批顺序、main未合并和额外验证门均不是当前操作入口；现状见页首，现行命令见[维护者指南](../../CONTRIBUTING_ZH.md)。
 
 ### Java runtime-only PoC（J1，已完成；J2 前置证据）
 
@@ -411,7 +611,7 @@ J1b依赖收敛设计：用J1a实际加载类定位固定上游outer source作�
 
 J1B-CLOSURE-01：critic要求明确whole-program保留入口，已停止受影响实施并补齐：隔离`RawSleighRuntime`的构造、任意合约内四字window/PC提升、寄存器查询和close是R8 keep root，保留整个入口方法体，禁优化/改名；不以固定向量main作为唯一root。以本库实现的InstructionContext直接调用prototype，避免PseudoInstruction的listing/program宿主职责；额外地址context明确拒绝，AARCH64不接受delay-slot/next2依赖。显式保留中性adapter需要的PcodeOp/Varnode/Register/address访问器；不支持运行时反射发现，SLA bytes由caller提供。最终R8/jdeps只允许重编译源码、已声明第三方依赖与Java17系统库，无官方Ghidra JAR兜底，并在实际JDK17重放。当前机器无JDK17，使用官方固定版本/摘要工具链下载到本module build；不安装或改变系统JDK。上述关闭条件由作者机械核对关闭；原J1a实施复审阻断0。
 
-**当前暂停点 R1-JAVA-01。** 用户追问 SLEIGH/JVM 后，复查固定 Ghidra 12.2 源码确认已有 Java `SleighLanguage.parse`、`SleighInstructionPrototype.getPcode` 和 `SleighCompile`。前序仅比较 C++ 独立引擎、Python wheel 和 SLA 数据，遗漏 Java 实现，JNI 选型的参考项目对照不完整。依 AGENTS §2，暂停受影响的后端发行方案冻结及最终合并，保留 M1–M4 和本地 R1 改动。先补 Java 最小依赖、Java 17/Android API 31 兼容、初始化、资源和失败语义调查，再形成经复审的取舍；不直接替换实现，不推导新规则。
+**历史暂停点 R1-JAVA-01（后由J1／J2关闭）。** 用户追问 SLEIGH/JVM 后，复查固定 Ghidra 12.2 源码确认已有 Java `SleighLanguage.parse`、`SleighInstructionPrototype.getPcode` 和 `SleighCompile`。前序仅比较 C++ 独立引擎、Python wheel 和 SLA 数据，遗漏 Java 实现，JNI 选型的参考项目对照不完整。依 AGENTS §2，暂停受影响的后端发行方案冻结及最终合并，保留 M1–M4 和本地 R1 改动。先补 Java 最小依赖、Java 17/Android API 31 兼容、初始化、资源和失败语义调查，再形成经复审的取舍；不直接替换实现，不推导新规则。
 
 **本次评估执行边界（用户已授权“评估”）。** 只增加显式 `-I engine/sleigh-java-evaluation.init.gradle.kts` 的隔离 Gradle 入口和 `engine/src/sleighJavaEvaluation/java` 调用探针，不接 production source set、service、依赖或发布。固定官方 12.2 release zip（SHA-256 `2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67`），缓存及解包只在 engine/build/sleigh-java-evaluation；不复制上游源码、不修改已有 Ghidra checkout。探针使用已有 PRIO/PID-TGID 指令，先验证 Java p-code lift，记录实际类/模块加载、失败和构建字节码版本；没有实现中性语义 adapter 时不得将 lift 成功称为 KSE 三规则端到端通过。新探针文件是本库调用代码，第三方发行物保持原始 LICENSE/NOTICE，仅评估不再分发。必要工具来自本机 JDK25 和既有 Android SDK。源码静态检查补齐 Java17/Android 缺失 API、desktop 依赖、取消/错误/缓存owner；已足以否定原包直接接入时停止该路线，不为凑ART门修改上游或生产库。
 
@@ -488,7 +688,7 @@ flowchart LR
 
 源码证据：[Java 运行时](https://github.com/NationalSecurityAgency/ghidra/blob/Ghidra_12.2_build/Ghidra/Framework/SoftwareModeling/src/main/java/ghidra/app/plugin/processors/sleigh/SleighLanguage.java)、[p-code 生成](https://github.com/NationalSecurityAgency/ghidra/blob/Ghidra_12.2_build/Ghidra/Framework/SoftwareModeling/src/main/java/ghidra/app/plugin/processors/sleigh/SleighInstructionPrototype.java)、[Java 编译器](https://github.com/NationalSecurityAgency/ghidra/blob/Ghidra_12.2_build/Ghidra/Framework/SoftwareModeling/src/main/java/ghidra/pcodeCPort/slgh_compile/SleighCompile.java)。固定版本整项目的 compiler/min Java 为 25；SoftwareModeling 依赖 Project/Graph，Graph 依赖 Docking。Java 实现存在不等于可原样作为 Java 17/Android 独立库，最小依赖及 ART 验证尚未完成。下表原 JNI 取舍须由本次调查补齐后重定。
 
-R1 中间状态：版本、构建、签名、consumer 和 CI 脚本已有未提交修改。首次验签入口因 task 配置上下文失败已修；第二次生成两个 publication 签名后，公钥验签 GnuPG 进程 exit 2，根因未定位，不能计为通过。连续两次门失败后已停批；最终完整回归、空白 consumer 和 ART 尚未完成。调查期间不继续提交或合并这些未验收变更。
+R1 历史中间状态：当时版本、构建、签名、consumer 和 CI 脚本已有未提交修改。首次验签入口因 task 配置上下文失败已修；第二次生成两个 publication 签名后，公钥验签 GnuPG 进程 exit 2，根因未定位，不能计为通过。连续两次门失败后已停批；最终完整回归、空白 consumer 和 ART 尚未完成。调查期间不继续提交或合并这些未验收变更。
 
 用户授权按1.0.0修通CI、审查冻结公共API、补齐签名及Java/Android独立consumer，并先合并main。本批取代此前“禁止commit/merge”的执行限制，仅授权为本次合并所需的提交与本地merge；不触发Maven/GitHub Packages上传、tag或GitHub Release。用户随后询问SLEIGH预编译库，调查结论纳入下表，不改变三字段及无新规则边界。
 
@@ -514,7 +714,7 @@ R1 中间状态：版本、构建、签名、consumer 和 CI 脚本已有未提�
 - `.github/workflows`接无上传的PR/main验证；发布workflow保留main现有Central+GitHub Packages+softprops行为，只修toolchain/source准备和验证前置。Gradle KTS拥有构建/签名/consumer逻辑，workflow仅准备工具和调任务。修CI不等于远端已运行；未push则明确远端NOT_RUN。
 - 双语release notes/API兼容说明、publishing与Code构建说明同批更新；已发布0.1.0文档与示例继续使用原发布物，1.0.0未上传前不把安装指令改成可公开下载声明。
 
-### R1b 验证与合并
+### R1b 原拟验证与合并（历史流程）
 
 按顺序执行：独立设计/调用者冻结审查 → 1.0.0构建/合同与API文档 → 两模块签名及GAV/摘要/legal/metadata核验 → 空白缓存Java/Android Maven consumer → 两API的release ART三字段 → 独立实现审查 → 提交和main合并。签名失败只定位，不自动换key；同gate两次失败先停批根因定位。真实镜像/设备不在本次扩展支持声明中；没有新规则。
 

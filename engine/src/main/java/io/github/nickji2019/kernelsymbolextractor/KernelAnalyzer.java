@@ -37,7 +37,7 @@ import static io.github.nickji2019.kernelsymbolextractor.internal.session.Analyz
 public final class KernelAnalyzer {
     private final CodeRuleSet codeRules;
 
-    /** Creates an analyzer using the builtin code rules. */
+    /** Creates an analyzer with no code rules; callers supply rules explicitly. */
     public KernelAnalyzer() {
         this(new CodeRuleSet(List.of()));
     }

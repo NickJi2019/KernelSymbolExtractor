@@ -1,3 +1,5 @@
+/* Builds the JVM library and packages the Java decoder with its language resources. */
+
 plugins {
     `java-library`
     `maven-publish`
@@ -5,10 +7,6 @@ plugins {
     signing
 }
 
-apply(from = "sleigh.gradle.kts")
-apply(from = "sleigh-java.gradle.kts")
-apply(from = "sleigh-test.gradle.kts")
-apply(from = "sleigh-oracle.gradle.kts")
 
 kotlin {
     compilerOptions {
@@ -23,6 +21,9 @@ java {
     withJavadocJar()
 }
 
+sourceSets.main { java.srcDir("src/sleigh/java") }
+sourceSets.test { java.srcDir(rootProject.file("samples/code-rules/java")) }
+
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(17)
     options.compilerArgs.add("-parameters")
@@ -35,6 +36,10 @@ dependencies {
 
 tasks.withType<Javadoc>().configureEach {
     exclude("**/internal/**")
+}
+
+tasks.withType<Jar>().configureEach {
+    from(rootProject.files("LICENSE", "NOTICE")) { into("META-INF") }
 }
 
 // Only the test JVM injects allocation failures into ByteChunk.
@@ -110,3 +115,32 @@ publishing {
 }
 
 apply(from = rootProject.file("release-signing.gradle.kts"))
+
+val sleighTest = sourceSets.create("sleighTest") {
+    java.srcDir(rootProject.file("samples/code-rules/java"))
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output + sourceSets.main.get().runtimeClasspath
+}
+configurations[sleighTest.implementationConfigurationName].extendsFrom(configurations.testImplementation.get())
+configurations[sleighTest.runtimeOnlyConfigurationName].extendsFrom(configurations.testRuntimeOnly.get())
+val testResources = tasks.register<Sync>("sleighTestResources") {
+    from(sourceSets.main.get().output.resourcesDir)
+    dependsOn(tasks.processResources)
+    exclude("META-INF/services/io.github.nickji2019.kernelsymbolextractor.internal.decoder.Aarch64Decoder\$Factory")
+    into(layout.buildDirectory.dir("sleigh-test/resources"))
+}
+tasks.register<Test>("sleighTest") {
+    dependsOn(testResources, tasks.named(sleighTest.classesTaskName))
+    testClassesDirs = sleighTest.output.classesDirs
+    classpath = sleighTest.output + sourceSets.main.get().output.classesDirs + files(testResources) + configurations[sleighTest.runtimeClasspathConfigurationName]
+    useJUnitPlatform()
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) })
+}
+tasks.register<Test>("packagedSleighTest") {
+    dependsOn(tasks.jar, tasks.testClasses)
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().output + files(tasks.jar) + configurations.testRuntimeClasspath.get()
+    include("**/PackagedSleighTest.class")
+    useJUnitPlatform()
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) })
+}

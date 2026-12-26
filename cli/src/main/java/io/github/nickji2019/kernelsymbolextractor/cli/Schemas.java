@@ -4,11 +4,15 @@
 
 package io.github.nickji2019.kernelsymbolextractor.cli;
 
+import static java.util.stream.Collectors.collectingAndThen;
+import static java.util.stream.Collectors.toList;
+
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
+
 import java.lang.reflect.*;
 import java.nio.file.*;
 import java.util.*;
@@ -27,7 +31,7 @@ public final class Schemas {
 
     /** Writes request and report schema resources to the configured destination. */
     public static void main(String[] args) throws Exception {
-        Path directory = Path.of(args[0]);
+        Path directory = Paths.get(args[0]);
         Files.createDirectories(directory);
         try (var out = Files.newOutputStream(directory.resolve("request.schema.json"))) {
             JsonDocument.write(out, request());
@@ -165,8 +169,7 @@ public final class Schemas {
                                         "codeRules",
                                         object(
                                                 Map.of(
-                                                        "includeBuiltins",
-                                                        Map.of("type", "boolean"),
+                                                        "includeBuiltins", Map.of("type", "boolean"),
                                                         "rules",
                                                         Map.of(
                                                                 "type",
@@ -332,14 +335,14 @@ public final class Schemas {
         return object(props, required);
     }
 
-    private static boolean optional(RecordComponent field) {
+    /** Reports whether a model field may be omitted from JSON. */
+    private static boolean optional(ModelNodes.Field field) {
         return field.getType() == Optional.class
                 || field.getType() == ProviderSelection.class
                 || field.getType() == FactScope.class
                 || field.getType() == VerificationPolicy.class
                 || field.getType().getSimpleName().equals("SymbolFilter")
-                || field.getDeclaringRecord() == CodeScope.class
-                        && field.getName().equals("callees");
+                || field.getDeclaringType() == CodeScope.class && field.getName().equals("callees");
     }
 
     /** Builds the JSON schema for the supplied Java type. */
@@ -376,7 +379,7 @@ public final class Schemas {
                     "enum",
                     Arrays.stream(c.getEnumConstants())
                             .map(v -> ModelNodes.word((Enum<?>) v))
-                            .toList());
+                            .collect(collectingAndThen(toList(), Collections::unmodifiableList)));
         if (c == ArtifactSource.class) return SOURCE;
         if (graph)
             return c == CodeRoot.class

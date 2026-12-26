@@ -2,7 +2,27 @@
 
 [English](cli.md) · **简体中文** · [文档首页](../README_ZH.md)
 
-当前分支的 `:cli` 把 JSON 请求绑定到现有 Java API，并导出完整报告图。运行时需要 Java 17+；它不进入 Android AAR，也没有新的 Maven 发布坐标。现有 Java/Kotlin 调用者继续使用类型化对象。
+当前分支的 `:cli` 把 JSON 请求绑定到现有 Java API，并导出完整报告图。JVM 版运行时需要 Java 17+，Android shell 版支持 API 31+；它不进入 Android AAR，也没有新的 Maven 发布坐标。现有 Java/Kotlin 调用者继续使用类型化对象。
+
+## Android shell（API 31+）
+
+Android 使用单独的 DEX 发行包，命令参数、请求 JSON、报告 JSON 与退出码均与 JVM 版相同：
+
+```sh
+./gradlew :cli-android:installDist
+adb push cli-android/build/install/kse-android /data/local/tmp/
+adb shell chmod 755 /data/local/tmp/kse-android/bin/kse
+adb shell /data/local/tmp/kse-android/bin/kse extract \
+  --request /data/local/tmp/request.json \
+  --input kernel=/data/local/tmp/Image \
+  --input symbols=/data/local/tmp/System.map \
+  --output /data/local/tmp/report.json
+adb pull /data/local/tmp/report.json .
+```
+
+发行目录包含 `bin/kse`、`lib/kse.jar` 和许可。`kse.jar` 是 AGP 生成的 DEX／资源容器，由脚本通过系统 `app_process` 启动，无需安装 APK、额外 Java 或 native 库。`:cli-android:distZip` 生成可移动 ZIP。支持当前 shell 有权读取的普通文件；运行工具不会改变 UID 或授予 root 权限。
+
+临时目录依次取 `KSE_TMPDIR`、`TMPDIR`、`/data/local/tmp`，必须已存在且可写，仅用于输入快照；快照仍由 CLI 创建并清理。文件报告使用 `CREATE_NEW` 直接写入，不需要硬链接，可直接指定设备路径。上例直接在设备写文件后拉到主机；也可用 `--output -` 将 JSON 输出到 stdout。API 31 以下返回退出码 2。
 
 ## 运行一个请求
 
@@ -26,7 +46,53 @@ cli/build/install/kse/bin/kse extract --request request.json \
     {"id": "kernel", "kind": "arm64_image"},
     {"id": "symbols", "kind": "system_map"}
   ],
-  "codeRules": {"includeBuiltins": true},
+  "codeRules": {
+  "rules": [
+    {
+      "node": "member_offset_rule",
+      "target": {
+        "node": "member_target",
+        "typeName": "task_struct",
+        "memberPath": [
+          "prio"
+        ]
+      },
+      "pattern": {
+        "node": "pattern.returns",
+        "scope": {
+          "node": "code_scope",
+          "function": "task_prio",
+          "callees": []
+        },
+        "root": {
+          "node": "root.argument",
+          "index": 0
+        },
+        "cases": [
+          {
+            "node": "pattern.return_case",
+            "guard": "always",
+            "expression": {
+              "node": "expression.subtract",
+              "left": {
+                "node": "expression.load",
+                "width": "u32",
+                "offset": "prio"
+              },
+              "right": {
+                "node": "expression.constant",
+                "width": "u32",
+                "bits": "100"
+              }
+            }
+          }
+        ]
+      },
+      "label": null,
+      "output": "prio"
+    }
+  ]
+},
   "queries": [
     {
       "id": "prio",
@@ -39,7 +105,7 @@ cli/build/install/kse/bin/kse extract --request request.json \
 }
 ```
 
-`includeBuiltins` 缺省为 false；当前只有 PRIO、PID、TGID 三条内置规则。输出的规范化请求会展开实际 AST。query 的 scope 缺省为 kernel image，verification 缺省为一个独立 family；providers 缺省沿 Java 的 applicable providers，显式空数组拒绝。
+示例规则通过 `codeRules.rules` 显式给出。`includeBuiltins` 保留，缺省 false；开启时合并当前为空的 `CodeRules.builtin()`。这些规则仅适用于 Android 5.10 ARM64，未经广泛验证，因此暂不纳入 builtin。[samples/code-rules](../../samples/code-rules/README.md) 提供包含 PRIO／PID／TGID 的完整 Java 和 JSON 样例。query 的 scope 缺省为 kernel image，verification 缺省为一个独立 family；providers 缺省沿 Java 的 applicable providers，显式空数组拒绝。
 
 支持现有 16 类 query、13 类 source 声明和全部 6 个 provider。原始 BTF/sysfs BTF 必须声明 `target`（`aarch64_le` 或 `aarch64_be`）；saved kallsyms 必须声明 `addressSpace`。需要静态对象映射时，在 image/boot source 上明确提供 `textImageOffset` 十进制字符串。文件格式和能力仍受[已有输入边界](../reference/inputs_ZH.md)约束；接受一种 source 声明不等于任意输入都能提取成功。
 
@@ -99,7 +165,7 @@ CLI 加 `--auto-select` 才启用。原 `FactState`、`complete`、`policySatisf
 
 输入只接受 caller 提供的普通文件，先复制成私有稳定快照；每个 source 上限 512 MiB，一次总量 1 GiB。内部 parser/decompression 仍有自己的更严格限制。请求上限 8 MiB UTF-8、深度 64、单字符串 64 KiB、64 个来源、1024 个查询；未知字段、重复 key、错误引用及 revision 都拒绝。
 
-输出目标必须不存在。CLI 在同目录写完临时文件后原子创建目标链接，不覆盖竞争创建的文件；目标文件系统不支持 hard link 时明确失败。输入资源关闭后才发布结果。`--output -` 输出一个完整 JSON 流到 stdout，诊断只到 stderr；断管不能保证接收方获得完整文档。若发布后临时链接清理失败，完整目标保留，退出 3。
+输出目标通过 `CREATE_NEW` 直接打开：已有文件、符号链接或竞争创建的目标均不会被覆盖。执行和输入资源清理完成后才开始写报告，不创建临时报告，也不使用硬链接。写入过程中目标可见；写入失败、取消或进程终止可能留下不完整文件，CLI 不自动删除。`--output -` 直接写入 caller 的 stdout，只 flush、不关闭；诊断只到 stderr。输出开始后发生错误会返回失败，不重开文件、不覆盖已写字节，也不追加第二份失败 JSON。
 
 | 退出码 | 含义 |
 |---|---|

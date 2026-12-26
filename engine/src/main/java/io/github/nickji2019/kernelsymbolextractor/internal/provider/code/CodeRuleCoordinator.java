@@ -11,7 +11,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.EvidenceIndependence;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
-import io.github.nickji2019.kernelsymbolextractor.internal.bridge.*;
+import io.github.nickji2019.kernelsymbolextractor.internal.decoder.*;
 import io.github.nickji2019.kernelsymbolextractor.internal.session.*;
 import java.util.*;
 import java.util.function.Consumer;
@@ -40,7 +40,7 @@ public final class CodeRuleCoordinator {
     /** Checks whether a query permits ARM64 disassembly and matches the rule's code target. */
     private static boolean applies(FactQuery<?> query, CodeRule rule) {
         return query.providers().allows(ProviderKind.ARM64_DISASSEMBLY)
-                && rule.target().matches(query);
+                && query.matchesCodeTarget(rule.target());
     }
 
     /**
@@ -175,6 +175,7 @@ public final class CodeRuleCoordinator {
         }
     }
 
+    /** Builds an unsupported observation for a code query with no applicable rule. */
     @SuppressWarnings({"rawtypes", "unchecked"})
     private static ObservationBatch unsupported(FactQuery query, ExtractorBuildIdentity producer) {
         StableCode reason = new StableCode("code.rule_unsupported");
@@ -203,6 +204,7 @@ public final class CodeRuleCoordinator {
                 List.of());
     }
 
+    /** Builds a no-input observation for an applicable rule when no ARM64 image is available. */
     @SuppressWarnings({"rawtypes", "unchecked"})
     private static ObservationBatch noInput(
             FactQuery query, CodeRule rule, ExtractorBuildIdentity producer) {
@@ -245,6 +247,7 @@ public final class CodeRuleCoordinator {
                 List.of());
     }
 
+    /** Wraps a dependency result as a supporting fact for a code observation. */
     @SuppressWarnings({"rawtypes", "unchecked"})
     private static SupportingFact<?> support(FactQuery query, FactReport report) {
         return new SupportingFact(query, report.result(query));
@@ -330,6 +333,10 @@ public final class CodeRuleCoordinator {
                 evaluated.failed());
     }
 
+    /**
+     * Converts a semantic proof and its supporting facts into the provider observation, evidence
+     * candidates, and terminal fact state.
+     */
     @SuppressWarnings({"rawtypes", "unchecked"})
     private static ObservationBatch observation(
             FactQuery query,

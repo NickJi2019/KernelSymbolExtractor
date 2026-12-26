@@ -11,7 +11,7 @@
 | 由库管理准备过程并提取事实 | `KernelExtractors` | [首次查询](../tutorials/first-symbol_ZH.md) |
 | 声明输入类型并提供不可变字节 | `KernelSource`, `ArtifactSource` | [输入](inputs_ZH.md) |
 | 为提取器配置规则集 | `KernelExtractors.withCodeRules`, `KernelExtractor` | [使用 Code](../guides/code-provider_ZH.md) |
-| 声明规则并匹配目标 | `CodeRules`, `CodeTarget`, `CodeTarget.matches` | [Java 工厂与 Kotlin DSL](../guides/code-rules_ZH.md) |
+| 声明规则并匹配目标 | `CodeRules`, `CodeTarget`, `FactQuery.matchesCodeTarget` | [Java 工厂与 Kotlin DSL](../guides/code-rules_ZH.md) |
 | 发起带类型的查询并检查候选值 | `FactQuery`, `FactReport` | [读取结果](../guides/reading-results_ZH.md) |
 | 追溯规则执行过程和候选证据 | `CodeRuleObservation`, `CodeSemanticProof`, `CodeWitnessSelection` | [读取报告](../guides/code-provider_ZH.md#read) |
 | 查看原始结果或按需选择输出 | `FactReport.result`, `FactReport.output`, `FactOutput` | [输出选择与 CLI](../guides/cli_ZH.md) |

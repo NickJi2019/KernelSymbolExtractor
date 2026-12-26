@@ -165,7 +165,7 @@ class CliTest {
                  "sources":[{"id":"image","kind":"arm64_image","textImageOffset":"0"},{"id":"symbols","kind":"system_map"},
                             {"id":"btf","kind":"raw_btf","target":"aarch64_le"},{"id":"tree","kind":"raw_fdt"}],
                  "views":[{"id":"base","kind":"base","baseChild":{"source":"tree","childIndex":0}}],
-                 "codeRules":{"includeBuiltins":true},
+                 "codeRules":SAMPLE_RULES,
                  "queries":[
                   {"id":"prio","kind":"member_offset","typeName":"task_struct","memberPath":["prio"],"providers":["arm64_disassembly"]},
                   {"id":"pid","kind":"member_offset","typeName":"task_struct","memberPath":["pid"],"providers":["arm64_disassembly"]},
@@ -175,7 +175,7 @@ class CliTest {
                   {"id":"object","kind":"initialized_object","symbolName":"init_foo","typeName":"foo"},
                   {"id":"model","kind":"device_tree_property","view":"base","path":"/","propertyName":"model"},
                   {"id":"physical","kind":"physical_region","view":"base","label":"Kernel"}]}
-                """;
+                """.replace("SAMPLE_RULES", CodecTest.rulesJson());
         Path request = write("request.json", ascii(json)), output = dir.resolve("report.json");
         var paths = Map.of("image", image, "symbols", symbols, "btf", btf, "tree", tree);
         var document = CodecTest.read(json);
@@ -296,25 +296,48 @@ class CliTest {
     @Test
     void outputNeverReplacesAnExistingOrConcurrentlyCreatedTarget() throws Exception {
         Path target = write("target", ascii("keep"));
-        assertThrows(FileAlreadyExistsException.class, () -> new AtomicOutput(target));
+        assertThrows(
+                FileAlreadyExistsException.class,
+                () -> new CliOutput(target, new ByteArrayOutputStream()));
+        assertEquals("keep", Files.readString(target));
         Files.delete(target);
-        try (AtomicOutput output = new AtomicOutput(target)) {
-            try (var stream = output.open()) {
-                stream.write(ascii("new"));
-            }
-            Files.writeString(target, "raced");
+        try (CliOutput output = new CliOutput(target, new ByteArrayOutputStream())) {
+            output.stream().write(ascii("new"));
+            assertEquals("new", Files.readString(target));
             assertThrows(
                     FileAlreadyExistsException.class,
-                    () -> output.publish(new ByteArrayOutputStream()));
+                    () -> new CliOutput(target, new ByteArrayOutputStream()));
         }
-        assertEquals("raced", Files.readString(target));
+        assertEquals("new", Files.readString(target));
+    }
+
+    /** Checks that a stream write failure does not append a second terminal document. */
+    @Test
+    void outputFailureDoesNotAppendAnotherDocument() throws Exception {
+        Path request = write("request.json", ascii(CodecTest.request(CodecTest.MEMBER)));
+        var stdout =
+                new ByteArrayOutputStream() {
+                    /** Flushes the wrapped stream without changing its ownership. */
+                    @Override
+                    public void flush() throws IOException {
+                        throw new IOException();
+                    }
+                };
+        assertEquals(
+                3,
+                Main.run(
+                        new String[] {"extract", "--request", request.toString(), "--output", "-"},
+                        stdout,
+                        new PrintStream(new ByteArrayOutputStream())));
+        assertEquals("completed", parsed(stdout.toByteArray()).get("terminal"));
     }
 
     /** Checks CLI exit codes and confirms standard streams remain caller-owned. */
     @Test
     void exitCodesAndStandardStreamOwnershipAreExplicit() throws Exception {
         Path request = write("request.json", ascii(CodecTest.request(CodecTest.MEMBER)));
-        var stdout = new ByteArrayOutputStream() {
+        var stdout =
+                new ByteArrayOutputStream() {
                     /** Closes the test stream without closing the process stream it wraps. */
                     public void close() {
                         fail("caller stream closed");

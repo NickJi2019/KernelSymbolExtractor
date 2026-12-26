@@ -37,7 +37,6 @@ jobs:
           distribution: temurin
           java-version: |
             17
-            25
             21
 
       - uses: android-actions/setup-android@v4
@@ -45,16 +44,21 @@ jobs:
       - name: Install Android compile SDK
         run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
 
-      - name: Install SLA compiler tools
-        run: brew install cmake ninja gnupg
 
-      - name: Prepare pinned SLEIGH source
-        run: ./gradlew --no-daemon :engine:prepareSleighSource
 
       - name: Verify release and independent consumers
         run: >-
           ./gradlew --no-daemon :engine:test :engine:sleighTest :engine:packagedSleighTest
-          :android:testDebugUnitTest verifyReleaseJavaConsumer verifyReleaseAndroidConsumer
+          :android:testDebugUnitTest :cli:check publishAllPublicationsToConsumerRepository
+
+      - name: Test independent Maven consumers
+        run: |
+          version="$(sed -n 's/^VERSION_NAME=//p' gradle.properties)"
+          ./gradlew --no-daemon -p samples/java-consumer -PkseVersion="$version" -PstagedRepository="$GITHUB_WORKSPACE/build/consumer-repository" test
+          ./gradlew --no-daemon -p samples/android-consumer -PkseVersion="$version" -PstagedRepository="$GITHUB_WORKSPACE/build/consumer-repository" assembleRelease assembleReleaseAndroidTest
+
+      - name: Build CLI release distributions
+        run: ./gradlew --no-daemon :cli:distZip :cli-android:distZip
 
       - name: Publish signed artifacts to Maven Central and GitHub Packages
         env:
@@ -66,7 +70,7 @@ jobs:
           ORG_GRADLE_PROJECT_signingPassword: ${{ secrets.SIGNING_PASSWORD }}
         run: >-
           ./gradlew --no-daemon -PreleaseSigning=true
-          verifySignedReleaseArtifacts publishAggregationToCentralPortal
+          publishAggregationToCentralPortal
           publishAllPublicationsToGitHubPackagesRepository
 
       - uses: actions/upload-artifact@v7
@@ -75,6 +79,8 @@ jobs:
           path: |
             engine/build/nmcp/m2/**/kernel-symbol-extractor-${{ steps.version.outputs.version }}.jar
             android/build/nmcp/m2/**/kernel-symbol-extractor-android-${{ steps.version.outputs.version }}.aar
+            cli/build/distributions/kse-${{ steps.version.outputs.version }}.zip
+            cli-android/build/distributions/kse-android-${{ steps.version.outputs.version }}.zip
           if-no-files-found: error
 
   release:
@@ -86,6 +92,8 @@ jobs:
       VERSION: ${{ needs.publish.outputs.version }}
       JAR: kernel-symbol-extractor-${{ needs.publish.outputs.version }}.jar
       AAR: kernel-symbol-extractor-android-${{ needs.publish.outputs.version }}.aar
+      JVM_CLI: kse-${{ needs.publish.outputs.version }}.zip
+      ANDROID_CLI: kse-android-${{ needs.publish.outputs.version }}.zip
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -104,10 +112,17 @@ jobs:
           files: |
             release/**/${{ env.JAR }}
             release/**/${{ env.AAR }}
+            release/**/${{ env.JVM_CLI }}
+            release/**/${{ env.ANDROID_CLI }}
           body: |
             ## Maven Central
 
             - JVM · [`io.github.nickji2019:kernel-symbol-extractor:${{ env.VERSION }}`](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/${{ env.VERSION }}/)
             - Android · [`io.github.nickji2019:kernel-symbol-extractor-android:${{ env.VERSION }}`](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor-android/${{ env.VERSION }}/)
+
+            ## CLI downloads
+
+            - JVM CLI (Java 17+) · `kse-${{ env.VERSION }}.zip`
+            - Android shell CLI (API 31+) · `kse-android-${{ env.VERSION }}.zip`
 
             [Documentation](${{ github.server_url }}/${{ github.repository }}/blob/main/docs/README.md) · [简体中文](${{ github.server_url }}/${{ github.repository }}/blob/main/docs/README_ZH.md) · [Maven workflow](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})

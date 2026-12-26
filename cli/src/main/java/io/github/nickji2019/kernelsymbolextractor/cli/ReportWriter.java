@@ -5,10 +5,14 @@
 
 package io.github.nickji2019.kernelsymbolextractor.cli;
 
+import static java.util.stream.Collectors.collectingAndThen;
+import static java.util.stream.Collectors.toList;
+
 import com.fasterxml.jackson.core.JsonGenerator;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.api.code.OffsetVariable;
+
 import java.io.*;
 import java.util.*;
 
@@ -111,15 +115,19 @@ final class ReportWriter {
                                     .sorted(
                                             Comparator.comparing(
                                                     v -> String.valueOf(ModelNodes.scalar(v))))
-                                    .toList()
+                                    .collect(
+                                            collectingAndThen(
+                                                    toList(), Collections::unmodifiableList))
                             : List.copyOf(collection);
-            return ordered.stream().map(this::reference).toList();
+            return ordered.stream()
+                    .map(this::reference)
+                    .collect(collectingAndThen(toList(), Collections::unmodifiableList));
         }
         if (value instanceof Map<?, ?> map) {
             List<? extends Map.Entry<?, ?>> entries =
                     map.entrySet().stream()
                             .sorted(Comparator.comparing(e -> ((OffsetVariable) e.getKey()).name()))
-                            .toList();
+                            .collect(collectingAndThen(toList(), Collections::unmodifiableList));
             return entries.stream()
                     .map(
                             e ->
@@ -128,7 +136,7 @@ final class ReportWriter {
                                             reference(e.getKey()),
                                             "value",
                                             reference(e.getValue())))
-                    .toList();
+                    .collect(collectingAndThen(toList(), Collections::unmodifiableList));
         }
         String id = ids.get(value);
         if (id == null) {

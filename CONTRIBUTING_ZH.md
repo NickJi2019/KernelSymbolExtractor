@@ -2,92 +2,58 @@
 
 [English](CONTRIBUTING.md) · **简体中文**
 
-使用 Gradle Wrapper 和 JDK 21。核心库面向 Java 17，可在没有 Android SDK 的情况下
-发布到本地。对于 Android 任务，请将 `ANDROID_HOME` 设置为包含 platform 37 的 SDK。[示例应用](docs/tutorials/android_ZH.md#android-兼容性)
-将最低版本设为 API 31。
+使用 Gradle Wrapper 和 JDK 21。`:engine` 提供 Java API、Kotlin DSL 和 Java SLEIGH 运行时；`:android` 依赖 engine；`:cli` 是独立命令行应用，不发布 Maven 坐标。库和 CLI 的运行要求为 Java 17，Android 最低 API 31。
 
-仓库包含 `:engine` 和 `:android` 两个模块。核心库提供 Java API
-和 Kotlin/JVM 实现。Android 模块依赖核心库。
+## 准备构建环境
 
-## 本地 Maven 制品
+必要的 Java SLEIGH 源码已纳入 `engine/src/sleigh/java`，直接按 `--release 17` 编译；原已验证 SLA 作为固定资源保存。engine 不再需要 Ghidra checkout、发行包下载、JDK 25、C++ 编译器、R8 裁剪或 Shadow 重定位。Gradle 使用 JDK 21，兼容测试使用 JDK 17。Android 任务需要 SDK `platforms;android-37.0`、build-tools 37.0.0 和 `ANDROID_HOME`。
 
-对于 Java 使用者，将核心库制品安装到本地 Maven 仓库：
+[源码来源说明](engine/src/main/resources/META-INF/kernel-symbol-extractor/sleigh/README.md)记录上游 revision、修改和 SLA 身份。构建输出默认在各模块的 `build/`。
+
+## 构建与测试
+
+按改动面选择任务，不必每次运行全部测试。
+
+| 变更 | 标准入口 |
+|---|---|
+| Engine 实现或 API | `./gradlew :engine:test` |
+| Code 规则或 SLEIGH 执行 | `./gradlew :engine:sleighTest` |
+| 打包后的 Java 后端 | `./gradlew :engine:packagedSleighTest` |
+| 公共 Java 文档 | `./gradlew :engine:javadoc` |
+| Android 封装与打包 | `./gradlew :android:testDebugUnitTest :android:assembleRelease` |
+| CLI 与分发 | `./gradlew :cli:check :cli:installDist` |
+| Android shell CLI | `./gradlew :cli-android:installDist` 或 `:cli-android:distZip` |
+
+普通构建不启动模拟器，不运行额外 GPG 验签或 consumer 子构建。原 JNI 对照构建入口已退役，历史差分结果保留在唯一计划中。
+
+## 本地 Maven 与独立 consumer
+
+`maven-publish` 直接把两个模块发布到仓库内的 `build/consumer-repository`，没有自定义复制、manifest 或摘要包装：
 
 ```sh
-./gradlew :engine:publishToMavenLocal
+./gradlew publishAllPublicationsToConsumerRepository
+version="$(sed -n 's/^VERSION_NAME=//p' gradle.properties)"
+repo="$PWD/build/consumer-repository"
+./gradlew -p samples/java-consumer -PkseVersion="$version" -PstagedRepository="$repo" test
+./gradlew -p samples/android-consumer -PkseVersion="$version" -PstagedRepository="$repo" assembleRelease assembleReleaseAndroidTest
 ```
 
-对于 Android 使用者，安装两个模块：
+两个独立项目只从显式目录解析固定 KSE 版本；其余依赖使用各自声明的仓库，不使用 `project` 或 `includeBuild` 替换。Java 测试覆盖公开调用；Android 构建产生 release/R8 APK。设备由维护者准备，使用相同版本和仓库参数运行 `connectedReleaseAndroidTest` 才执行设备测试，构建 APK 不代表设备测试通过。
 
-```sh
-./gradlew :engine:publishToMavenLocal :android:publishToMavenLocal
-```
+需要安装到个人 Maven 本地仓库时使用 `:engine:publishToMavenLocal :android:publishToMavenLocal`。这些本地操作不上传远端；production consumer 使用已发布的固定版本。
 
-调用者可以在项目的依赖仓库配置中通过 `mavenLocal()` 解析这些本地制品。这会将制品安装到当前机器，
-不会将其发布到远程仓库。
+## 示例与文档
 
-## 维护者文档
-
-- [发布到 Maven Central 和 GitHub Packages](docs/development/publishing_ZH.md)：凭据、工作流和可用性检查。
-- [模块边界](docs/development/module-boundaries_ZH.md)：代码应放置的位置和允许的依赖。
-- [当前计划](docs/plan/MASTER-PLAN.md)和[历史工作](docs/plan/history.md)。
-- [工程标准](docs/development/engineering-standards.md)和
-  [文档组织](docs/development/documentation-standards.md)。
-
-## 示例
-
-[Java 示例](samples/first-symbol/java)使用虚构的 System.map 文件并输出 `0x1020`。[Android 示例](samples/first-symbol/android)从应用制品中
-读取相同的数据。两个示例在 `samples/first-symbol/common/example/` 中共用查询代码。
+First Symbol 示例继续使用已发布版本；它们与上述当前源码 consumer 分开。Java 示例使用虚构 System.map，Android 示例从 asset 读取相同输入。
 
 ```sh
 ./gradlew -q -p samples/first-symbol/java run
 ./gradlew -p samples/first-symbol/android assembleDebug
 ```
 
-指南介绍了 [Java 查询](docs/tutorials/first-symbol_ZH.md)、
-[Android 集成](docs/tutorials/android_ZH.md)以及
-[已准备资源的所有权](docs/guides/prepared-resources_ZH.md)。
+- [Java 入门](docs/tutorials/first-symbol_ZH.md)与[Android 入门](docs/tutorials/android_ZH.md)。
+- [规则编写](docs/guides/code-rules_ZH.md)、[CLI 与输出选择](docs/guides/cli_ZH.md)、[资源所有权](docs/guides/prepared-resources_ZH.md)。
+- [模块边界](docs/development/module-boundaries_ZH.md)与[发布流程](docs/development/publishing_ZH.md)。
+- [当前计划](docs/plan/MASTER-PLAN.md)、[历史索引](docs/plan/history.md)、[工程规范](docs/development/engineering-standards.md)及[文档规范](docs/development/documentation-standards.md)。
 
-## 验证变更
-
-在仓库根目录运行相关检查。教程使用已发布的制品。要检查本地库变更，请使用[隔离使用者](#验证制品解析)。
-
-| 变更                         | 检查                                                                |
-|------------------------------|---------------------------------------------------------------------|
-| 核心库实现或 API            | `./gradlew :engine:test`                                            |
-| 公共 Java 文档               | `./gradlew :engine:javadoc`                                         |
-| Android 封装                 | `./gradlew :android:assembleRelease`                                |
-| Java 教程                    | `./gradlew -q -p samples/first-symbol/java run`                     |
-| Android 教程                 | `./gradlew -p samples/first-symbol/android lintDebug assembleDebug` |
-
-两个构建都会编译 [Examples.java](samples/first-symbol/common/example/Examples.java)
-和 [ImageQueries.java](samples/first-symbol/common/example/ImageQueries.java)。
-JVM 启动器读取与打包为 Android 资源的[示例输入](samples/first-symbol/shared)相同的数据。
-运行 `./gradlew -q -p samples/first-symbol/java run --args=all`，即可在合成输入上测试
-[全部五项功能](docs/tutorials/extraction_ZH.md)。设备检查请参照 [Android 教程](docs/tutorials/android_ZH.md#运行附带的应用)。
-
-## 验证制品解析
-
-First Symbol 项目从 Maven Central 解析 KSE。独立的
-`samples/java-consumer` 和 `samples/android-consumer` 项目需要显式指定 Maven 仓库目录和版本。
-在本地安装两个制品后，使用实际的仓库路径运行以下检查。
-
-```sh
-repo="$HOME/.m2/repository"
-./gradlew -p samples/java-consumer -PstagedRepository="$repo" -PkseVersion=0.1.0 verifyResolvedKseArtifacts
-./gradlew -p samples/android-consumer -PstagedRepository="$repo" -PkseVersion=0.1.0 verifyResolvedKseArtifacts
-```
-
-这些任务检查 Gradle 解析到了哪些 KSE 模块和版本。它们不会编译使用者源码，也不会运行冒烟测试。要使用同一个仓库
-对使用者进行实际测试，请运行以下命令。
-
-```sh
-./gradlew -p samples/java-consumer -PstagedRepository="$repo" -PkseVersion=0.1.0 check
-./gradlew -p samples/android-consumer -PstagedRepository="$repo" -PkseVersion=0.1.0 test lintDebug assembleDebug
-```
-
-Java 测试会运行与 `verifyExternalProviderAnalyzerContract` 相同的检查。
-Android 测试在主机 JVM 上运行。构建 APK 不会在设备上运行它。
-
-将文件移动与行为变更分开处理。修改公共入口或支持的输入时，请更新相关指南。更改发布元数据时，检查使用者实际解析到的版本和
-制品。
+将排版、文件移动和行为变化分开。公共入口、支持边界或构建命令变化时，同步其所属指南。

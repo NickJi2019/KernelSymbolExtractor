@@ -5,6 +5,9 @@
 
 package io.github.nickji2019.kernelsymbolextractor.cli;
 
+import static java.util.stream.Collectors.collectingAndThen;
+import static java.util.stream.Collectors.toList;
+
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -75,19 +78,22 @@ public final class Main {
             switch (option) {
                 case "--request" -> {
                     if (request != null) throw JsonDocument.bad("cli.duplicate_option", "$args");
-                    request = Path.of(value);
+                    request = Paths.get(value);
                 }
                 case "--output" -> {
                     if (outputSeen) throw JsonDocument.bad("cli.duplicate_option", "$args");
                     outputSeen = true;
-                    output = value.equals("-") ? null : Path.of(value).toAbsolutePath().normalize();
+                    output =
+                            value.equals("-")
+                                    ? null
+                                    : Paths.get(value).toAbsolutePath().normalize();
                 }
                 case "--input" -> {
                     int equals = value.indexOf('=');
                     if (equals < 1 || equals == value.length() - 1)
                         throw JsonDocument.bad("cli.binding", "$args");
                     String id = JsonDocument.id(value.substring(0, equals), "$args");
-                    if (inputs.put(id, Path.of(value.substring(equals + 1))) != null)
+                    if (inputs.put(id, Paths.get(value.substring(equals + 1))) != null)
                         throw JsonDocument.bad("cli.duplicate_binding", "$args");
                 }
             }
@@ -124,62 +130,70 @@ public final class Main {
                             new HashSet<>(
                                     document.sources().stream()
                                             .map(RequestDocument.Source::id)
-                                            .toList())))
+                                            .collect(
+                                                    collectingAndThen(
+                                                            toList(),
+                                                            Collections::unmodifiableList)))))
                 throw JsonDocument.bad("request.source_bindings", "$.sources");
             if (options.output() != null
                     && Files.exists(options.output(), LinkOption.NOFOLLOW_LINKS))
                 throw JsonDocument.bad("output.exists", "$args");
-            try (AtomicOutput output = new AtomicOutput(options.output())) {
-                int exit;
-                try {
-                    CliExecution.Completed done = CliExecution.execute(document, options.inputs());
-                    boolean allUsable;
-                    try (OutputStream target = output.open()) {
-                        allUsable =
-                                new ReportWriter(done.bound().sourceIds())
-                                        .write(
-                                                target,
-                                                document,
-                                                done.bound(),
-                                                done.report(),
-                                                done.preparation(),
-                                                options.autoSelect());
-                    }
-                    exit = allUsable ? 0 : 1;
-                } catch (CliExecution.Terminal terminal) {
-                    if (terminal.getSuppressed().length != 0 || terminal.phase.equals("cleanup")) {
-                        stderr.println("cleanup.failed");
-                        return 3;
-                    }
-                    if (terminal.exit == 130) {
-                        stderr.println("call.cancelled");
-                        return 130;
-                    }
-                    failure(output, terminal.phase, terminal.code, terminal.detail);
-                    stderr.println(terminal.code);
-                    exit = terminal.exit;
-                } catch (IOException failure) {
-                    if (failure instanceof SnapshotSources.CleanupFailure
-                            || failure.getSuppressed().length != 0) {
-                        stderr.println("cleanup.failed");
-                        return 3;
-                    }
-                    if (Thread.currentThread().isInterrupted()) {
-                        stderr.println("call.cancelled");
-                        return 130;
-                    }
-                    failure(output, "io", "cli.io", "none");
-                    stderr.println("cli.io");
-                    exit = 3;
+            CliExecution.Completed done = null;
+            Map<String, Object> failure = null;
+            int exit = 3;
+            try {
+                done = CliExecution.execute(document, options.inputs());
+            } catch (CliExecution.Terminal terminal) {
+                if (terminal.getSuppressed().length != 0 || terminal.phase.equals("cleanup")) {
+                    stderr.println("cleanup.failed");
+                    return 3;
                 }
-                output.publish(stdout);
-                return exit;
+                if (terminal.exit == 130) {
+                    stderr.println("call.cancelled");
+                    return 130;
+                }
+                failure = failure(terminal.phase, terminal.code, terminal.detail);
+                stderr.println(terminal.code);
+                exit = terminal.exit;
+            } catch (IOException problem) {
+                if (problem instanceof SnapshotSources.CleanupFailure
+                        || problem.getSuppressed().length != 0) {
+                    stderr.println("cleanup.failed");
+                    return 3;
+                }
+                if (Thread.currentThread().isInterrupted()) {
+                    stderr.println("call.cancelled");
+                    return 130;
+                }
+                failure = failure("io", "cli.io", "none");
+                stderr.println("cli.io");
             }
+            SnapshotSources.checkpoint();
+            try (CliOutput output = new CliOutput(options.output(), stdout)) {
+                if (done != null) {
+                    boolean allUsable =
+                            new ReportWriter(done.bound().sourceIds())
+                                    .write(
+                                            output.stream(),
+                                            document,
+                                            done.bound(),
+                                            done.report(),
+                                            done.preparation(),
+                                            options.autoSelect());
+                    exit = allUsable ? 0 : 1;
+                } else {
+                    JsonDocument.write(output.stream(), failure);
+                }
+            }
+            return exit;
         } catch (DocumentException invalid) {
             stderr.println(invalid.code + " at " + invalid.location);
             return 2;
         } catch (InvalidPathException invalid) {
             stderr.println("cli.path_invalid");
+            return 2;
+        } catch (FileAlreadyExistsException exists) {
+            stderr.println("output.exists");
             return 2;
         } catch (IOException failure) {
             stderr.println(Thread.currentThread().isInterrupted() ? "call.cancelled" : "cli.io");
@@ -190,24 +204,20 @@ public final class Main {
         }
     }
 
-    private static void failure(AtomicOutput output, String phase, String code, String detail)
-            throws IOException {
-        try (OutputStream target = output.open()) {
-            JsonDocument.write(
-                    target,
-                    Map.of(
-                            "format",
-                            "kse.report",
-                            "revision",
-                            1,
-                            "terminal",
-                            "failed",
-                            "phase",
-                            phase,
-                            "reason",
-                            code,
-                            "detail",
-                            detail));
-        }
+    /** Builds the safe terminal-failure fields serialized when execution cannot complete. */
+    private static Map<String, Object> failure(String phase, String code, String detail) {
+        return Map.of(
+                "format",
+                "kse.report",
+                "revision",
+                1,
+                "terminal",
+                "failed",
+                "phase",
+                phase,
+                "reason",
+                code,
+                "detail",
+                detail);
     }
 }

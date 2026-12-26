@@ -6,15 +6,15 @@
 
 Using existing rules or diagnosing a result? Start with [the Code provider guide](code-provider.md).
 
-Java factories and the Kotlin DSL build the same immutable rules. Both can be used alongside the built-ins.
+Java factories and the Kotlin DSL build the same immutable rules. Rules belong to the caller. `CodeRules.builtin()` is retained and currently returns an empty set; [samples/code-rules](../../samples/code-rules/README.md) provides Java and CLI examples.
 
-| Built-in target | Meaning |
+| Sample target | Meaning |
 |---|---|
 | `task_struct.prio` | Task priority |
 | `task_struct.pid` | Task ID |
 | `task_struct.tgid` | Thread group ID |
 
-The built-ins cover only these three members. Results depend on the image and available symbols. Boolean queries require a caller-defined rule.
+The sample covers these three members. These examples target Android 5.10 ARM64 only, have not been broadly validated, and are temporarily excluded from builtin. Results depend on the image and available symbols. Boolean queries require a caller-defined rule.
 
 ## Java and Kotlin share one model
 
@@ -30,8 +30,8 @@ var rule = CodeRules.memberOffset("task_struct", "prio", prio,
         returnsAll(scope("task_prio"), argument(0),
                 subtract(load32(prio), u32(100))));
 var configured = KernelExtractors.withCodeRules(new CodeRuleSet(java.util.List.of(rule)));
-// Explicitly select the existing three rules instead:
-var builtins = KernelExtractors.withCodeRules(CodeRules.builtin());
+// After adding samples/code-rules/java/example/TaskRules.java to your application:
+var sampled = KernelExtractors.withCodeRules(example.TaskRules.create());
 ```
 
 The Kotlin form produces the same immutable tree:
@@ -51,7 +51,7 @@ val rules = codeRules {
 val configured = KernelExtractors.withCodeRules(rules)
 ```
 
-See [SleighDslIntegrationTest](../../engine/src/sleighTest/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/sleigh/SleighDslIntegrationTest.kt) for the complete, compiled PRIO and PID/TGID DSL and its public extraction call. PID/TGID share a guarded return relation: a zero SP_EL0 root returns the 64-bit `-22` value; a nonzero root returns `signExtend64(load32(pid)) OR (zeroExtend64(load32(tgid)) << 32)`. `differentOffsets(pid, tgid)` filters equal bindings. Two member rules project the two outputs from that relation.
+See [SleighDslIntegrationTest](../../engine/src/sleighTest/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/decoder/sleigh/SleighDslIntegrationTest.kt) for the complete, compiled PRIO and PID/TGID DSL and its public extraction call. PID/TGID share a guarded return relation: a zero SP_EL0 root returns the 64-bit `-22` value; a nonzero root returns `signExtend64(load32(pid)) OR (zeroExtend64(load32(tgid)) << 32)`. `differentOffsets(pid, tgid)` filters equal bindings. Two member rules project the two outputs from that relation.
 
 | Authoring form | AST semantics |
 |---|---|
@@ -66,7 +66,7 @@ See [SleighDslIntegrationTest](../../engine/src/sleighTest/kotlin/io/github/nick
 
 ## Boolean observations
 
-Predicate keys belong to the caller and never select a special algorithm. This example observes an actual SP_EL0 read on a feasible path; it adds no built-in rule:
+Predicate keys belong to the caller and never select a special algorithm. This example observes an actual SP_EL0 read on a feasible path; it defines an explicit caller rule:
 
 ```java
 var relation = exists(scope("remove_waiter"), systemRegisterRead(CodeRoot.SystemRegister.SP_EL0));
@@ -96,7 +96,7 @@ Predicate witnesses carry `predicateValue()` and have no projected `byteOffset()
 
 ## Cross-check callers
 
-Register separate ordinary rules for the same target. `callArgument(scope("caller", "task_prio"), argument(0), "sink", 0, expression)` observes the first target call's argument, allowing explicit expansion of `task_prio`. `valueAt(scope("inline"), argument(1), RulePattern.UseKind.SUBTRACT_RESULT, expression)` observes a local subtraction without requiring a later return. [CodeRuleDslTest](../../engine/src/test/kotlin/io/github/nickji2019/kernelsymbolextractor/CodeRuleDslTest.kt) compares complete Java and Kotlin multi-caller trees.
+Register separate ordinary rules for the same target. `callArgument(scope("caller", "task_prio"), argument(0), "sink", 0, expression)` observes the first target call's argument, allowing explicit expansion of `task_prio`. `valueAt(scope("inline"), argument(1), RulePattern.UseKind.SUBTRACT_RESULT, expression)` observes a local subtraction without requiring a later return. [CodeRuleDslTest](../../engine/src/test/kotlin/io/github/nickji2019/kernelsymbolextractor/api/code/dsl/CodeRuleDslTest.kt) compares complete Java and Kotlin multi-caller trees.
 
 ```java
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
@@ -133,7 +133,7 @@ Synthetic tests cover the specified instruction sequences. Three BTI/PAC/AUT enc
 ./gradlew :engine:test --tests '*Code*Test' :engine:sleighTest :engine:packagedSleighTest
 ```
 
-The engine compiles the checked-in Java SLEIGH sources directly as Java 17 and packages the original validated SLA. No upstream checkout or runtime shrinking step is needed. See [build instructions](../../CONTRIBUTING.md) and [source provenance](../../engine/src/sleighRuntime/README.md). Consumers need Java 17+ or Android API 31+.
+The engine compiles the checked-in Java SLEIGH sources directly as Java 17 and packages the original validated SLA. No upstream checkout or runtime shrinking step is needed. See [build instructions](../../CONTRIBUTING.md) and [source provenance](../../engine/src/main/resources/META-INF/kernel-symbol-extractor/sleigh/README.md). Consumers need Java 17+ or Android API 31+.
 
 The decoder reads the bounded SLA resource from memory and verifies its fixed digest. Each open owns a Java runtime, per-window context and bounded identity ledger; close releases these references before resource borrows end. No library extraction, temporary files or `System.load` occurs in production. Ghidra-derived runtime sources use a private KSE namespace and depend only on the JDK.
 

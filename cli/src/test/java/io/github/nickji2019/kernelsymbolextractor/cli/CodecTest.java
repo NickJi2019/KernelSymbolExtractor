@@ -5,6 +5,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.cli;
 
+import example.TaskRules;
+
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.code.*;
@@ -44,21 +46,46 @@ class CodecTest {
         assertTrue(bound.rules().rules().isEmpty());
     }
 
-    /** Checks builtin-rule round trips preserve exactly the three configured rules. */
+    /** Serializes the sample's explicit rules, without a built-in rule lookup. */
+    static String rulesJson() throws IOException {
+        var out = new ByteArrayOutputStream();
+        JsonDocument.write(out, Map.of("rules", ModelNodes.tree(TaskRules.create().rules(), Map.of())));
+        return out.toString(StandardCharsets.UTF_8);
+    }
+
+    /** Checks explicit sample rules round-trip and the checked-in CLI sample matches Java. */
     @Test
-    void builtinRoundTripFreezesExactlyTheExistingThreeRules() throws Exception {
-        var doc =
-                read(
-                        request(MEMBER)
-                                .replace(
-                                        "\"sources\":[]",
-                                        "\"sources\":[],\"codeRules\":{\"includeBuiltins\":true}"));
+    void sampleRoundTripPreservesExactlyTheExistingThreeRules() throws Exception {
+        RequestDocument doc;
+        try (InputStream in = Objects.requireNonNull(getClass().getResourceAsStream("/task-offsets.json"))) {
+            doc = RequestCodec.read(in);
+        }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         RequestCodec.write(out, doc);
         var restored = RequestCodec.read(new ByteArrayInputStream(out.toByteArray())).validate();
-        assertEquals(CodeRules.builtin(), restored.rules());
+        assertEquals(TaskRules.create(), restored.rules());
         assertEquals(3, restored.rules().rules().size());
         assertEquals(doc.validate().request(), restored.request());
+    }
+
+    @Test
+    void builtinSwitchIncludesAnEmptyCatalogAndPreservesExplicitSamples() throws Exception {
+        String empty = request(MEMBER).replace("\"sources\":[]",
+                "\"sources\":[],\"codeRules\":{\"includeBuiltins\":true}");
+        var doc = read(empty);
+        assertTrue(doc.validate().rules().rules().isEmpty());
+        var out = new ByteArrayOutputStream();
+        RequestCodec.write(out, doc);
+        var restored = read(out.toString(StandardCharsets.UTF_8));
+        assertTrue(restored.validate().rules().rules().isEmpty());
+        assertEquals(false, JsonDocument.object(restored.syntax().get("codeRules"), "$").get("includeBuiltins"));
+
+        String explicit = rulesJson().replace("{\"rules\":", "{\"includeBuiltins\":true,\"rules\":");
+        var sample = read(request(MEMBER).replace("\"sources\":[]",
+                "\"sources\":[],\"codeRules\":" + explicit));
+        assertEquals(TaskRules.create(), sample.validate().rules());
+        assertThrows(DocumentException.class, () -> read(empty.replace(
+                "\"includeBuiltins\":true", "\"includeBuiltins\":\"true\"")));
     }
 
     /**
@@ -290,7 +317,7 @@ class CodecTest {
                         "output",
                         "unbound",
                         "pattern",
-                        ModelNodes.tree(CodeRules.builtin().rules().get(0).pattern(), Map.of()));
+                        ModelNodes.tree(TaskRules.create().rules().get(0).pattern(), Map.of()));
         assertThrows(
                 DocumentException.class,
                 () -> ModelNodes.decode(rule, CodeRule.class, "$.codeRules.rules[0]"));

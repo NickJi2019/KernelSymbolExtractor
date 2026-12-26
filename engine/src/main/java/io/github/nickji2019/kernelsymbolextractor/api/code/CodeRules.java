@@ -8,10 +8,20 @@ import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import java.util.List;
 import java.util.Optional;
 
-/** Factories for immutable member rules. Built-in rules use the same AST as caller rules. */
+/** Factories for caller-supplied immutable code rules. */
 public final class CodeRules {
     /** Prevents construction of this static rule factory class. */
     private CodeRules() {}
+
+    /**
+     * Returns the built-in rule set, which is currently empty.
+     * Platform-specific experimental rules are provided separately in samples.
+     *
+     * @return immutable built-in rules
+     */
+    public static CodeRuleSet builtin() {
+        return BuiltinCodeRules.create();
+    }
 
     /**
      * Creates a code predicate rule keyed by the supplied stable identifier.
@@ -22,43 +32,6 @@ public final class CodeRules {
      */
     public static CodePredicateRule codePredicate(String key, RulePattern pattern) {
         return new CodePredicateRule(new PredicateTarget(key), pattern, Optional.empty());
-    }
-
-    /**
-     * Existing PRIO and packed PID/TGID relations, represented by ordinary caller-visible AST
-     * nodes.
-     */
-    public static CodeRuleSet builtin() {
-        var prio = CodePatterns.offset("prio");
-        var pid = CodePatterns.offset("pid");
-        var tgid = CodePatterns.offset("tgid");
-        var packed =
-                CodePatterns.bitOr(
-                        CodePatterns.signExtend64(CodePatterns.load32(pid)),
-                        CodePatterns.shiftLeft(
-                                CodePatterns.zeroExtend64(CodePatterns.load32(tgid)), 32));
-        var relation =
-                CodePatterns.allOf(
-                        CodePatterns.returnsAll(
-                                CodePatterns.scope("bpf_get_current_pid_tgid"),
-                                CodeRoot.SystemRegister.SP_EL0,
-                                CodePatterns.caseOf(
-                                        RulePattern.Guard.ROOT_ZERO, CodePatterns.bits64(-22)),
-                                CodePatterns.caseOf(RulePattern.Guard.ROOT_NONZERO, packed)),
-                        CodePatterns.differentOffsets(pid, tgid));
-        return new CodeRuleSet(
-                List.of(
-                        memberOffset(
-                                "task_struct",
-                                "prio",
-                                prio,
-                                CodePatterns.returnsAll(
-                                        CodePatterns.scope("task_prio"),
-                                        CodePatterns.argument(0),
-                                        CodePatterns.subtract(
-                                                CodePatterns.load32(prio), CodePatterns.u32(100)))),
-                        memberOffset("task_struct", "pid", pid, relation),
-                        memberOffset("task_struct", "tgid", tgid, relation)));
     }
 
     /**

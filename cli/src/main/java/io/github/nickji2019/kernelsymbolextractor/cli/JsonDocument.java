@@ -6,6 +6,7 @@ package io.github.nickji2019.kernelsymbolextractor.cli;
 
 import com.fasterxml.jackson.core.*;
 import com.fasterxml.jackson.core.json.JsonReadFeature;
+
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.*;
@@ -34,7 +35,16 @@ final class JsonDocument {
 
     /** Parses one JSON value from the input stream under the document limits. */
     static Object read(InputStream input) throws IOException {
-        byte[] bytes = input.readNBytes(MAX_BYTES + 1);
+        ByteArrayOutputStream bounded = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        while (bounded.size() <= MAX_BYTES) {
+            int count =
+                    input.read(buffer, 0, Math.min(buffer.length, MAX_BYTES + 1 - bounded.size()));
+            if (count < 0) break;
+            if (count == 0) throw new IOException("request.no_progress");
+            bounded.write(buffer, 0, count);
+        }
+        byte[] bytes = bounded.toByteArray();
         if (bytes.length > MAX_BYTES) throw bad("request.byte_limit", "$");
         // Reject non-UTF-8 and malformed encodings before the JSON parser's encoding
         // auto-detection.

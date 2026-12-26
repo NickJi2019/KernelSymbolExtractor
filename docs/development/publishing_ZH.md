@@ -10,9 +10,17 @@
 - `SIGNING_KEY`：ASCII 装甲格式的 OpenPGP 私钥。
 - `SIGNING_PASSWORD`：私钥的口令（如果有）。对于口令为空的密钥，请不要设置此 secret。
 
-首次部署前，请将匹配的公钥发布到 Central 支持的密钥服务器，包括 `keyserver.ubuntu.com` 和 `keys.openpgp.org`。对于本次发布，仅上传到 Ubuntu 不足以通过 Portal 验证。
+首次部署前，请将匹配的公钥发布到 Central 支持的密钥服务器，包括 `keyserver.ubuntu.com` 和 `keys.openpgp.org`。此前0.1.0发布记录中，仅上传到 Ubuntu 不足以通过 Portal 验证。
 
 常规本地构建和 `publishToMavenLocal` 不需要签名凭据。CI 会设置 `releaseSigning=true`，因此如果无法完成签名，工作流就会失败。对应的本地 Portal 任务为 `./gradlew -PreleaseSigning=true publishAggregationToCentralPortal`，Central Portal 凭据、签名密钥及可选口令需通过受保护的 Gradle 环境提供。
+
+## 构建与签名边界
+
+维护者环境和本地consumer命令统一见[构建指南](../../CONTRIBUTING_ZH.md)。发布workflow先运行库、CLI和独立consumer的标准任务，再由Gradle signing生成签名、maven-publish／nmcp处理发布物；不另跑手写GPG验签、复制publication或重算manifest。签名密钥缺失或签名失败仍会使`releaseSigning=true`的发布失败。
+
+默认使用受保护环境注入的内存密钥；已有本地GnuPG配置可显式设置`-Pkse.signingBackend=gpg`。签名身份仍由项目规定的指纹约束，不能因删除额外检查而替换密钥。`publishAllPublicationsToConsumerRepository`只写本地测试仓库，不上传；它与远端发布是不同操作。
+
+1.0.0当前实际状态见[唯一计划](../plan/MASTER-PLAN.md)。本页说明操作方式，不表示远端CI、签名或上传已经成功。
 
 ## 确认可用性
 
@@ -40,8 +48,17 @@
 
 同一个工作流依次运行两个任务。
 
-1. `publish` 向两个仓库提交签名制品，输出版本号，直接从两个模块的 `build/nmcp/m2` 目录选取当前版本的核心库 JAR 和 Android AAR，保存为 `release-assets`。本地运行 `./gradlew nmcpZipAggregation` 即可查看这些文件，无需上传。
-2. `release` 从同次运行下载 `release-assets`，使用 [softprops/action-gh-release](https://github.com/softprops/action-gh-release) 将 JAR 和 AAR 发布到 `v<version>`。发布说明包含两个 Maven 坐标、中英文文档链接和 GitHub 自动生成的变更记录。只有这个任务有仓库内容写权限。
+1. `publish` 通过标准 `:cli:distZip :cli-android:distZip` 构建两个 CLI ZIP，再将签名库提交到两个 Maven 仓库。当前版本的 JAR／AAR 直接从各模块 `build/nmcp/m2` 选取，CLI ZIP 直接从各模块 `build/distributions` 选取，一起保存为同次运行的 `release-assets`。
+2. `release` 下载同次运行的 `release-assets`，通过 [softprops/action-gh-release](https://github.com/softprops/action-gh-release) 将下表四个附件发布到 `v<version>`。发布说明列出两个 Maven 坐标、两种 CLI 的运行要求和文档链接。只有该 job 有仓库内容写权限。
+
+| 附件 | 用途 | Maven 发布 |
+|---|---|---|
+| `kernel-symbol-extractor-<version>.jar` | Java／Kotlin 库 | 是 |
+| `kernel-symbol-extractor-android-<version>.aar` | Android 库 | 是，依赖同版本 engine |
+| `kse-<version>.zip` | JVM CLI，Java 17+ | 否 |
+| `kse-android-<version>.zip` | Android shell CLI，API 31+ | 否 |
+
+CLI 模块没有 `maven-publish` 或 Maven publication，只作为 Release 附件分发。两个 ZIP 使用同次构建的源码和版本，不另建打包流程。本地仅构建 CLI 附件可运行 `./gradlew :cli:distZip :cli-android:distZip`；仅查看库发布包可运行 `./gradlew nmcpZipAggregation`，均不上传。CLI 用法见[指南](../guides/cli_ZH.md)。
 
 缺少标签时，GitHub 为本次构建的提交创建标签。已有标签的指向保持不变。重跑时，softprops 可以发布草稿、更新发布说明和补齐缺失的附件，已有同名附件不会被覆盖。
 

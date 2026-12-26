@@ -11,14 +11,16 @@ If you already have a report and a query, skip to [reading the result](#read).
 
 | Caller choice | Effect |
 |---|---|
-| Default `KernelExtractors.extract` or no-argument `KernelAnalyzer` | The rule set is empty. Built-ins are opt-in. |
-| `KernelExtractors.withCodeRules(CodeRules.builtin())` | Returns a reusable `KernelExtractor`. Use that instance's `extract` or `analyzer()` for subsequent calls. |
+| Default `KernelExtractors.extract` or no-argument `KernelAnalyzer` | The rule set is empty; all rules must be supplied explicitly. |
+| `KernelExtractors.withCodeRules(example.TaskRules.create())` | Returns a reusable `KernelExtractor`. Use that instance's `extract` or `analyzer()` for subsequent calls. |
 | Query allows `ProviderKind.ARM64_DISASSEMBLY` | Code can participate if a rule matches the query. |
-| `rule.target().matches(query)` | Compares identity and scope only. It neither executes a rule nor checks provider selection. |
+| `query.matchesCodeTarget(rule.target())` | Compares identity and scope only. It neither executes a rule nor checks provider selection. |
+
+`example.TaskRules` comes from [samples/code-rules](../../samples/code-rules/README.md); add that source to your application to use the example.
 
 Rules configure the extractor. Inputs remain `KernelSource` objects. Code currently handles member offsets and
-boolean queries in kernel-image scope. Built-ins cover three members. A boolean query requires a caller-supplied rule
-with the matching key. See [authoring rules](code-rules.md) for the built-in list, Java factories and Kotlin DSL.
+boolean queries in kernel-image scope. The [caller sample](../../samples/code-rules/README.md) supplies three member rules. A boolean query requires a caller-supplied rule
+with the matching key. See [authoring rules](code-rules.md) for sample rules, Java factories and Kotlin DSL.
 
 Code consumes a prepared `Arm64Image`. Preparation handles containers and decompression.
 Symbol text alone and ELF code views cannot substitute for this resource.
@@ -37,7 +39,6 @@ candidate witness indexes, then returns a value only when the query policy permi
 For a boolean query, `Optional.of(new FactValue.FlagValue(false))` is distinct from `Optional.empty()`.
 
 ```java
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleObservation;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import java.util.Optional;
 
@@ -97,5 +98,5 @@ public final class CodeReportReader {
 
 An unreadable SLEIGH language file produces `code.decoder_open_failed`. A mismatched file produces `code.decoder_version_mismatch`. Neither case falls back to a different decoder.
 
-`CodeRuleObservation` lives in `api.code`. `CodeSemanticProof` and `CodeWitnessSelection` live in `api.code`.
+`CodeRuleObservation` lives in `api.fact`. `CodeSemanticProof` and `CodeWitnessSelection` live in `api.code`.
 See [reading results](reading-results.md), [CLI output](cli.md) and [development build migration notes](../release-notes/1.0.0.md).

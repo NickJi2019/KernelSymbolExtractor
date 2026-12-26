@@ -1,11 +1,10 @@
+/* Builds the Android library and checks linkage against the shared JVM engine. */
+
 plugins {
     alias(libs.plugins.android.library)
     `maven-publish`
     signing
 }
-
-evaluationDependsOn(":engine")
-val sleighEngine = project(":engine")
 
 android {
     namespace = "io.github.nickji2019.kernelsymbolextractor.android"
@@ -29,23 +28,6 @@ android {
     }
 }
 
-abstract class SleighLegalCopy : Copy() {
-    @get:OutputDirectory abstract val generatedDirectory: DirectoryProperty
-    init { into(generatedDirectory) }
-}
-val backendLegal = tasks.register<SleighLegalCopy>("stageSleighLegal") {
-    dependsOn(sleighEngine.tasks.named("bundleSleighBackend"))
-    into("META-INF/kernel-symbol-extractor/android/sleigh/legal") {
-        from(sleighEngine.layout.buildDirectory.dir("sleigh/java-resources/META-INF/kernel-symbol-extractor/sleigh/legal"))
-    }
-    generatedDirectory.set(layout.buildDirectory.dir("generated/sleigh-legal"))
-}
-androidComponents.onVariants { variant ->
-    variant.sources.resources?.addGeneratedSourceDirectory(backendLegal, SleighLegalCopy::generatedDirectory)
-}
-tasks.configureEach {
-    if (name == "preBuild") dependsOn(backendLegal)
-}
 val linkageClasses = tasks.register<JavaCompile>("compileJvmLinkageTestJava") {
     source("src/jvmLinkageTest/java")
     classpath = files()
@@ -107,3 +89,7 @@ publishing {
 }
 
 apply(from = rootProject.file("release-signing.gradle.kts"))
+
+tasks.withType<Zip>().configureEach {
+    from(rootProject.files("LICENSE", "NOTICE")) { into("META-INF") }
+}

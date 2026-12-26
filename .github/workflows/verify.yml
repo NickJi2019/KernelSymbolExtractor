@@ -20,19 +20,20 @@ jobs:
           distribution: temurin
           java-version: |
             17
-            25
             21
       - uses: android-actions/setup-android@v4
       - name: Install Android compile SDK
         run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
-      - name: Install SLA compiler tools
-        run: brew install cmake ninja gnupg
-      - name: Prepare pinned SLEIGH source
-        run: ./gradlew --no-daemon :engine:prepareSleighSource
       - name: Verify library and fixed Maven consumers
         run: >-
           ./gradlew --no-daemon :engine:test :engine:sleighTest :engine:packagedSleighTest
-          :android:testDebugUnitTest verifyReleaseJavaConsumer verifyReleaseAndroidConsumer
+          :android:testDebugUnitTest :cli:check publishAllPublicationsToConsumerRepository
+      - name: Test independent Maven consumers
+        run: |
+          version="$(sed -n 's/^VERSION_NAME=//p' gradle.properties)"
+          ./gradlew --no-daemon -p samples/java-consumer -PkseVersion="$version" -PstagedRepository="$GITHUB_WORKSPACE/build/consumer-repository" test
+          ./gradlew --no-daemon -p samples/android-consumer -PkseVersion="$version" -PstagedRepository="$GITHUB_WORKSPACE/build/consumer-repository" assembleRelease assembleReleaseAndroidTest
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -40,5 +41,6 @@ jobs:
           path: |
             engine/build/reports/tests/
             android/build/reports/tests/
+            cli/build/reports/tests/
             samples/java-consumer/build/reports/tests/
           if-no-files-found: warn

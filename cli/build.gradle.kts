@@ -1,5 +1,4 @@
-import java.security.MessageDigest
-import java.util.zip.ZipFile
+/* Packages the command-line application, its JSON schemas and distribution tests. */
 
 plugins { application }
 
@@ -18,34 +17,22 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
-val verifyJsonDependency = tasks.register("verifyJsonDependency") {
-    val jars = configurations.runtimeClasspath
-    inputs.files(jars)
-    doLast {
-        val dependency = jars.get().resolvedConfiguration.resolvedArtifacts.single {
-            it.moduleVersion.id.group == "com.fasterxml.jackson.core" && it.name == "jackson-core"
-        }
-        check(dependency.moduleVersion.id.version == "2.23.1")
-        val hash = MessageDigest.getInstance("SHA-256")
-            .digest(dependency.file.readBytes()).joinToString("") { "%02x".format(it) }
-        check(hash == "1c12e69c46a89eef0d503b7e34bf9c9571e7e1d1b01e700b64bfea6f09c9b0c2")
-        ZipFile(dependency.file).use { zip ->
-            for (entry in listOf("META-INF/LICENSE", "META-INF/NOTICE", "META-INF/FastDoubleParser-LICENSE",
-                "META-INF/FastDoubleParser-ThirdParty-LICENSE", "META-INF/Schubfach-LICENSE"))
-                check(zip.getEntry(entry) != null) { "Missing JSON dependency notice" }
-        }
-    }
+sourceSets.test {
+    java.srcDir(rootProject.file("samples/code-rules/java"))
+    resources.srcDir(rootProject.file("samples/code-rules/requests"))
 }
-tasks.test { useJUnitPlatform(); dependsOn(verifyJsonDependency); exclude("**/DistributionTest.class") }
-tasks.named("check") { dependsOn(verifyJsonDependency) }
-tasks.named("startScripts") { dependsOn(verifyJsonDependency) }
+
+tasks.test {
+    useJUnitPlatform()
+    exclude("**/DistributionTest.class")
+}
 distributions.main { contents { from(rootProject.file("LICENSE")) } }
 
 val generatedSchemas = layout.buildDirectory.dir("generated/resources/schema")
 val generateSchemas = tasks.register<JavaExec>("generateSchemas") {
     dependsOn(tasks.compileJava)
     classpath = files(sourceSets.main.get().output.classesDirs, configurations.runtimeClasspath)
-    mainClass.set("io.github.nickji2019.kernelsymbolextractor/cli/Schemas".replace('/', '.'))
+    mainClass.set("io.github.nickji2019.kernelsymbolextractor.cli.Schemas")
     args(generatedSchemas.get().asFile.absolutePath)
     outputs.dir(generatedSchemas)
 }

@@ -5,12 +5,15 @@
 package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
-import io.github.nickji2019.kernelsymbolextractor.api.code.*;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeSemanticProof;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.CodeRuleObservation;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
+
 import java.math.BigInteger;
 import java.util.*;
+
 import static io.github.nickji2019.kernelsymbolextractor.api.fact.OutputSelection.*;
 
 /**

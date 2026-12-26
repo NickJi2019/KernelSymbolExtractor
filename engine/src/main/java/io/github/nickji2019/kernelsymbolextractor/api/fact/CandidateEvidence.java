@@ -12,10 +12,19 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 
 import java.util.List;
 import java.util.Optional;
-import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleObservation;
 import io.github.nickji2019.kernelsymbolextractor.api.code.CodeWitnessSelection;
 
-/** One observation with direct references to its source and supporting observations. */
+/**
+ * One observation with direct references to its source and supporting observations.
+ *
+ * @param factKind fact kind
+ * @param method evidence method
+ * @param source source attempt that supports the candidate evidence
+ * @param location source location
+ * @param supports supporting observations
+ * @param codeRule code rule observation
+ * @param codeSelection code witness selection
+ */
 public record CandidateEvidence(
         FactKind factKind,
         EvidenceMethod method,
@@ -58,24 +67,7 @@ public record CandidateEvidence(
                 || code != codeSelection.isPresent())
             throw new ModelConstructionException(
                     ModelConstructionException.Reason.INVALID_VALUE, "codeEvidence");
-        if (code) {
-            var observation = codeRule.get();
-            FactKind expected =
-                    observation.rule()
-                                    instanceof
-                                    io.github.nickji2019.kernelsymbolextractor.api.code
-                                            .CodePredicateRule
-                            ? FactKind.CODE_PREDICATE
-                            : FactKind.MEMBER_OFFSET;
-            if (factKind != expected
-                    || observation.terminal() != CodeRuleObservation.Terminal.MATCH
-                    || observation.semanticProof().isEmpty()
-                    || codeSelection.get().witnessIndexes().stream()
-                            .anyMatch(
-                                    i -> i >= observation.semanticProof().get().witnesses().size()))
-                throw new ModelConstructionException(
-                        ModelConstructionException.Reason.INVALID_VALUE, "codeEvidence");
-        }
+        if (code) codeRule.orElseThrow().validateEvidence(factKind, codeSelection.orElseThrow());
         if (!method.supports(factKind) || source.state() != SourceState.READY)
             throw new ModelConstructionException(
                     ModelConstructionException.Reason.INVALID_VALUE, "evidence");

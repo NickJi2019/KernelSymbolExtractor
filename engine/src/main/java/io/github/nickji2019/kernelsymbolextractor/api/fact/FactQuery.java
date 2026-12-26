@@ -8,6 +8,9 @@ package io.github.nickji2019.kernelsymbolextractor.api.fact;
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeTarget;
+import io.github.nickji2019.kernelsymbolextractor.api.code.MemberTarget;
+import io.github.nickji2019.kernelsymbolextractor.api.code.PredicateTarget;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolFilter;
@@ -15,7 +18,11 @@ import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolNeighborDirec
 
 import java.util.List;
 
-/** A typed fact request whose identity is its immutable query semantics. */
+/**
+ * A typed fact request whose identity is its immutable query semantics.
+ *
+ * @param <T> fact value subtype
+ */
 public sealed interface FactQuery<T extends FactValue>
         permits FactQuery.MemberOffset,
                 FactQuery.TypeSize,
@@ -33,6 +40,24 @@ public sealed interface FactQuery<T extends FactValue>
                 FactQuery.KernelPhysicalLoad,
                 FactQuery.KernelPhysicalOffset,
                 FactQuery.CodePredicate {
+    /**
+     * Returns whether this kernel-image query describes the rule target. A null target never
+     * matches. Provider selection is checked separately.
+     *
+     * @param target rule target to compare with this query, or null for no match
+     * @return whether this query matches the code target
+     */
+    default boolean matchesCodeTarget(CodeTarget target) {
+        if (!scope().equals(FactScope.kernelImage())) return false;
+        if (this instanceof MemberOffset member && target instanceof MemberTarget declared) {
+            return member.typeName().equals(declared.typeName())
+                    && member.memberPath().equals(declared.memberPath());
+        }
+        return this instanceof CodePredicate predicate
+                && target instanceof PredicateTarget declared
+                && predicate.key().equals(declared.key());
+    }
+
     /**
      * Creates a kernel-image predicate query with the default independent-family verification
      * policy.
@@ -734,6 +759,11 @@ public sealed interface FactQuery<T extends FactValue>
     /**
      * Boolean observation of a caller-declared code relation; no candidate means unknown or
      * unavailable.
+     *
+     * @param scope scope of the fact query
+     * @param key code target key
+     * @param verification verification policy
+     * @param providers selected provider kinds
      */
     record CodePredicate(
             FactScope scope,
@@ -822,6 +852,11 @@ public sealed interface FactQuery<T extends FactValue>
             ModelSupport.require(verification, "verification");
         }
 
+        /**
+         * Identifies member-offset results as offset values.
+         *
+         * @return class of offset values
+         */
         @Override
         public Class<FactValue.OffsetValue> valueClass() {
             return FactValue.OffsetValue.class;
@@ -861,6 +896,11 @@ public sealed interface FactQuery<T extends FactValue>
             ModelSupport.require(verification, "verification");
         }
 
+        /**
+         * Identifies type-size results as offset values.
+         *
+         * @return class of offset values
+         */
         @Override
         public Class<FactValue.OffsetValue> valueClass() {
             return FactValue.OffsetValue.class;
@@ -1491,6 +1531,11 @@ public sealed interface FactQuery<T extends FactValue>
             ModelSupport.require(view, "view");
         }
 
+        /**
+         * Identifies kernel physical-load results as physical-address values.
+         *
+         * @return class of physical address values
+         */
         @Override
         public Class<FactValue.PhysicalAddressValue> valueClass() {
             return FactValue.PhysicalAddressValue.class;
@@ -1523,6 +1568,11 @@ public sealed interface FactQuery<T extends FactValue>
             ModelSupport.require(view, "view");
         }
 
+        /**
+         * Identifies kernel physical-offset results as physical-address values.
+         *
+         * @return class of physical address values
+         */
         @Override
         public Class<FactValue.PhysicalAddressValue> valueClass() {
             return FactValue.PhysicalAddressValue.class;

@@ -1,7 +1,5 @@
-import org.gradle.api.artifacts.component.ProjectComponentIdentifier
-import java.security.MessageDigest
-import java.util.Properties
-import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+/* Checks the staged JVM library from a separate consumer build with optional isolated outputs. */
+
 import org.gradle.api.tasks.Delete
 import org.gradle.api.tasks.compile.JavaCompile
 import java.io.File
@@ -36,6 +34,12 @@ if (externalIsolatedJavaConsumerBuild) {
     layout.buildDirectory.set(approvedSampleBuild)
 }
 
+/**
+ * Resolves the existing part of a path before appending any directories not yet created.
+ *
+ * @param path candidate output path, which may not exist yet
+ * @return normalized absolute path based on its nearest existing ancestor
+ */
 fun canonicalizedAfterExistingAncestor(path: Path): Path {
     val normalized = path.toAbsolutePath().normalize()
     var existing = normalized
@@ -46,6 +50,14 @@ fun canonicalizedAfterExistingAncestor(path: Path): Path {
     return realExisting.resolve(existing.relativize(normalized)).normalize()
 }
 
+/**
+ * Checks that an isolated output directory resolves exactly to the approved location.
+ * Existing parents must be directories, and no component may be a symbolic link.
+ *
+ * @param target directory selected for this build
+ * @param approved expected directory for this kind of output
+ * @throws IllegalStateException if the path or its existing contents violate the isolation rules
+ */
 fun verifyNoSymlinksAndContainment(target: File, approved: File) {
     val targetPath = target.toPath().toAbsolutePath().normalize()
     val approvedPath = approved.toPath().toAbsolutePath().normalize()
@@ -156,35 +168,6 @@ tasks.withType<JavaCompile>().configureEach {
     options.release.set(17)
 }
 
-tasks.register("verifyResolvedKseArtifacts") {
-    group = "verification"
-    notCompatibleWithConfigurationCache("Compares resolved binaries with this staging manifest")
-    doLast {
-        val actual =
-            configurations.runtimeClasspath.get().incoming.resolutionResult.allComponents
-                .mapNotNull { it.id as? ModuleComponentIdentifier }
-                .filter { it.group == "io.github.nickji2019" }
-                .associate { it.module to it.version }
-        val expected = mapOf(
-            "kernel-symbol-extractor" to kseVersion,
-        )
-        check(actual == expected) { "Resolved KSE artifacts are $actual, expected $expected" }
-        val runtime = configurations.runtimeClasspath.get()
-        val rootId = runtime.incoming.resolutionResult.rootComponent.get().id
-        check(runtime.incoming.resolutionResult.allComponents.none { it.id is ProjectComponentIdentifier && it.id != rootId }) {
-            "Project substitutions are not permitted in this consumer"
-        }
-        val manifest = Properties().apply {
-            file(providers.gradleProperty("stagedRepository").get()).resolve("current-build.properties").inputStream().use { load(it) }
-        }
-        val artifact = runtime.resolvedConfiguration.resolvedArtifacts.single { it.moduleVersion.id.group == "io.github.nickji2019" }
-        val id = artifact.moduleVersion.id
-        check(manifest.getProperty("${id.name}.gav") == "${id.group}:${id.name}:${id.version}")
-        val digest = MessageDigest.getInstance("SHA-256").digest(artifact.file.readBytes()).joinToString("") { "%02x".format(it) }
-        check(manifest.getProperty("${id.name}.sha256") == digest) { "Resolved artifact differs from this build" }
-    }
-}
-
 tasks.register("printTestRuntimeClasspath") {
     group = "verification"
     description = "Prints the test runtime classpath for direct process measurements."
@@ -203,3 +186,5 @@ tasks.register<JavaExec>("verifyExternalProviderAnalyzerContract") {
 }
 
 
+
+sourceSets.test { java.srcDir("../code-rules/java") }

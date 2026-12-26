@@ -9,7 +9,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
-import io.github.nickji2019.kernelsymbolextractor.internal.bridge.*;
+import io.github.nickji2019.kernelsymbolextractor.internal.decoder.*;
 import java.util.*;
 
 /** One bounded path/value interpreter for every rule. Target names never select an algorithm. */

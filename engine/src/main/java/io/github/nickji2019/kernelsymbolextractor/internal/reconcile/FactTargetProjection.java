@@ -32,6 +32,7 @@ public final class FactTargetProjection {
                 target, producer, results, List.of(), List.of());
     }
 
+    /** Selects candidates from report entries that can satisfy the target query. */
     @SuppressWarnings({"rawtypes", "unchecked"})
     private static FactResult<?> projectOne(
             FactQuery query, ExtractorBuildIdentity producer, List<FactReport> reports) {
@@ -63,6 +64,7 @@ public final class FactTargetProjection {
         return CombinedFactReport.merge(request, producer, normalized).result(query);
     }
 
+    /** Validates projected supporting results before accepting their candidate evidence. */
     @SuppressWarnings({"rawtypes", "unchecked"})
     private static FactResult<?> filter(
             FactQuery query, FactQuery<?> original, FactResult<?> input) {
@@ -201,22 +203,12 @@ public final class FactTargetProjection {
                 && attempt.state() != FactAttempt.State.MISS) return false;
         if (attempt instanceof FactAttempt.FromSource from)
             return from.source().state() == SourceState.READY
-                    && from.codeRule()
-                            .map(
-                                    io.github.nickji2019.kernelsymbolextractor.api.code
-                                                    .CodeRuleObservation
-                                            ::complete)
-                            .orElse(true)
+                    && from.codeRule().map(CodeRuleObservation::complete).orElse(true)
                     && from.source().providerAttempt().terminal()
                             == ProviderTerminalState.COMPLETED;
         return attempt instanceof FactAttempt.FromProvider from
                 && from.provider().terminal() == ProviderTerminalState.COMPLETED
-                && from.codeRule()
-                        .map(
-                                io.github.nickji2019.kernelsymbolextractor.api.code
-                                                .CodeRuleObservation
-                                        ::complete)
-                        .orElse(true);
+                && from.codeRule().map(CodeRuleObservation::complete).orElse(true);
     }
 
     /** Checks for interruption or cancellation while merging reports. */

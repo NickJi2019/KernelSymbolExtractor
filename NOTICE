@@ -6,8 +6,8 @@ This product is licensed under the Apache License, Version 2.0.
 Third-party license and attribution notices are included with each source or
 binary distribution that contains the corresponding third-party component.
 
-Capstone Disassembly Engine 5.0.9 is linked into the Android arm64 and JVM
-macOS arm64 native libraries. Capstone is distributed under the BSD 3-Clause
-License; its original LICENSE.TXT and a component notice are included in each
-binary artifact at assets/third-party/capstone/ for Android and
-third-party/capstone/ for JVM, as well as in the vendored source archive.
+The engine includes an adapted Java SLEIGH runtime and AArch64 language resource
+from Ghidra, developed at the National Security Agency. Original source paths
+are retained in the vendored Java headers. Upstream LICENSE, NOTICE, revision
+and modification details are included in the engine JAR and sources JAR under
+META-INF/kernel-symbol-extractor/sleigh/.

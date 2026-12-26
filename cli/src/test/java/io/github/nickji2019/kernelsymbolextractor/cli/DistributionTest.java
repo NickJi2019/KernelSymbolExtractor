@@ -43,11 +43,11 @@ class DistributionTest {
                 request,
                 """
                 {"format":"kse.request","revision":1,"sources":[{"id":"image","kind":"arm64_image"},{"id":"symbols","kind":"system_map"}],
-                 "codeRules":{"includeBuiltins":true},"queries":[
+                 "codeRules":SAMPLE_RULES,"queries":[
                   {"id":"prio","kind":"member_offset","typeName":"task_struct","memberPath":["prio"],"providers":["arm64_disassembly"]},
                   {"id":"pid","kind":"member_offset","typeName":"task_struct","memberPath":["pid"],"providers":["arm64_disassembly"]},
                   {"id":"tgid","kind":"member_offset","typeName":"task_struct","memberPath":["tgid"],"providers":["arm64_disassembly"]}]}
-                """);
+                """.replace("SAMPLE_RULES", CodecTest.rulesJson()));
         var command = new ArrayList<>(List.of(copied.resolve("bin/kse").toString()));
         command.addAll(
                 List.of(

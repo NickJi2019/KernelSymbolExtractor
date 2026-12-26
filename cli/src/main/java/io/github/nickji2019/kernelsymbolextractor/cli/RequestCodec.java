@@ -130,13 +130,10 @@ final class RequestCodec {
         if (document.syntax().containsKey("codeRules")) {
             var code = object(document.syntax().get("codeRules"), "$.codeRules");
             fields(code, "$.codeRules", "includeBuiltins", "rules");
-            boolean builtin =
-                    (boolean)
-                            ModelNodes.decode(
-                                    code.getOrDefault("includeBuiltins", false),
-                                    boolean.class,
-                                    "$.codeRules.includeBuiltins");
-            if (builtin) rules.addAll(CodeRules.builtin().rules());
+            boolean includeBuiltins = (boolean) ModelNodes.decode(
+                    code.getOrDefault("includeBuiltins", false), boolean.class,
+                    "$.codeRules.includeBuiltins");
+            if (includeBuiltins) rules.addAll(CodeRules.builtin().rules());
             List<?> list = array(code.getOrDefault("rules", List.of()), "$.codeRules.rules");
             if (list.size() > 256) throw bad("request.rule_limit", "$.codeRules.rules");
             for (int i = 0; i < list.size(); i++)
@@ -233,8 +230,7 @@ final class RequestCodec {
         result.put(
                 "codeRules",
                 Map.of(
-                        "includeBuiltins",
-                        false,
+                        "includeBuiltins", false,
                         "rules",
                         ModelNodes.tree(bound.rules().rules(), sourceIds)));
         List<Object> queries = new ArrayList<>();

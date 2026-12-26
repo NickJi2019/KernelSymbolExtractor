@@ -6,15 +6,15 @@
 
 只想使用已有规则或排查结果？先看[使用 Code provider 并读懂报告](code-provider_ZH.md)。
 
-Java 工厂和 Kotlin DSL 生成相同的不可变规则。两种写法都可以和内置规则一起使用。
+Java 工厂和 Kotlin DSL 生成相同的不可变规则。规则由调用者提供，`CodeRules.builtin()` 保留但当前返回空规则集；[samples/code-rules](../../samples/code-rules/README.md) 提供 Java 和 CLI 示例。
 
-| 内置规则目标 | 含义 |
+| 示例规则目标 | 含义 |
 |---|---|
 | `task_struct.prio` | 任务优先级 |
 | `task_struct.pid` | 任务 ID |
 | `task_struct.tgid` | 线程组 ID |
 
-内置规则只覆盖以上三个成员。实际结果取决于镜像和符号信息。布尔查询需要自行定义规则。
+样例展示以上三个成员。这些规则仅针对 Android 5.10 ARM64，尚未经广泛验证，暂不纳入 builtin。实际结果取决于镜像和符号信息。布尔查询需要自行定义规则。
 
 ## Java 调用者
 
@@ -31,15 +31,15 @@ var rule = CodeRules.memberOffset("task_struct", "prio", prio,
                 subtract(load32(prio), u32(100))));
 var custom = new CodeRuleSet(java.util.List.of(rule));
 var configured = KernelExtractors.withCodeRules(custom);
-// 或显式选择已有三条普通规则：
-var builtins = KernelExtractors.withCodeRules(CodeRules.builtin());
+// 将 samples/code-rules/java/example/TaskRules.java 加入应用源码后：
+var sampled = KernelExtractors.withCodeRules(example.TaskRules.create());
 ```
 
 `memberOffset` 指定目标字段与要投影的 offset 变量。`returnsAll` 要求所有可行正常返回满足同一变量赋值；这里是从参数 0 指向的对象读取 32 位字段、减去 100 后返回。它不是按函数名选择专用提取算法。函数名与字段语义的对应由规则作者声明。
 
 ## Kotlin 编写同一规则树
 
-下列三个规则与 `CodeRules.builtin()` 的 AST 相等。完整示例由 [SleighDslIntegrationTest](../../engine/src/sleighTest/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/sleigh/SleighDslIntegrationTest.kt) 编译并通过公开入口执行。
+下列三个规则与 `samples/code-rules` 的 Java 示例 AST 相等。完整示例由 [SleighDslIntegrationTest](../../engine/src/sleighTest/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/decoder/sleigh/SleighDslIntegrationTest.kt) 编译并通过公开入口执行。
 
 ```kotlin
 import io.github.nickji2019.kernelsymbolextractor.api.code.dsl.*
@@ -86,7 +86,7 @@ val configured = KernelExtractors.withCodeRules(rules)
 
 ## 普通布尔观察
 
-predicate只描述代码事实；key由调用者命名，不触发专用算法。下面观察指定函数可行路径中是否读取SP_EL0，没有增加builtin规则。
+predicate只描述代码事实；key由调用者命名，不触发专用算法。下面观察指定函数可行路径中是否读取SP_EL0，规则由调用者显式提供。
 
 ```java
 var relation = exists(scope("remove_waiter"), systemRegisterRead(CodeRoot.SystemRegister.SP_EL0));
@@ -118,7 +118,7 @@ predicate witness的`predicateValue()`有值、`byteOffset()`为空。false witn
 
 ## 多 caller 交叉验证
 
-调用来源用普通规则表达。例如 Java 的 `callArgument(scope("caller", "task_prio"), argument(0), "sink", 0, expression)` 表示在首次目标调用前验证参数 0；scope 中的 `task_prio` 是明确允许展开的 callee。`valueAt(scope("inline"), argument(1), RulePattern.UseKind.SUBTRACT_RESULT, expression)` 验证局部减法结果，无需要求该前缀之后正常返回。Java 和 Kotlin 的完整多 caller 对照见 [CodeRuleDslTest](../../engine/src/test/kotlin/io/github/nickji2019/kernelsymbolextractor/CodeRuleDslTest.kt)。
+调用来源用普通规则表达。例如 Java 的 `callArgument(scope("caller", "task_prio"), argument(0), "sink", 0, expression)` 表示在首次目标调用前验证参数 0；scope 中的 `task_prio` 是明确允许展开的 callee。`valueAt(scope("inline"), argument(1), RulePattern.UseKind.SUBTRACT_RESULT, expression)` 验证局部减法结果，无需要求该前缀之后正常返回。Java 和 Kotlin 的完整多 caller 对照见 [CodeRuleDslTest](../../engine/src/test/kotlin/io/github/nickji2019/kernelsymbolextractor/api/code/dsl/CodeRuleDslTest.kt)。
 
 将这些来源分别注册为同一字段的规则，再通过既有查询策略要求两份独立 Code 支持：
 
@@ -157,7 +157,7 @@ var indexes = evidence.codeSelection().orElseThrow().witnessIndexes();
 ./gradlew :engine:test --tests '*Code*Test' :engine:sleighTest :engine:packagedSleighTest
 ```
 
-engine 直接把仓内 Java SLEIGH 源码编译为 Java 17，并打包原已验证 SLA，无需下载上游源码或执行 runtime 裁剪。见[构建说明](../../CONTRIBUTING_ZH.md)和[来源记录](../../engine/src/sleighRuntime/README.md)。调用者使用 Java 17+ 或 Android API 31+。
+engine 直接把仓内 Java SLEIGH 源码编译为 Java 17，并打包原已验证 SLA，无需下载上游源码或执行 runtime 裁剪。见[构建说明](../../CONTRIBUTING_ZH.md)和[来源记录](../../engine/src/main/resources/META-INF/kernel-symbol-extractor/sleigh/README.md)。调用者使用 Java 17+ 或 Android API 31+。
 
 decoder 从有界包内资源流读取 SLA 并核对固定摘要。每次 open 独占 Java runtime、每窗口 context 与有界身份账本；close 在资源 borrow 结束前释放引用。正式路径不提取 native 库、不创建临时文件，也不调用 `System.load`。Ghidra runtime 源码使用 KSE 私有包，仅依赖 JDK。
 
