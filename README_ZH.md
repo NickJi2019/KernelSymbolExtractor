@@ -5,7 +5,11 @@
 在 Java 或 Android 应用中，从内核文件读取符号、BTF 类型、初始化对象、设备树和固件声明的内存区域。
 应用提供输入字节即可，无需连接运行中的设备或编译内核。
 
-## 从 Maven Central 安装
+## 安装
+
+推荐使用 [Maven Central](docs/guides/installation_ZH.md)，无需登录。
+也可以[配置 GitHub Packages](docs/guides/installation_ZH.md#github-packages)，使用有 `read:packages` 权限的令牌下载。
+两个仓库使用相同的依赖坐标。
 
 在模块的 `build.gradle.kts` 中，按目标平台选择一个依赖。
 

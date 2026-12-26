@@ -6,7 +6,11 @@ Read symbols, BTF types, initialized objects, device trees and firmware memory
 regions from kernel files in Java or Android. You supply the bytes. No running
 device or kernel build is required.
 
-## Install from Maven Central
+## Install
+
+Use [Maven Central](docs/guides/installation.md) without credentials, or
+[set up GitHub Packages](docs/guides/installation.md#github-packages)
+with a token that has `read:packages` access. Both registries use the same coordinates.
 
 Choose one dependency in your module's `build.gradle.kts`.
 

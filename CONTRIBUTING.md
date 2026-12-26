@@ -30,7 +30,7 @@ does not publish them remotely.
 
 ## Maintainer documentation
 
-- [Publish to Maven Central](docs/development/publishing.md): credentials, workflow and availability checks.
+- [Publish to Maven Central and GitHub Packages](docs/development/publishing.md): credentials, workflow and availability checks.
 - [Module boundaries](docs/development/module-boundaries.md): where code belongs and allowed dependencies.
 - [Current plan](docs/plan/MASTER-PLAN.md) and [historical work](docs/plan/history.md).
 - [Engineering standards](docs/development/engineering-standards.md) and

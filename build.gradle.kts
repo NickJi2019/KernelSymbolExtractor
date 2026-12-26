@@ -9,3 +9,15 @@ allprojects {
 }
 
 apply(from = "code-consumer-verification.gradle.kts")
+
+subprojects {
+    pluginManager.withPlugin("maven-publish") {
+        extensions.configure<PublishingExtension> {
+            repositories.maven {
+                name = "GitHubPackages"
+                url = uri("https://maven.pkg.github.com/nickji2019/KernelSymbolExtractor")
+                credentials(PasswordCredentials::class)
+            }
+        }
+    }
+}

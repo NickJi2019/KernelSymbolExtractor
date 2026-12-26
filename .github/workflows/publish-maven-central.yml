@@ -1,4 +1,4 @@
-name: Publish Maven Central
+name: Publish to Maven Central and GitHub Packages
 
 on:
   workflow_dispatch:
@@ -11,12 +11,26 @@ permissions:
 
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
     outputs:
-      version: ${{ steps.release.outputs.version }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Read version and check release tag
+        id: version
+        run: |
+          version="$(sed -n 's/^VERSION_NAME=//p' gradle.properties)"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected tag v$version, got $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v6
         with:
@@ -28,124 +42,58 @@ jobs:
       - name: Install Android compile SDK
         run: sdkmanager "platforms;android-37.0"
 
-      - name: Check release reference and required secrets
-        id: release
-        shell: bash
-        env:
-          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-        run: |
-          set -euo pipefail
-          version="$(sed -n 's/^VERSION_NAME=//p' gradle.properties)"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]; then
-            echo "Missing or invalid VERSION_NAME in gradle.properties" >&2
-            exit 1
-          fi
-
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            if [[ "$GITHUB_REF_NAME" != "v${version}" ]]; then
-              echo "Release tag $GITHUB_REF_NAME does not match project version $version" >&2
-              exit 1
-            fi
-          elif [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ]]; then
-            echo "Run this workflow from main or from the matching v${version} tag" >&2
-            exit 1
-          fi
-
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          missing=()
-          for name in MAVEN_CENTRAL_USERNAME MAVEN_CENTRAL_PASSWORD SIGNING_KEY; do
-            if [[ -z "${!name}" ]]; then
-              missing+=("$name")
-            fi
-          done
-          if (( ${#missing[@]} > 0 )); then
-            printf 'Missing GitHub Actions secrets: %s\n' "${missing[*]}" >&2
-            exit 1
-          fi
-
-      - name: Publish signed artifacts to Maven Central
+      - name: Publish signed artifacts to Maven Central and GitHub Packages
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_GitHubPackagesUsername: ${{ github.actor }}
+          ORG_GRADLE_PROJECT_GitHubPackagesPassword: ${{ github.token }}
           ORG_GRADLE_PROJECT_signingKey: ${{ secrets.SIGNING_KEY }}
           ORG_GRADLE_PROJECT_signingPassword: ${{ secrets.SIGNING_PASSWORD }}
         run: >-
           ./gradlew --no-daemon -PreleaseSigning=true
           publishAggregationToCentralPortal
-
-      - name: Collect the published binaries
-        env:
-          VERSION: ${{ steps.release.outputs.version }}
-        run: |
-          mkdir release
-          cp "engine/build/libs/engine-$VERSION.jar" "release/kernel-symbol-extractor-$VERSION.jar"
-          cp android/build/outputs/aar/android-release.aar "release/kernel-symbol-extractor-android-$VERSION.aar"
+          publishAllPublicationsToGitHubPackagesRepository
 
       - uses: actions/upload-artifact@v7
         with:
           name: release-assets
-          path: release/
+          path: |
+            engine/build/nmcp/m2/**/kernel-symbol-extractor-${{ steps.version.outputs.version }}.jar
+            android/build/nmcp/m2/**/kernel-symbol-extractor-android-${{ steps.version.outputs.version }}.aar
           if-no-files-found: error
 
   release:
     needs: publish
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.publish.outputs.version }}
+      JAR: kernel-symbol-extractor-${{ needs.publish.outputs.version }}.jar
+      AAR: kernel-symbol-extractor-android-${{ needs.publish.outputs.version }}.aar
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: release-assets
           path: release
 
-      - name: Publish GitHub Release
-        working-directory: release
-        shell: bash
-        env:
-          GH_REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.publish.outputs.version }}
-        run: |
-          tag="v$VERSION"
-          jar="kernel-symbol-extractor-$VERSION.jar"
-          aar="kernel-symbol-extractor-android-$VERSION.aar"
-          [[ -s "$jar" && -s "$aar" && ! -L "$jar" && ! -L "$aar" ]] || { echo "::error::Missing release files"; exit 1; }
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
+        with:
+          tag_name: v${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: Kernel Symbol Extractor ${{ env.VERSION }}
+          prerelease: ${{ contains(env.VERSION, '-') }}
+          generate_release_notes: true
+          overwrite_files: false
+          fail_on_unmatched_files: true
+          files: |
+            release/**/${{ env.JAR }}
+            release/**/${{ env.AAR }}
+          body: |
+            ## Maven Central
 
-          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag")
-          if jq -e --arg ref "refs/tags/$tag" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
-            echo "Using existing tag $tag"
-          else
-            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
-          fi
-          if [[ "$(gh api "repos/$GH_REPO/commits/refs/tags/$tag" --jq .sha)" != "$GITHUB_SHA" ]]; then
-            echo "::error::$tag points to a different commit"
-            exit 1
-          fi
-          if existing=$(gh release view "$tag" --json isDraft,assets 2>/dev/null); then
-            jq -e --arg jar "$jar" --arg aar "$aar" '
-              .isDraft == false and ([.assets[].name] | contains([$jar, $aar]))
-            ' <<< "$existing" >/dev/null || { echo "::error::Check the draft or incomplete release"; exit 1; }
-            echo "Release $tag already exists"
-            exit 0
-          fi
+            - JVM · [`io.github.nickji2019:kernel-symbol-extractor:${{ env.VERSION }}`](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/${{ env.VERSION }}/)
+            - Android · [`io.github.nickji2019:kernel-symbol-extractor-android:${{ env.VERSION }}`](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor-android/${{ env.VERSION }}/)
 
-          central=https://repo.maven.apache.org/maven2/io/github/nickji2019
-          cat > notes.md <<EOF
-          ## Maven Central
-
-          - JVM · [\`io.github.nickji2019:kernel-symbol-extractor:$VERSION\`]($central/kernel-symbol-extractor/$VERSION/)
-          - Android · [\`io.github.nickji2019:kernel-symbol-extractor-android:$VERSION\`]($central/kernel-symbol-extractor-android/$VERSION/)
-
-          [Documentation](https://github.com/$GH_REPO/blob/main/docs/README.md) · [简体中文](https://github.com/$GH_REPO/blob/main/docs/README_ZH.md) · [Maven workflow](https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID)
-
-          ## SHA-256
-
-          EOF
-          sha256sum "$jar" "$aar" | sed 's/^/    /' >> notes.md
-          flags=()
-          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$tag" --verify-tag --title "Kernel Symbol Extractor $VERSION" \
-            --notes-file notes.md "${flags[@]}" "$jar" "$aar"
+            [Documentation](${{ github.server_url }}/${{ github.repository }}/blob/main/docs/README.md) · [简体中文](${{ github.server_url }}/${{ github.repository }}/blob/main/docs/README_ZH.md) · [Maven workflow](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
