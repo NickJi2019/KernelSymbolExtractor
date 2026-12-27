@@ -2,14 +2,14 @@
 
 ## 当前状态与整理批次
 
-当前工作位于 canonical checkout 的 `main`。用户已授权提交／推送，并在 AOT-01 明确授权手动 CI 与独立 AOT prerelease；不授权重新上传 Maven 或替换正式版本。历史批次的限制与状态仅记录当时事实，当前提交身份以 Git 历史为准。
+当前工作位于 canonical checkout 的 `main`。用户已授权提交／推送；AOT-01 试验完成后按用户要求移除其构建、CI 与预发行产物，不授权重新上传 Maven 或替换正式版本。历史批次的限制与状态仅记录当时事实，当前提交身份以 Git 历史为准。
 
 | 工作 | 当前状态与权威入口 |
 |---|---|
 | Java SLEIGH、统一AST／DSL、predicate | 已实现并完成适用本地门；见下方J2、P1记录及[规则指南](../guides/code-rules_ZH.md) |
 | 请求／报告JSON、CLI、自动输出选择 | 已完成；见C1／C2及[CLI指南](../guides/cli_ZH.md) |
 | 1.0.0发布收尾 | 两库已发布；T14 已按原 d463c44 补齐 GitHub Release 和四附件，未重复 Maven 上传。 |
-| 当前实施 | LS 适配插件设计补齐，未实现；AOT prerelease 已发布五平台附件，见 P-PLUGIN-01／AOT-01。builtin 仍为空。 |
+| 当前实施 | LS 适配插件设计补齐，未实现；AOT 试验已结束并移除，见 P-PLUGIN-01／AOT-01。builtin 仍为空。 |
 
 整理沿革 T1-20261226-01：用户要求“先代码和文档整理”。按M级文档结构整理、S级机械代码排版实施：范围为CLI生产Java、输出投影与独立性分组Java、双语CONTRIBUTING／模块边界／发布及规则指南、工程规范和本计划。动机是新增代码密集语句不易阅读，旧两模块／无SDK／0.1.0本地consumer说明与实现不符，历史R1暂停容易误读。沿既有文档规范的读者路径分工：CONTRIBUTING拥有构建和验证导航，模块边界拥有结构图，规则／CLI指南拥有使用合同，计划拥有状态与实际证据；只复用既有机制，不新增库或抽象。代码仅格式化，不优化imports或重写算法；验证Java token一致、diff与内部链接，语义token有差异即先定位。发布、签名修复、CI改动、新规则和独立审查不在本批；不自动commit或push。
 
@@ -45,27 +45,11 @@ P-PLUGIN-01-20261226 用户说明宿主在施工，要求按复用工具链方�
 
 P-PLUGIN-01-NAMING 用户要求区分 LS 插件与 KSE 插件。适配工件明确归为 LS 插件，provider／解码后端／规则明确归为 KSE 库级扩展，源码生成逻辑与 LS 工具链调用分开。撤回“独立生成入口必然单独安装”的预设，安装单元待实际 SDK 依赖粒度决定。
 
-## AOT-01 · CLI Native Image 试发行
+## AOT-01 · CLI Native Image 试验（已结束）
 
-AOT-01-RUN1：CI 52047641960 的 Linux 两架构和 macOS ARM64 构建及既有规则 smoke 通过。Windows 编译成功但 Native Image 自动追加 .exe，显式传 kse.exe 导致输出 kse.exe.exe，唯一 smoke 因找不到期望文件失败；改用无后缀输出名，实际产物仍为 kse.exe。旧轮次由修正版取代后取消，macOS x86_64 当时仍在编译，不计通过，未发布。
+曾用 GraalVM Community 25.0.1 完成 macOS／Linux ARM64 与 x86_64、Windows x86_64 五平台编译及既有 PRIO／PID／TGID 合成输入验证；Windows ARM64 未支持。[成功 CI 52048162028](https://github.com/NickJi2019/KernelSymbolExtractor/actions/runs/52048162028) 总耗时 7 分 03 秒。试验不代表真实内核覆盖。
 
-AOT-01-DONE：[第二轮 CI 52048162028](https://github.com/NickJi2019/KernelSymbolExtractor/actions/runs/52048162028) 五构建 job 和 release job 均成功。每平台复用一个发行包测试：PRIO／PID／TGID 合成输入经原生 CLI 返回完整报告，偏移集合 132／1560／1564；合计 5 通过、0 失败、0 错误、0 跳过，不声明真实内核覆盖。tag `aot-2-1` 指向 `8952bfc2d67b836bb3a0563ec89eb7b7a1dc54c9`，[GitHub prerelease](https://github.com/NickJi2019/KernelSymbolExtractor/releases/tag/aot-2-1) 已公开、非 draft，五附件均 uploaded，单包约 9 MB。Windows ARM64 无产物。Maven 未上传，正式 1.0.0 未替换。
-
-用户授权在 CI 编译桌面原生 CLI 并发布独立 AOT prerelease；不触发 Maven 或正式 v* 发布。实验只修改 CLI 构建辅助代码、Gradle 与手动 workflow，Java API／AST／DSL 和 provider 实现不变。沿既有用户豁免不增加独立审查。
-
-采用 GraalVM Community 25.0.1 的官方 Native Image，原生 runner 构建 macOS／Linux 的 x86_64、ARM64 与 Windows x86_64。官方该版本没有 Windows ARM64 发行包，该第六目标明确不支持，不以模拟执行 x64 冒充。参考 [Native Image](https://www.graalvm.org/jdk25/reference-manual/native-image/) 的封闭世界模型：从 CLI 既有 ModelNodes 词表生成反射元数据，打包现有 SLA／identity／legal 资源，避免另维护模型清单或修改 provider。可直接复用官方编译器；不引入运行时框架。
-
-产物为包含可执行文件及许可证的各平台 ZIP，tag 使用 aot-* 避开 v* Maven workflow，保持库版本不变并在 prerelease 标明源码提交和试验性质。构建与压缩由 Gradle 负责，CI 仅调度和上传。验证限可执行文件的已有 PRIO／PID／TGID 合成输入的请求到报告路径，不测试 BTF 或声称真实内核覆盖。失败目标停止上传并保留实际日志，不以 JVM fallback 产物顶替；全部受支持目标通过才发布。实际结果见上方 DONE。
-
-```mermaid
-flowchart LR
-    W[手动 AOT workflow] --> G[各平台 Gradle CLI AOT 构建]
-    M[既有 ModelNodes] --> R[生成反射元数据]
-    R --> G
-    G --> S[已有规则 CLI smoke]
-    S --> Z[平台 ZIP 与许可]
-    Z --> P[aot-* GitHub prerelease]
-```
+AOT-01-REMOVE：用户要求“测试完了，把 aot 删了”。移除 AOT workflow、Gradle 任务、反射配置生成器和发行包测试中的 native 分支，删除 aot-2-1 prerelease／标签及两轮 CI 的 AOT 附件；保留历史 CI 日志和本条试验结论。普通 JVM／Android CLI、Maven、LS 适配插件设计不变。此次仅机械移除，核对原 JVM 文件与试验前一致，不新增构建或验证流程。
 
 ## T14 · 补齐原提交的 1.0.0 GitHub Release（已完成）
 
