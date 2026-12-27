@@ -4,10 +4,11 @@
 
 [项目首页](../README_ZH.md) · [快速入门](#快速入门) · [按输入查找](#按手头的文件查找示例) · [CLI](guides/cli_ZH.md) · [API 参考](reference/api_ZH.md) · [路线图](ROADMAP_ZH.md)
 
-KSE 从应用提供的数据中读取内核元数据。可以先查一个符号，再用相同的方式指定来源、提交查询、读取报告，
-了解 BTF 类型、初始化对象、设备树、物理布局和 ARM64 指令分析。本套文档对应 [1.0.0 版](release-notes/1.0.0_ZH.md)，可从 Maven Central 或 [GitHub Packages](guides/installation_ZH.md#github-packages) 安装。
-
 ## 快速入门
+
+**命令行** · [下载 JVM 或 Android CLI 并读取 JSON 报告](guides/cli_ZH.md)。示例无需真实内核镜像。
+
+**Java 与 Kotlin**
 
 1. [添加 JVM 或 Android 依赖](../README_ZH.md#安装)。
 2. [用 Java 查询一个符号](tutorials/first-symbol_ZH.md)，或[在 Android 中显示相同的结果](tutorials/android_ZH.md)。

@@ -4,6 +4,8 @@
 
 [文档首页](../README_ZH.md) · [API 入口](../reference/api_ZH.md)
 
+只想在命令行运行？请[下载独立 CLI](cli_ZH.md)。下面的依赖供应用集成使用。
+
 根据目标平台选择一个依赖。Android 封装会引入核心库及其 Java API。两个制品都依赖 Kotlin 标准库，Gradle 和 Maven 会自动解析该依赖。
 
 默认使用 Maven Central，无需登录。要通过 GitHub 下载，请参阅 [GitHub Packages](#github-packages)。

@@ -1,10 +1,19 @@
 # Kernel Symbol Extractor
 
-[English](README.md) · **简体中文**
+[English](README.md) · **简体中文** · [v1.0.0](https://github.com/NickJi2019/KernelSymbolExtractor/releases/tag/v1.0.0)
 
-[安装](#安装) · [快速上手](#快速上手) · [提取功能](#提取功能) · [API 参考](docs/reference/api_ZH.md) · [CLI](docs/guides/cli_ZH.md) · [路线图](docs/ROADMAP_ZH.md) · [文档首页](docs/README_ZH.md)
+用命令行、Java、Kotlin 或 Android 应用离线查询 Linux 内核文件。KSE 返回查询结果和每个候选值的来源依据。
 
-Kernel Symbol Extractor 1.0.0 让 Java 和 Android 应用从内核文件查询符号和类型、分析 ARM64 指令、读取初始化对象、设备树和固件声明的内存区域。应用提供输入字节即可，无需连接设备或编译内核。
+[下载 CLI](#cli) · [安装库](#安装) · [功能示例](#提取功能) · [文档](docs/README_ZH.md) · [路线图](docs/ROADMAP_ZH.md)
+
+## CLI
+
+| 运行平台 | 下载 | 环境要求 |
+|---|---|---|
+| macOS · Linux · Windows | [kse-1.0.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.0.0/kse-1.0.0.zip) | Java 17+ |
+| Android shell | [kse-android-1.0.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.0.0/kse-android-1.0.0.zip) | Android 12+ (API 31+) · ADB |
+
+[用一行符号表完成第一次查询](docs/guides/cli_ZH.md)。两个 ZIP 均包含启动脚本和依赖，解压即可使用，无需 Gradle。
 
 ## 安装
 

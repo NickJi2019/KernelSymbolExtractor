@@ -4,6 +4,8 @@
 
 [Documentation home](../README.md) · [API entry points](../reference/api.md)
 
+Looking for the command line? [Download the standalone CLI](cli.md). The dependencies below are for applications.
+
 Use one of the two published dependencies. The Android facade brings in
 the engine and its Java APIs. Both artifacts depend on the Kotlin standard
 library, which Gradle and Maven resolve automatically.

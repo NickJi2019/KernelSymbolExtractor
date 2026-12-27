@@ -1,113 +1,118 @@
-# 结构化请求、CLI 与输出选择（未发布）
+# KSE 命令行工具
 
-[English](cli.md) · **简体中文** · [文档首页](../README_ZH.md)
+[English](cli.md) · **简体中文** · [文档首页](../README_ZH.md) · [v1.0.0](https://github.com/NickJi2019/KernelSymbolExtractor/releases/tag/v1.0.0)
 
-当前分支的 `:cli` 把 JSON 请求绑定到现有 Java API，并导出完整报告图。JVM 版运行时需要 Java 17+，Android shell 版支持 API 31+；它不进入 Android AAR，也没有新的 Maven 发布坐标。现有 Java/Kotlin 调用者继续使用类型化对象。
+按运行平台下载一个 ZIP，解压后保留完整目录。两种启动脚本接受同一份请求，输出格式也相同。
 
-## Android shell（API 31+）
+| 运行平台 | 下载 | 环境要求 |
+|---|---|---|
+| macOS · Linux · Windows | [kse-1.0.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.0.0/kse-1.0.0.zip) | Java 17+ |
+| Android shell | [kse-android-1.0.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.0.0/kse-android-1.0.0.zip) | Android 12+ (API 31+) · ADB |
 
-Android 使用单独的 DEX 发行包，命令参数、请求 JSON、报告 JSON 与退出码均与 JVM 版相同：
+[示例](#第一次查询) · [JVM](#jvm) · [Android](#android) · [结果](#读取报告) · [退出码](#文件失败与限制)
 
-```sh
-./gradlew :cli-android:installDist
-adb push cli-android/build/install/kse-android /data/local/tmp/
-adb shell chmod 755 /data/local/tmp/kse-android/bin/kse
-adb shell /data/local/tmp/kse-android/bin/kse extract \
-  --request /data/local/tmp/request.json \
-  --input kernel=/data/local/tmp/Image \
-  --input symbols=/data/local/tmp/System.map \
-  --output /data/local/tmp/report.json
-adb pull /data/local/tmp/report.json .
+## 第一次查询
+
+在空目录中创建 `System.map`，写入以下一行。这个测试文件只包含一个符号，地址为 `0x1020`。
+
+```text
+0000000000001020 T demo_symbol
 ```
 
-发行目录包含 `bin/kse`、`lib/kse.jar` 和许可。`kse.jar` 是 AGP 生成的 DEX／资源容器，由脚本通过系统 `app_process` 启动，无需安装 APK、额外 Java 或 native 库。`:cli-android:distZip` 生成可移动 ZIP。支持当前 shell 有权读取的普通文件；运行工具不会改变 UID 或授予 root 权限。
-
-临时目录依次取 `KSE_TMPDIR`、`TMPDIR`、`/data/local/tmp`，必须已存在且可写，仅用于输入快照；快照仍由 CLI 创建并清理。文件报告使用 `CREATE_NEW` 直接写入，不需要硬链接，可直接指定设备路径。上例直接在设备写文件后拉到主机；也可用 `--output -` 将 JSON 输出到 stdout。API 31 以下返回退出码 2。
-
-## 运行一个请求
-
-在已配置的维护者构建环境运行：
-
-```sh
-./gradlew :cli:installDist
-cli/build/install/kse/bin/kse extract --request request.json \
-  --input kernel=Image --input symbols=System.map --output report.json
-```
-
-可以整体移动 `cli/build/install/kse`，保留其中 `bin`、`lib` 和许可证。运行时不需要 Gradle、Ghidra 安装目录或 native 库。输入路径只在命令行绑定；JSON 使用稳定的 caller source ID，不保存路径。
-
-以下 `request.json` 请求已有 PRIO 规则；符号表与镜像属于同一内核，由调用者保证。
+在同一目录中保存以下内容为 `request.json`。来源 ID `symbols` 对应命令中的 `--input symbols=System.map`，文件路径由命令行指定。
 
 ```json
 {
   "format": "kse.request",
   "revision": 1,
-  "sources": [
-    {"id": "kernel", "kind": "arm64_image"},
-    {"id": "symbols", "kind": "system_map"}
-  ],
-  "codeRules": {
-  "rules": [
-    {
-      "node": "member_offset_rule",
-      "target": {
-        "node": "member_target",
-        "typeName": "task_struct",
-        "memberPath": [
-          "prio"
-        ]
-      },
-      "pattern": {
-        "node": "pattern.returns",
-        "scope": {
-          "node": "code_scope",
-          "function": "task_prio",
-          "callees": []
-        },
-        "root": {
-          "node": "root.argument",
-          "index": 0
-        },
-        "cases": [
-          {
-            "node": "pattern.return_case",
-            "guard": "always",
-            "expression": {
-              "node": "expression.subtract",
-              "left": {
-                "node": "expression.load",
-                "width": "u32",
-                "offset": "prio"
-              },
-              "right": {
-                "node": "expression.constant",
-                "width": "u32",
-                "bits": "100"
-              }
-            }
-          }
-        ]
-      },
-      "label": null,
-      "output": "prio"
-    }
-  ]
-},
-  "queries": [
-    {
-      "id": "prio",
-      "kind": "member_offset",
-      "typeName": "task_struct",
-      "memberPath": ["prio"],
-      "providers": ["arm64_disassembly"]
-    }
-  ]
+  "sources": [{"id": "symbols", "kind": "system_map"}],
+  "queries": [{
+    "id": "demo",
+    "kind": "symbol_lookup",
+    "symbolName": "demo_symbol",
+    "addressSpace": "static_virtual"
+  }]
 }
 ```
 
-示例规则通过 `codeRules.rules` 显式给出。`includeBuiltins` 保留，缺省 false；开启时合并当前为空的 `CodeRules.builtin()`。这些规则仅适用于 Android 5.10 ARM64，未经广泛验证，因此暂不纳入 builtin。[samples/code-rules](../../samples/code-rules/README.md) 提供包含 PRIO／PID／TGID 的完整 Java 和 JSON 样例。query 的 scope 缺省为 kernel image，verification 缺省为一个独立 family；providers 缺省沿 Java 的 applicable providers，显式空数组拒绝。
+将 ZIP 放在这两个文件旁边，按运行平台选择下面一组命令。重复运行时请更换输出文件名，KSE 不会覆盖已有报告。
 
-支持现有 16 类 query、13 类 source 声明和全部 6 个 provider。原始 BTF/sysfs BTF 必须声明 `target`（`aarch64_le` 或 `aarch64_be`）；saved kallsyms 必须声明 `addressSpace`。需要静态对象映射时，在 image/boot source 上明确提供 `textImageOffset` 十进制字符串。文件格式和能力仍受[已有输入边界](../reference/inputs_ZH.md)约束；接受一种 source 声明不等于任意输入都能提取成功。
+## JVM
+
+**macOS · Linux**
+
+```sh
+unzip kse-1.0.0.zip
+./kse-1.0.0/bin/kse extract --request request.json \
+  --input symbols=System.map --output report.json
+```
+
+**Windows PowerShell**
+
+```powershell
+Expand-Archive .\kse-1.0.0.zip -DestinationPath .
+.\kse-1.0.0\bin\kse.bat extract --request request.json --input symbols=System.map --output report.json
+```
+
+## Android
+
+在已连接 ADB 的电脑上用 POSIX shell 执行以下命令。启动脚本使用系统的 `app_process`，设备上无需安装 APK 或额外的 Java 运行时。
+
+如果 `adb devices` 列出多台设备，先用 `export ANDROID_SERIAL=emulator-5554` 选择目标，将示例序列号换成实际值。
+
+```sh
+unzip kse-android-1.0.0.zip
+dir=$(adb shell mktemp -d /data/local/tmp/kse.XXXXXX) || exit 1
+adb push kse-android-1.0.0 request.json System.map "$dir/"
+adb shell chmod 755 "$dir/kse-android-1.0.0/bin/kse"
+adb shell "$dir/kse-android-1.0.0/bin/kse" extract \
+  --request "$dir/request.json" --input symbols="$dir/System.map" \
+  --output "$dir/report.json"
+adb pull "$dir/report.json" android-report.json
+```
+
+进程沿用当前 shell 用户的权限。输入快照目录依次取 `KSE_TMPDIR`、`TMPDIR` 或默认值 `/data/local/tmp`，目录必须存在且可写。低于 API 31 时返回退出码 2。
+
+## 读取报告
+
+预期退出码为 `0`，报告包含 `"terminal": "completed"`。本例的地址是十进制字符串 `"4128"`，即 `0x1020`。安装了 [jq](https://jqlang.org/) 时，可沿第一项输出的引用读取选中值。Android 示例请将最后一行文件名换为 `android-report.json`。
+
+```sh
+jq -r '
+  (.nodes | INDEX(.id)) as $nodes
+  | $nodes[.outputs[0].ref]
+  | select(.outputUsable)
+  | $nodes[.selectedCandidate.ref]
+  | $nodes[.value.ref].value
+' report.json
+```
+
+请求执行完成后，个别查询仍可能缺值或有冲突。请逐项检查 `outputUsable`。如需将 JSON 写入标准输出，使用 `--output -`。
+
+### 报告字段速查
+
+| 字段 | 读取方式 |
+|---|---|
+| `request` | 核对本次请求和查询顺序。 |
+| `outputs` | 每项对应一条查询。沿 `selectedCandidate` 读取选中值，沿 `rawResult` 查看原始分歧。 |
+| `nodes` | 用 `ref` 匹配节点的 `id`。编号只在当前报告内有效，不能据此判断两个来源属于同一内核。 |
+| `report` | 查看候选、证据、恢复情况和各次尝试。 |
+| `preparation` | 查看输入准备与转换过程。 |
+
+64 位地址、偏移和有符号整数写成十进制字符串，字节使用 Base64。布尔值 `false` 是有效结果。CLI 可导出报告，不能重新导入报告做合并。
+
+## 请求选项
+
+默认在内核镜像范围查询，使用所有适用的提供者，要求一个独立证据类别。显式指定 `providers` 时列表不能为空。
+
+| 输入或能力 | 请求字段 |
+|---|---|
+| 原始 BTF 或 sysfs BTF | 必填 `target`，取 `aarch64_le` 或 `aarch64_be`。 |
+| 保存的 kallsyms | 必填 `addressSpace`。 |
+| Image 或 boot 中的初始化对象 | 用十进制字符串设置 `textImageOffset`。 |
+| Code | 用 `codeRules.rules` 传入规则。1.0.0 的内置集合为空，打开 `includeBuiltins` 也不会添加规则。 |
+
+查看[输入格式与限制](../reference/inputs_ZH.md)和[规则示例](../../samples/code-rules/README.md)。示例仅针对 Android 5.10 ARM64，尚未广泛验证。
 
 设备树 query 的 `view` 引用顶层 `views` 中的 ID。例如：
 
@@ -125,17 +130,10 @@ cli/build/install/kse/bin/kse extract --request request.json \
 
 自定义规则使用 `codeRules.rules`；冻结后的 AST 使用 `node` 标签，例如 `pattern.exists`、`pattern.returns`、`expression.load`。offset 变量按名字引用，整数常量的 `bits` 为有符号 64 位十进制字符串。Java/Kotlin DSL 的 lambda 不进入文档；它们仍只是[同一 AST 的编写入口](code-rules_ZH.md)。生成的 `request.schema.json`、`report.schema.json` 位于 CLI JAR 根目录，构建时也在 `cli/build/generated/resources/schema/`；引用、预算及语义由 codec 和 Java 构造器继续校验。
 
-## 读取报告
-
-完成封套含 `request`、`report`、`preparation`、`outputs` 和 `nodes`。复合节点用文档内 `id` 和 `{"ref":"n…"}` 共享引用。数值相等的两个来源对象不会被合并成一个身份；ID 不是跨报告身份或同核证明。
-
-原报告保留候选、recovered candidates、全部 attempts、支持事实、损坏/恢复、来源与转换坐标、Code proof/witness/selection。`preparation` 单独保存公开资源准备入口的 attempts；不会伪造 provider 结果补进去。`outputs` 是对应 query 顺序的输出投影，继续引用同一原始结果和候选。
-
-64 位地址、偏移和有符号数是由字段类型定义的十进制字符串；普通计数/索引是 JSON 整数，bytes 是 base64，布尔 false 是正常值。`null`、空候选、false 和不完整状态有不同含义。当前支持请求读写与报告导出，不支持导入 JSON 报告后 merge。
-
 ## 默认关闭的自动选值
 
-Java 的现有获取方法保留；新增重载不要求迁移调用方式：
+<details>
+<summary>Java 中的等价调用</summary>
 
 ```java
 var raw = report.result(query);            // 原始结果，语义不变
@@ -145,6 +143,8 @@ if (chosen.outputUsable()) {
     var value = chosen.selectedCandidate().orElseThrow().value();
 }
 ```
+
+</details>
 
 CLI 加 `--auto-select` 才启用。原 `FactState`、`complete`、`policySatisfied`、`usable()` 不变。新的输出状态 `CONFLICT_WITH_USABLE_VALUE` 表示按选择策略可用，同时原报告仍有冲突；不能把它当作原查询已经没有分歧。
 

@@ -1,10 +1,19 @@
 # Kernel Symbol Extractor
 
-**English** · [简体中文](README_ZH.md)
+**English** · [简体中文](README_ZH.md) · [v1.0.0](https://github.com/NickJi2019/KernelSymbolExtractor/releases/tag/v1.0.0)
 
-[Install](#install) · [Quick start](#quick-start) · [Capabilities](#capabilities) · [API reference](docs/reference/api.md) · [CLI](docs/guides/cli.md) · [Roadmap](docs/ROADMAP.md) · [Documentation](docs/README.md)
+Query Linux kernel files from a terminal or a Java, Kotlin or Android application. KSE reads local files offline and returns values with their supporting evidence.
 
-Kernel Symbol Extractor 1.0.0 lets Java and Android applications query symbols and types, analyze ARM64 instructions and read initialized objects, device trees and firmware memory regions from kernel files. Supply the bytes without a running device or kernel build.
+[CLI downloads](#cli) · [Library installation](#install) · [Examples](#capabilities) · [Documentation](docs/README.md) · [Roadmap](docs/ROADMAP.md)
+
+## CLI
+
+| Run on | Download | Requirements |
+|---|---|---|
+| macOS · Linux · Windows | [kse-1.0.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.0.0/kse-1.0.0.zip) | Java 17+ |
+| Android shell | [kse-android-1.0.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.0.0/kse-android-1.0.0.zip) | Android 12+ (API 31+) · ADB |
+
+[Run your first query](docs/guides/cli.md) with a one-line symbol map. Both ZIPs include a launcher and dependencies. No Gradle build is required.
 
 ## Install
 

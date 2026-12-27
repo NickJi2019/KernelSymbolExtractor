@@ -4,13 +4,11 @@
 
 [Project home](../README.md) · [Get started](#get-started) · [Find an input](#start-with-your-file) · [CLI](guides/cli.md) · [API reference](reference/api.md) · [Roadmap](ROADMAP.md)
 
-KSE answers questions about kernel metadata supplied by your application.
-Start with one symbol lookup, then reuse the same source/query/report model
-for BTF types, initialized data, device trees, physical layout and ARM64 instruction analysis.
-These pages cover [version 1.0.0](release-notes/1.0.0.md), available from
-Maven Central and [GitHub Packages](guides/installation.md#github-packages).
-
 ## Get started
+
+**Command line** · [Download the JVM or Android CLI and read a JSON report](guides/cli.md). The example needs no kernel image.
+
+**Java and Kotlin**
 
 1. [Install the JVM or Android dependency](../README.md#install).
 2. [Run a Java lookup](tutorials/first-symbol.md) or [display the same result in Android](tutorials/android.md).
