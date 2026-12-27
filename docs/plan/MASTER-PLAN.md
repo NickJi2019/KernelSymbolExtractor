@@ -47,6 +47,8 @@ P-PLUGIN-01-NAMING 用户要求区分 LS 插件与 KSE 插件。适配工件明�
 
 ## AOT-01 · CLI Native Image 试发行
 
+AOT-01-RUN1：CI 52047641960 已运行；Linux 两架构和 macOS ARM64 构建及既有规则 smoke 通过。Windows 编译成功但 Native Image 自动追加 .exe，显式传 kse.exe 导致输出 kse.exe.exe，唯一 smoke 因找不到期望文件失败；改用无后缀输出名，实际产物仍为 kse.exe。发布尚未执行，修正后重新试跑。
+
 用户授权在 CI 编译桌面原生 CLI 并发布独立 AOT prerelease；不触发 Maven 或正式 v* 发布。实验只修改 CLI 构建辅助代码、Gradle 与手动 workflow，Java API／AST／DSL 和 provider 实现不变。沿既有用户豁免不增加独立审查。
 
 采用 GraalVM Community 25.0.1 的官方 Native Image，原生 runner 构建 macOS／Linux 的 x86_64、ARM64 与 Windows x86_64。官方该版本没有 Windows ARM64 发行包，该第六目标明确不支持，不以模拟执行 x64 冒充。参考 [Native Image](https://www.graalvm.org/jdk25/reference-manual/native-image/) 的封闭世界模型：从 CLI 既有 ModelNodes 词表生成反射元数据，打包现有 SLA／identity／legal 资源，避免另维护模型清单或修改 provider。可直接复用官方编译器；不引入运行时框架。

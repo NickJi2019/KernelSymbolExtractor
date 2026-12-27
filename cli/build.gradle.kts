@@ -80,7 +80,7 @@ val nativeCompile = tasks.register<Exec>("nativeCompile") {
             "-H:ReflectionConfigurationFiles=${nativeMetadata.get().asFile.absolutePath}",
             "-H:IncludeResources=META-INF/kernel-symbol-extractor/.*",
             "-cp", sourceSets.main.get().runtimeClasspath.asPath,
-            application.mainClass.get(), "-o", nativeExecutable.get().asFile.absolutePath))
+            application.mainClass.get(), "-o", nativeDirectory.get().file("kse").asFile.absolutePath))
     }
 }
 val nativeSmoke = tasks.register<Test>("nativeSmoke") {
