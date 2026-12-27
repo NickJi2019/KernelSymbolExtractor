@@ -1,0 +1,68 @@
+name: Experimental CLI AOT prerelease
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux-x86_64 }
+          - { runner: ubuntu-24.04-arm, platform: linux-arm64 }
+          - { runner: macos-15-intel, platform: macos-x86_64 }
+          - { runner: macos-15, platform: macos-arm64 }
+          - { runner: windows-2022, platform: windows-x86_64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1
+        with:
+          java-version: '25.0.1'
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build native CLI and run existing rule sample
+        shell: bash
+        run: ./gradlew --no-daemon --no-configuration-cache -Dorg.gradle.jvmargs=-Xmx2g :cli:nativeDistZip -PaotPlatform=${{ matrix.platform }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: kse-aot-${{ matrix.platform }}
+          path: cli/build/distributions/kse-aot-*.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: kse-aot-*
+          merge-multiple: true
+          path: artifacts
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
+        with:
+          tag_name: aot-${{ github.run_number }}-${{ github.run_attempt }}
+          target_commitish: ${{ github.sha }}
+          name: Experimental CLI AOT ${{ github.run_number }}.${{ github.run_attempt }}
+          prerelease: true
+          make_latest: false
+          overwrite_files: false
+          fail_on_unmatched_files: true
+          files: artifacts/*.zip
+          body: |
+            Experimental standalone KSE CLI, built with GraalVM Community 25.0.1. Extract the ZIP and run `kse` (`kse.exe` on Windows); no Java installation is required.
+
+            Targets: Linux and macOS ARM64/x86_64, Windows x86_64. Windows ARM64 is unavailable in this GraalVM distribution and is not included. Linux binaries target Ubuntu 24.04; these are not static or Android binaries. macOS binaries are not signed or notarized.
+
+            Includes the existing SLEIGH decoder and unchanged request/report formats. Each executable ran the existing synthetic PRIO, PID/TGID sample; this does not establish compatibility with arbitrary kernels.
+
+            Source: `${{ github.sha }}` · [Build logs](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
+
+            This prerelease does not publish or replace any Maven artifacts or the regular JVM/Android CLI packages.

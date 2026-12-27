@@ -21,15 +21,22 @@ class DistributionTest {
      * files.
      */
     @Test
-    void copiedDistributionRunsExistingRulesUnderJava17OutsideRepository() throws Exception {
-        Path installed = Path.of(System.getProperty("kse.cli.distribution")),
-                copied = work.resolve("application");
-        try (var paths = Files.walk(installed)) {
-            for (Path path : paths.toList()) {
-                Path destination = copied.resolve(installed.relativize(path));
-                if (Files.isDirectory(path)) Files.createDirectories(destination);
-                else Files.copy(path, destination, StandardCopyOption.COPY_ATTRIBUTES);
+    void copiedDistributionRunsExistingRulesOutsideRepository() throws Exception {
+        String nativeBinary = System.getProperty("kse.cli.native");
+        Path copied = work.resolve("application");
+        if (nativeBinary == null) {
+            Path installed = Path.of(System.getProperty("kse.cli.distribution"));
+            try (var paths = Files.walk(installed)) {
+                for (Path path : paths.toList()) {
+                    Path destination = copied.resolve(installed.relativize(path));
+                    if (Files.isDirectory(path)) Files.createDirectories(destination);
+                    else Files.copy(path, destination, StandardCopyOption.COPY_ATTRIBUTES);
+                }
             }
+        } else {
+            Files.createDirectories(copied);
+            Files.copy(Path.of(nativeBinary), copied.resolve(Path.of(nativeBinary).getFileName()),
+                    StandardCopyOption.COPY_ATTRIBUTES);
         }
         Path request = work.resolve("request.json"),
                 image = work.resolve("image"),
@@ -48,7 +55,9 @@ class DistributionTest {
                   {"id":"pid","kind":"member_offset","typeName":"task_struct","memberPath":["pid"],"providers":["arm64_disassembly"]},
                   {"id":"tgid","kind":"member_offset","typeName":"task_struct","memberPath":["tgid"],"providers":["arm64_disassembly"]}]}
                 """.replace("SAMPLE_RULES", CodecTest.rulesJson()));
-        var command = new ArrayList<>(List.of(copied.resolve("bin/kse").toString()));
+        Path executable = nativeBinary == null ? copied.resolve("bin/kse")
+                : copied.resolve(Path.of(nativeBinary).getFileName());
+        var command = new ArrayList<>(List.of(executable.toString()));
         command.addAll(
                 List.of(
                         CliTest.arguments(
@@ -58,7 +67,9 @@ class DistributionTest {
                         .directory(work.toFile())
                         .redirectOutput(work.resolve("stdout").toFile())
                         .redirectError(work.resolve("stderr").toFile());
-        builder.environment().put("JAVA_HOME", System.getProperty("kse.cli.javaHome"));
+        if (nativeBinary == null)
+            builder.environment().put("JAVA_HOME", System.getProperty("kse.cli.javaHome"));
+        else builder.environment().remove("JAVA_HOME");
         Process process = builder.start();
         try {
             assertTrue(process.waitFor(60, TimeUnit.SECONDS));
@@ -84,6 +95,6 @@ class DistributionTest {
                                         && "struct_member".equals(n.get("offsetBase")))
                 .forEach(n -> values.add((String) n.get("value")));
         assertEquals(Set.of("132", "1560", "1564"), values);
-        assertTrue(Files.isRegularFile(copied.resolve("LICENSE")));
+        if (nativeBinary == null) assertTrue(Files.isRegularFile(copied.resolve("LICENSE")));
     }
 }

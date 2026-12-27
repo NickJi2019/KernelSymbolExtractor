@@ -33,6 +33,36 @@
 
 R-SOURCE-ROADMAP-20261226-01 按用户要求，将内部草稿改为 README 直达的双语功能清单，参考 [Neovim](https://neovim.io/roadmap/) 的短条目和 [Bun](https://github.com/oven-sh/bun/issues/159) 的分组勾选框，省去工程流程与未定排期。
 
+## P-PLUGIN-01 · KSE 的 LS 适配插件接入（设计草案）
+
+P-PLUGIN-01-SINGLE：用户确定一个 LS 适配插件、普通提取和源码生成两个入口，LLVM 按需依赖；取代此前安装单元待定。已补齐安装依赖、入口构造、返回与生成验证边界，KSE 扩展保持独立。本批不改集成实现。提交设计随下述 AOT CI 批次保存，先前不提交限制由本次 CI／prerelease 授权替代。
+
+用户授权查看现有宿主 SDK 与 LLVM 设计，并设计本仓库维护的 LS 适配插件，不改实现。唯一设计正文为[KSE 的 LS 适配插件接入](extractor-plugin-integration.md)。普通提取与可选源码生成采用独立入口，核心库不依赖 LS 插件 SDK，工具链经 LS 普通本地 Operation 使用。
+
+本轮已读取宿主当前工作树的 API、真实插件样例、SDK 构建及最新精确图设计。具体 LLVM 插件和工具能力实现未找到，SDK 与类型来源图仍在施工，不能按旧 ZIP／Felix／透明远程 Operation 路径冻结接入。首批普通提取可独立推进，实际 SDK 发布版本、类型闭包、资源租约及后续 LLVM 合同需在对应实施批核对。独立审查沿用户既有豁免，本轮只作者自检与文档检查，不构建、不改宿主、不提交或发布。
+
+P-PLUGIN-01-20261226 用户说明宿主在施工，要求按复用工具链方向先设计。由只适用于主机的生成设想调整为按实际执行环境适配，CLI／直接引用库与插件调用分开接线；没有新增生产合同或能力声明。
+
+P-PLUGIN-01-NAMING 用户要求区分 LS 插件与 KSE 插件。适配工件明确归为 LS 插件，provider／解码后端／规则明确归为 KSE 库级扩展，源码生成逻辑与 LS 工具链调用分开。撤回“独立生成入口必然单独安装”的预设，安装单元待实际 SDK 依赖粒度决定。
+
+## AOT-01 · CLI Native Image 试发行
+
+用户授权在 CI 编译桌面原生 CLI 并发布独立 AOT prerelease；不触发 Maven 或正式 v* 发布。实验只修改 CLI 构建辅助代码、Gradle 与手动 workflow，Java API／AST／DSL 和 provider 实现不变。沿既有用户豁免不增加独立审查。
+
+采用 GraalVM Community 25.0.1 的官方 Native Image，原生 runner 构建 macOS／Linux 的 x86_64、ARM64 与 Windows x86_64。官方该版本没有 Windows ARM64 发行包，该第六目标明确不支持，不以模拟执行 x64 冒充。参考 [Native Image](https://www.graalvm.org/jdk25/reference-manual/native-image/) 的封闭世界模型：从 CLI 既有 ModelNodes 词表生成反射元数据，打包现有 SLA／identity／legal 资源，避免另维护模型清单或修改 provider。可直接复用官方编译器；不引入运行时框架。
+
+产物为包含可执行文件及许可证的各平台 ZIP，tag 使用 aot-* 避开 v* Maven workflow，保持库版本不变并在 prerelease 标明源码提交和试验性质。构建与压缩由 Gradle 负责，CI 仅调度和上传。验证限可执行文件的已有 PRIO／PID／TGID 合成输入的请求到报告路径，不测试 BTF 或声称真实内核覆盖。失败目标停止上传并保留实际日志，不以 JVM fallback 产物顶替；全部受支持目标通过才发布。当前尚未运行。
+
+```mermaid
+flowchart LR
+    W[手动 AOT workflow] --> G[各平台 Gradle CLI AOT 构建]
+    M[既有 ModelNodes] --> R[生成反射元数据]
+    R --> G
+    G --> S[已有规则 CLI smoke]
+    S --> Z[平台 ZIP 与许可]
+    Z --> P[aot-* GitHub prerelease]
+```
+
 ## T14 · 补齐原提交的 1.0.0 GitHub Release（已完成）
 
 T14-APPROVAL-01：用户明确授权按原发布提交 d463c443c19e5adc32ceef719c8a9aecb54af452 补 GitHub Release、上传四附件；禁止重复 Maven 上传或新增流程。Central 两库 1.0.0 已公开可下载，JAR／AAR 直接下载原始发布 bytes 并与仓库 checksum 对应。CLI ZIP 使用 detached release worktree 的原提交，仅执行 :cli:distZip :cli-android:distZip，exit0；无测试或 Maven task。Release notes 明示 CLI 重新构建，不宣称与原 CI 临时 ZIP 字节相同。
