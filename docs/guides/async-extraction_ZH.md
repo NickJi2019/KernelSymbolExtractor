@@ -54,7 +54,7 @@ static String status(ExtractionProgress p) {
 ```
 
 - **准备输入时**，总步数未知，显示不确定进度条和当前阶段。计划确定后，总步数固定，包含准备、分析、归并和清理。每步耗时不同，百分比不能预测剩余时间。
-- **查看各来源时**，遍历 `progress.sources()`。用 `inputIndex()` 从原列表找出文件名（从 0 开始），用 `state()` 显示该来源的状态。`completedSteps()` 和 `totalSteps()` 只计该来源的分析步骤，不能相加得到整体进度。
+- **查看各来源时**，遍历 `progress.sources()`。用 `inputIndex()` 找到该来源在提交列表中首次出现的位置（从 0 开始）。界面可显示你为它保存的名称和当前 `state()`。`completedSteps()` 和 `totalSteps()` 只计该来源的分析步骤，不能相加得到整体进度。
 - **结束时**，只要状态离开 `RUNNING` 就停止刷新。任务运行中最多显示 99%，即使完成了 201 步中的 200 步。只有成功才显示 100%。
 
 参见[在 Android 界面中显示进度](../tutorials/android_ZH.md#在界面中显示进度)。
@@ -74,41 +74,31 @@ static String status(ExtractionProgress p) {
 
 ## 同时处理多个来源
 
-在后台运行以下方法体。用[首次查询的快照方法](../../samples/first-symbol/common/example/FirstSymbol.java)
-将 [System.map](../../samples/first-symbol/shared/System.map) 和 [types.btf](../../samples/first-symbol/shared/types.btf)
-读成 `ArtifactSource map` 和 `ArtifactSource btf`。沿用首次查询的导入，另导入
-`java.util.List` 和 `io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget`。
-方法需处理或声明 `InterruptedException`。
-
-```java
-var sources = List.of(KernelSource.systemMap(map),
-        KernelSource.sysfsBtf(btf, BtfTarget.AARCH64_LE));
-var symbol = FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
-var size = FactQuery.typeSize("sample");
-var task = KernelExtractors.extractAsync(sources, symbol, size);
-var report = task.await();
-var address = report.result(symbol);
-var bytes = report.result(size);
-if (address.usable() && bytes.usable()) {
-    long bits = address.candidates().get(0).value().value().toBits();
-    System.out.println("0x" + Long.toUnsignedString(bits, 16));
-    System.out.println(bytes.candidates().get(0).value().value().toUnsignedString());
-}
-```
-
-预期输出为两行，分别是 `0x1020` 和 `8`。换用自己的输入时，请确认它们来自同一内核构建。
-若需要直接等待结果，把启动与等待两行合并为 `var report = KernelExtractors.extract(sources, symbol, size);`。
-
-[可运行的 Java 测试](../../samples/java-consumer/src/test/java/io/github/nickji2019/kernelsymbolextractor/sample/AsyncExtractionTest.java)
-用两个独立来源检查并行读取、进度、资源关闭及同步结果。按[本地构建说明](../../CONTRIBUTING_ZH.md)准备环境，确保 Gradle 能找到 JDK 17 工具链。
-在仓库根目录运行以下命令。版本号仅用于本地验证。
+使用 JDK 21 从仓库根目录运行 [AsyncLookup.java](../../samples/first-symbol/async/java/example/AsyncLookup.java)。
+它从 [System.map](../../samples/first-symbol/shared/System.map) 查询 `example_start` 的地址，
+从 [types.btf](../../samples/first-symbol/shared/types.btf) 查询 `sample` 的大小。
 
 ```sh
-version=1.1.0-async-docs.1
-./gradlew :engine:publishAllPublicationsToConsumerRepository -PVERSION_NAME="$version"
-./gradlew -p samples/java-consumer -PkseVersion="$version" \
-    -PstagedRepository="$PWD/build/consumer-repository" test --tests '*AsyncExtractionTest'
+./gradlew -q :engine:runAsyncExample
 ```
+
+```text
+0x1020
+8
+```
+
+将两份来源和两个查询一起提交，库会自动调度独立来源。换用自己的输入时，请确认它们来自同一内核构建。
+
+```java
+var task = KernelExtractors.extractAsync(sources, symbol, size);
+var report = task.await();
+```
+
+用 `report.result(symbol)` 和 `report.result(size)` 分别检查结果。
+试试 `./gradlew -q :engine:runAsyncExample --args='missing sample'`。
+符号查询会报告 `symbol.not_found`，类型大小仍为 `8`。
+
+若只需等待报告，可直接调用 `KernelExtractors.extract(sources, symbol, size)`。
 
 ## 限制并行来源数
 
@@ -125,11 +115,8 @@ version=1.1.0-async-docs.1
 
 ## 何时释放输入资源
 
-提交时只复制来源列表和查询数组。每次读取的内容在后台调用 `openRead()` 时固定。
-需要保留提交时的内容时，请先创建快照。
-
 任务自动清理自己取得的资源。请保留自己持有的文件描述符，直到**整个任务结束**。
-单个来源进入 `FINISHED` 后，其他步骤仍可能使用它。
+单个来源进入 `FINISHED` 后，其他步骤仍可能使用它。后台调用 `openRead()` 时才固定读取的字节。若需要提交时的内容，请先创建快照。
 
 如果必须提前退出并确认清理结束，可在后台调用 `task.close()`。它会请求取消仍在运行的任务，并等待清理。
 在 `try (task)` 中注册界面回调后就返回，会立即触发关闭。请勿在界面线程或来源回调中调用 `await()` 或 `close()`。

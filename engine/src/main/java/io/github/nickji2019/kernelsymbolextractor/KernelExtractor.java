@@ -76,14 +76,10 @@ public final class KernelExtractor {
         return extractAsync(sources, ExtractionOptions.defaults(), queries);
     }
 
-    /** Starts background extraction with a per-task limit. The task copies source references
-     * and queries on submission. Each read pins its bytes when the source opens.
-     * Keep inputs available until the task ends. After startup, observe execution failures
-     * with {@link ExtractionTask#await()}.
+    /** Starts an extraction using this extractor's rules and the supplied concurrency limit.
+     * See {@link KernelExtractors#extractAsync(List, ExtractionOptions, FactQuery...)}
+     * for input lifetime, startup failures and result handling.
      *
-     * @throws io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException if arguments are invalid
-     * @throws io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionCancelledException if the submitting thread is interrupted
-     * @throws io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionException if the coordinator cannot start
      * @param sources selected sources
      * @param options concurrency limit
      * @param queries requested facts

@@ -59,8 +59,8 @@ static String status(ExtractionProgress p) {
 - **During preparation**, show the stage and an indeterminate bar. Once known, the fixed total
   includes preparation, analysis, reconciliation and cleanup. Steps vary in duration, so the
   percentage cannot predict time remaining.
-- **For each source** in `progress.sources()`, use its zero-based `inputIndex()` to find the file
-  name in your list and `state()` to show its status. Its `completedSteps()` and `totalSteps()`
+- **For each source** in `progress.sources()`, use its zero-based `inputIndex()` to find its first
+  position in the submitted list. Show the name you assigned to that input and its `state()`. Its `completedSteps()` and `totalSteps()`
   cover only its own analysis. Summing these counts misses shared work.
 - **At completion**, stop refreshing as soon as the state leaves `RUNNING`. Cap the running
   display at 99%, even at 200 of 201 steps. Reserve 100% for success.
@@ -85,43 +85,33 @@ result cannot overwrite a newer one.
 
 ## Process several sources together
 
-Run this method body on a background thread. Use the [first lookup's snapshot helper](../../samples/first-symbol/common/example/FirstSymbol.java)
-to supply [System.map](../../samples/first-symbol/shared/System.map) as `ArtifactSource map`
-and [types.btf](../../samples/first-symbol/shared/types.btf) as `ArtifactSource btf`.
-Keep the first lookup's imports and add `java.util.List` and
-`io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget`.
-Handle or declare `InterruptedException`.
-
-```java
-var sources = List.of(KernelSource.systemMap(map),
-        KernelSource.sysfsBtf(btf, BtfTarget.AARCH64_LE));
-var symbol = FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
-var size = FactQuery.typeSize("sample");
-var task = KernelExtractors.extractAsync(sources, symbol, size);
-var report = task.await();
-var address = report.result(symbol);
-var bytes = report.result(size);
-if (address.usable() && bytes.usable()) {
-    long bits = address.candidates().get(0).value().value().toBits();
-    System.out.println("0x" + Long.toUnsignedString(bits, 16));
-    System.out.println(bytes.candidates().get(0).value().value().toUnsignedString());
-}
-```
-
-Expect `0x1020` and `8` on separate lines. Check that your own inputs come from the same kernel build.
-To wait directly, replace the start and wait lines with `var report = KernelExtractors.extract(sources, symbol, size);`.
-
-The [runnable Java test](../../samples/java-consumer/src/test/java/io/github/nickji2019/kernelsymbolextractor/sample/AsyncExtractionTest.java)
-checks concurrent reads from two independent sources, progress, cleanup and agreement with the
-synchronous result. Follow the [build prerequisites](../../CONTRIBUTING.md), make JDK 17 available to Gradle and run these commands
-from the repository root. The version is for local testing only.
+Run [AsyncLookup.java](../../samples/first-symbol/async/java/example/AsyncLookup.java) from the
+repository root with JDK 21. It looks up the address of `example_start` in
+[System.map](../../samples/first-symbol/shared/System.map) and the size of `sample` in
+[types.btf](../../samples/first-symbol/shared/types.btf).
 
 ```sh
-version=1.1.0-async-docs.1
-./gradlew :engine:publishAllPublicationsToConsumerRepository -PVERSION_NAME="$version"
-./gradlew -p samples/java-consumer -PkseVersion="$version" \
-    -PstagedRepository="$PWD/build/consumer-repository" test --tests '*AsyncExtractionTest'
+./gradlew -q :engine:runAsyncExample
 ```
+
+```text
+0x1020
+8
+```
+
+Submit both sources and queries together. The library schedules independent sources
+automatically. Check that your own inputs come from the same kernel build.
+
+```java
+var task = KernelExtractors.extractAsync(sources, symbol, size);
+var report = task.await();
+```
+
+Check `report.result(symbol)` and `report.result(size)` separately.
+Try `./gradlew -q :engine:runAsyncExample --args='missing sample'`.
+The symbol query reports `symbol.not_found` and the type size is still `8`.
+
+To wait directly, call `KernelExtractors.extract(sources, symbol, size)`.
 
 ## Limit parallel sources
 
@@ -139,11 +129,10 @@ isolate that state or set the limit to one. Coordinate access yourself when shar
 
 ## When to release inputs
 
-Submission copies the source list and query array. The background task pins the bytes for
-each read at `openRead()`. Take a snapshot first if you need the contents at submission time.
-
 The task automatically releases the resources it acquires. Keep your own file descriptors open
 until **the whole task ends**. Other steps may still use a source marked `FINISHED`.
+Each background read pins the bytes at `openRead()`. Take a snapshot first if you need
+the contents at submission time.
 
 If you need to stop early and wait for cleanup, call `task.close()` in the background.
 It requests cancellation if still active and waits for cleanup. Returning from `try (task)`

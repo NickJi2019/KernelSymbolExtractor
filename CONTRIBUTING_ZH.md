@@ -51,6 +51,13 @@ First Symbol 示例继续使用已发布版本；它们与上述当前源码 con
 ./gradlew -p samples/first-symbol/android assembleDebug
 ```
 
+[异步示例](docs/guides/async-extraction_ZH.md#同时处理多个来源)直接使用当前源码，无需发布到本地仓库。
+验证 [Android 进度显示](docs/tutorials/android_ZH.md#在界面中显示进度)时，在选定的 API 31 或更高版本测试设备上执行以下命令。
+
+```sh
+./gradlew :android:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=example.LookupUiTest
+```
+
 - [Java 入门](docs/tutorials/first-symbol_ZH.md)与[Android 入门](docs/tutorials/android_ZH.md)。
 - [规则编写](docs/guides/code-rules_ZH.md)、[CLI 与输出选择](docs/guides/cli_ZH.md)、[资源所有权](docs/guides/prepared-resources_ZH.md)。
 - [模块边界](docs/development/module-boundaries_ZH.md)与[发布流程](docs/development/publishing_ZH.md)。

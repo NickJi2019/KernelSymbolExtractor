@@ -60,112 +60,29 @@ void showSymbol(java.util.concurrent.Executor worker, android.widget.TextView vi
 
 ## 在界面中显示进度
 
-以下示例仅适用于[当前源码的异步接口](../guides/async-extraction_ZH.md)。上面的 1.0.0 应用继续使用同步查询。
+本节使用[尚未发布的异步接口](../guides/async-extraction_ZH.md)。上面的 1.0.0 应用仍使用同步查询。
 
-在 Activity 文件顶部添加这些导入。
+将 [LookupUi.java](../../samples/first-symbol/async/android/example/LookupUi.java) 放在应用的 `example` 包中。
+在 Activity 中导入 `example.LookupUi`，声明字段 `private LookupUi lookup;`。
+准备一个水平进度条 `bar`、结果文本 `label`、取消按钮 `cancel` 和应用管理的后台执行器 `worker`。
 
-```java
-import android.view.View;
-import android.widget.Button;
-import android.widget.ProgressBar;
-import android.widget.TextView;
-import java.util.concurrent.Executor;
-import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
-import io.github.nickji2019.kernelsymbolextractor.api.*;
-import io.github.nickji2019.kernelsymbolextractor.api.execution.*;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
-```
-
-把下面的字段和方法放入 Activity。从主线程调用 `startLookup`，传入上文已在后台创建的
-`FirstSymbol.snapshot(...)`、水平进度条、结果标签、取消按钮和应用管理的后台执行器。
-使用支持确定进度的水平样式 `?android:attr/progressBarStyleHorizontal`。
+在主线程绑定一次视图。将上文在后台创建的 `FirstSymbol.snapshot(...)` 作为 `map` 传入。
 
 ```java
-private ExtractionTask current;
-
-void startLookup(ArtifactSource map, ProgressBar bar, TextView label,
-                 Button cancel, Executor worker) {
-    leaveLookup();
-    var query = FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
-    bar.setVisibility(View.VISIBLE);
-    bar.setMax(100);
-    bar.setIndeterminate(true);
-    label.setText("Starting");
-    cancel.setEnabled(false);
-    try {
-        current = KernelExtractors.extractAsync(KernelSource.systemMap(map), query);
-    } catch (ModelConstructionException | KernelExtractionException
-             | KernelExtractionCancelledException startup) {
-        bar.setVisibility(View.GONE);
-        label.setText("Could not start lookup");
-        return;
-    }
-
-    var task = current;
-    cancel.setOnClickListener(v -> {
-        if (current == task) task.cancel();
-    });
-    bar.postOnAnimation(new Runnable() {
-        public void run() {
-            if (current != task) return;
-            var p = task.progress();
-            if (p.state() != ExtractionState.RUNNING) {
-                cancel.setEnabled(false);
-                bar.setVisibility(View.GONE);
-                label.setText(p.state().name());
-                return;
-            }
-            cancel.setEnabled(!p.cancellationRequested());
-            bar.setIndeterminate(p.totalUnits().isEmpty());
-            if (p.totalUnits().isPresent()) {
-                double ratio = (double) p.completedUnits() / p.totalUnits().getAsLong();
-                bar.setProgress(Math.min(99, (int) (ratio * 100)));
-            }
-            label.setText(p.cancellationRequested() ? "Cancelling" : p.stage().name());
-            bar.postOnAnimation(this);
-        }
-    });
-
-    worker.execute(() -> {
-        String message;
-        try {
-            var result = task.await().result(query);
-            message = result.usable()
-                    ? "0x" + Long.toUnsignedString(
-                            result.candidates().get(0).value().value().toBits(), 16)
-                    : result.state().name();
-        } catch (KernelExtractionCancelledException cancelled) {
-            message = "Cancelled";
-        } catch (KernelExtractionException failure) {
-            message = failure.terminalKind().name();
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            task.cancel();
-            message = "Wait interrupted";
-        }
-        String answer = message;
-        runOnUiThread(() -> {
-            if (current != task) return;
-            current = null;
-            cancel.setEnabled(false);
-            bar.setVisibility(View.GONE);
-            label.setText(answer);
-        });
-    });
-}
-
-void leaveLookup() {
-    if (current != null) current.cancel();
-    current = null;
-}
+lookup = new LookupUi(bar, label, cancel, worker);
+lookup.start(map);
 ```
 
-在 `onDestroy()` 中调用 `leaveLookup()`。如果切换页面时就要停止查询，可更早调用。
-只有主线程访问 `current`。切换任务后，旧的刷新回调和结果都会被忽略。
-小文件可能直接显示 `0x1020`，看不到中间进度。本例的快照独立持有字节。
-若改用打开的文件，请遵守[输入释放时机](../guides/async-extraction_ZH.md#何时释放输入资源)。
+再次查询时调用同一实例的 `lookup.start(nextMap)`，每次使用独立快照。
+离开页面时在主线程调用 `lookup.stop()`。若在 `onDestroy()` 中清理且视图可能尚未绑定，请先检查 `lookup != null`。
+
+### 界面如何更新
+
+- 准备时显示不确定进度。示例每 100 毫秒读取一次快照，只有 `revision()` 改变才更新视图。可按应用的刷新节奏调整间隔。
+- 取消按钮只操作当前任务。开始下一次查询或离开页面会移除刷新回调、请求取消并忽略迟到的结果。
+- 发现任务结束后停止刷新，再交给 `worker` 调用 `await()` 并读取报告。提取期间不占用应用的线程等待。只有当前任务的结果才能更新标签。
+
+小文件可能直接显示 `0x1020`。若改用打开的文件，请[保留输入直到任务结束](../guides/async-extraction_ZH.md#何时释放输入资源)。
 
 ## 应该调用哪个 API？
 

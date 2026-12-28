@@ -207,6 +207,15 @@ DOC-02 验证（2026-12-28）：`:engine:javadoc :android:javaDocReleaseJar`、`
 Java 17 编译运行指南片段，双来源输出 `0x1020` 和 `8`。8 组快照显示检查通过，覆盖未知总数、运行中、200/201、取消请求和四种终态。
 Android Activity 片段按 Java 17、SDK 37 编译通过，界面交互未实测。9 个 Java 文件去除 Javadoc 后与 `fe3a117` 相同。双语链接和差异格式检查通过。
 
+R-ASYNC-DOC-03（M）：用户要求修正复审发现的示例问题。取代 DOC-02 用独立调用测试演示双来源查询的做法，保留原测试作为构建验证。
+沿用首次查询教程的命令与源码对应方式，在 `samples/first-symbol/async` 复用输入和快照方法。`:engine` 通过独立示例源集和 JavaExec 运行，逐项输出查询结果。
+沿用 Android View 的主线程更新、Handler 移除回调和现有 AndroidX 仪器测试，示例仅编入 `:android` 的 androidTest。取消按钮读当前任务，界面按版本刷新，后台取得结果后统一显示。
+界面刷新与库内调度分离，不引入新依赖或改动发布源集。双语指南链接源码，维护者入口保留本地验证。核对构建任务图、正常与部分缺失输出、取消、切换任务和页面退出。
+
+DOC-03 验证（2026-12-28）：JDK 21 下 `./gradlew -q :engine:runAsyncExample` 及两组缺失名称参数均退出 0。默认输出 `0x1020`、`8`，缺失符号时保留类型大小，缺失类型时保留符号地址。
+`:android:connectedDebugAndroidTest` 仅选 `example.LookupUiTest`，API 31 模拟器上 6 通过、0 失败、0 错误、0 跳过。主线程创建真实控件，测试按钮取消、退出取消、迟到结果、快速切换和准备失败。200/201 使用构造的清理阶段快照，未测试完整 Activity 导航。
+核对示例任务图及 `:engine:javadoc :engine:jar :android:assembleRelease`，构建退出 0。JAR 和 AAR 的 classes.jar 均不含示例类。未改正式版本或发布产物。
+
 ## 待设计需求：CLI 双入口与源码辅助规则生成
 
 ### R-TUI-01 · 参数调用与交互终端并存（已记录，未批准实现）
