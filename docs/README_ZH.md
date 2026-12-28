@@ -15,6 +15,9 @@
 3. [运行六种提取能力的示例](tutorials/extraction_ZH.md)。
 4. [读懂候选值、失败原因和冲突](guides/reading-results_ZH.md)。
 
+使用当前源码时，还可以[在提取时显示进度或取消任务](guides/async-extraction_ZH.md)。
+这项功能[尚未发布](release-notes/unreleased_ZH.md)。
+
 ## 按手头的文件查找示例
 
 | 输入 | 查询与示例 | 进一步了解 |

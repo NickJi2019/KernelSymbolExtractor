@@ -1,7 +1,22 @@
-# Unreleased notes
+# Unreleased changes
 
-High-level synchronous extraction is retained. New `extractAsync`, `ExtractionTask`, immutable progress snapshots and per-task `ExtractionOptions` support background work and bounded independent-source concurrency. See [usage and lifecycle](../guides/async-extraction.md).
+**English** · [简体中文](unreleased_ZH.md) · [Documentation home](../README.md)
 
-Compatibility: source methods may now execute on library workers by default. Use `maxParallelSources=1` on synchronous calls to retain calling-thread execution. Progress is step-based, and input backing resources must remain available until task terminal. Explicit prepared/external-provider APIs keep their existing contracts. Parallel fail-fast can observe a different failure subset from serial execution.
+These changes follow [1.0.0](1.0.0.md). The next version number is pending.
 
-The next release version is not assigned. These changes are not present in the published 1.0.0 artifacts. Coordinates, report/output contracts and caller-owned serialization remain unchanged; 1.0.0 will not be overwritten.
+## Asynchronous extraction and progress
+
+`KernelExtractors` and a `KernelExtractor` configured with rules now offer `extractAsync`.
+You can [show progress, cancel a task and read the report in the background](../guides/async-extraction.md).
+Existing synchronous `extract` calls still wait for completion. Report formats and
+caller responsibilities for serialization are unchanged.
+
+## Check your sources before upgrading
+
+- Synchronous and asynchronous extraction now process independent sources concurrently
+  by default. Source methods may run on worker threads. If they rely on the calling
+  thread's `ThreadLocal` values, [set the limit to one](../guides/async-extraction.md#limit-parallel-sources)
+  for synchronous calls.
+- A fatal error stops remaining work. Parallel execution may expose a different set of
+  errors from a serial run. Cleanup failures still take precedence over extraction failures.
+- `analyzePrepared`, external provider calls and streaming scans remain blocking.

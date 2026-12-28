@@ -8,8 +8,8 @@
 
 | 职责 | 公共入口 | 使用指南 |
 |---|---|---|
-| 异步启动、读取进度与取消 | `extractAsync`, `api.execution` | [异步提取](../guides/async-extraction_ZH.md) |
 | 由库管理准备过程并提取事实 | `KernelExtractors` | [首次查询](../tutorials/first-symbol_ZH.md) |
+| 异步提取、读取进度和取消（未发布） | `KernelExtractors.extractAsync`, `ExtractionTask`, `ExtractionProgress` | [显示进度](../guides/async-extraction_ZH.md) |
 | 声明输入类型并提供不可变字节 | `KernelSource`, `ArtifactSource` | [输入](inputs_ZH.md) |
 | 为提取器配置规则集 | `KernelExtractors.withCodeRules`, `KernelExtractor` | [使用 Code](../guides/code-provider_ZH.md) |
 | 声明规则并匹配目标 | `CodeRules`, `CodeTarget`, `FactQuery.matchesCodeTarget` | [Java 工厂与 Kotlin DSL](../guides/code-rules_ZH.md) |
@@ -41,6 +41,9 @@ Javadoc JAR 由 AGP 生成在 `android/build/` 下。
 在生成的文档附加到项目之前，当前源码提供准确的签名和契约：
 
 - [KernelExtractors](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/KernelExtractors.java)
+- [ExtractionTask](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/execution/ExtractionTask.java)
+- [ExtractionProgress](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/execution/ExtractionProgress.java)
+- [ExtractionOptions](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/execution/ExtractionOptions.java)
 - [KernelResources](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/KernelResources.java)
 - [KernelScan](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/KernelScan.java)
 - [FactQuery](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/fact/FactQuery.java)

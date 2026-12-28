@@ -15,6 +15,9 @@
 3. [Run examples for all six providers](tutorials/extraction.md).
 4. [Interpret candidates, failures and conflicts](guides/reading-results.md).
 
+With the current source, you can also [show progress or cancel extraction](guides/async-extraction.md).
+This feature is [unreleased](release-notes/unreleased.md).
+
 ## Start with your file
 
 | Input | Query and example | Further reading |

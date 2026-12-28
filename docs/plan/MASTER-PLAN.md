@@ -2,7 +2,9 @@
 
 ## 当前状态与整理批次
 
-本工作树当前批次为 R-ASYNC-01：从 `070ef2a` 新建 `codex/async-progress-design`，路径 `/Users/nickji/.codex/worktrees/kse-async-progress/KernelSymbolExtractor`。用户批准修订阻塞限制，保留同步 API，新增异步调用、进度读取与多来源自动并行；用户随后批准最终设计并授权实现；A1／A2／A3 已完成；用户于 2026-12-28 要求“提pr”，授权提交本批改动、推送功能分支并创建面向 main 的 PR，不授权合并、tag 或发布。canonical main 的四个未提交文档改动保留在原处，未复制进本工作树；其中本会话的需求登记由本节接续，其余批次的最新决定仍归原工作树，下面旧记录不构成重新启动它们的授权。
+R-ASYNC-01 基于 `070ef2a`，分支为 `codex/async-progress-design`。
+用户已批准修订同步限制、设计与实现。A1 至 A3 已完成，见 [PR #10](https://github.com/NickJi2019/KernelSymbolExtractor/pull/10)。
+本批不包含原工作树中其他批次的未提交变更，不涉及合并、打标签或发布。
 
 | 工作 | 当前状态与权威入口 |
 |---|---|
@@ -25,11 +27,11 @@
 
 R-ASYNC-CONFLICT-01：前轮指出 AGENTS §4 禁止异步／进度读取与新增需求冲突，暂停实现并提出保留同步、增加异步的修订；用户本轮明确“新建工作树，同意修订，保留同步 API，新增异步调用和进度读取，自动并行处理多种来源，继续设计”。本条关闭合同方向冲突，取代该禁止条款及旧批次对新 API 的限制；只授权本轮设计，不代表最终设计或实现 gate 已批准。确认者用户；新增风险为返回后的任务／输入生命周期与并发资源压力，按下述终态与验证门偿还，不豁免工程原则。
 
-现状证据（相对本工作树）：`KernelExtractors.extractConfigured` 逐个准备 root，再调用 `KernelAnalyzer.analyzePrepared`，finally 经 `ExtractionResourceScope` 清理后才返回／抛错；root 以 `KernelSource` 对象身份去重。`KernelAnalyzer` 依序采集基础 provider、DeviceTree／PhysicalLayout、StaticData、Code，再由 `FactDependencyGraph` 归并。`PreparedResources`／`PreparedResourcesAccess.CallBorrow` 按线程登记借用，`SourceReader.kt` 的 `OperationCheckpoint` 检查当前线程中断；`SemanticCodeSession`／decoder 不可跨线程共享。`ArtifactSource` 的单 lease 固定字节保证不等于跨 lease 同版本，也没有并发安全承诺。Android 当前 minSdk 31。
+改动前基线（`070ef2a`）：`KernelExtractors.extractConfigured` 逐个准备 root，再调用 `KernelAnalyzer.analyzePrepared`，finally 经 `ExtractionResourceScope` 清理后才返回／抛错；root 以 `KernelSource` 对象身份去重。`KernelAnalyzer` 依序采集基础 provider、DeviceTree／PhysicalLayout、StaticData、Code，再由 `FactDependencyGraph` 归并。`PreparedResources`／`PreparedResourcesAccess.CallBorrow` 按线程登记借用，`SourceReader.kt` 的 `OperationCheckpoint` 检查当前线程中断；`SemanticCodeSession`／decoder 不可跨线程共享。`ArtifactSource` 的单 lease 固定字节保证不等于跨 lease 同版本，也没有并发安全承诺。Android 当前 minSdk 31。
 
 本批新增高层 `KernelExtractors` 与配置式 `KernelExtractor` 的异步入口，并使其同步／异步高层入口复用自动并行调度。输入仍为现有 `KernelSource`、`FactQuery`／`CodeRuleSet`；不扩充现有入口不能表达的 DeviceTree bindings、textImageOffsets。显式 `KernelAnalyzer.analyzePrepared`、直接 provider、streaming scan、外部 `ProviderCall`、纯 merge 保留原合同与串行路径，本批不提供它们的异步重载。新高层路径复用它们的内部步骤与同一归并逻辑，不复制 provider 算法。无新模块、Maven 坐标、依赖、规则、JSON schema、CLI 进度协议或 UI 框架。
 
-R-ASYNC-IMPLEMENT-01：用户已明确同意最终设计并授权在新工作树继续实现。进入 A1；新增内部文件为 `ExtractionExecution.java`（任务状态、进度与调度 owner）及隐藏 `ExtractionTaskAccess.java`（构造跨包桥），公共文件按上表 `api.execution` 列表。现有 facade／analyzer 定点复用，不改发布身份，不新增依赖或构建流程。
+R-ASYNC-IMPLEMENT-01：用户已明确同意最终设计并授权在新工作树继续实现。进入 A1；新增内部文件为 `ExtractionExecution.java`（任务状态、进度与调度 owner）及隐藏 `ExtractionTaskAccess.java`（构造跨包桥），公共类型见下方调用合同。现有 facade／analyzer 定点复用，不改发布身份，不新增依赖或构建流程。
 
 ### 参考调查与设计后的逐项评价
 
@@ -200,7 +202,11 @@ R-ASYNC-A3-PASS：最终 `1.1.0-async-local.2` 两库标准 Consumer repository 
 
 最终本地 JAR SHA256 `28a72efec66c36fced2a58e9fe06ad42a1077996c0604754a85e245363b515e6`；AAR SHA256 `3511f1212973d891438e1f96f78fb4ad3417873c210847b6484651bc14bafd0d`。最后仅增加 consumer shrink 规则及 consumer 入口修正，未改变已跑完整 engine 回归的 Java/Kotlin 生产逻辑，故未重复 6m14s 的全 engine 门。最终 diff whitespace、文档本地链接检查通过。
 
-R-ASYNC-COMPLETE：A1／A2／A3 已完成。作者沿同步、异步、UI 只读快照、取消／后台 await／close、源生命周期核对最终交付；非作者 caller 发现的归并前取消误分类按指定条件关闭，R8 定点设计审查无阻断且实际门通过。当前功能在本工作树可用；未 commit／push／远端发布，正式版本仍未分配。步骤级进度不宣称单步骤连续百分比或性能加速；真实 kernel 镜像／实体设备支持没有本批新增证据。
+R-ASYNC-COMPLETE：A1／A2／A3 已完成。作者沿同步、异步、UI 只读快照、取消／后台 await／close、源生命周期核对最终交付；非作者 caller 发现的归并前取消误分类按指定条件关闭，R8 定点设计审查无阻断且实际门通过。实现已提交至 PR #10，尚未发布，正式版本仍未分配。步骤级进度不宣称单步骤连续百分比或性能加速；真实 kernel 镜像／实体设备支持没有本批新增证据。
+
+R-ASYNC-DOC-01：用户要求按 main 的文档规范更新 PR #10。沿用[文档规范](../development/documentation-standards.md)中 SQLAlchemy 的统一导航和 Diátaxis 的任务分工。
+文档首页和 API 索引链接到同一份双语指南，指南演示进度和取消，版本说明记录升级影响，模块边界保留执行关系。
+复用首次查询的输入和快照适配器，不增加示例工程或依赖。验证双语链接、Java 17 示例和差异格式，产品合同与上述测试结论不变。
 
 ## 待设计需求：CLI 双入口与源码辅助规则生成
 

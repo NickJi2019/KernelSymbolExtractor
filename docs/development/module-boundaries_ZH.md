@@ -15,19 +15,20 @@ flowchart TD
     JVM[Java or Kotlin/JVM application] --> Engine
     Shell[Android shell distribution] --> CLI[CLI JSON and file owner]
     CLI --> Engine
-    Engine --> Run[Invocation owner: sync or async]
+    Engine --> Run[ExtractionExecution]
     Run --> Prepare[Bounded independent source preparation]
     Run --> Progress[Read-only progress snapshots]
     Prepare --> Providers[Metadata and Code providers]
     Providers --> Ledger[Coordinator-only evidence ledger]
-    Ledger --> Cleanup[Join workers and close owners]
+    Ledger --> Cleanup[Join workers and release resources]
     Cleanup --> Report[Terminal typed report]
     Report --> Select[Optional output selection]
     Report --> CLI
     Select --> CLI
 ```
 
-高层同步／异步提取共用单次任务 owner。独立来源组有界并行，各 worker 独立借用资源；仅协调器记录证据，并在 worker 退出、资源清理后发布终态报告。只读进度是独立投影。见[异步提取](../guides/async-extraction_ZH.md)。
+同步和异步提取共用 `ExtractionExecution`。它限制同时处理的来源组数，并提供[只读进度快照](../guides/async-extraction_ZH.md)。
+各工作线程分别借用和归还视图。只有协调线程写入证据，待工作线程退出、资源清理完成后再公布任务结果。
 
 | 职责 | 入口或模块 |
 |-----------------------------------------|----------------------------------------------------|

@@ -9,8 +9,8 @@ index to find the class responsible for each step.
 
 | Responsibility | Public entry point | Usage guide |
 |---|---|---|
-| Start asynchronously, read progress or cancel | `extractAsync`, `api.execution` | [Async extraction](../guides/async-extraction.md) |
 | Extract facts with preparation managed by the library | `KernelExtractors` | [First lookup](../tutorials/first-symbol.md) |
+| Start, track and cancel extraction (unreleased) | `KernelExtractors.extractAsync`, `ExtractionTask`, `ExtractionProgress` | [Show progress](../guides/async-extraction.md) |
 | Declare input kind and supply immutable bytes | `KernelSource`, `ArtifactSource` | [Inputs](inputs.md) |
 | Configure an extractor with a rule set | `KernelExtractors.withCodeRules`, `KernelExtractor` | [Use Code](../guides/code-provider.md) |
 | Declare rules and match targets | `CodeRules`, `CodeTarget`, `FactQuery.matchesCodeTarget` | [Java factories and Kotlin DSL](../guides/code-rules.md) |
@@ -44,6 +44,9 @@ Until generated documentation is attached, the current source provides the
 exact signatures and contracts:
 
 - [KernelExtractors](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/KernelExtractors.java)
+- [ExtractionTask](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/execution/ExtractionTask.java)
+- [ExtractionProgress](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/execution/ExtractionProgress.java)
+- [ExtractionOptions](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/execution/ExtractionOptions.java)
 - [KernelResources](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/KernelResources.java)
 - [KernelScan](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/KernelScan.java)
 - [FactQuery](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/fact/FactQuery.java)

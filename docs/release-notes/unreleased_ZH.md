@@ -1,7 +1,19 @@
-# 未发布说明
+# 未发布的变化
 
-保留高层同步提取，新增 `extractAsync`、`ExtractionTask`、不可变进度快照与 `ExtractionOptions`，支持后台执行和独立来源有界并行。见[用法与生命周期](../guides/async-extraction_ZH.md)。
+[English](unreleased.md) · **简体中文** · [文档首页](../README_ZH.md)
 
-兼容性：默认情况下 source 方法可能在库 worker 上执行；同步调用显式设置 `maxParallelSources=1` 可保留调用线程执行。进度以步骤计数，输入支持资源须保留到任务终态。显式 prepared／外部 provider API 保留原合同。并行 fail-fast 可能观测到与串行不同的故障子集。
+以下变化在 [1.0.0](1.0.0_ZH.md) 之后加入，下一版本号尚未确定。
 
-下一发布版本尚未分配；已发布的 1.0.0 不含本功能。坐标、报告／输出合同与 caller-owned 序列化保持不变，不覆盖重发 1.0.0。
+## 异步提取与进度
+
+`KernelExtractors` 和配置了规则的 `KernelExtractor` 新增 `extractAsync`。
+可以[显示进度、取消任务并在后台读取报告](../guides/async-extraction_ZH.md)。
+现有同步 `extract` 仍会等待提取结束。报告格式和序列化职责保持不变。
+
+## 升级时检查输入来源
+
+- 同步和异步提取默认并行处理独立来源。来源方法可能在工作线程执行。
+  若依赖调用线程的 `ThreadLocal`，请在同步调用时[将并行度设为 1](../guides/async-extraction_ZH.md#限制并行来源数)。
+- 并行执行遇到致命错误时会停止剩余工作。此时观察到的错误可能与串行执行时不同。
+  清理失败仍优先于提取失败。
+- `analyzePrepared`、外部提供者调用和流式扫描仍为阻塞调用。

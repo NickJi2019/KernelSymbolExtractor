@@ -1,39 +1,111 @@
-# Asynchronous extraction and progress
+# Show progress during extraction
 
-**English** · [简体中文](async-extraction_ZH.md) · [API index](../reference/api.md)
+**English** · [简体中文](async-extraction_ZH.md)
 
-This guide describes the current-source API, not yet published to Maven. Existing blocking `extract` calls remain available. Both high-level synchronous and asynchronous entry points automatically run independent sources concurrently. Explicit `analyzePrepared`, external providers and streaming scans retain their blocking contracts.
+[Documentation home](../README.md) · [API entry points](../reference/api.md)
+
+This guide uses [unreleased APIs](../release-notes/unreleased.md). Version 1.0.0 does not include them.
+
+Start extraction with `extractAsync` and share the returned `ExtractionTask` with the UI
+and a background thread. The UI reads progress or requests cancellation.
+The background thread waits for the report.
+
+## Search two symbol tables together
+
+This Java 17 example looks up `example_start` from the [first lookup](../tutorials/first-symbol.md).
+Pass a System.map as `map` and saved kallsyms text as `symbols`. Both inputs use static virtual
+addresses. Check that they come from the same kernel build. Declaring an
+[address space](../reference/inputs.md#symbol-text) does not convert runtime addresses.
 
 ```java
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
-import io.github.nickji2019.kernelsymbolextractor.api.execution.*;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
+import io.github.nickji2019.kernelsymbolextractor.api.execution.ExtractionOptions;
+import io.github.nickji2019.kernelsymbolextractor.api.execution.ExtractionTask;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import java.util.List;
 
-// Use existing KernelSource and FactQuery values; configured extractors have the same API.
-ExtractionTask task = KernelExtractors.extractAsync(sources, new ExtractionOptions(2), query);
+class AsyncLookup {
+    private static final FactQuery.SymbolLookup QUERY =
+            FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
 
-// In the application's existing UI refresh callback:
-ExtractionProgress p = task.progress();
-if (p.totalUnits().isPresent()) {
-    double fraction = (double) p.completedUnits() / p.totalUnits().getAsLong();
-    // Render fraction and p.stage().
-} else {
-    // Render preparation status and an indeterminate indicator.
-}
+    static ExtractionTask start(ArtifactSource map, ArtifactSource symbols) {
+        var sources = List.of(
+                KernelSource.systemMap(map),
+                KernelSource.kallsymsText(symbols, AddressSpace.STATIC_VIRTUAL));
+        return KernelExtractors.extractAsync(sources, new ExtractionOptions(2), QUERY);
+    }
 
-// A cancel action calls task.cancel() without waiting.
-// Wait and close on the caller's background execution path, never inside the UI callback:
-try (task) {
-    var report = task.await();
-    // Inspect report.result(query), including candidates and usability.
+    static String result(ExtractionTask task) throws InterruptedException {
+        try (task) {
+            var result = task.await().result(QUERY);
+            if (!result.usable()) {
+                return result.state().toString();
+            }
+            long bits = result.candidates().get(0).value().value().toBits();
+            return "0x" + Long.toUnsignedString(bits, 16);
+        }
+    }
 }
 ```
 
-Default concurrency is the smaller of the CPU count and four. `maxParallelSources` accepts 1..32 and limits one task; callers control the number of simultaneous tasks. For synchronous calls, a limit of one runs all steps on the calling thread. Default parallel execution changes the thread used for source methods: do not rely on UI thread or caller ThreadLocal state.
+After calling `var task = AsyncLookup.start(map, symbols);`, return control to the UI.
+Submission copies the source list and query array. The background task pins the bytes
+for each read when it calls `openRead()`. To preserve the contents at submission time,
+create [immutable snapshots](../../samples/first-symbol/common/example/FirstSymbol.java) first.
 
-Progress counts steps rather than estimating elapsed time. During preparation, `sources()` can show prepared roots. Once planning finishes, `totalUnits` is fixed and completed units increase monotonically, including preparation, provider steps, merging and cleanup. A long individual step does not offer a continuous percentage; show its active state with an indeterminate animation. Readers may skip revisions; snapshots are not an event log. Source `FINISHED` means analysis steps finished, while task terminal means internal resources have been cleaned up. `SUCCEEDED` means a report was produced, not that every requested fact is usable.
+## Update the progress bar
 
-`cancel()` is nonblocking; true means only that the first request was accepted. `await()` waits for cleanup, then returns the same report or throws the existing named extraction/cancellation exception. Interrupting a waiter throws `InterruptedException` without cancelling the task. `close()` requests cancellation and waits for cleanup even if interrupted, restoring the interrupt flag afterwards; it only rethrows cleanup failure. Tasks clean themselves up without requiring close or garbage collection.
+Read one snapshot in your existing UI refresh callback. This example prints the two
+display modes to the console.
 
-Keep source backing resources available until task terminal. Submission copies source lists and query arrays but does not read input: bytes are pinned when background `openRead()` runs. Callers needing submission-time snapshots must supply stable sources. The library closes its leases, not caller-owned PFDs or source containers. Repeating the same `KernelSource` object prepares it once. Different descriptors using the same `ArtifactSource` are serialized within a task. Distinct sources sharing unsafe external state need caller isolation or concurrency one; sharing a source across tasks also requires caller coordination.
+```java
+var progress = task.progress();
+var total = progress.totalUnits();
+if (total.isPresent()) {
+    double fraction = (double) progress.completedUnits() / total.getAsLong();
+    System.out.printf("%s %.0f%%%n", progress.stage(), fraction * 100);
+} else {
+    System.out.println(progress.stage());
+}
+```
 
-Dependent stages wait for their evidence. Final reports retain stable input/provider order, all candidates and conflicts. A parallel hard failure stops remaining work, so the observed failure subset can differ from a serial first error. Cleanup errors retain priority over ordinary extraction errors. Sources must honor the existing bounded I/O and interrupt contract; the library cannot forcibly kill a permanently blocked thread or announce cancellation before cleanup.
+| When | What to display |
+|---|---|
+| Preparing inputs without a total | Show the stage and an indeterminate progress bar. Use `sources()` to list the `kind()` and `state()` of each source. |
+| The total is available | Set the bar to `fraction`. The fixed total includes preparation, analysis, reconciliation and cleanup. The percentage can stay still during a long step. |
+| `state()` changes from `RUNNING` | Stop refreshing. Show the result or exception from the background thread. |
+
+Reading a snapshot performs no input I/O and does not advance the task. Refreshes can skip
+`revision()` values. To display a file name, use `inputIndex()` to find the first occurrence
+of the source in your original list. Indexes start at zero.
+
+## Wait for a result or cancel
+
+Call `AsyncLookup.result(task)` on a background thread. When both tables contain the
+example address, expect `0x1020`. A `SUCCEEDED` task produced a report. Check `usable()`
+for each query before [reading candidates or investigating conflicts](reading-results.md).
+
+- On a cancel button click, call `task.cancel()`. A return value of `true` means the task
+  accepted the first request. Cleanup may still be in progress.
+- After cleanup, `await()` returns the report or throws `KernelExtractionCancelledException`
+  or `KernelExtractionException`. Interrupting the waiting thread raises `InterruptedException`
+  and leaves the task running. In this example, exiting the `try` block also calls `close()`,
+  which requests cancellation if still active and waits for cleanup.
+- The library automatically closes the read leases it opens. Keep your own file descriptors
+  open until **the whole task ends**. Other steps may still need a source marked `FINISHED`.
+  Never wait for or close the task on the UI thread or inside a source callback.
+
+## Limit parallel sources
+
+By default, `extract` and `extractAsync` process independent sources concurrently up to the
+smaller of the available processor count and four. `ExtractionOptions` accepts 1 through 32
+and applies to one task. If a synchronous call must read inputs on the calling thread,
+use `KernelExtractors.extract(sources, new ExtractionOptions(1), query)`.
+
+The library prepares each distinct `KernelSource` object once. Within a task, it serializes
+access to a shared `ArtifactSource`. If different objects share state that is unsafe to
+access concurrently, isolate that state or set the limit to one. Coordinate access yourself
+when sharing inputs across tasks.
