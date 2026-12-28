@@ -65,6 +65,23 @@ This expresses the same rules as the [complete Java sample](../../samples/code-r
 
 `inFunction` returns a relation; `memberOffset` or `codePredicate` registers it as a rule. A function block must declare one terminal relation rather than rely on its last expression. Roots and expressions cannot cross function blocks. PID/TGID share a relation but project separate variables; `differentOffsets` only filters existing bindings.
 
+<a id="derive"></a>
+## Choose constraints from source
+
+For `return p->prio - 100;`, the unknown is the byte displacement from `p`. Check the field width, expanded constant and function arguments for the target build. Here we assume that argument 0 is `p`, the read is 32 bits wide and the subtraction uses 100.
+
+Choose a relation that distinguishes the field from its neighbors. Each row is an alternative inside a Kotlin `inFunction` block using `task` and `prio` from the example above.
+
+| Observed behavior | Relation | What else could match? |
+|---|---|---|
+| The function returns the computation directly | `returnsAll(load32(task + prio) - u32(100))` | Another field with the same return formula |
+| Inlining preserves the subtraction but its result feeds more operations | `valueAt(SUBTRACT_RESULT, load32(task + prio) - u32(100))` | Another field reduced by 100 in the same function |
+| Only a read is identifiable | `valueAt(LOAD_RESULT, load32(task + prio))` | Other 32-bit fields on the same object |
+
+The last two rows use constants from `RulePattern.UseKind`. After inlining, check which caller argument supplies the object. If the subtraction also disappears, look for a call argument or another use that distinguishes the field. Relying on width alone can [select 72 instead of 48](../tutorials/first-code-rule.md#local).
+
+Add an unrelated read, then change the target displacement. The rule should ignore the first change and follow the second. If several fields still qualify, add [independent sources](#callers) and inspect their binding sites. Repeating the same read cannot resolve the ambiguity.
+
 ## Choose a relation
 
 | Need | Authoring form |
@@ -126,59 +143,103 @@ A feasible read supports `true`. A `false` result requires a nonempty, fully che
 <a id="callers"></a>
 ## Cross-check independent callers
 
-Register separate rules for the same target: for example, use `callArgument` for a caller argument and `valueAt` for an inline operation. Then request independent evidence:
+Both examples take a `List<KernelSource>` containing an Image and System.map from the same kernel. As in the CLI request below, `ProviderSelection` restricts the query to Code. `AllowIndependentRecipes` requires two independent groups of Code evidence. Setting the policy alone still allows other applicable providers to participate.
 
 ```java
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import java.util.List;
 
-var configured = KernelExtractors.withCodeRules(example.AddressTaskRules.prioritySources());
-var query = FactQuery.memberOffset("task_struct", "prio",
-        new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.CODE_ANALYSIS, 2));
-var result = configured.extract(sources, query).result(query);
+class PriorityExample {
+    static void printPriorityOffset(List<KernelSource> sources) {
+        var extractor = KernelExtractors.withCodeRules(example.AddressTaskRules.prioritySources());
+        var query = new FactQuery.MemberOffset(
+                FactScope.kernelImage(), "task_struct", List.of("prio"),
+                new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.CODE_ANALYSIS, 2),
+                ProviderSelection.of(ProviderKind.ARM64_DISASSEMBLY));
+        var result = extractor.extract(sources, query).result(query);
+        if (result.usable()) {
+            System.out.println(result.candidates().get(0).value().value());
+        } else {
+            System.out.println("No usable offset, state=" + result.state());
+        }
+    }
+}
 ```
 
 Add [AddressTaskRules.java](../../samples/code-rules/java/example/AddressTaskRules.java) to your sources. `prioritySources()` registers three rules. `task_prio` checks the return, `caller` checks argument 0 passed to `sink`, and `inline` checks a subtraction through argument 1. Adapt the example symbol names to your input.
 
 ```kotlin
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource
 import io.github.nickji2019.kernelsymbolextractor.api.code.dsl.*
 import io.github.nickji2019.kernelsymbolextractor.api.code.RulePattern.UseKind.SUBTRACT_RESULT
 
-val rules = codeRules {
-    val prio = offset("prio")
-    val helper =
-        inFunction("task_prio") {
-            val task = argument(0)
-            returnsAll(load32(task + prio) - u32(100))
-        }
-    val caller =
-        inFunction("caller", callees = listOf("task_prio")) {
-            val task = argument(0)
-            callArgument("sink", 0, load32(task + prio) - u32(100))
-        }
-    val inline =
-        inFunction("inline") {
-            val task = argument(1)
-            valueAt(SUBTRACT_RESULT, load32(task + prio) - u32(100))
-        }
-    memberOffset("task_struct", "prio", prio, helper)
-    memberOffset("task_struct", "prio", prio, caller)
-    memberOffset("task_struct", "prio", prio, inline)
+fun printPriorityOffset(sources: List<KernelSource>) {
+    val rules = codeRules {
+        val prio = offset("prio")
+        val helper =
+            inFunction("task_prio") {
+                val task = argument(0)
+                returnsAll(load32(task + prio) - u32(100))
+            }
+        val caller =
+            inFunction("caller", callees = listOf("task_prio")) {
+                val task = argument(0)
+                callArgument("sink", 0, load32(task + prio) - u32(100))
+            }
+        val inline =
+            inFunction("inline") {
+                val task = argument(1)
+                valueAt(SUBTRACT_RESULT, load32(task + prio) - u32(100))
+            }
+        memberOffset("task_struct", "prio", prio, helper)
+        memberOffset("task_struct", "prio", prio, caller)
+        memberOffset("task_struct", "prio", prio, inline)
+    }
+    val query = FactQuery.MemberOffset(
+        FactScope.kernelImage(), "task_struct", listOf("prio"),
+        VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.CODE_ANALYSIS, 2),
+        ProviderSelection.of(ProviderKind.ARM64_DISASSEMBLY)
+    )
+    val result = KernelExtractors.withCodeRules(rules).extract(sources, query).result(query)
+    if (result.usable()) {
+        println(result.candidates().single().value().value())
+    } else {
+        println("No usable offset, state=" + result.state())
+    }
 }
 ```
 
-Assume usable dependencies and explained gaps. Offsets are illustrative.
+### Tell missing, repeated and conflicting evidence apart
 
-| Return | Argument | Inline | Policy requiring two independent groups |
-|---|---|---|---|
-| 48 | — | 48 | Passes if binding sites are independent |
-| 48 | 48 | — | One group if both use the same read |
-| 48 | — | — | Insufficient support |
-| 48 | 48 | 52 | Conflict retained |
+From the repository root run `./gradlew :cli:installDist`, then `python3 samples/code-rules/compare-prio.py`. The last four cases of the [sample](../../samples/code-rules/compare-prio.py) use the three relations above with a Code-only query, two required independent groups and default output selection. Numbers are byte offsets. A dash means the synthetic symbol map omits that function.
+
+| Case | task_prio | caller | inline | Report and action |
+|---|---|---|---|---|
+| `missing` | 48 | — | 48 | Two independent reads support a usable 48. The missing source contributes no opposing vote |
+| `agree` | 48 | 48 | 48 | Each function reads the field independently. The output is 48 |
+| `conflict` | 48 | 48 | 52 | 48 passes the policy, but 52 remains a competing candidate. With `state=conflict` the default output selects neither |
+| `relay` | 48 | 48 | — | `caller` forwards the return of `task_prio` to `sink`, sharing one read. The state is `value`, but 48 has `policySatisfied=false` |
+
+Each candidate lists its policy decision and supporting read sites. In `relay`, `caller@256` and `task_prio@256` refer to the same byte position in the image. The two rule labels count as one group. Conversely, in `split` one rule supports two candidates.
+
+```text
+split         1  conflict      yes       no           -
+  candidate 48  policy unmet  task_prio@260
+  candidate 52  policy unmet  task_prio@268
+```
+
+- **Trace a candidate** by following its `evidence` in `rawResult.candidates`. For each Code entry, use `codeSelection.witnessIndexes` to select the corresponding witnesses in that entry’s `codeRule.semanticProof.witnesses`. Each sample rule binds one offset, so the sample prints the read sites from each selected witness’s `offsetBindingSites`. A single `semanticProof.byteOffset` cannot represent both candidates above.
+- **Investigate missing values** through `rawResult.attempts` and the reasons for observations that contributed no candidates. A missing symbol produces `code.no_match` here. Check symbol lookup dependencies before attributing a missing match to inlining.
+
+**Independent sites can both read the same wrong field.** Both branches in `weak` read the unrelated field at 72 first. The candidate passes the policy but identifies the wrong field. Keeping the subtraction by 100 in `specific` yields 48 at both sites. Combine relations that distinguish the field in different ways when possible.
 
 ## Consume the result or use CLI
 
 Check `result.usable()` before taking a candidate. Sufficient local support can give `usable=true` with `complete=false`; it is not an all-path proof and does not require automatic selection. See the [evidence contract](../reference/code-rules.md#evidence) for boolean false, explicit return relations and unknown results.
 
 CLI serializes the AST, not Kotlin lambdas. Consult [node tags and fields](../reference/code-rules.md#wire) and the [complete basic request](../../samples/code-rules/requests/task-offsets.json) when writing requests; invocation is covered by the [CLI guide](cli.md).
-
-Before declaring private memory, disjoint spans or atomic results, read the [conditional-domain boundaries](../reference/code-rules.md#memory). These declarations are caller premises, not inferred facts.
+The caller supplies [private memory and disjoint spans](../reference/code-rules.md#memory) as premises. Use [`CaptureAtomicResult`](../reference/code-rules.md#atomic) to capture the old value or status from an atomic event. Constraining status to zero cannot establish success when the exclusive monitor relationship is unknown.

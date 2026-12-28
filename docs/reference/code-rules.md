@@ -93,7 +93,15 @@ Unknown aliasing writes invalidate private slots. Partial overlap, wrong width o
 <a id="evidence"></a>
 ## Usability, coverage and failure
 
-Use `usable()` to consume an answer and `complete()` to inspect coverage separately. Ordinary positive Code relations can be usable with complete=false when qualified local witnesses satisfy policy and dependencies are ready. This does not admit known conflicts, failures, damaged inputs or unqualified evidence, and is not a general exception for other providers. Automatic selection is not needed for qualified local inference.
+`usable()` requires state `VALUE`, a unique candidate satisfying the query policy, and either complete coverage or the local Code conditions below. Automatic selection is optional. See the [coverage and usability example](../tutorials/first-code-rule.md#local).
+
+When `complete() == false`, all of the following must hold:
+
+- Every piece of candidate evidence has a ready source, a completed provider attempt and a Code witness selection. Its matching observation has witnesses, a satisfied semantic check and at least one satisfied `LocalSupport` obligation with a closed local domain.
+- Every attempt has a Code observation and none failed. Alongside qualified local matches, complete observations and the terminals `INCOMPLETE`, `NO_INPUT` and `UNSUPPORTED` are accepted. The result has no diagnostics or recovered candidates.
+- Dependencies are recursively complete, free of diagnostics and recovered candidates, and usable. A completed symbol lookup with no candidate is also allowed.
+
+For example, a candidate backed by both Code and BTF evidence cannot use this exception even when both report the same offset.
 
 Local LOAD_RESULT search uses width/data-dependency leads, then interprets actual roots, conditions, memory and calls; static shape alone is not evidence. Sufficient support can end further paths while other declared sources retain their attempts. `LocalSupport` records a satisfied local relation without claiming exhaustive coverage. Unsearched paths do not prove absence; negative predicates require a nonempty closed domain, and explicit Returns retain all-return requirements.
 
