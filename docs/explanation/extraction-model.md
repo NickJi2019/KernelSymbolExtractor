@@ -26,3 +26,7 @@ table and type metadata, or neither.
 
 Try [one direct request](../guides/reading-results.md) or
 [two requests over the same Image](../guides/reuse-image.md).
+
+## Why an answer can have incomplete coverage
+
+In this checkout, independent read sites can support an offset once a local read rule meets its policy. Other paths may remain unexplored, so the report keeps `complete=false`. The same observations cannot establish that every normal return matches or that an event is absent throughout a domain. See the [result decision table](../guides/reading-results.md).

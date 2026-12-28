@@ -14,6 +14,7 @@
 2. [用 Java 查询一个符号](tutorials/first-symbol_ZH.md)，或[在 Android 中显示相同的结果](tutorials/android_ZH.md)。
 3. [运行六种提取能力的示例](tutorials/extraction_ZH.md)。
 4. [读懂候选值、失败原因和冲突](guides/reading-results_ZH.md)。
+5. [用合成镜像运行第一条 Code 规则](tutorials/first-code-rule_ZH.md)。
 
 ## 按手头的文件查找示例
 

@@ -24,8 +24,4 @@ Usability and coverage are now separate for qualified local Code support. A poli
 
 Production semantic work quotas are disabled by default. Optional `kse.debug.semanticLimits` diagnostics retain cancellation and unsupported outcomes; disabling quotas does not guarantee completion in available memory.
 
-## Scope and validation
-
-Runtime sharing, region merging, liveness projection and cross-state caches are maintained separately on the performance branch. No new backend, artifact, publication or performance claim is included here.
-
-The capability split passed 103 targeted tests on JDK 21: 22 AST/DSL/evidence, 24 CLI codec and 57 SLEIGH/condition tests, with zero failures/errors/skips. Standard JDK 17, Android and real-image performance were not rerun for the split. Samples are not a general promise of kernel compatibility. Detailed engineering status belongs to the [current plan](../plan/MASTER-PLAN.md).
+To keep accepting only fully covered results, check `result.usable() && result.complete()`. See the [result decision table](../guides/reading-results.md).

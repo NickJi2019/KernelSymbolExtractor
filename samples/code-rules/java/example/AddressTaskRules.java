@@ -75,4 +75,37 @@ public final class AddressTaskRules {
                 "task_struct", "pi_blocked_on", blocked, relation)));
     }
 
+
+    /** Follow the captured pointer only when it is nonzero. */
+    public static CodeRuleSet capturedValueRules() {
+        var d = offset("real_cred");
+        var c = capture("credential", ScalarWidth.U64);
+        var s = scope("get_task_cred");
+        var relation = captureValue(s, c, RulePattern.UseKind.LOAD_RESULT,
+                read64(addressOf(argument(0), d)),
+                compare(CodeCondition.Operator.NOT_EQUAL, capturedValue(c), bits64(0)),
+                valueAt(s, argument(0), RulePattern.UseKind.LOAD_RESULT, read32(capturedValue(c))));
+        return new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "real_cred", d, relation)));
+    }
+
+    /** Observe a compare-and-exchange attempt without inferring success. */
+    public static CodeRuleSet atomicAttempt() {
+        var lock = offset("lock");
+        var attempt = atomicAccess(scope("lock_attempt"), RulePattern.AtomicKind.COMPARE_EXCHANGE,
+                addressOf(argument(0), lock), u32(0), u32(1));
+        return new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "pi_lock", lock, attempt)));
+    }
+
+    /** Three possible sources for one member. Shared binding sites still count together. */
+    public static CodeRuleSet prioritySources() {
+        var d = offset("prio");
+        var value = subtract(load32(d), u32(100));
+        var helper = returnsAll(scope("task_prio"), argument(0), value);
+        var caller = callArgument(scope("caller", "task_prio"), argument(0), "sink", 0, value);
+        var inline = valueAt(scope("inline"), argument(1), RulePattern.UseKind.SUBTRACT_RESULT, value);
+        return new CodeRuleSet(List.of(
+                CodeRules.memberOffset("task_struct", "prio", d, helper),
+                CodeRules.memberOffset("task_struct", "prio", d, caller),
+                CodeRules.memberOffset("task_struct", "prio", d, inline)));
+    }
 }

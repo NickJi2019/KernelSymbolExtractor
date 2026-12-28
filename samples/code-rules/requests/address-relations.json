@@ -1,0 +1,277 @@
+{
+  "format": "kse.request",
+  "revision": 1,
+  "sources": [
+    {
+      "id": "kernel",
+      "kind": "arm64_image"
+    },
+    {
+      "id": "symbols",
+      "kind": "system_map"
+    }
+  ],
+  "codeRules": {
+    "rules": [
+      {
+        "label": null,
+        "node": "member_offset_rule",
+        "output": "comm",
+        "pattern": {
+          "child": {
+            "callee": "strncpy",
+            "inputs": [
+              {
+                "expression": {
+                  "node": "expression.root_value",
+                  "root": {
+                    "index": 0,
+                    "node": "root.argument"
+                  }
+                },
+                "index": 0,
+                "node": "pattern.call_input"
+              },
+              {
+                "expression": {
+                  "left": {
+                    "node": "expression.root_value",
+                    "root": "sp_el0"
+                  },
+                  "node": "expression.add",
+                  "right": {
+                    "node": "expression.offset_value",
+                    "offset": "comm"
+                  }
+                },
+                "index": 1,
+                "node": "pattern.call_input"
+              },
+              {
+                "expression": {
+                  "left": {
+                    "node": "expression.root_value",
+                    "root": {
+                      "index": 1,
+                      "node": "root.argument"
+                    }
+                  },
+                  "node": "expression.bit_and",
+                  "right": {
+                    "bits": "4294967295",
+                    "node": "expression.constant",
+                    "width": "u64"
+                  }
+                },
+                "index": 2,
+                "node": "pattern.call_input"
+              }
+            ],
+            "node": "pattern.call_arguments",
+            "scope": {
+              "callees": [],
+              "function": "bpf_get_current_comm",
+              "node": "code_scope"
+            }
+          },
+          "guard": "root_nonzero",
+          "node": "pattern.guarded",
+          "root": "sp_el0"
+        },
+        "target": {
+          "memberPath": [
+            "comm"
+          ],
+          "node": "member_target",
+          "typeName": "task_struct"
+        }
+      },
+      {
+        "label": null,
+        "node": "member_offset_rule",
+        "output": "normal_prio",
+        "pattern": {
+          "address": {
+            "node": "expression.root_value",
+            "root": {
+              "index": 0,
+              "node": "root.argument"
+            }
+          },
+          "node": "pattern.store",
+          "scope": {
+            "callees": [],
+            "function": "queue_me",
+            "node": "code_scope"
+          },
+          "value": {
+            "condition": {
+              "left": {
+                "address": {
+                  "left": {
+                    "node": "expression.root_value",
+                    "root": "sp_el0"
+                  },
+                  "node": "expression.add",
+                  "right": {
+                    "node": "expression.offset_value",
+                    "offset": "normal_prio"
+                  }
+                },
+                "node": "expression.read",
+                "width": "u32"
+              },
+              "node": "code_condition",
+              "operator": "signed_less",
+              "right": {
+                "bits": "100",
+                "node": "expression.constant",
+                "width": "u32"
+              }
+            },
+            "node": "expression.select",
+            "whenFalse": {
+              "bits": "100",
+              "node": "expression.constant",
+              "width": "u32"
+            },
+            "whenTrue": {
+              "address": {
+                "left": {
+                  "node": "expression.root_value",
+                  "root": "sp_el0"
+                },
+                "node": "expression.add",
+                "right": {
+                  "node": "expression.offset_value",
+                  "offset": "normal_prio"
+                }
+              },
+              "node": "expression.read",
+              "width": "u32"
+            }
+          }
+        },
+        "target": {
+          "memberPath": [
+            "normal_prio"
+          ],
+          "node": "member_target",
+          "typeName": "task_struct"
+        }
+      },
+      {
+        "label": null,
+        "node": "member_offset_rule",
+        "output": "tasks",
+        "pattern": {
+          "condition": {
+            "left": {
+              "left": {
+                "address": {
+                  "left": {
+                    "node": "expression.root_value",
+                    "root": {
+                      "node": "root.global_address",
+                      "symbol": "init_task"
+                    }
+                  },
+                  "node": "expression.add",
+                  "right": {
+                    "node": "expression.offset_value",
+                    "offset": "tasks"
+                  }
+                },
+                "node": "expression.read",
+                "width": "u64"
+              },
+              "node": "expression.subtract",
+              "right": {
+                "node": "expression.offset_value",
+                "offset": "tasks"
+              }
+            },
+            "node": "code_condition",
+            "operator": "equal",
+            "right": {
+              "node": "expression.root_value",
+              "root": {
+                "node": "root.global_address",
+                "symbol": "init_task"
+              }
+            }
+          },
+          "node": "pattern.compare_at",
+          "scope": {
+            "callees": [],
+            "function": "show_state_filter",
+            "node": "code_scope"
+          }
+        },
+        "target": {
+          "memberPath": [
+            "tasks"
+          ],
+          "node": "member_target",
+          "typeName": "task_struct"
+        }
+      }
+    ]
+  },
+  "queries": [
+    {
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "comm"
+      ],
+      "verification": {
+        "minimum": 1,
+        "kind": "require_independent_families"
+      },
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "id": "comm",
+      "kind": "member_offset"
+    },
+    {
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "normal_prio"
+      ],
+      "verification": {
+        "minimum": 1,
+        "kind": "require_independent_families"
+      },
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "id": "normal_prio",
+      "kind": "member_offset"
+    },
+    {
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "tasks"
+      ],
+      "verification": {
+        "minimum": 1,
+        "kind": "require_independent_families"
+      },
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "id": "tasks",
+      "kind": "member_offset"
+    }
+  ]
+}

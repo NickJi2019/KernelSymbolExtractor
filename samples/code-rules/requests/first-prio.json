@@ -1,0 +1,81 @@
+{
+  "format": "kse.request",
+  "revision": 1,
+  "sources": [
+    {
+      "id": "kernel",
+      "kind": "arm64_image"
+    },
+    {
+      "id": "symbols",
+      "kind": "system_map"
+    }
+  ],
+  "codeRules": {
+    "rules": [
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "prio"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.returns",
+          "scope": {
+            "node": "code_scope",
+            "function": "task_prio",
+            "callees": []
+          },
+          "root": {
+            "node": "root.argument",
+            "index": 0
+          },
+          "cases": [
+            {
+              "node": "pattern.return_case",
+              "guard": "always",
+              "expression": {
+                "node": "expression.subtract",
+                "left": {
+                  "node": "expression.load",
+                  "width": "u32",
+                  "offset": "prio"
+                },
+                "right": {
+                  "node": "expression.constant",
+                  "width": "u32",
+                  "bits": "100"
+                }
+              }
+            }
+          ]
+        },
+        "label": null,
+        "output": "prio"
+      }
+    ]
+  },
+  "queries": [
+    {
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "prio"
+      ],
+      "verification": {
+        "minimum": 1,
+        "kind": "require_independent_families"
+      },
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "id": "prio",
+      "kind": "member_offset"
+    }
+  ]
+}

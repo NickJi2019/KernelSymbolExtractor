@@ -176,3 +176,9 @@ When writable, hard failures use `terminal: "failed"` with named phase/reason/de
 ## Code node extensions in this checkout
 
 The downloads and quick start above target released 1.0.0. This branch's capture, explicit-address, atomic and memory-domain nodes are unreleased; older packages cannot be assumed to run them. Consult [Code node tags and fields](../reference/code-rules.md#wire) when writing requests. Model construction constraints and serialized-field checks are separate validation layers.
+
+Run the local CLI using [your first rule](../tutorials/first-code-rule.md). For each request below, supply an image and symbol map containing the relevant functions.
+
+- [Addresses and events](../../samples/code-rules/requests/address-relations.json) — `bpf_get_current_comm`, `queue_me`, `show_state_filter`
+- [Capture and condition](../../samples/code-rules/requests/captured-value.json) — `get_task_cred`
+- [Atomic attempt](../../samples/code-rules/requests/atomic-event.json) — `lock_attempt`

@@ -20,6 +20,22 @@ retrieve its typed answer. Test `usable()` separately for each query.
 An input read failure can appear in a report. Catching exceptions alone will
 miss these failures. Conversely, a direct call that throws has no report.
 
+## When can I take the value?
+
+In this checkout, Code can stop with sufficient local support. Check `complete()` as an additional requirement if your application needs exhaustive coverage.
+
+| `state()` | `complete()` | `usable()` | Action |
+|---|---|---|---|
+| `VALUE` | true | true | Use the value |
+| `VALUE` | false | true | Use the local inference and retain its coverage flag |
+| `VALUE` | true | false | Check the candidate policy |
+| `VALUE` | false | false | Inspect evidence, dependencies and gaps |
+| `CONFLICT` | — | false | Inspect competing values and supporting facts |
+| `NO_CANDIDATE` | false | false | Inspect incomplete attempts before inferring absence |
+| `NO_CANDIDATE` | true | false | Inspect misses without substituting zero |
+
+`candidate.policySatisfied()` checks the evidence threshold alone. `result.usable()` decides whether the raw answer can be used. `report.output(query).outputUsable()` follows that decision by default. `report.output(query, true)` separately evaluates [automatic selection](cli.md) and can offer an output while retaining the conflict.
+
 ## Why did I get NO_CANDIDATE?
 
 Check `complete()` and `attempts()` even when `diagnostics()` is empty.

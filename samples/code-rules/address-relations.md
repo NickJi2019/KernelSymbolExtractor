@@ -85,4 +85,4 @@ var attempt = atomicAccess(scope("lock_attempt"),
 
 This observes the address and expected/update operands of the first CAS attempt; it does not prove successful modification or lock acquisition. Use `captureAtomicResult` for the result and `onFirstAtomic` for dispatch. Result widths, monitor state and fresh-read boundaries are defined in the [atomic contract](../../docs/reference/code-rules.md#atomic).
 
-The full Java source also contains conditional captures, array-address and atomic entry examples. Check the actual symbols and source relationships before using them, then inspect usability, coverage and dependencies. Sample symbol names are not stable interfaces across all kernels.
+In the [Java sample](java/example/AddressTaskRules.java), `create()`, `capturedValueRules()` and `atomicAttempt()` correspond to the [three CLI requests](../../docs/guides/cli.md). Use `prioritySources()` to register several sources for one member.

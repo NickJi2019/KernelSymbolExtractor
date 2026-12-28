@@ -180,3 +180,9 @@ CLI 加 `--auto-select` 才启用。原 `FactState`、`complete`、`policySatisf
 ## 本分支的 Code 节点扩展
 
 以上下载与入门针对已发布 1.0.0。本分支新增的捕获、显式地址、原子及内存域节点尚未发布，不能用旧发行包执行新节点。手写请求请查[Code 节点标签与字段](../reference/code-rules_ZH.md#wire)；模型构造限制与序列化字段是不同层面的校验。
+
+从[第一条规则](../tutorials/first-code-rule_ZH.md)运行本地 CLI。换用以下请求时，请同时提供包含对应函数的镜像和符号表。
+
+- [地址与事件](../../samples/code-rules/requests/address-relations.json) — `bpf_get_current_comm`, `queue_me`, `show_state_filter`
+- [捕获与条件](../../samples/code-rules/requests/captured-value.json) — `get_task_cred`
+- [原子尝试](../../samples/code-rules/requests/atomic-event.json) — `lock_attempt`

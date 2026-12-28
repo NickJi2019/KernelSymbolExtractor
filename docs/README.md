@@ -14,6 +14,7 @@
 2. [Run a Java lookup](tutorials/first-symbol.md) or [display the same result in Android](tutorials/android.md).
 3. [Run examples for all six providers](tutorials/extraction.md).
 4. [Interpret candidates, failures and conflicts](guides/reading-results.md).
+5. [Run your first Code rule on a synthetic image](tutorials/first-code-rule.md).
 
 ## Start with your file
 

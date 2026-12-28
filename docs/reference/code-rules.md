@@ -6,6 +6,24 @@
 
 This page describes the unreleased extensions in this branch. Java factories, the Kotlin DSL and CLI share one immutable model. Exact signatures are defined by [CodePatterns](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodePatterns.java), [CodeExpression](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeExpression.java), [RulePattern](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/RulePattern.java) and generated Javadoc.
 
+## From the query target to a read
+
+```mermaid
+flowchart TD
+    CodeRuleSet --> CodeRule
+    CodeRule --> CodeTarget
+    CodeRule --> RulePattern
+    RulePattern --> CodeExpression
+    RulePattern --> CodeCondition
+    RulePattern --> CodeCapture
+    CodeCondition --> CodeExpression
+    CodeExpression --> CodeRoot
+    CodeExpression --> OffsetVariable
+    CodeExpression --> CodeCapture
+```
+
+A rule names the question. Its pattern identifies the event to inspect and its expression describes how the observed value was computed. An `OffsetVariable` stands for an unknown displacement. A `CodeCapture` holds a value observed at a specific event. Patterns and expressions can each nest.
+
 <a id="expressions"></a>
 ## Values, addresses and read identity
 
@@ -65,6 +83,13 @@ The caller owns these premises. Reports preserve their conditional domains; they
 
 Unknown aliasing writes invalidate private slots. Partial overlap, wrong width or a mismatched address cannot preserve them. Declarations do not permit private-pointer escape, summarize unknown calls or stabilize shared atomic reads. Actual use records `code.declared_region_access_checked`, `code.declared_separation_applied` or `code.declared_access_separation_applied`. Interpret original and additionally constrained requests separately.
 
+### Construction constraints
+
+- `withPrivateMemory` takes 1–4 regions with distinct entry registers. Nested private domains and children that directly combine `All`, `Any` or `DifferentOffsets` are invalid.
+- Each separation wrapper takes 1–16 distinct declarations. Span lengths and access widths are 1–16384 bytes. Interval ends must fit a signed 64-bit integer.
+- When combining wrappers, use `WithAccessSeparation → WithMemorySeparation → WithPrivateMemory` from outside in. Either separation wrapper may be omitted. `Guarded` and `OnFirstAtomic` may intervene. Separation without a private domain raises `ModelConstructionException`.
+- A span using the same argument as a private region must not overlap it. An access pattern cannot use a private entry register as an argument root, even at another displacement.
+
 <a id="evidence"></a>
 ## Usability, coverage and failure
 
@@ -84,6 +109,10 @@ The supported conservative projection of ICC_PMR_EL1 reads/writes does not suppl
 ## CLI node tags and fields
 
 Nodes use a `node` tag and the fields below. This table covers rule expressions and relations; see the [CLI guide](../guides/cli.md) for the request envelope. Generated `request.schema.json` / `report.schema.json` use the same codec registrations; tags are not Kotlin function names. Integer bits use signed decimal strings; widths and enums use model-defined values.
+
+Start with the [capture request](../../samples/code-rules/requests/captured-value.json). A `capture` is an object with a `name` and `width`. Repeat the same declaration at each reference. Use enum tags such as `not_equal` for `operator`. Encode `bits` and `byteOffset` as decimal strings, `index` and `byteSize` as JSON integers, and `inputs`, `operands`, `regions`, `spans` and `accesses` as arrays. Offset references use variable names.
+
+Run `./gradlew :cli:generateSchemas` and find the `node` in `cli/build/generated/resources/schema/request.schema.json` for field types and required properties. The model still rejects unbound captures and width mismatches in structurally valid JSON. Report nodes can use `ref` links as shown in [your first rule](../tutorials/first-code-rule.md).
 
 | `node` | Fields |
 |---|---|

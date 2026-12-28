@@ -1,5 +1,7 @@
 # Caller-owned code rules
 
+Start with [one runnable PRIO rule](../../docs/tutorials/first-code-rule.md). The checkout also includes [address relations](requests/address-relations.json), [a captured value](requests/captured-value.json) and [an atomic attempt](requests/atomic-event.json). Use a CLI built from this checkout for those extensions.
+
 The unreleased [address and event examples](address-relations.md) show the same
 Java/Kotlin AST for `comm`, `normal_prio`, and `tasks`, including explicit addresses,
 conditional values, stores, and several arguments of one call. The [contract](../../docs/reference/code-rules.md) defines their conditional domains and limits; target measurements are kept outside caller documentation.

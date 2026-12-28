@@ -1,0 +1,124 @@
+{
+  "format": "kse.request",
+  "revision": 1,
+  "sources": [
+    {
+      "id": "kernel",
+      "kind": "arm64_image"
+    },
+    {
+      "id": "symbols",
+      "kind": "system_map"
+    }
+  ],
+  "codeRules": {
+    "rules": [
+      {
+        "label": null,
+        "node": "member_offset_rule",
+        "output": "real_cred",
+        "pattern": {
+          "capture": {
+            "name": "credential",
+            "node": "code_capture",
+            "width": "u64"
+          },
+          "child": {
+            "expression": {
+              "address": {
+                "capture": {
+                  "name": "credential",
+                  "node": "code_capture",
+                  "width": "u64"
+                },
+                "node": "expression.captured_value"
+              },
+              "node": "expression.read",
+              "width": "u32"
+            },
+            "kind": "load_result",
+            "node": "pattern.value_at",
+            "root": {
+              "index": 0,
+              "node": "root.argument"
+            },
+            "scope": {
+              "callees": [],
+              "function": "get_task_cred",
+              "node": "code_scope"
+            }
+          },
+          "condition": {
+            "left": {
+              "capture": {
+                "name": "credential",
+                "node": "code_capture",
+                "width": "u64"
+              },
+              "node": "expression.captured_value"
+            },
+            "node": "code_condition",
+            "operator": "not_equal",
+            "right": {
+              "bits": "0",
+              "node": "expression.constant",
+              "width": "u64"
+            }
+          },
+          "expected": {
+            "address": {
+              "left": {
+                "node": "expression.root_value",
+                "root": {
+                  "index": 0,
+                  "node": "root.argument"
+                }
+              },
+              "node": "expression.add",
+              "right": {
+                "node": "expression.offset_value",
+                "offset": "real_cred"
+              }
+            },
+            "node": "expression.read",
+            "width": "u64"
+          },
+          "kind": "load_result",
+          "node": "pattern.capture_value",
+          "scope": {
+            "callees": [],
+            "function": "get_task_cred",
+            "node": "code_scope"
+          }
+        },
+        "target": {
+          "memberPath": [
+            "real_cred"
+          ],
+          "node": "member_target",
+          "typeName": "task_struct"
+        }
+      }
+    ]
+  },
+  "queries": [
+    {
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "real_cred"
+      ],
+      "verification": {
+        "minimum": 1,
+        "kind": "require_independent_families"
+      },
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "id": "real_cred",
+      "kind": "member_offset"
+    }
+  ]
+}

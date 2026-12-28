@@ -18,6 +18,22 @@
 
 输入读取失败可能会出现在报告中。仅捕获异常会漏掉这些失败。反过来说，直接调用若抛出异常，则不会有报告。
 
+## 什么时候可以直接取值
+
+本分支的 Code 规则允许在局部证据充分时提前结束。若应用还要求完整覆盖，请额外检查 `complete()`。
+
+| `state()` | `complete()` | `usable()` | 如何处理 |
+|---|---|---|---|
+| `VALUE` | true | true | 可直接取值 |
+| `VALUE` | false | true | 可采用局部推测，保留覆盖不足的信息 |
+| `VALUE` | true | false | 检查候选是否满足策略 |
+| `VALUE` | false | false | 查看证据、依赖和未覆盖原因 |
+| `CONFLICT` | — | false | 保留分歧，查看支持事实 |
+| `NO_CANDIDATE` | false | false | 检查未完成原因，不能推断不存在 |
+| `NO_CANDIDATE` | true | false | 检查未命中原因，不能用零替代 |
+
+`candidate.policySatisfied()` 只检查证据门槛。`result.usable()` 决定原始结果能否采用。`report.output(query).outputUsable()` 默认沿用原始判断。`report.output(query, true)` 另行评估[自动选值](cli_ZH.md)，可能在保留冲突时给出可用输出。
+
 ## 为什么会得到 NO_CANDIDATE？
 
 即使 `diagnostics()` 为空，也要检查 `complete()` 和 `attempts()`。请在仓库根目录运行以下两条命令。第一条故意将 DTB 传给启动镜像读取器。第二条会在有效的启动文件中查询不存在的名称。
