@@ -27,7 +27,7 @@ Choose one dependency in your module's `build.gradle.kts`.
 
 ```kotlin
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor:1.0.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor:1.1.0")
 }
 ```
 
@@ -35,12 +35,12 @@ dependencies {
 
 ```kotlin
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor-android:1.0.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor-android:1.1.0")
 }
 ```
 
 The Android artifact pulls in the matching engine. JVM and Android share the Java SLEIGH backend and require no native installation.
-See the [installation guide](docs/guides/installation.md) for repository settings and use version `1.0.0` as shown above.
+See the [installation guide](docs/guides/installation.md) for repository settings and use version `1.1.0` as shown above.
 
 ## Quick start
 
@@ -104,5 +104,5 @@ Run the [standalone Java sample](samples/first-symbol/java) from the repository 
 ```
 
 [Documentation](docs/README.md) · [API reference](docs/reference/api.md) ·
-[Release notes](docs/release-notes/1.0.0.md) · [Contributing](CONTRIBUTING.md) ·
+[Release notes](docs/release-notes/1.1.0.md) · [Contributing](CONTRIBUTING.md) ·
 [Apache 2.0](LICENSE)

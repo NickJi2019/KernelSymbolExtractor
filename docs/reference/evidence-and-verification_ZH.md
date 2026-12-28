@@ -4,7 +4,7 @@
 
 [文档首页](../README_ZH.md) · [API 入口](../reference/api_ZH.md)
 
-从 `result.usable()` 开始。它要求结果是完整的 `VALUE`，且候选值满足查询的验证策略。候选值的 `evidenceLevel()` 表示支撑该值的证据等级。`policySatisfied()`
+从 `result.usable()` 开始。它要求结果为 `VALUE`、候选满足策略且证据可用。通常要求覆盖完整；自 1.1.0 起的行为也允许合格局部 Code 支持在搜索不完整时可用。边界见[Code 证据合同](code-rules_ZH.md#evidence)。候选值的 `evidenceLevel()` 表示支撑该值的证据等级。`policySatisfied()`
 说明这些支持是否达到要求的门槛。
 
 ## 两个输入一致时会怎样？

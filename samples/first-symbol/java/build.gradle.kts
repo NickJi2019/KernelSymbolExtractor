@@ -7,6 +7,6 @@ sourceSets.main {
     resources.srcDir("../shared")
 }
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor:1.0.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor:1.1.0")
 }
 application { mainClass.set("example.Main") }

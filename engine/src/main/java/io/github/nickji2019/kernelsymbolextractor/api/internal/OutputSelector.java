@@ -61,7 +61,7 @@ public final class OutputSelector {
         for (Route route : routes)
             if (route.kind() == RouteKind.OPEN_UNKNOWN || route.kind() == RouteKind.HARD_FAILURE)
                 blockers.add(code("selection.open_route"));
-        if (!raw.complete()
+        if (!raw.complete() && !LocalCodeEvidence.qualifiedWithoutCoverage(raw)
                 && routes.stream()
                         .noneMatch(
                                 r ->
@@ -221,7 +221,7 @@ public final class OutputSelector {
                         != ProviderTerminalState.COMPLETED) return "selection.evidence_not_ready";
         if (candidate.codeRule().isPresent()) {
             CodeRuleObservation observation = candidate.codeRule().get();
-            if (!observation.complete()
+            if ((!observation.complete() && !LocalCodeEvidence.qualified(candidate))
                     || observation.terminal() != CodeRuleObservation.Terminal.MATCH
                     || !dependenciesClosed(observation.dependencies()))
                 return "selection.proof_not_closed";
@@ -322,12 +322,17 @@ public final class OutputSelector {
                     || !dependenciesClosed(observation.dependencies()))
                 return route(
                         attempt, RouteKind.HARD_FAILURE, "selection.dependency_or_decoder_failure");
+            if (LocalCodeEvidence.qualified(observation))
+                return route(attempt, RouteKind.VALUE, "selection.local_support");
             if (observation.complete()) {
                 if (observation.terminal() == CodeRuleObservation.Terminal.NO_MATCH)
                     return route(attempt, RouteKind.EXPLAINED_MISSING, "selection.closed_no_match");
                 if (observation.terminal() == CodeRuleObservation.Terminal.MATCH)
                     return route(attempt, RouteKind.VALUE, "selection.observed");
             }
+            if (observation.terminal() == CodeRuleObservation.Terminal.INCOMPLETE
+                    && LocalCodeEvidence.qualifiedWithoutCoverage(raw))
+                return route(attempt, RouteKind.EXPLAINED_MISSING, "selection.local_search_incomplete");
             if (missingScopeOnly(observation))
                 return route(attempt, RouteKind.EXPLAINED_MISSING, "selection.symbol_absent");
             return route(attempt, RouteKind.OPEN_UNKNOWN, "selection.proof_open");

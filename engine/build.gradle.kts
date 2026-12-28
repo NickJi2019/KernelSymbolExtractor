@@ -24,7 +24,7 @@ java {
 sourceSets.main { java.srcDir("src/sleigh/java") }
 sourceSets.test { java.srcDir(rootProject.file("samples/code-rules/java")) }
 
-// Run the unreleased example against this checkout without changing the published sample.
+// Run the async example against this checkout and the bundled inputs.
 val asyncExample = sourceSets.create("asyncExample") {
     java.srcDirs(rootProject.file("samples/first-symbol/async/java"), rootProject.file("samples/first-symbol/common"))
     java.include("example/AsyncLookup.java", "example/FirstSymbol.java")

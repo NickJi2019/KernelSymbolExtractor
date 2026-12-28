@@ -1,0 +1,85 @@
+{
+  "format": "kse.request",
+  "revision": 1,
+  "sources": [
+    {
+      "id": "kernel",
+      "kind": "arm64_image"
+    },
+    {
+      "id": "symbols",
+      "kind": "system_map"
+    }
+  ],
+  "codeRules": {
+    "rules": [
+      {
+        "label": null,
+        "node": "member_offset_rule",
+        "output": "lock",
+        "pattern": {
+          "address": {
+            "left": {
+              "node": "expression.root_value",
+              "root": {
+                "index": 0,
+                "node": "root.argument"
+              }
+            },
+            "node": "expression.add",
+            "right": {
+              "node": "expression.offset_value",
+              "offset": "lock"
+            }
+          },
+          "kind": "compare_exchange",
+          "node": "pattern.atomic_access",
+          "operands": [
+            {
+              "bits": "0",
+              "node": "expression.constant",
+              "width": "u32"
+            },
+            {
+              "bits": "1",
+              "node": "expression.constant",
+              "width": "u32"
+            }
+          ],
+          "scope": {
+            "callees": [],
+            "function": "lock_attempt",
+            "node": "code_scope"
+          }
+        },
+        "target": {
+          "memberPath": [
+            "pi_lock"
+          ],
+          "node": "member_target",
+          "typeName": "task_struct"
+        }
+      }
+    ]
+  },
+  "queries": [
+    {
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "pi_lock"
+      ],
+      "verification": {
+        "minimum": 1,
+        "kind": "require_independent_families"
+      },
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "id": "pi_lock",
+      "kind": "member_offset"
+    }
+  ]
+}

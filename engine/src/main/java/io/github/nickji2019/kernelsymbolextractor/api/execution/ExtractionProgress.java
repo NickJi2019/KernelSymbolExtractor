@@ -15,6 +15,7 @@ import java.util.OptionalLong;
  * @param completedUnits monotonic count including preparation, analysis, merge and successful completion
  * @param totalUnits fixed after planning; absent during preparation
  * @param sources immutable snapshots in first-input order
+ * @since 1.1.0
  */
 public record ExtractionProgress(long revision, ExtractionState state, ExtractionStage stage,
         boolean cancellationRequested, long completedUnits, OptionalLong totalUnits,

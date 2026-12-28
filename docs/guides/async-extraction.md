@@ -4,7 +4,7 @@
 
 [Documentation home](../README.md) · [API entry points](../reference/api.md)
 
-This guide uses [unreleased APIs](../release-notes/unreleased.md). Version 1.0.0 does not include them.
+These APIs are available since [1.1.0](../release-notes/1.1.0.md).
 
 ## Switch from a blocking call
 

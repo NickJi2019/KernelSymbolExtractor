@@ -82,7 +82,26 @@ public final class CodeRuleCoordinator {
      * constraints.
      */
     private static void leaves(RulePattern pattern, Consumer<RulePattern> visit) {
-        if (pattern instanceof RulePattern.All all) all.children().forEach(p -> leaves(p, visit));
+        if (pattern instanceof RulePattern.WithAccessSeparation separation) {
+            visit.accept(separation);
+            leaves(separation.child(), visit);
+        } else if (pattern instanceof RulePattern.WithMemorySeparation separation) {
+            visit.accept(separation);
+            leaves(separation.child(), visit);
+        } else if (pattern instanceof RulePattern.WithPrivateMemory memory) {
+            leaves(memory.child(), visit);
+        } else if (pattern instanceof RulePattern.OnFirstAtomic select) {
+            leaves(select.child(), visit);
+        } else if (pattern instanceof RulePattern.CaptureAtomicResult capture) {
+            visit.accept(capture);
+            leaves(capture.child(), visit);
+        } else if (pattern instanceof RulePattern.CaptureValue capture) {
+            visit.accept(capture);
+            leaves(capture.child(), visit);
+        } else if (pattern instanceof RulePattern.Guarded guarded)
+            leaves(guarded.child(), visit);
+        else if (pattern instanceof RulePattern.All all)
+            all.children().forEach(p -> leaves(p, visit));
         else if (pattern instanceof RulePattern.Any any)
             any.children().forEach(p -> leaves(p, visit));
         else if (!(pattern instanceof RulePattern.DifferentOffsets)) visit.accept(pattern);
@@ -97,29 +116,87 @@ public final class CodeRuleCoordinator {
         leaves(
                 rule.pattern(),
                 leaf -> {
+                    if (leaf instanceof RulePattern.WithAccessSeparation separation) {
+                        for (var access : separation.accesses())
+                            for (CodeRoot declared : CodeExpression.roots(access.address())) {
+                                while (declared instanceof CodeRoot.PointerLoad pointer) declared = pointer.parent();
+                                if (declared instanceof CodeRoot.GlobalAddress global) {
+                                    result.add(symbol(global.symbol())); result.add(staticText());
+                                }
+                            }
+                        return;
+                    }
+                    if (leaf instanceof RulePattern.WithMemorySeparation separation) {
+                        for (var span : separation.spans()) if (span.root() instanceof CodeRoot.GlobalAddress global) {
+                            result.add(symbol(global.symbol()));
+                            result.add(staticText());
+                        }
+                        return;
+                    }
                     CodeScope scope;
                     CodeRoot root;
+                    List<CodeExpression> expressions = new ArrayList<>();
                     if (leaf instanceof RulePattern.Returns r) {
                         scope = r.scope();
                         root = r.root();
+                        r.cases().forEach(c -> expressions.add(c.expression()));
                     } else if (leaf instanceof RulePattern.CallArgument c) {
                         scope = c.scope();
                         root = c.root();
+                        expressions.add(c.expression());
                         result.add(symbol(c.callee()));
+                    } else if (leaf instanceof RulePattern.CallArguments c) {
+                        scope = c.scope();
+                        root = null;
+                        result.add(symbol(c.callee()));
+                        c.inputs().forEach(input -> expressions.add(input.expression()));
                     } else if (leaf instanceof RulePattern.Exists e) {
                         scope = e.scope();
                         root = null;
+                    } else if (leaf instanceof RulePattern.AtomicAccess atomic) {
+                        scope = atomic.scope();
+                        root = null;
+                        expressions.add(atomic.address());
+                        expressions.addAll(atomic.operands());
+                    } else if (leaf instanceof RulePattern.Store store) {
+                        scope = store.scope();
+                        root = null;
+                        expressions.add(store.address());
+                        expressions.add(store.value());
+                    } else if (leaf instanceof RulePattern.CompareAt compare) {
+                        scope = compare.scope();
+                        root = null;
+                        expressions.add(compare.condition().left());
+                        expressions.add(compare.condition().right());
+                    } else if (leaf instanceof RulePattern.CaptureAtomicResult capture) {
+                        scope = capture.access().scope(); root = null;
+                        expressions.add(capture.access().address());
+                        expressions.addAll(capture.access().operands());
+                        expressions.add(capture.condition().left()); expressions.add(capture.condition().right());
+                    } else if (leaf instanceof RulePattern.CaptureValue capture) {
+                        scope = capture.scope(); root = null;
+                        expressions.add(capture.expected());
+                        expressions.add(capture.condition().left()); expressions.add(capture.condition().right());
                     } else {
                         var at = (RulePattern.ValueAt) leaf;
                         scope = at.scope();
                         root = at.root();
+                        expressions.add(at.expression());
                     }
                     result.add(symbol(scope.function()));
                     scope.callees().forEach(name -> result.add(symbol(name)));
-                    while (root instanceof CodeRoot.PointerLoad pointer) root = pointer.parent();
-                    if (root instanceof CodeRoot.GlobalAddress global) {
-                        result.add(symbol(global.symbol()));
-                        result.add(staticText());
+                    Set<CodeRoot> roots = new LinkedHashSet<>();
+                    if (root != null)
+                        roots.add(root);
+                    expressions.forEach(e -> roots.addAll(CodeExpression.roots(e)));
+                    for (CodeRoot declared : roots) {
+                        root = declared;
+                        while (root instanceof CodeRoot.PointerLoad pointer)
+                            root = pointer.parent();
+                        if (root instanceof CodeRoot.GlobalAddress global) {
+                            result.add(symbol(global.symbol()));
+                            result.add(staticText());
+                        }
                     }
                 });
         return List.copyOf(result);
@@ -136,6 +213,7 @@ public final class CodeRuleCoordinator {
             FactReport dependencies,
             PreparedResourcesAccess.CallBorrow borrow) {
         List<ObservationBatch> batches = new ArrayList<>();
+        ArrayDeque<Scheduled> pending = new ArrayDeque<>();
         SemanticCodeSession session = new SemanticCodeSession(borrow);
         Throwable primary = null;
         Aarch64Decoder.Factory factory = null;
@@ -162,9 +240,19 @@ public final class CodeRuleCoordinator {
                         continue;
                     }
                     if (factory == null) factory = Aarch64DecoderDiscovery.discover();
-                    for (var image : images)
-                        batches.add(execute(query, rule, image, dependencies, factory, session));
+                    for (var image : images) {
+                        pending.add(new Scheduled(batches.size(),
+                                prepare(query, rule, image, dependencies, factory, session)));
+                        batches.add(null);
+                    }
                 }
+            }
+            while (!pending.isEmpty()) {
+                session.checkpoint();
+                Scheduled next = pending.removeFirst();
+                ObservationBatch completed = next.work.advance();
+                if (completed == null) pending.addLast(next);
+                else batches.set(next.index, completed);
             }
             return batches;
         } catch (RuntimeException | Error failure) {
@@ -254,10 +342,9 @@ public final class CodeRuleCoordinator {
     }
 
     /**
-     * Evaluates one rule against one image using resolved symbol dependencies and the shared
-     * decoding session.
+     * Prepares one rule and image for cooperative execution with resolved symbol dependencies.
      */
-    private static ObservationBatch execute(
+    private static Pending prepare(
             FactQuery<?> query,
             CodeRule rule,
             Arm64Image image,
@@ -284,7 +371,8 @@ public final class CodeRuleCoordinator {
                     && item.result().state() == FactState.NO_CANDIDATE
                     && item.result().complete()) missing.add(lookup.symbolName());
         }
-        SemanticPatternRuntime.Result evaluated;
+        SemanticPatternRuntime.Result evaluated = null;
+        SemanticPatternRuntime.Evaluation evaluation = null;
         if (image.endianness() != Endianness.LITTLE || image.declaredImageSize().toBits() < 0)
             evaluated =
                     new SemanticPatternRuntime.Result(
@@ -299,9 +387,33 @@ public final class CodeRuleCoordinator {
                                     List.of()),
                             false);
         else
-            evaluated =
-                    new SemanticPatternRuntime(image, factory, session, symbols, missing, aligned)
-                            .evaluate(rule);
+            evaluation = new SemanticPatternRuntime(image, factory, session, symbols, missing, aligned)
+                    .start(rule, partial -> {
+                        var batch = finish(query, rule, image, dependencies.producer(), supports, partial);
+                        var fact = batch.entries().get(0).result();
+                        return fact.usable() || fact.state() == FactState.CONFLICT;
+                    });
+        return new Pending(query, rule, image, dependencies.producer(), List.copyOf(supports),
+                evaluation, evaluated);
+    }
+
+    private record Scheduled(int index, Pending work) {}
+
+    /** All fields are call-owned; no task or decoder leaves the coordinator thread. */
+    private record Pending(FactQuery<?> query, CodeRule rule, Arm64Image image,
+                           ExtractorBuildIdentity producer, List<SupportingFact<?>> supports,
+                           SemanticPatternRuntime.Evaluation evaluation,
+                           SemanticPatternRuntime.Result terminal) {
+        ObservationBatch advance() {
+            var evaluated = terminal != null ? terminal : evaluation.advance();
+            return evaluated == null ? null : finish(query, rule, image, producer, supports, evaluated);
+        }
+    }
+
+    private static ObservationBatch finish(FactQuery<?> query, CodeRule rule, Arm64Image image,
+                                           ExtractorBuildIdentity producer,
+                                           List<SupportingFact<?>> supports,
+                                           SemanticPatternRuntime.Result evaluated) {
         var proof = evaluated.proof();
         boolean complete =
                 proof.coverageClosed() && supports.stream().allMatch(s -> s.result().complete());
@@ -326,7 +438,7 @@ public final class CodeRuleCoordinator {
                 query,
                 rule,
                 image,
-                dependencies.producer(),
+                producer,
                 evaluated.instructions(),
                 supports,
                 proof,
@@ -397,9 +509,9 @@ public final class CodeRuleCoordinator {
         List<ValueCandidate<FactValue>> candidates = new ArrayList<>();
         var method = EvidenceMethod.forQuery(ProviderKind.ARM64_DISASSEMBLY, query);
         for (var selection : selections.entrySet()) {
-            List<FactEvidence> evidence =
-                    List.of(
-                            new CandidateEvidence(
+            List<FactEvidence> evidence = new ArrayList<>();
+            for (int witnessIndex : selection.getValue())
+                evidence.add(new CandidateEvidence(
                                     query.factKind(),
                                     method,
                                     source,
@@ -409,11 +521,11 @@ public final class CodeRuleCoordinator {
                                                     : "code.member_offset"),
                                     List.of(),
                                     Optional.of(observation),
-                                    Optional.of(new CodeWitnessSelection(selection.getValue()))));
+                                    Optional.of(new CodeWitnessSelection(List.of(witnessIndex)))));
             candidates.add(
                     new ValueCandidate<>(
                             selection.getKey(),
-                            VerificationLevel.SINGLE_SOURCE,
+                            EvidenceIndependence.level(evidence),
                             EvidenceIndependence.satisfies(query, evidence),
                             evidence));
         }

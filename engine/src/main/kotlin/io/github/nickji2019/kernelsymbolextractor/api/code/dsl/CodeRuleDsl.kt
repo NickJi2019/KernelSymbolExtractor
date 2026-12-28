@@ -104,6 +104,21 @@ internal constructor(
      */
     operator fun minus(other: ScopedExpr): ScopedExpr = binary(other, CodePatterns::subtract)
 
+    /** Adds another width-compatible value. */
+    operator fun plus(other: ScopedExpr): ScopedExpr = binary(other, CodePatterns::add)
+
+    /** Adds an unknown byte displacement to an explicit pointer value. */
+    operator fun plus(offset: OffsetVariable): ScopedExpr {
+        token.check()
+        return ScopedExpr(token, CodePatterns.add(value, CodePatterns.offsetValue(offset)), roots)
+    }
+
+    /** Removes an unknown byte displacement, as in an enclosing-object conversion. */
+    operator fun minus(offset: OffsetVariable): ScopedExpr {
+        token.check()
+        return ScopedExpr(token, CodePatterns.subtract(value, CodePatterns.offsetValue(offset)), roots)
+    }
+
     /**
      * Combines this expression with another using bitwise OR.
      *
@@ -111,6 +126,9 @@ internal constructor(
      * @return expression for the bitwise OR
      */
     infix fun or(other: ScopedExpr): ScopedExpr = binary(other, CodePatterns::bitOr)
+
+    /** Intersects the bits of equal-width expressions. */
+    infix fun and(other: ScopedExpr): ScopedExpr = binary(other, CodePatterns::bitAnd)
 
     /**
      * Shifts this expression left by the requested bit count.
@@ -123,6 +141,9 @@ internal constructor(
         return ScopedExpr(token, CodePatterns.shiftLeft(value, amount), roots)
     }
 }
+
+/** Function-local comparison, sharing the lifetime of its operands. */
+class ScopedCondition internal constructor(internal val token: ScopeToken, internal val value: CodeCondition)
 
 /** Collects mutually exclusive return cases for one function rule. */
 @CodeRuleDslMarker
@@ -225,9 +246,162 @@ internal constructor(
 
 /** Builds the patterns and expressions that make up one function code rule. */
 @CodeRuleDslMarker
-class FunctionRulesBuilder internal constructor(private val scope: CodeScope) {
-    private val token = ScopeToken()
+class FunctionRulesBuilder internal constructor(
+    private val scope: CodeScope,
+    private val token: ScopeToken = ScopeToken(),
+    private val captureBody: Boolean = false,
+) {
+    private var captureCondition: CodeCondition? = null
     private var terminal: RulePattern? = null
+    private val separatedAccesses = mutableListOf<io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemoryAccess>()
+    private val separatedSpans = mutableListOf<io.github.nickji2019.kernelsymbolextractor.api.code.CodeMemorySpan>()
+    private val privateRegions = mutableListOf<io.github.nickji2019.kernelsymbolextractor.api.code.CodePrivateRegion>()
+    private val entryGuards = mutableListOf<Pair<CodeRoot, RulePattern.Guard>>()
+
+    /** Declares exact-width access patterns disjoint from this invocation's private intervals. */
+    fun separateAccess(address: ScopedExpr, byteSize: Int) {
+        token.check(address.token)
+        if (captureBody) invalid()
+        separatedAccesses += CodePatterns.memoryAccess(address.value, byteSize)
+    }
+
+    /** Declares a finite ordinary span disjoint from this function's private intervals. */
+    fun separateMemory(root: ScopedRoot, byteOffset: Long, byteSize: Int) {
+        token.check(root.token)
+        if (captureBody) invalid()
+        separatedSpans += CodePatterns.memorySpan(root.root, byteOffset, byteSize)
+    }
+
+    /** Declares invocation-owned memory as an explicit condition, never an inferred fact. */
+    fun privateMemory(entryRegister: Int, byteOffset: Long, byteSize: Int) {
+        token.check()
+        if (captureBody) invalid()
+        privateRegions += CodePatterns.privateRegion(entryRegister, byteOffset, byteSize)
+    }
+
+    /** Restricts this capture continuation to a condition on already observed values. */
+    fun underCondition(condition: ScopedCondition) {
+        token.check(condition.token)
+        if (!captureBody || captureCondition != null) invalid()
+        captureCondition = condition.value
+    }
+
+    /** Selects the first atomic event without consuming it or restarting the relation. */
+    fun onFirstAtomic(event: RulePattern.AtomicEvent, block: FunctionRulesBuilder.() -> Unit) {
+        val nested = FunctionRulesBuilder(scope, token)
+        nested.block()
+        register(CodePatterns.onFirstAtomic(event, nested.finish()))
+    }
+
+    /** Binds an actual event value and builds its continuation in the same function scope. */
+    fun captureValue(name: String, kind: RulePattern.UseKind, expected: ScopedExpr,
+        block: FunctionRulesBuilder.(ScopedExpr) -> Unit) {
+        token.check(expected.token)
+        val capture = CodePatterns.capture(name, expected.value.width())
+        val nested = FunctionRulesBuilder(scope, token, true)
+        nested.block(ScopedExpr(token, CodePatterns.capturedValue(capture), emptySet()))
+        val condition = nested.captureCondition ?: invalid()
+        register(CodePatterns.captureValue(scope, capture, kind, expected.value, condition, nested.finish()))
+    }
+
+    /** Captures the first atomic attempt's result; mismatched inputs end that prefix. */
+    fun captureAtomicResult(name: String, kind: RulePattern.AtomicKind, address: ScopedExpr,
+        vararg operands: ScopedExpr, block: FunctionRulesBuilder.(ScopedExpr) -> Unit) {
+        token.check(address.token)
+        operands.forEach { token.check(it.token) }
+        val access = CodePatterns.atomicAccess(scope, kind, address.value, *operands.map { it.value }.toTypedArray())
+        val width = if (kind == RulePattern.AtomicKind.EXCLUSIVE_STORE)
+            io.github.nickji2019.kernelsymbolextractor.api.ScalarWidth.U32 else access.operands()[0].width()
+        val capture = CodePatterns.capture(name, width)
+        val nested = FunctionRulesBuilder(scope, token, true)
+        nested.block(ScopedExpr(token, CodePatterns.capturedValue(capture), emptySet()))
+        register(CodePatterns.captureAtomicResult(capture, access, nested.captureCondition ?: invalid(), nested.finish()))
+    }
+
+    /** Restricts this function relation to an explicit entry-root condition. */
+    fun underGuard(root: ScopedRoot, guard: RulePattern.Guard) {
+        token.check(root.token)
+        entryGuards += root.root to guard
+    }
+
+    /** Matches several arguments of one call event. */
+    fun callArguments(callee: String, vararg inputs: Pair<Int, ScopedExpr>) {
+        val arguments = inputs.map { (index, expression) ->
+            token.check(expression.token)
+            if (expression.roots.isNotEmpty()) invalid()
+            CodePatterns.callInput(index, expression.value)
+        }
+        register(CodePatterns.callArguments(scope, callee, *arguments.toTypedArray()))
+    }
+
+    /** Explicit root value, usable with other roots in the same event. */
+    fun rootValue(root: ScopedRoot): ScopedExpr {
+        token.check(root.token)
+        return ScopedExpr(token, CodePatterns.rootValue(root.root), emptySet())
+    }
+
+    /** Address as a value, rather than a load from that address. */
+    fun addressOf(address: ScopedAddress): ScopedExpr {
+        token.check(address.root.token)
+        return ScopedExpr(token, CodePatterns.addressOf(address.root.root, address.offset), emptySet())
+    }
+
+    fun offsetValue(offset: OffsetVariable): ScopedExpr {
+        token.check()
+        return ScopedExpr(token, CodePatterns.offsetValue(offset), emptySet())
+    }
+
+    /** Explicit-root read using the natural root-plus-offset spelling. */
+    fun read32(address: ScopedAddress): ScopedExpr = read32(addressOf(address))
+
+    /** Explicit-root read using the natural root-plus-offset spelling. */
+    fun read64(address: ScopedAddress): ScopedExpr = read64(addressOf(address))
+
+    fun read32(address: ScopedExpr): ScopedExpr {
+        token.check(address.token)
+        return ScopedExpr(token, CodePatterns.read32(address.value), address.roots)
+    }
+
+    fun read64(address: ScopedExpr): ScopedExpr {
+        token.check(address.token)
+        return ScopedExpr(token, CodePatterns.read64(address.value), address.roots)
+    }
+
+    fun compare(operator: CodeCondition.Operator, left: ScopedExpr, right: ScopedExpr): ScopedCondition {
+        token.check(left.token)
+        token.check(right.token)
+        // Explicit expressions avoid ambiguous implicit-root comparisons.
+        if (left.roots.isNotEmpty() || right.roots.isNotEmpty()) invalid()
+        return ScopedCondition(token, CodePatterns.compare(operator, left.value, right.value))
+    }
+
+    fun select(condition: ScopedCondition, whenTrue: ScopedExpr, whenFalse: ScopedExpr): ScopedExpr {
+        token.check(condition.token)
+        token.check(whenTrue.token)
+        token.check(whenFalse.token)
+        if (whenTrue.roots.isNotEmpty() || whenFalse.roots.isNotEmpty()) invalid()
+        return ScopedExpr(token, CodePatterns.select(condition.value, whenTrue.value, whenFalse.value), emptySet())
+    }
+
+    /** Observes atomic inputs; does not assert successful modification or lock acquisition. */
+    fun atomicAccess(kind: RulePattern.AtomicKind, address: ScopedExpr, vararg operands: ScopedExpr) {
+        token.check(address.token)
+        if (address.roots.isNotEmpty()) invalid()
+        operands.forEach { token.check(it.token); if (it.roots.isNotEmpty()) invalid() }
+        register(CodePatterns.atomicAccess(scope, kind, address.value, *operands.map { it.value }.toTypedArray()))
+    }
+
+    fun store(address: ScopedExpr, value: ScopedExpr) {
+        token.check(address.token)
+        token.check(value.token)
+        if (address.roots.isNotEmpty() || value.roots.isNotEmpty()) invalid()
+        register(CodePatterns.store(scope, address.value, value.value))
+    }
+
+    fun compareAt(condition: ScopedCondition) {
+        token.check(condition.token)
+        register(CodePatterns.compareAt(scope, condition.value))
+    }
 
     /**
      * Returns the root representing the specified function argument.
@@ -365,6 +539,8 @@ class FunctionRulesBuilder internal constructor(private val scope: CodeScope) {
      */
     private fun root(value: ScopedExpr): CodeRoot {
         token.check(value.token)
+        if (value.roots.isEmpty() && (CodeExpression.roots(value.value).isNotEmpty() ||
+                CodeExpression.captures(value.value).isNotEmpty())) return CodePatterns.argument(0)
         if (value.roots.size != 1) invalid()
         return value.roots.single()
     }
@@ -439,7 +615,12 @@ class FunctionRulesBuilder internal constructor(private val scope: CodeScope) {
     /** Builds the conjunction of patterns registered by this function builder. */
     internal fun finish(): RulePattern {
         token.check()
-        return terminal ?: invalid()
+        var result = terminal ?: invalid()
+        for ((root, guard) in entryGuards.asReversed()) result = CodePatterns.guarded(root, guard, result)
+        if (privateRegions.isNotEmpty()) result = CodePatterns.withPrivateMemory(privateRegions, result)
+        if (separatedSpans.isNotEmpty()) result = CodePatterns.withMemorySeparation(separatedSpans, result)
+        if (separatedAccesses.isNotEmpty()) result = CodePatterns.withAccessSeparation(separatedAccesses, result)
+        return result
     }
 
     /** Closes the function builder and invalidates its scope token. */

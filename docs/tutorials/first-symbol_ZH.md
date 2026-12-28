@@ -7,7 +7,7 @@
 ## 运行随附示例
 
 使用 JDK 21，在仓库根目录运行以下命令。[Java 项目](../../samples/first-symbol/java)
-会从 Maven Central 解析 KSE 1.0.0，加载随附文件并打印 `0x1020`。
+会从 Maven Central 解析 KSE 1.1.0，加载随附文件并打印 `0x1020`。
 
 ```sh
 ./gradlew -q -p samples/first-symbol/java run
@@ -124,7 +124,7 @@ public class FirstSymbol {
 plugins { application }
 repositories { mavenCentral() }
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor:1.0.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor:1.1.0")
 }
 application { mainClass.set("FirstSymbol") }
 ```
@@ -142,7 +142,7 @@ NO_CANDIDATE (complete=true)
 如果文件无法读取，KSE 收到任何输入之前，`Files.readAllBytes` 就会抛出 `IOException`。
 [文件适配器](#不复制文件读取大文件) 会在 KSE 内打开文件，因此打开失败时会报告 `resource.open_failed`。
 
-使用当前源码时，可以保留同一个来源和查询，[改在后台提取并读取进度](../guides/async-extraction_ZH.md)。
+自 1.1.0 起，可以保留同一个来源和查询，[改在后台提取并读取进度](../guides/async-extraction_ZH.md)。
 
 ## 为什么需要适配器？
 

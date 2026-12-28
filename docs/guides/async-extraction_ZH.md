@@ -4,7 +4,7 @@
 
 [文档首页](../README_ZH.md) · [API 入口](../reference/api_ZH.md)
 
-本指南使用[尚未发布的接口](../release-notes/unreleased_ZH.md)。1.0.0 不包含这些接口。
+这些接口自 [1.1.0](../release-notes/1.1.0_ZH.md) 起可用。
 
 ## 将同步调用改为异步调用
 

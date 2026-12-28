@@ -7,6 +7,7 @@ import io.github.nickji2019.kernelsymbolextractor.internal.session.ExtractionExe
  * On a UI thread, use {@link #progress()} and {@link #cancel()} only.
  * The task releases its resources even if nobody waits for it. Dropping the handle does
  * not cancel work. Leaving a try-with-resources block calls {@link #close()} immediately.
+ * @since 1.1.0
  */
 public final class ExtractionTask implements AutoCloseable {
     private final ExtractionExecution execution;

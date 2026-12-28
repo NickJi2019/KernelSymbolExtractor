@@ -80,7 +80,7 @@ public final class CodeReportReader {
 }
 ```
 
-- **Query** — Check `result.usable()`. It requires a complete `VALUE` result whose candidate satisfies the verification policy. Conflicting candidates remain available for inspection.
+- **Query** — Check `result.usable()`. It requires a `VALUE` result whose candidate satisfies policy and whose evidence is usable. Since 1.1.0, qualified local Code support can be usable with incomplete coverage; see the [coverage contract](../reference/code-rules.md#evidence). Conflicting candidates remain available for inspection.
 - **Rule execution** — Check `attempts()` even when there are no candidates. An attempt can carry a reason without a `codeRule()` observation.
 - **Candidate** — Inspect `evidence()`. A candidate may have several sources. Each Code selection indexes only the `semanticProof().witnesses()` of its own observation.
 

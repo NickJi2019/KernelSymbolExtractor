@@ -20,5 +20,5 @@ android {
 }
 
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor-android:1.0.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor-android:1.1.0")
 }

@@ -155,7 +155,7 @@ Policy `independent-evidence-v1` first qualifies evidence, then uses the existin
 
 Within one family, `v,v,gap,gap` has agreement 1 and path coverage 2/4. `v,v,w,gap` has a real conflict and agreement 2/3, which fails the conflict gate. `v,v,v,w,gap` may select v while retaining w and the raw conflict.
 
-A missing symbol does not establish that inlining or optimization caused it. Each voting Code observation must itself be complete; partially evaluated Any relations and open proofs are not repaired by other votes. Incomplete non-Code reports without local closure evidence also abstain conservatively. The explanation retains groups, per-candidate/per-family statistics, coverage routes, excluded evidence and blockers.
+A missing symbol does not establish that inlining or optimization caused it. Since 1.1.0, a voting Code observation must have complete coverage or qualified local support. A partial Any result without such support is not repaired by other votes; see the [Code evidence contract](../reference/code-rules.md#evidence). Incomplete non-Code reports without local closure evidence also abstain conservatively. The explanation retains groups, per-candidate/per-family statistics, coverage routes, excluded evidence and blockers.
 
 ## Files, failures and limits
 
@@ -172,3 +172,13 @@ The output target is opened directly with `CREATE_NEW`: existing files, symbolic
 | 130 | Calling-thread cancellation; OS signal exit status remains JVM/OS-owned |
 
 When writable, hard failures use `terminal: "failed"` with named phase/reason/detail and no fabricated FactReport. The CLI does not fetch proc/sysfs/network inputs or publish Maven artifacts.
+
+## Code node extensions since 1.1.0
+
+The downloads above target 1.0.0. Capture, explicit-address, atomic and memory-domain nodes require CLI 1.1.0 or later; build that version from source when using these nodes. Consult [Code node tags and fields](../reference/code-rules.md#wire) when writing requests. Model construction constraints and serialized-field checks are separate validation layers.
+
+Run the local CLI using [your first rule](../tutorials/first-code-rule.md). For each request below, supply an image and symbol map containing the relevant functions.
+
+- [Addresses and events](../../samples/code-rules/requests/address-relations.json) — `bpf_get_current_comm`, `queue_me`, `show_state_filter`
+- [Capture and condition](../../samples/code-rules/requests/captured-value.json) — `get_task_cred`
+- [Atomic attempt](../../samples/code-rules/requests/atomic-event.json) — `lock_attempt`

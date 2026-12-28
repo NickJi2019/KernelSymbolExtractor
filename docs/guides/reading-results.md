@@ -14,7 +14,7 @@ retrieve its typed answer. Test `usable()` separately for each query.
 | Direct `extract`                      | `ModelConstructionException` during argument validation | Correct the request, for example an empty query list.                                                                             |
 | Direct `extract`                      | `KernelExtractionCancelledException`                    | Stop the operation. An already interrupted thread can take this path.                                                             |
 | Direct `extract`                      | `KernelExtractionException`                             | Inspect the phase and failure details. Cleanup failure takes priority and can carry an earlier failure as a suppressed exception. |
-| [Start async extraction](async-extraction.md) (unreleased) | `ModelConstructionException`, `KernelExtractionCancelledException` or `KernelExtractionException` | No task was returned. Check arguments, the submitting thread's interrupt status or startup failure details, respectively. |
+| [Start async extraction](async-extraction.md) (since 1.1.0) | `ModelConstructionException`, `KernelExtractionCancelledException` or `KernelExtractionException` | No task was returned. Check arguments, the submitting thread's interrupt status or startup failure details, respectively. |
 | `task.await()` | `InterruptedException` | This wait was interrupted. Wait again or explicitly cancel the task. |
 | `task.await()` | `KernelExtractionCancelledException` or `KernelExtractionException` | The task ended without a report. Distinguish cancellation from failure and inspect the phase and reason. |
 | `task.await()` returns a report | `SUCCEEDED` | Check `report.result(query).usable()` for each query. |
@@ -23,6 +23,22 @@ retrieve its typed answer. Test `usable()` separately for each query.
 
 An input read failure can appear in a report. Catching exceptions alone will
 miss these failures. Conversely, a direct call that throws has no report.
+
+## When can I take the value?
+
+Since 1.1.0, Code can stop with sufficient local support. Check `complete()` as an additional requirement if your application needs exhaustive coverage.
+
+| `state()` | `complete()` | `usable()` | Action |
+|---|---|---|---|
+| `VALUE` | true | true | Use the value |
+| `VALUE` | false | true | Use the local inference and retain its coverage flag |
+| `VALUE` | true | false | Check the candidate policy |
+| `VALUE` | false | false | Inspect evidence, dependencies and gaps |
+| `CONFLICT` | — | false | Inspect competing values and supporting facts |
+| `NO_CANDIDATE` | false | false | Inspect incomplete attempts before inferring absence |
+| `NO_CANDIDATE` | true | false | Inspect misses without substituting zero |
+
+`candidate.policySatisfied()` checks the evidence threshold alone. `result.usable()` decides whether the raw answer can be used. `report.output(query).outputUsable()` follows that decision by default. `report.output(query, true)` separately evaluates [automatic selection](cli.md) and can offer an output while retaining the conflict.
 
 ## Why did I get NO_CANDIDATE?
 
@@ -84,7 +100,7 @@ before combining them. KSE does not check that relationship.
 
 | Observation                      | How to interpret it                                                                                                       |
 |----------------------------------|---------------------------------------------------------------------------------------------------------------------------|
-| `usable()`                       | One complete answer satisfies the query's verification policy.                                                            |
+| `usable()`                       | One answer meets policy and evidence requirements; [qualified local Code support](../reference/code-rules.md#evidence) may have incomplete coverage since 1.1.0.                                                            |
 | `VALUE` with `usable() == false` | Inspect completeness and the candidate's policy result.                                                                   |
 | `CONFLICT`                       | Check supporting facts too. A dependency can conflict even with zero or one direct candidate. Order does not rank values. |
 | `NO_CANDIDATE`                   | Check [attempt reasons](#why-did-i-get-no_candidate) and completeness. Do not substitute zero.                                                 |

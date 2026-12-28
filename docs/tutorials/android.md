@@ -10,7 +10,7 @@ device kernel access or storage permission.
 
 ## Android compatibility
 
-The sample uses KSE 1.0.0, Java 17, `compileSdk = 37` and `minSdk = 31`. The Android AAR brings in the matching engine.
+The sample uses KSE 1.1.0, Java 17, `compileSdk = 37` and `minSdk = 31`. The Android AAR brings in the matching engine.
 JVM and Android share the Java SLEIGH backend. ARM64 describes the input instructions, so the device or emulator can use a different CPU architecture.
 
 ## Run the bundled app
@@ -70,8 +70,8 @@ random-access source instead of this in-memory adapter.
 
 ## Show progress in the UI
 
-This section uses the [unreleased async API](../guides/async-extraction.md).
-The 1.0.0 app above still uses blocking extraction.
+This section uses the [async API available since 1.1.0](../guides/async-extraction.md).
+The app above uses blocking extraction.
 
 Add [LookupUi.java](../../samples/first-symbol/async/android/example/LookupUi.java) to your app's
 `example` package. Import `example.LookupUi` and declare `private LookupUi lookup;` in your activity.
