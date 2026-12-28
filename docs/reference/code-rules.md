@@ -105,6 +105,8 @@ For example, a candidate backed by both Code and BTF evidence cannot use this ex
 
 Local LOAD_RESULT search uses width/data-dependency leads, then interprets actual roots, conditions, memory and calls; static shape alone is not evidence. Sufficient support can end further paths while other declared sources retain their attempts. `LocalSupport` records a satisfied local relation without claiming exhaustive coverage. Unsearched paths do not prove absence; negative predicates require a nonempty closed domain, and explicit Returns retain all-return requirements.
 
+Visiting a target address does not exhaust other states reaching that address. The query's support policy determines when local evidence is sufficient; a one-source policy does not request exhaustive collection of every possible conflicting path. Encountered failures remain failures, but a local query does not execute an unrelated suffix merely to discover whether it would fail.
+
 `CodeWitnessSelection` selects a nonempty same-value subset within its observation; the observation retains all witnesses. Physically overlapping evidence is grouped conservatively, and labels or rule counts do not add votes. Boolean witnesses carry predicateValue; missing or unknown evidence cannot imply false.
 
 Inspect all obligations rather than just the first reason, including `code.path_unproven`, `code.call_target_unproven`, `code.trap_resume_unproven` and `code.search_not_exhausted`. `EvaluationStop` retains stop reasons. Backend/contract failures clear affected relation candidates and report FAILED. `StateInvariant` records invariant state for an event domain, not loop termination.

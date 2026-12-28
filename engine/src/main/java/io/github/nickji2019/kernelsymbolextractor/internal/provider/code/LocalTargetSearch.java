@@ -115,7 +115,5 @@ final class LocalTargetSearch {
         distances(remaining, remainingDistance);
     }
 
-    boolean exhausted() { return remaining.isEmpty(); }
-
     boolean hasTarget(long pc) { return distance.containsKey(pc); }
 }

@@ -25,6 +25,9 @@ class SleighRulesIntegrationTest {
     private static final int RET = 0xd65f03c0, NOP = 0xd503201f;
     private static final FactQuery.MemberOffset PRIO =
             FactQuery.memberOffset("task_struct", "prio", ProviderKind.ARM64_DISASSEMBLY);
+    private static final FactQuery.MemberOffset PRIO_TWO_SITES = new FactQuery.MemberOffset(
+            PRIO.scope(), "task_struct", List.of("prio"),
+            new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.CODE_ANALYSIS, 2), PRIO.providers());
     private static final FactQuery.MemberOffset PID =
             FactQuery.memberOffset("task_struct", "pid", ProviderKind.ARM64_DISASSEMBLY);
     private static final FactQuery.MemberOffset TGID =
@@ -408,7 +411,7 @@ class SleighRulesIntegrationTest {
     void perCpuBaseIsNotTheTaskArgument() {
         var result = extract(image(512, 0xd538d081, 0xb9403028, RET),
                 SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(result.complete());
+        localReadCoverage(result);
         assertTrue(result.candidates().isEmpty());
     }
 
@@ -423,7 +426,7 @@ class SleighRulesIntegrationTest {
         put(bytes, 0x180, 0xd518d081, RET); // Writes caller-supplied constant 1 into TPIDR_EL1.
         String symbols = SYMBOLS + "ffff000000000180 T set_context\n";
         var result = extract(bytes, symbols, rules, PRIO).result(PRIO);
-        assertTrue(result.complete());
+        localReadCoverage(result);
         assertTrue(result.candidates().isEmpty());
         put(bytes, 0x180, 0xd518d082, RET); // Writes a different, unconstrained input.
         value(extract(bytes, symbols, rules, PRIO).result(PRIO), 48);
@@ -746,9 +749,7 @@ class SleighRulesIntegrationTest {
                         for (boolean truth : new boolean[]{false, true}) {
                             words[14] = (wide ? 0xb4000048 : 0x34000048) | (truth ? 0x01000000 : 0);
                             var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-                            assertTrue(result.complete(), "wide=" + wide + " bit=" + bitSource
-                                    + " operand=" + operand + " truth=" + truth + " proof="
-                                    + observation(result).semanticProof());
+                            localReadCoverage(result);
                             if (nonzero == truth) value(result, 48);
                             else assertTrue(result.candidates().isEmpty());
                         }
@@ -775,7 +776,7 @@ class SleighRulesIntegrationTest {
                         for (boolean truth : new boolean[]{false, true}) {
                             words[20] = (wide ? 0xb4000048 : 0x34000048) | (truth ? 0x01000000 : 0);
                             var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-                            assertTrue(result.complete(), observation(result).semanticProof().toString());
+                            localReadCoverage(result);
                             if ((wide ? selected != 0 : (int) selected != 0) == truth) value(result, 48);
                             else assertTrue(result.candidates().isEmpty());
                         }
@@ -825,7 +826,7 @@ class SleighRulesIntegrationTest {
                     0x927ef428, fresh ? 0xf94000e2 : 0xaa0103e2, 0xeb02011f,
                     0x54000040, RET, 0xb9403008, RET),
                     SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-            assertTrue(result.complete(), observation(result).semanticProof().toString());
+            localReadCoverage(result);
             if (fresh) value(result, 48); else assertTrue(result.candidates().isEmpty());
         }
         for (int[] words : List.of(
@@ -1291,8 +1292,7 @@ class SleighRulesIntegrationTest {
                         default -> Long.compareUnsigned(actual, bound) < 0;
                     };
                     var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-                    assertTrue(result.complete(), "wide=" + wide + " input=" + input + " mask=" + c[0]
-                            + " bound=" + c[1] + " kind=" + kind + " proof=" + observation(result).semanticProof());
+                    localReadCoverage(result);
                     if (expected) value(result, 48); else assertTrue(result.candidates().isEmpty());
                 }
     }
@@ -1509,7 +1509,7 @@ class SleighRulesIntegrationTest {
                                 var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
                                 String context = "input=" + input + " factor=" + factor + " other=" + other
                                         + " kind=" + kind + " constant=" + constantRight + " truth=" + expectedBranch;
-                                assertTrue(result.complete(), context + " " + observation(result).semanticProof());
+                                localReadCoverage(result);
                                 if (comparison == expectedBranch) value(result, 48);
                                 else assertTrue(result.candidates().isEmpty(), context);
                             }
@@ -1594,7 +1594,7 @@ class SleighRulesIntegrationTest {
                                 default -> x >= y;
                             };
                             var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-                            assertTrue(result.complete(), "mask=" + mask + " shift=" + shifted + " x=" + x + " y=" + y + " branch=" + branch);
+                            localReadCoverage(result);
                             if (!taken) value(result, 48);
                             else assertTrue(result.candidates().isEmpty());
                         }
@@ -1687,7 +1687,7 @@ class SleighRulesIntegrationTest {
         };
         for (int[] program : programs) {
             var result = extract(image(512, program), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-            assertTrue(result.complete(), Arrays.toString(program));
+            localReadCoverage(result);
             assertTrue(result.candidates().isEmpty(), Arrays.toString(program));
         }
     }
@@ -1978,8 +1978,9 @@ class SleighRulesIntegrationTest {
                 0xf100045f, 0x54000060, 0xf100085f, 0x54000101,
                 0xd2800002, 0xeb0500bf, 0xb5000061, 0xb9402008,
                 RET, 0xb9403008, RET, RET};
-        var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(result.complete());
+        // Require independent support so the first local match cannot end this search.
+        var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO_TWO_SITES).result(PRIO_TWO_SITES);
+        localReadCoverage(result);
         assertEquals(FactState.CONFLICT, result.state());
         assertEquals(Set.of(32L, 48L), result.candidates().stream()
                 .map(candidate -> candidate.value().value().toBits())
@@ -2628,8 +2629,10 @@ class SleighRulesIntegrationTest {
             var result = extract(bytes, SYMBOLS, longRules, PRIO).result(PRIO);
             assertFalse(result.complete());
             assertFalse(result.candidates().isEmpty());
-            assertEquals("code.trap_resume_unproven",
-                    observation(result).semanticProof().orElseThrow().reason().value());
+            localReadCoverage(result);
+            value(result, displacement);
+            assertTrue(observation(result).instructions().stream()
+                    .noneMatch(word -> word.textRelativePc().toBits() == 0x110));
         }
     }
 
@@ -2841,10 +2844,12 @@ class SleighRulesIntegrationTest {
                                 CodeRules.codePredicate(READ.key(), read("second")),
                                 CodeRules.codePredicate(READ.key(), read("missing"))));
         var report = extract(bytes, symbols, rules, READ);
-        assertFalse(report.result(READ).usable());
+        assertTrue(report.result(READ).usable());
+        assertFalse(report.result(READ).complete());
+        assertTrue(report.output(READ).outputUsable());
         var selected = report.output(READ, true);
         assertTrue(selected.outputUsable(), selected.selection().toString());
-        assertEquals(OutputSelection.Reason.CONSISTENT_WITH_GAPS, selected.selection().reason());
+        assertEquals(OutputSelection.Reason.ORIGINAL_USABLE, selected.selection().reason());
         assertTrue(selected.selectedCandidate().orElseThrow().value().value());
         assertEquals(2, selected.selection().valueRoutes());
         assertEquals(3, selected.selection().attemptedRoutes());
@@ -2854,9 +2859,22 @@ class SleighRulesIntegrationTest {
         assertFalse(report.output(READ, true).outputUsable());
         put(bytes, 0x180, 0xc8027c23, RET);
         report = extract(bytes, symbols, rules, READ);
+        assertTrue(report.result(READ).usable());
+        assertFalse(report.result(READ).complete());
+        assertTrue(report.output(READ).outputUsable());
+        assertEquals(OutputSelection.Reason.ORIGINAL_USABLE, report.output(READ, true).selection().reason());
+        assertTrue(report.result(READ).candidates().get(0).value().value());
+        assertTrue(report.result(READ).attempts().stream()
+                .filter(FactAttempt.FromSource.class::isInstance)
+                .map(FactAttempt.FromSource.class::cast).flatMap(a -> a.codeRule().stream())
+                .anyMatch(o -> o.terminal() == CodeRuleObservation.Terminal.INCOMPLETE));
+        // An actually encountered failure is not an unexplored or unsupported route.
+        FaultInjectingSleighFactory.failAtPc = 0x180;
+        report = extract(bytes, symbols, rules, READ);
+        assertEquals(FactState.FAILED, report.result(READ).state());
+        assertFalse(report.output(READ).outputUsable());
         assertFalse(report.output(READ, true).outputUsable());
-        assertEquals(
-                OutputSelection.Reason.BLOCKED, report.output(READ, true).selection().reason());
+        assertEquals(OutputSelection.Reason.BLOCKED, report.output(READ, true).selection().reason());
     }
 
     /**
@@ -2943,16 +2961,20 @@ class SleighRulesIntegrationTest {
     }
 
     @Test
-    void laterOverwriteProofCanForgetOldValuesButNotALiveRecurrence() {
+    void laterOverwriteInvariantClosesButLiveRecurrenceRemainsCancellable() {
         // Both arms reach complete overwrites of X8/X9 before the loop backedge.
         // Those overwrites are only discovered after the first entry key is stored.
         flag(predicate(0xf9400069, 0xb5000069, 0xaa0903e8, 0x14000002,
                 0xd2800028, 0xaa1f03e8, 0xaa1f03e9, 0x17fffff9), false);
-        // On one arm X8 now survives and grows; it cannot be projected out of old keys.
-        var recurrence = predicate(0xf9400069, 0xb5000069, NOP, 0x14000002,
-                0xd2800028, 0x91000508, 0xaa1f03e9, 0x17fffff9);
-        assertFalse(recurrence.complete());
-        assertTrue(recurrence.candidates().isEmpty());
+        // On one arm X8 survives and grows. With production quotas disabled, failure to
+        // find an invariant does not promise a finite UNKNOWN result. Interrupt at the
+        // backedge after the recurrence has been evaluated, rather than adding a work cap.
+        FaultInjectingSleighFactory.interruptAtPc = 0x11c;
+        assertThrows(KernelExtractionCancelledException.class, () ->
+                predicate(0xf9400069, 0xb5000069, NOP, 0x14000002,
+                        0xd2800028, 0x91000508, 0xaa1f03e9, 0x17fffff9));
+        assertTrue(Thread.currentThread().isInterrupted());
+        assertEquals(0, FaultInjectingSleighFactory.liveOwners());
     }
 
     @Test
@@ -3112,13 +3134,19 @@ class SleighRulesIntegrationTest {
         assertNotEquals(READ, other);
     }
 
-    /** Checks predicate failure removes an earlier event witness from the result. */
+    /** A required decoder failure is fatal; an unvisited suffix is outside the local relation. */
     @Test
-    void predicateFailureClearsEarlierEventWitness() {
+    void predicateFailureOnRequiredPathFailsButUnvisitedSuffixDoesNot() {
+        FaultInjectingSleighFactory.failAtPc = 0x100;
+        var failed = predicate(0xd5384108, RET);
+        assertEquals(FactState.FAILED, failed.state());
+        assertTrue(failed.candidates().isEmpty());
         FaultInjectingSleighFactory.failAtPc = 0x104;
-        var result = predicate(0xd5384108, RET);
-        assertEquals(FactState.FAILED, result.state());
-        assertTrue(result.candidates().isEmpty());
+        var local = predicate(0xd5384108, RET);
+        flag(local, true);
+        assertFalse(local.complete());
+        assertTrue(observation(local).instructions().stream()
+                .noneMatch(word -> word.textRelativePc().toBits() == 0x104));
     }
 
     /**
@@ -3243,6 +3271,7 @@ class SleighRulesIntegrationTest {
     @BeforeEach
     void reset() {
         FaultInjectingSleighFactory.failAtPc = Long.MIN_VALUE;
+        FaultInjectingSleighFactory.interruptAtPc = Long.MIN_VALUE;
         FaultInjectingSleighFactory.fault = FaultInjectingSleighFactory.Fault.NONE;
         FaultInjectingSleighFactory.opens.set(0);
         FaultInjectingSleighFactory.closes.set(0);
@@ -3253,6 +3282,7 @@ class SleighRulesIntegrationTest {
     @AfterEach
     void owners() {
         FaultInjectingSleighFactory.failAtPc = Long.MIN_VALUE;
+        FaultInjectingSleighFactory.interruptAtPc = Long.MIN_VALUE;
         Thread.interrupted();
         FaultInjectingSleighFactory.fault = FaultInjectingSleighFactory.Fault.NONE;
         assertEquals(opens.get(), closes.get());
@@ -3336,10 +3366,30 @@ class SleighRulesIntegrationTest {
                 .orElseThrow();
     }
 
+    /** A local read does not inspect suffixes after its last relevant target. */
+    private static void localReadCoverage(FactResult<?> result) {
+        assertFalse(result.complete());
+        var proof = observation(result).semanticProof().orElseThrow();
+        assertFalse(proof.coverageClosed());
+        assertTrue(proof.obligations().stream().anyMatch(o ->
+                o.reason().value().equals("code.search_not_exhausted")
+                        || o.reason().value().equals("code.evidence_sufficient")), proof.toString());
+        if (result.candidates().isEmpty()) {
+            assertFalse(result.usable());
+            assertEquals(CodeSemanticProof.Status.UNKNOWN, proof.status());
+        }
+    }
+
     /** Asserts that the offset result equals the expected value. */
     private static void value(FactResult<FactValue.OffsetValue> result, long offset) {
         assertTrue(result.usable(), result.toString());
-        assertTrue(result.complete());
+        if (!result.complete()) {
+            var proof = observation(result).semanticProof().orElseThrow();
+            assertFalse(proof.coverageClosed());
+            assertTrue(proof.obligations().stream().anyMatch(o -> o.kind().equals("LocalSupport")
+                    && o.domainClosed() && o.status() == CodeSemanticProof.Status.SATISFIED));
+        }
+        assertEquals(1, result.candidates().size());
         assertEquals(offset, result.candidates().get(0).value().value().toBits());
         var obs = observation(result);
         assertEquals(
@@ -3635,7 +3685,7 @@ class SleighRulesIntegrationTest {
             // The helper actually overwrites the register with arg2: never restore its old value.
             put(bytes, 0x200, 0xaa0203e0 | register, RET);
             var changed = extract(bytes, symbols, rules, PRIO).result(PRIO);
-            assertTrue(changed.complete());
+            localReadCoverage(changed);
             assertTrue(changed.candidates().isEmpty());
         }
     }
@@ -4221,9 +4271,13 @@ class SleighRulesIntegrationTest {
 
     @Test
     void terminalSuffixKeepsRuleVisibleReadsAndExcludedCallInputs() {
+        // Both states reach the same physical read; one visit cannot satisfy two-site policy.
         var result = extract(image(512, 0xb4000061, 0x9100c00a, 0x14000002,
-                0x9100d00a, 0xb9400148, RET), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
+                0x9100d00a, 0xb9400148, RET), SYMBOLS, firstMemberRead(), PRIO_TWO_SITES).result(PRIO_TWO_SITES);
         assertTrue(result.complete());
+        assertTrue(observation(result).semanticProof().orElseThrow().returnSites().isEmpty());
+        assertEquals(FactState.CONFLICT, result.state());
+        assertFalse(result.usable());
         assertEquals(Set.of(48L, 52L), result.candidates().stream()
                 .map(c -> c.value().value().toBits()).collect(java.util.stream.Collectors.toSet()));
 

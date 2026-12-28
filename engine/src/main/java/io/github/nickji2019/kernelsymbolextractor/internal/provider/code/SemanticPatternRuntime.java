@@ -2858,11 +2858,6 @@ final class SemanticPatternRuntime {
                 closed = false;
                 clearPending();
             }
-            if (localTargets != null && localTargets.exhausted() && !pending.isEmpty()) {
-                unknown("code.search_not_exhausted");
-                closed = false;
-                clearPending();
-            }
             if (pending.isEmpty()) result = finishRelation();
         }
 

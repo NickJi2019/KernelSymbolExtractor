@@ -28,6 +28,7 @@ public final class FaultInjectingSleighFactory implements Aarch64Decoder.Factory
 
     static Fault fault = Fault.NONE;
     static long failAtPc = Long.MIN_VALUE;
+    static long interruptAtPc = Long.MIN_VALUE;
     static final InternalError HANDOFF_ERROR = new InternalError("test decorator owner handoff");
 
     /** Returns the number of decoder owners currently retained by the fault-injecting fixture. */
@@ -92,7 +93,7 @@ public final class FaultInjectingSleighFactory implements Aarch64Decoder.Factory
                 return new LiftResult.Failed(poisoned);
             }
             var result = delegate.liftWindow(words, pc);
-            if (fault == Fault.INTERRUPT) Thread.currentThread().interrupt();
+            if (fault == Fault.INTERRUPT || pc == interruptAtPc) Thread.currentThread().interrupt();
             return result;
         }
 

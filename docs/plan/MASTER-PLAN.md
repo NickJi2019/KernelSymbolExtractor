@@ -2,6 +2,32 @@
 
 ## 功能 PR 合并与 1.1.0 文档收口
 
+### MERGE-1.1.0-SLEIGH 修复批次
+
+用户批准逐项区分过时测试与实现缺陷，修复后只复验受影响测试，通过后合并并继续优化。取代上一轮暂停调查入口，保留局部证据合同、无生产额度、显式未知／失败和返回关系的原要求。按 M 级既有合同缺陷修复；生产范围限 `LocalTargetSearch`、`SemanticPatternRuntime`，测试限 SLEIGH 规则场景及其公共断言，不修改公共模型、资源 owner 或引入新调度层。
+
+设计：静态目标地址只用于调度，不能用一次地址访问抹去尚未解释的汇合状态；只有语义充分性或实际工作耗尽可结束。局部非命中保留 UNKNOWN／不完整，不升级成全域不存在；值断言保留唯一值、可用策略、完整证据及物理映射，非完整结果还必须具备已闭合 LocalSupport。事件后的未访问故障不强制继续取证，事件前／相关路径上已遇到的故障仍使结果 FAILED。不加步数额度，不把未知写成不存在，不改变可具体执行的有限计数循环。具体实现与验证结果在完成后补记。
+
+定位修正：初步考虑把持续递推识别为 UNKNOWN，随后核对既有“无额度不保证有限时间完成”合同及 `SemanticCodeSession.DEBUG_LIMITS`，不新增任意回边停止语义。旧测试把增长状态在有限时间返回 UNKNOWN 当成必然，实际依赖已取消的生产工作额度。保留可闭合覆盖循环的 false 断言，增长场景改为在真实回边注入调用者中断，严格断言取消异常、保留中断和 owner 全部关闭；不声称解决任意循环的自动收敛。
+
+门禁沿革：第一轮 16 项中 13 通过、3 失败，根因为默认一来源足够时测试仍要求穷尽冲突及旧输出原因；将冲突场景显式请求两处独立支持。第二轮仅重跑 3 项并加入取消场景，2 通过、2 失败后按第 2 节停批回查：实际局部前沿耗尽可合法 `complete=true`，而另一路 UNKNOWN 不应否决合格局部正证据。保留精确两偏移和冲突断言；补上真实遇到的 decoder 失败必须阻断输出的反例，不把这两种状态混为一谈。
+
+参考对照：沿用 [angr 的状态分组／停止分类](https://docs.angr.io/en/latest/core-concepts/pathgroups.html) 区分 active、完成与失败；搜索优先级不等于语义闭合。其 [state options](https://docs.angr.io/en/latest/appendix/options.html) 将保守近似、unsupported resilience 与精确 symbolic 分开。本库复用现有 Visit／LocalSupport／UNKNOWN，无需引入 Python runtime 或第二个状态框架，不采用路径次数上限、fake return 或无约束成功替代。测试必须同时验证保留候选和拒绝伪否定，确保局部停止的差异写进证据。
+
+逐项结论（下列均为 `SleighRulesIntegrationTest` 方法）：
+
+| 原失败场景 | 分类与保留的判据 |
+|---|---|
+| `booleanMasksKeepBothOperandsAndBranchPolarities`、`selectedValuesKeepTheirGuardAndUnselectedArmSeparate`、`constantXorConditionsAgreeWithConcreteModularValues`、`isolatedBitSlicesCompareWithScalarsAtSignedAndUnsignedBoundaries`、`widenedConstantProductsKeepUnsignedOrderAndExactRounding` | 过时覆盖断言；原边界值／双极性组合、独立具体运算 oracle、精确偏移和非命中候选为空全部保留，局部未穷尽须给明确原因。 |
+| `admittedCalleeSystemRegisterWritesRemainAfterReturn`、`interpretedCalleeRetainsActualVolatileAndPlatformRegisters`、`perCpuBaseIsNotTheTaskArgument` | 过时覆盖断言；实际写值及错误根对象仍不得生成候选，正确输入的值及物理证据仍精确核对。 |
+| `symbolicCapturedReadAndContiguousSliceOrdersHaveWitnessesButDisjointMaskRemainsUnknown`、`constantComparisonDomainsExcludeImpossibleUnsignedAndSignedEdges`、`alignedMasksRetainFreshReadsAndUseAcyclicWitnesses` | 过时覆盖断言／value helper 误要求全域覆盖；保留新鲜读取、边界、不可满足路径和稀疏掩码未知的断言，不完整成功额外核验闭合 LocalSupport。 |
+| `pointerCheckClosesBeforeTrapButDereferenceKeepsRecoveryUnknown` | 过时后缀原因断言；保留精确位移和局部证据，额外断言 trap PC 未进入取证 trace。 |
+| `predicateFailureClearsEarlierEventWitness`（改名为 `predicateFailureOnRequiredPathFailsButUnvisitedSuffixDoesNot`） | 原故障注入在局部成功后的 RET；增加必经事件故障必须 FAILED／候选为空的反例，后缀故障仅在实际访问时有意义。 |
+| `outputSelectionDistinguishesMissingPredicateScopesFromFalseAndOpenCode` | 过时选值合同；合格局部结果对应 ORIGINAL_USABLE，缺失／UNKNOWN 路由仍完整保留；相反值仍 CONFLICT，真实 decoder 失败阻断默认及显式选值。 |
+| `terminalSuffixKeepsRuleVisibleReadsAndExcludedCallInputs`、`constraintsThroughDeadValuesPreserveBothFeasibleOffsetsAtAJoin` | 显式请求两处独立支持，保留全部两个偏移及 CONFLICT；默认一来源足够不要求穷尽。前者同时覆盖实现缺陷：一次地址访问不得清除另一汇合状态。生产仅删除静态目标耗尽时清空 pending 的七行，不引入整函数验证。 |
+
+关闭结果：原 16 项和增长循环取消场景共 17 项，加上 `inferenceLocalSupportDoesNotRequireReturnCoverage`、`inferenceIndependentSitesSatisfyPolicyAndRepeatedSiteDoesNot`，共 19 个不同场景最终通过，0 未关闭失败／错误／跳过。分批为 13/16、2/4、4/4 通过；只重跑失败及新增／受影响场景，已通过且代码不再受影响的 13 项未重复。使用 JDK 21 Gradle、Temurin 17.0.21.1+2 和 `:engine:sleighTest --tests '*SleighRulesIntegrationTest.<对应方法>'`；末轮 exit 0，diff 检查通过。旧完整 suite 的中断记录仍为未完成，不声称全量 suite、真实镜像或 Android 已验证。功能阻断按局部合同关闭，可合并 #9；任意持续递推自动收敛未被承诺或实现。
+
 用户要求先合并 PR #9 与 #10，重点检查注释和文档，再继续优化；两项功能归入 Maven 1.1.0，调用者文档按正式版本表述。本批在独立集成工作树合并，保留原 main 与所有性能工作树；授权必要的本地提交、PR 分支更新及远端合并，取代以下历史批次的禁止合并条款，不执行 Maven 上传或 tag。
 
 按 M 级集成整理，沿用现有文档职责和已批准的两项功能合同；解决双语概念说明及版本说明冲突，统一版本、样例依赖与新增类型的 `@since 1.1.0`。不改变运行语义、公共签名或资源 owner，不重新设计管线。两项功能各自的设计与验证记录保留在下方。只运行组合后受影响的测试、Javadoc 和链接检查；实际 Maven 发布、GitHub release 和设备状态不由文档措辞推导。
