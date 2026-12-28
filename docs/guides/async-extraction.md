@@ -9,7 +9,7 @@ These APIs are available since [1.1.0](../release-notes/1.1.0.md).
 ## Switch from a blocking call
 
 Keep the query from the [first lookup](../tutorials/first-symbol.md). Here `source` is the
-`KernelSource` created by calling `KernelSource.systemMap(map)` on the input snapshot.
+`KernelSource` created with the file path or buffer; keep that input stable until the task ends.
 Replace `var report = KernelExtractors.extract(source, query);` with this line.
 
 ```java
@@ -129,11 +129,9 @@ and coordinate access yourself when sharing inputs across tasks.
 
 ## When to release inputs
 
-The task automatically releases its channels and scratch files. Keep input bytes, files and
-caller-owned mappings valid and unchanged until **the whole task ends after cleanup**.
-Other steps may still use a source marked `FINISHED`. Submission copies references, not bytes;
-opening a file does not freeze its contents. Take a private snapshot first when needed.
-`cancel()` only requests cancellation; wait for the terminal state before reusing input storage.
+Follow the [input lifetime table](../reference/inputs.md#when-can-i-change-or-release-inputs): wait until the whole task
+finishes cleanup and becomes terminal before changing or releasing input. A source marked `FINISHED` may still be used
+by another step. `cancel()` requests cancellation; it is not a release signal.
 
 If you need to stop early and wait for cleanup, call `task.close()` in the background.
 It requests cancellation if still active and waits for cleanup. Returning from `try (task)`

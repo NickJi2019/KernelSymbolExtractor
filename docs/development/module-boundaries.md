@@ -62,7 +62,7 @@ show where to close them.
 | Format interpretation                    | Relevant provider in `:engine` | Consume prepared views and return evidence.            |
 | Android entry point or packaging         | `:android`                     | Depend on `:engine`; keep Android types in the facade. |
 
-## Code integration (1.0.0, unreleased)
+## Code integration (1.1.0)
 
 `api.code` defines immutable rules, targets, semantic proofs and witness selections.
 `api.code.dsl` builds the same rule tree from Kotlin. `api.fact` matches targets in the query's
@@ -117,3 +117,5 @@ Within 1.x, preserve source/binary compatibility and existing semantics. Record 
 Runtime search budgets, backend details and caches are implementation details. Budget exhaustion must remain a named incomplete outcome, never a false success. Reports are in-process objects, not a persistence protocol: proof lists need not be byte-identical across versions, but their documented meaning and completeness remain stable. Callers own serialization and source consistency.
 
 The [1.0.0 notes](../release-notes/1.0.0.md) describe the migration from 0.1.0. Binary compatibility across historical 0.x versions was not guaranteed.
+
+The 1.1.0 JDK input migration breaks the previous input API; see the [1.1.0 migration table](../release-notes/1.1.0.md#compatibility-and-migration).

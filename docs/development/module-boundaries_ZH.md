@@ -56,7 +56,7 @@ flowchart TD
 | 格式解释 | `:engine` 中的相关提供者 | 读取已准备的视图并返回证据。 |
 | Android 入口或打包 | `:android` | 依赖于 `:engine`。Android 类型保留在封装层。 |
 
-## Code 接线（1.0.0，未发布）
+## Code 接线（1.1.0）
 
 `api.code` 定义不可变规则、目标、语义证明与见证选择。`api.code.dsl` 将 Kotlin 写法转换为同一棵规则树。
 `api.fact` 负责按查询作用域匹配目标，并通过 `CodeRuleObservation` 将规则与支撑事实关联。
@@ -98,3 +98,5 @@ SLEIGH 正式适配器位于 `internal.decoder.sleigh`。`engine/src/sleigh/java
 运行时搜索预算、后端细节和缓存是实现细节。预算耗尽必须保持具名不完整结果，不能伪成功。report 是进程内对象，不是持久化协议；不保证不同版本 proof 列表逐字节相同，但文档约定的语义和完整性保持稳定。序列化和来源一致性由调用者负责。
 
 从 0.1.0 升级的变化见 [1.0.0 说明](../release-notes/1.0.0_ZH.md)。历史 0.x 版本之间不保证二进制兼容性。
+
+1.1.0 的 JDK 输入迁移不兼容旧输入 API，逐项替换方式见 [1.1.0 迁移说明](../release-notes/1.1.0_ZH.md#兼容与迁移)。

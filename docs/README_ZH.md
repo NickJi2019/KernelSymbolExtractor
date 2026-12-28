@@ -10,11 +10,12 @@
 
 **Java 与 Kotlin**
 
-1. [添加 JVM 或 Android 依赖](../README_ZH.md#安装)。
-2. [用 Java 查询一个符号](tutorials/first-symbol_ZH.md)，或[在 Android 中显示相同的结果](tutorials/android_ZH.md)。
-3. [运行六种提取能力的示例](tutorials/extraction_ZH.md)。
-4. [读懂候选值、失败原因和冲突](guides/reading-results_ZH.md)。
-5. [用合成镜像运行第一条 Code 规则](tutorials/first-code-rule_ZH.md)。
+1. [安装 JVM 或 Android 依赖](guides/installation_ZH.md)。
+2. [直接调用一次符号查询](tutorials/first-symbol_ZH.md)，或[在 Android 中显示结果](tutorials/android_ZH.md)。
+3. [判断结果是否可用，再读取候选值](guides/reading-results_ZH.md)。
+4. [按调用方式确认何时可以释放输入](reference/inputs_ZH.md#何时可以修改或释放输入)。
+
+完成首次接入后，再查看[六种能力示例](tutorials/extraction_ZH.md)或[第一条 Code 规则](tutorials/first-code-rule_ZH.md)。
 
 自 1.1.0 起，还可以[在后台提取并显示进度](guides/async-extraction_ZH.md)。
 版本变化见 [1.1.0 说明](release-notes/1.1.0_ZH.md)。

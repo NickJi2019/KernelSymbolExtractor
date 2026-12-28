@@ -10,6 +10,8 @@
 
 默认使用 Maven Central，无需登录。要通过 GitHub 下载，请参阅 [GitHub Packages](#github-packages)。
 
+安装后按[首次调用](../tutorials/first-symbol_ZH.md) → [结果判断](reading-results_ZH.md) → [输入释放](../reference/inputs_ZH.md#何时可以修改或释放输入)完成接入。
+
 ## JVM
 
 使用 Java 17 或更高版本。对于 Gradle，请在 `settings.gradle.kts` 中启用 Maven Central。

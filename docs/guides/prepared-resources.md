@@ -22,7 +22,7 @@ With [asynchronous extraction](async-extraction.md#when-to-release-inputs) (sinc
 
 ## Who closes what?
 
-1. Supply an [immutable source](../tutorials/first-symbol.md#read-a-large-file-without-copying-it)
+1. Supply a [stable input](../reference/inputs.md#when-can-i-change-or-release-inputs)
    to `KernelResources.prepare`. Preparation blocks the calling thread.
 2. Handle `Rejected`, `Failed` or `Cancelled` before accessing resources.
    Only `Ready` provides an owner. Open it in try-with-resources.

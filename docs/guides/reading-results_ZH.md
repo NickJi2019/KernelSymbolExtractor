@@ -6,22 +6,6 @@
 
 保留传给 `extract` 的查询。使用 `report.result(query)` 获取其带类型的结果。对每项查询分别检查 `usable()`。
 
-## 调用是否返回了报告？
-
-| 入口                                  | 结果                                                    | 处理方式                                                                                                                           |
-|---------------------------------------|---------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------|
-| 直接调用 `extract`                    | 参数验证期间出现 `ModelConstructionException`           | 修正请求，例如不要传入空的查询列表。                                                                                               |
-| 直接调用 `extract`                    | `KernelExtractionCancelledException`                    | 停止操作。已被中断的线程也可能走到这条路径。                                                                                       |
-| 直接调用 `extract`                    | `KernelExtractionException`                             | 检查阶段和失败详情。清理失败具有优先级，并且可能将较早发生的失败作为 suppressed exception 携带。                                   |
-| [启动异步提取](async-extraction_ZH.md)（自 1.1.0 起） | `ModelConstructionException`、`KernelExtractionCancelledException` 或 `KernelExtractionException` | 尚未取得任务。分别检查参数、提交线程的中断状态或启动失败详情。 |
-| `task.await()` | `InterruptedException` | 本次等待被中断。可再次等待，也可以显式取消任务。 |
-| `task.await()` | `KernelExtractionCancelledException` 或 `KernelExtractionException` | 任务已结束，没有报告。区分取消与提取失败，检查异常的阶段和原因。 |
-| `task.await()` 返回报告 | `SUCCEEDED` | 逐项检查 `report.result(query).usable()`。 |
-| `analyzePrepared`                     | `Rejected`、`Failed` 或 `Cancelled`                    | 处理终止结果，不要读取报告。即使操作被取消，也要关闭你准备的资源。                                                                  |
-| 直接返回或 analyzer `Completed`       | 报告可用                                                | 使用下表分别检查每个查询。                                                                                                         |
-
-输入读取失败可能会出现在报告中。仅捕获异常会漏掉这些失败。反过来说，直接调用若抛出异常，则不会有报告。
-
 ## 什么时候可以直接取值
 
 自 1.1.0 起，Code 规则允许在局部证据充分时提前结束。若应用还要求完整覆盖，请额外检查 `complete()`。
@@ -37,6 +21,22 @@
 | `NO_CANDIDATE` | true | false | 检查未命中原因，不能用零替代 |
 
 `candidate.policySatisfied()` 只检查证据门槛。`result.usable()` 决定原始结果能否采用。`report.output(query).outputUsable()` 默认沿用原始判断。`report.output(query, true)` 另行评估[自动选值](cli_ZH.md)，可能在保留冲突时给出可用输出。
+
+## 调用是否返回了报告？
+
+| 入口                                  | 结果                                                    | 处理方式                                                                                                                           |
+|---------------------------------------|---------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------|
+| 直接调用 `extract`                    | 参数验证期间出现 `ModelConstructionException`           | 修正请求，例如不要传入空的查询列表。                                                                                               |
+| 直接调用 `extract`                    | `KernelExtractionCancelledException`                    | 停止操作。已被中断的线程也可能走到这条路径。                                                                                       |
+| 直接调用 `extract`                    | `KernelExtractionException`                             | 检查阶段和失败详情。清理失败具有优先级，并且可能将较早发生的失败作为 suppressed exception 携带。                                   |
+| [启动异步提取](async-extraction_ZH.md)（自 1.1.0 起） | `ModelConstructionException`、`KernelExtractionCancelledException` 或 `KernelExtractionException` | 尚未取得任务。分别检查参数、提交线程的中断状态或启动失败详情。 |
+| `task.await()` | `InterruptedException` | 本次等待被中断。可再次等待，也可以显式取消任务。 |
+| `task.await()` | `KernelExtractionCancelledException` 或 `KernelExtractionException` | 任务已结束，没有报告。区分取消与提取失败，检查异常的阶段和原因。 |
+| `task.await()` 返回报告 | `SUCCEEDED` | 逐项检查 `report.result(query).usable()`。 |
+| `analyzePrepared`                     | `Rejected`、`Failed` 或 `Cancelled`                    | 处理终止结果，不要读取报告。即使操作被取消，也要关闭你准备的资源。                                                                  |
+| 直接返回或 analyzer `Completed`       | 报告可用                                                | 使用下表分别检查每个查询。                                                                                                         |
+
+输入读取失败可能会出现在报告中。仅捕获异常会漏掉这些失败。反过来说，直接调用若抛出异常，则不会有报告。
 
 ## 为什么会得到 NO_CANDIDATE？
 
@@ -58,7 +58,7 @@
 
 如果无法打开文件，基于文件的示例会报告 `PREPARATION resource.open_failed` 并以错误退出。请检查解析后的路径和读取权限。在这种情况下没有可用的报告。
 
-对于已返回的结果，[FirstSymbol.explain](../../samples/first-symbol/common/example/FirstSymbol.java) 会格式化各次尝试。在代码中做判断时，使用 `attempt.state()` 和 `attempt.reason().value()`。一个查询没有答案，不会使其他查询失效。
+对于已返回的结果，像[首次查询](../tutorials/first-symbol_ZH.md#判断结果)一样读取 `attempt.state()` 和 `attempt.reason().value()`，无需额外的格式化辅助类。一个查询没有答案，不会使其他查询失效。
 
 ## 查询多个事实
 
@@ -120,3 +120,6 @@ for (var candidate : answer.candidates()) {
             + ", policy satisfied=" + candidate.policySatisfied());
 }
 ```
+
+同步调用已在返回前清理自己的资源；报告不可用不表示输入仍在使用。
+异步任务和显式准备的释放时机见[输入生命周期表](../reference/inputs_ZH.md#何时可以修改或释放输入)。

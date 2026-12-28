@@ -22,7 +22,7 @@
 
 ## 资源由谁关闭？
 
-1. 将[不可变来源](../tutorials/first-symbol_ZH.md#不复制文件读取大文件)
+1. 将[使用期间内容稳定的输入](../reference/inputs_ZH.md#何时可以修改或释放输入)
    传给 `KernelResources.prepare`。准备过程会阻塞调用线程。
 2. 在访问资源前处理 `Rejected`、`Failed` 或 `Cancelled`。
    只有 `Ready` 会提供资源持有者。请使用 try-with-resources 打开它。

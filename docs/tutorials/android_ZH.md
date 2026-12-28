@@ -28,9 +28,17 @@ JVM 和 Android 共用 Java SLEIGH 后端。ARM64 指的是输入镜像的指令
 
 1. 将 [System.map](../../samples/first-symbol/shared/System.map) 复制到
    `app/src/main/assets/`。
-2. 将 [FirstSymbol.java](../../samples/first-symbol/common/example/FirstSymbol.java)
-   复制到应用的 Java 源代码目录下的 `example/` 中。在 Activity 里导入 `example.FirstSymbol`。
-3. 将下面的方法添加到 Activity。传入由应用管理的后台执行器和一个文本视图。视图创建后调用此方法一次。
+2. 在 Activity 中添加以下导入。无需复制输入适配器或查询辅助类。
+
+```java
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import java.nio.ByteBuffer;
+```
+
+将下面的方法添加到 Activity，传入应用管理的后台执行器和文本视图；视图创建后调用一次。
 
 ```java
 void showSymbol(java.util.concurrent.Executor worker, android.widget.TextView view) {
@@ -43,8 +51,13 @@ void showSymbol(java.util.concurrent.Executor worker, android.widget.TextView vi
             while ((count = in.read(buffer)) != -1) {
                 out.write(buffer, 0, count);
             }
-            var source = FirstSymbol.snapshot(out.toByteArray());
-            String answer = FirstSymbol.lookup(source, "example_start");
+            var bytes = ByteBuffer.wrap(out.toByteArray());
+            var source = KernelSource.systemMap(bytes);
+            var query = FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
+            var result = KernelExtractors.extract(source, query).result(query);
+            String answer = result.usable()
+                    ? "0x" + Long.toUnsignedString(result.candidates().get(0).value().value().toBits(), 16)
+                    : result.state() + " complete=" + result.complete();
             view.post(() -> view.setText(answer));
         } catch (io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionCancelledException cancelled) {
         } catch (io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionException error) {
@@ -56,7 +69,7 @@ void showSymbol(java.util.concurrent.Executor worker, android.widget.TextView vi
 }
 ```
 
-视图应显示 `0x1020`。在带有导航功能的应用中，建议通过能感知界面生命周期的状态对象传递结果，以免请求结束时更新已销毁的视图。对于大型镜像，请使用稳定的随机访问来源，而不是这个内存适配器。
+视图应显示 `0x1020`。在带有导航功能的应用中，建议通过能感知界面生命周期的状态对象传递结果，以免请求结束时更新已销毁的视图。这里的 `toByteArray()` 已生成独立数组，直接包装即可；不再 clone。同步调用返回后即可释放本次输入引用。大型镜像文件可用 `KernelSource.arm64Image(file.toPath())` 按需读取。
 
 ## 在界面中显示进度
 
@@ -66,14 +79,14 @@ void showSymbol(java.util.concurrent.Executor worker, android.widget.TextView vi
 在 Activity 中导入 `example.LookupUi`，声明字段 `private LookupUi lookup;`。
 准备一个水平进度条 `bar`、结果文本 `label`、取消按钮 `cancel` 和应用管理的后台执行器 `worker`。
 
-在主线程绑定一次视图。将上文在后台创建的 `FirstSymbol.snapshot(...)` 作为 `map` 传入。
+在后台按上文方式读取资源并用 `ByteBuffer.wrap` 包装，将得到的缓冲区作为 `map` 传入主线程。输入须保持有效且不变直到任务终态。在主线程绑定一次视图。
 
 ```java
 lookup = new LookupUi(bar, label, cancel, worker);
 lookup.start(KernelSource.systemMap(map));
 ```
 
-再次查询时调用同一实例的 `lookup.start(KernelSource.systemMap(nextMap))`，每次使用独立快照。
+再次查询时调用同一实例的 `lookup.start(KernelSource.systemMap(nextMap))`，新输入保持稳定到对应任务终态；不同任务可以读取同一份稳定内容。
 离开页面时在主线程调用 `lookup.stop()`。若在 `onDestroy()` 中清理且视图可能尚未绑定，请先检查 `lookup != null`。
 
 ### 界面如何更新
@@ -90,20 +103,21 @@ lookup.start(KernelSource.systemMap(map));
 
 ## 复用其他查询
 
-JVM 和 Android 示例编译的是同一份
-[Examples.java](../../samples/first-symbol/common/example/Examples.java)
-和 [FirstSymbol.java](../../samples/first-symbol/common/example/FirstSymbol.java)。
-应用启动后会执行符号查询。若要尝试 [BTF 示例](extraction_ZH.md#btf-类型)，请将 `Examples.java` 复制到同一个 `example` 包，导入
-`example.Examples`，并将 [types.btf](../../samples/first-symbol/shared/types.btf)
-加入 `app/src/main/assets/`。在上面的后台任务中，将 `System.map` 换成 `types.btf`，保留 `source` 赋值，并将查询和视图更新替换为以下调用。
+将 [types.btf](../../samples/first-symbol/shared/types.btf) 放进 `app/src/main/assets/`，在后台方法中用它替换 `System.map`。
+保留 `bytes` 赋值，将后面的来源、查询和视图更新替换为：
 
 ```java
-Examples.types(source,
-        io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget.AARCH64_LE,
-        "sample", "counter", "Mode", "ACTIVE");
+var query = FactQuery.typeSize("sample");
+var source = KernelSource.rawBtf(bytes,
+        io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget.AARCH64_LE);
+var result = KernelExtractors.extract(source, query).result(query);
+String answer = result.usable()
+        ? result.candidates().get(0).value().value().toUnsignedString() + " bytes"
+        : result.state() + " complete=" + result.complete();
+view.post(() -> view.setText(answer));
 ```
 
-共用方法会将结果输出到标准输出，可在 Logcat 中查看。输出行中应包含 `sizeof(sample) = 8` 和 `counter offset = 4`。可直接使用报告在自己的界面中显示数值。对于其他查询，在后台任务中传入相应的 `ByteBuffer` 对象。桌面启动器及其文件路径仅适用于 JVM。共用代码在 API 31 示例基线上避免使用 `Path.of` 和 `Stream.toList`。
+预期显示 `8 bytes`。其他查询见[提取示例](extraction_ZH.md)，每项结果都先判断 `usable()`。
 
 接下来，[阅读候选值和冲突](../guides/reading-results_ZH.md)。
 

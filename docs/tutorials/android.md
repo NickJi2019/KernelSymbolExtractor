@@ -33,11 +33,17 @@ and [input](../../samples/first-symbol/shared/System.map) with the Java sample.
 
 1. Copy [System.map](../../samples/first-symbol/shared/System.map) into
    `app/src/main/assets/`.
-2. Copy [FirstSymbol.java](../../samples/first-symbol/common/example/FirstSymbol.java)
-   into the app's Java source directory under `example/`. Import `example.FirstSymbol`
-   in the activity.
-3. Add this method to the activity. Pass an application-managed background
-   executor and a text view. Invoke it once after the view is created.
+2. Add these imports to the activity. No input adapter or lookup helper class is needed.
+
+```java
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import java.nio.ByteBuffer;
+```
+
+Add the method below to the activity. Pass an application-managed background executor and text view; invoke it once after the view is created.
 
 ```java
 void showSymbol(java.util.concurrent.Executor worker, android.widget.TextView view) {
@@ -50,8 +56,13 @@ void showSymbol(java.util.concurrent.Executor worker, android.widget.TextView vi
             while ((count = in.read(buffer)) != -1) {
                 out.write(buffer, 0, count);
             }
-            var source = FirstSymbol.snapshot(out.toByteArray());
-            String answer = FirstSymbol.lookup(source, "example_start");
+            var bytes = ByteBuffer.wrap(out.toByteArray());
+            var source = KernelSource.systemMap(bytes);
+            var query = FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
+            var result = KernelExtractors.extract(source, query).result(query);
+            String answer = result.usable()
+                    ? "0x" + Long.toUnsignedString(result.candidates().get(0).value().value().toBits(), 16)
+                    : result.state() + " complete=" + result.complete();
             view.post(() -> view.setText(answer));
         } catch (io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionCancelledException cancelled) {
         } catch (io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionException error) {
@@ -65,8 +76,9 @@ void showSymbol(java.util.concurrent.Executor worker, android.widget.TextView vi
 
 The view should display `0x1020`. In an app with navigation, deliver the
 result through the screen's lifecycle-aware state holder so a finished
-request cannot update an obsolete view. For large images, use a stable
-random-access source instead of this in-memory adapter.
+request cannot update an obsolete view. Here `toByteArray()` already creates an independent array, so wrap it without cloning again.
+The input references can be released after the synchronous call returns. For a large image file,
+use `KernelSource.arm64Image(file.toPath())` to read on demand.
 
 ## Show progress in the UI
 
@@ -78,15 +90,15 @@ Add [LookupUi.java](../../samples/first-symbol/async/android/example/LookupUi.ja
 Supply a horizontal progress bar `bar`, a text view `label`, a button `cancel` and an
 application-managed background executor `worker`.
 
-Bind the views once on the main thread. Pass the `FirstSymbol.snapshot(...)` prepared
-in the background above as `map`.
+Read the asset on a worker and wrap it with `ByteBuffer.wrap` as above, then pass that buffer
+to the main thread as `map`. Keep it valid and unchanged until the task becomes terminal. Bind the views once on the main thread.
 
 ```java
 lookup = new LookupUi(bar, label, cancel, worker);
 lookup.start(KernelSource.systemMap(map));
 ```
 
-For another lookup, call `lookup.start(KernelSource.systemMap(nextMap))` on the same instance with an independent snapshot.
+For another lookup, call `lookup.start(KernelSource.systemMap(nextMap))` on the same instance. Keep each input stable until its task ends; separate tasks may read the same stable contents.
 Call `lookup.stop()` on the main thread when leaving the screen. If you do this in `onDestroy()`
 and binding might not have happened yet, check `lookup != null` first.
 
@@ -112,28 +124,21 @@ tree scans. There is no `AndroidKernelExtractors.extract` overload.
 
 ## Reuse the other queries
 
-The JVM and Android examples compile the same
-[Examples.java](../../samples/first-symbol/common/example/Examples.java)
-and [FirstSymbol.java](../../samples/first-symbol/common/example/FirstSymbol.java).
-The app launches the symbol lookup. To try the [BTF example](extraction.md#btf-types)
-instead, copy `Examples.java` into the same `example` package, import
-`example.Examples` and add [types.btf](../../samples/first-symbol/shared/types.btf)
-to `app/src/main/assets/`. In the worker above, open `types.btf` in place of
-`System.map`, keep the `source` assignment and replace the lookup and view
-update with the following call.
+Add [types.btf](../../samples/first-symbol/shared/types.btf) to `app/src/main/assets/` and open it instead of
+`System.map` in the worker method. Keep the `bytes` assignment, then replace the source, query and view update with:
 
 ```java
-Examples.types(source,
-        io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget.AARCH64_LE,
-        "sample", "counter", "Mode", "ACTIVE");
+var query = FactQuery.typeSize("sample");
+var source = KernelSource.rawBtf(bytes,
+        io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget.AARCH64_LE);
+var result = KernelExtractors.extract(source, query).result(query);
+String answer = result.usable()
+        ? result.candidates().get(0).value().value().toUnsignedString() + " bytes"
+        : result.state() + " complete=" + result.complete();
+view.post(() -> view.setText(answer));
 ```
 
-The shared methods print results to standard output, visible in Logcat.
-Expect `sizeof(sample) = 8` and `counter offset = 4` among the lines.
-Use the report directly to render values in your own UI. For the other
-queries, pass the corresponding `ByteBuffer` objects on the worker.
-The desktop launcher and its file paths are JVM-only. The shared code
-avoids `Path.of` and `Stream.toList` on the API 31 sample baseline.
+Expect `8 bytes`. See the [extraction examples](extraction.md) for other queries, checking `usable()` for each result.
 
 Next, [read candidates and conflicts](../guides/reading-results.md).
 

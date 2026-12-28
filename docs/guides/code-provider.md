@@ -99,4 +99,4 @@ public final class CodeReportReader {
 An unreadable SLEIGH language file produces `code.decoder_open_failed`. A mismatched file produces `code.decoder_version_mismatch`. Neither case falls back to a different decoder.
 
 `CodeRuleObservation` lives in `api.fact`. `CodeSemanticProof` and `CodeWitnessSelection` live in `api.code`.
-See [reading results](reading-results.md), [CLI output](cli.md) and [development build migration notes](../release-notes/1.0.0.md).
+See [reading results](reading-results.md), [CLI output](cli.md) and [1.1.0 migration notes](../release-notes/1.1.0.md).

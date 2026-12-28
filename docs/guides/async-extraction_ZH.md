@@ -8,7 +8,7 @@
 
 ## 将同步调用改为异步调用
 
-沿用[首次查询](../tutorials/first-symbol_ZH.md)中的查询。这里的 `source` 是用 `KernelSource.systemMap(map)` 创建的 `KernelSource`，其中 `map` 是输入快照。将
+沿用[首次查询](../tutorials/first-symbol_ZH.md)中的查询。这里的 `source` 是用文件路径或缓冲区创建的 `KernelSource`，输入保持稳定到任务结束。将
 `var report = KernelExtractors.extract(source, query);` 换成下面这行。
 
 ```java
@@ -115,9 +115,8 @@ var report = task.await();
 
 ## 何时释放输入资源
 
-任务自动关闭自己的 channel 并删除 scratch。输入字节、文件内容和调用者自己的 mapping 必须保持有效且不变，直到**整个任务清理完成并进入终态**。
-单个来源进入 `FINISHED` 后，其他步骤仍可能使用它。提交只复制引用，打开文件也不会冻结内容；需要私有内容时请先创建快照。
-`cancel()` 只请求取消，不能在它返回后立即修改或释放输入。
+按[输入生命周期表](../reference/inputs_ZH.md#何时可以修改或释放输入)，等待整个任务完成清理并进入终态后才能修改或释放输入。
+单个来源的 `FINISHED` 不代表其他步骤已停止使用它。`cancel()` 只请求取消，不是输入释放信号。
 
 如果必须提前退出并确认清理结束，可在后台调用 `task.close()`。它会请求取消仍在运行的任务，并等待清理。
 在 `try (task)` 中注册界面回调后就返回，会立即触发关闭。请勿在界面线程或来源回调中调用 `await()` 或 `close()`。

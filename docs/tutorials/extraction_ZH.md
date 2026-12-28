@@ -208,8 +208,8 @@ public static void code() {
     image.putInt(260, 0xd65f03c0); // ret
     var symbols = "0000000000001000 T _text\n0000000000001100 T sample_answer\n";
     var sources = List.of(
-            KernelSource.arm64Image(FirstSymbol.snapshot(image.array())),
-            KernelSource.systemMap(FirstSymbol.snapshot(symbols.getBytes(StandardCharsets.US_ASCII))));
+            KernelSource.arm64Image(ByteBuffer.wrap(image.array())),
+            KernelSource.systemMap(ByteBuffer.wrap(symbols.getBytes(StandardCharsets.US_ASCII))));
 
     var query = FactQuery.codePredicate("sample_answer.returns_42");
     var rule = CodeRules.codePredicate(query.key(), CodePatterns.returnsAll(

@@ -7,6 +7,22 @@
 Keep the query you passed to `extract`. Use `report.result(query)` to
 retrieve its typed answer. Test `usable()` separately for each query.
 
+## When can I take the value?
+
+Since 1.1.0, Code can stop with sufficient local support. Check `complete()` as an additional requirement if your application needs exhaustive coverage.
+
+| `state()` | `complete()` | `usable()` | Action |
+|---|---|---|---|
+| `VALUE` | true | true | Use the value |
+| `VALUE` | false | true | Use the local inference and retain its coverage flag |
+| `VALUE` | true | false | Check the candidate policy |
+| `VALUE` | false | false | Inspect evidence, dependencies and gaps |
+| `CONFLICT` | — | false | Inspect competing values and supporting facts |
+| `NO_CANDIDATE` | false | false | Inspect incomplete attempts before inferring absence |
+| `NO_CANDIDATE` | true | false | Inspect misses without substituting zero |
+
+`candidate.policySatisfied()` checks the evidence threshold alone. `result.usable()` decides whether the raw answer can be used. `report.output(query).outputUsable()` follows that decision by default. `report.output(query, true)` separately evaluates [automatic selection](cli.md) and can offer an output while retaining the conflict.
+
 ## Did the call return a report?
 
 | Entry point                           | Outcome                                                 | What to do                                                                                                                        |
@@ -23,22 +39,6 @@ retrieve its typed answer. Test `usable()` separately for each query.
 
 An input read failure can appear in a report. Catching exceptions alone will
 miss these failures. Conversely, a direct call that throws has no report.
-
-## When can I take the value?
-
-Since 1.1.0, Code can stop with sufficient local support. Check `complete()` as an additional requirement if your application needs exhaustive coverage.
-
-| `state()` | `complete()` | `usable()` | Action |
-|---|---|---|---|
-| `VALUE` | true | true | Use the value |
-| `VALUE` | false | true | Use the local inference and retain its coverage flag |
-| `VALUE` | true | false | Check the candidate policy |
-| `VALUE` | false | false | Inspect evidence, dependencies and gaps |
-| `CONFLICT` | — | false | Inspect competing values and supporting facts |
-| `NO_CANDIDATE` | false | false | Inspect incomplete attempts before inferring absence |
-| `NO_CANDIDATE` | true | false | Inspect misses without substituting zero |
-
-`candidate.policySatisfied()` checks the evidence threshold alone. `result.usable()` decides whether the raw answer can be used. `report.output(query).outputUsable()` follows that decision by default. `report.output(query, true)` separately evaluates [automatic selection](cli.md) and can offer an output while retaining the conflict.
 
 ## Why did I get NO_CANDIDATE?
 
@@ -65,10 +65,9 @@ If the file cannot be opened, the file-backed example reports
 `PREPARATION resource.open_failed` and exits with an error. Check the
 resolved path and read access. No report is available in that case.
 
-For a returned result, [FirstSymbol.explain](../../samples/first-symbol/common/example/FirstSymbol.java)
-formats the attempts. Use `attempt.state()` and `attempt.reason().value()`
-for decisions in code. A missing answer for one query does not invalidate
-the others.
+For a returned result, inspect `attempt.state()` and `attempt.reason().value()` as in the
+[first lookup](../tutorials/first-symbol.md#check-the-result). No formatting helper is required.
+A missing answer for one query does not invalidate the others.
 
 ## Query several facts
 
@@ -141,3 +140,6 @@ for (var candidate : answer.candidates()) {
             + ", policy satisfied=" + candidate.policySatisfied());
 }
 ```
+
+A synchronous call cleans up its resources before returning; an unusable result does not mean the input is still in use.
+For asynchronous tasks and explicit preparation, see the [input lifetime table](../reference/inputs.md#when-can-i-change-or-release-inputs).

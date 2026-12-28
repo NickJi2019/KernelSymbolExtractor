@@ -4,29 +4,61 @@
 
 [Documentation home](../README.md) · [API entry points](../reference/api.md)
 
-Pass a JDK `Path` or `ByteBuffer` to a `KernelSource` factory. For an array,
-use `ByteBuffer.wrap(bytes)`. Select the factory from the contents; a filename
-alone does not establish the format.
+Pass a JDK `Path` or `ByteBuffer` to a `KernelSource` format factory. Use
+`ByteBuffer.wrap(bytes)` for an existing array. Select the format from the contents.
 
-`ByteBuffer` input borrows its remaining window without copying or changing the
-caller cursor. Keep all writable aliases stable until the blocking call returns,
-the asynchronous task reaches its terminal state after cleanup, or
-`PreparedResources.close()` completes when preparing explicitly. A read-only view
-still shares its original storage. The caller owns any buffer or mapping.
-Closing an owner releases its acquired resources; it does not clear every reference
-to the input. A retained `KernelSource` or report provenance can still retain the
-borrowed buffer's backing storage.
+## Choose file or memory input
 
-`Path` input opens lazily. The library owns and closes its read channel, captures
-the size, and performs positional reads. It does not snapshot the file; keep the
-contents stable during use. The CLI makes its own private file snapshot and deletes
-it after the prepared owner closes.
+| Input | Storage and reads | Caller responsibility |
+|---|---|---|
+| `Path` | The factory does no I/O. KSE opens and closes its own read channels during use; it does not copy the whole file at the entry point. | Keep the file available and its contents unchanged during use. Opening it does not freeze its contents. |
+| `ByteBuffer` | The factory captures the remaining window without copying bytes or changing the caller's cursor. Readers have independent cursors over shared storage. | Keep the backing storage valid and unchanged, including through other writable aliases. |
+| CLI input file | CLI creates a private disk snapshot for each declared input, then deletes it after analysis resources close. | Keep the source stable while capture is running. |
 
-Public `KernelResource.readFully` results are independent read-only `ByteBuffer`
-snapshots of 1 through `KernelResource.MAX_READ_BYTES` bytes. BTF material and tree
-chunk accessors return fresh cursors over independent result storage; these bytes
-remain usable after closing the prepared owner. Public constructors copy their
-input window. No caller-facing Okio dependency or custom byte-block type is required.
+Preparing a compressed image can create a decompressed temporary file. Input borrowing does not
+mean that every parser or returned result is free of copies.
+
+## When can I change or release inputs?
+
+Keep the input valid and unchanged until the relevant endpoint below:
+
+| Calling style | End of input use | Who closes resources? |
+|---|---|---|
+| Synchronous `extract` | The call returns or throws, after cleanup. | KSE closes its channels and temporary files. |
+| `extractAsync` | The task reaches a terminal state after cleanup. | The task closes its resources. `cancel()` only requests a stop; `task.close()` waits for cleanup. |
+| Explicit `KernelResources.prepare` | All borrowers have finished and `PreparedResources.close()` completes. | The caller closes the prepared owner, normally with try-with-resources. |
+
+KSE does not release caller-owned buffers or memory mappings. A completed report's detached values
+and byte snapshots remain usable after prepared resources close; live resource views do not.
+If the same input is used by several calls or tasks, wait for all of them before modifying or releasing it.
+
+Closing a resource and reclaiming memory are different. Closing a prepared owner releases its acquired
+resources, but a retained `KernelSource` or report provenance can still retain a borrowed buffer's
+backing storage. Ordinary heap storage becomes eligible for garbage collection only after those
+references are gone; closing an owner does not force collection or unmap caller-owned memory.
+
+## When do I need an independent snapshot?
+
+| Term | Meaning |
+|---|---|
+| Stable input | The caller keeps the contents unchanged while they are in use. |
+| Read-only view | Writes through this view are forbidden; another alias may still modify the same storage. |
+| Independent snapshot | Separate storage whose contents are unaffected by later changes to the original input. |
+
+A locally created array that stays unchanged can be wrapped directly. If the original array must be
+modified before extraction ends, copy it once before submitting the call:
+
+```java
+var source = KernelSource.systemMap(java.nio.ByteBuffer.wrap(bytes.clone()));
+```
+
+The original must be stable while the copy is made. `asReadOnlyBuffer()` alone does not make a snapshot.
+For files that cannot remain stable during analysis, finish copying to a private file before passing its `Path`.
+
+Public `KernelResource.readFully` returns an independent read-only `ByteBuffer` snapshot of
+1 through `KernelResource.MAX_READ_BYTES` bytes. BTF material and tree chunk accessors return fresh
+cursors over independent result storage, without copying the bytes on each access. Public byte-result
+constructors copy their input window. See [result handling](../guides/reading-results.md).
 
 ## Symbol text
 
