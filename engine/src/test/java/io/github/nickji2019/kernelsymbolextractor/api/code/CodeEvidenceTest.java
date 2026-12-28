@@ -131,18 +131,13 @@ class CodeEvidenceTest {
     }
 
     /**
-     * Checks that a code candidate selects every witness for its own value and includes an attempt.
+     * Checks that a code candidate selects only its own witnesses and includes an attempt.
      */
     @Test
-    void candidateMustSelectAllWitnessesForItsOwnValueAndHaveAttempt() {
+    void candidateMaySelectASupportGroupForItsOwnValueAndMustHaveAttempt() {
         var obs = observation(true);
         assertDoesNotThrow(() -> new FactEntry<>(Q, result(obs, List.of(0, 1), 132, true)));
-        var failure =
-                assertThrows(
-                        ModelConstructionException.class,
-                        () -> new FactEntry<>(Q, result(obs, List.of(0), 132, true)));
-        assertEquals(ModelConstructionException.Reason.INVALID_VALUE, failure.reason());
-        assertEquals("codeSelection", failure.fieldName());
+        assertDoesNotThrow(() -> new FactEntry<>(Q, result(obs, List.of(0), 132, true)));
         assertThrows(
                 ModelConstructionException.class,
                 () -> new FactEntry<>(Q, result(obs, List.of(0, 1), 136, true)));

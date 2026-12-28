@@ -1,5 +1,85 @@
 # KSE 当前计划
 
+## 功能 PR 合并与 1.1.0 文档收口
+
+### MERGE-1.1.0-SLEIGH 修复批次
+
+用户批准逐项区分过时测试与实现缺陷，修复后只复验受影响测试，通过后合并并继续优化。取代上一轮暂停调查入口，保留局部证据合同、无生产额度、显式未知／失败和返回关系的原要求。按 M 级既有合同缺陷修复；生产范围限 `LocalTargetSearch`、`SemanticPatternRuntime`，测试限 SLEIGH 规则场景及其公共断言，不修改公共模型、资源 owner 或引入新调度层。
+
+设计：静态目标地址只用于调度，不能用一次地址访问抹去尚未解释的汇合状态；只有语义充分性或实际工作耗尽可结束。局部非命中保留 UNKNOWN／不完整，不升级成全域不存在；值断言保留唯一值、可用策略、完整证据及物理映射，非完整结果还必须具备已闭合 LocalSupport。事件后的未访问故障不强制继续取证，事件前／相关路径上已遇到的故障仍使结果 FAILED。不加步数额度，不把未知写成不存在，不改变可具体执行的有限计数循环。具体实现与验证结果在完成后补记。
+
+定位修正：初步考虑把持续递推识别为 UNKNOWN，随后核对既有“无额度不保证有限时间完成”合同及 `SemanticCodeSession.DEBUG_LIMITS`，不新增任意回边停止语义。旧测试把增长状态在有限时间返回 UNKNOWN 当成必然，实际依赖已取消的生产工作额度。保留可闭合覆盖循环的 false 断言，增长场景改为在真实回边注入调用者中断，严格断言取消异常、保留中断和 owner 全部关闭；不声称解决任意循环的自动收敛。
+
+门禁沿革：第一轮 16 项中 13 通过、3 失败，根因为默认一来源足够时测试仍要求穷尽冲突及旧输出原因；将冲突场景显式请求两处独立支持。第二轮仅重跑 3 项并加入取消场景，2 通过、2 失败后按第 2 节停批回查：实际局部前沿耗尽可合法 `complete=true`，而另一路 UNKNOWN 不应否决合格局部正证据。保留精确两偏移和冲突断言；补上真实遇到的 decoder 失败必须阻断输出的反例，不把这两种状态混为一谈。
+
+参考对照：沿用 [angr 的状态分组／停止分类](https://docs.angr.io/en/latest/core-concepts/pathgroups.html) 区分 active、完成与失败；搜索优先级不等于语义闭合。其 [state options](https://docs.angr.io/en/latest/appendix/options.html) 将保守近似、unsupported resilience 与精确 symbolic 分开。本库复用现有 Visit／LocalSupport／UNKNOWN，无需引入 Python runtime 或第二个状态框架，不采用路径次数上限、fake return 或无约束成功替代。测试必须同时验证保留候选和拒绝伪否定，确保局部停止的差异写进证据。
+
+逐项结论（下列均为 `SleighRulesIntegrationTest` 方法）：
+
+| 原失败场景 | 分类与保留的判据 |
+|---|---|
+| `booleanMasksKeepBothOperandsAndBranchPolarities`、`selectedValuesKeepTheirGuardAndUnselectedArmSeparate`、`constantXorConditionsAgreeWithConcreteModularValues`、`isolatedBitSlicesCompareWithScalarsAtSignedAndUnsignedBoundaries`、`widenedConstantProductsKeepUnsignedOrderAndExactRounding` | 过时覆盖断言；原边界值／双极性组合、独立具体运算 oracle、精确偏移和非命中候选为空全部保留，局部未穷尽须给明确原因。 |
+| `admittedCalleeSystemRegisterWritesRemainAfterReturn`、`interpretedCalleeRetainsActualVolatileAndPlatformRegisters`、`perCpuBaseIsNotTheTaskArgument` | 过时覆盖断言；实际写值及错误根对象仍不得生成候选，正确输入的值及物理证据仍精确核对。 |
+| `symbolicCapturedReadAndContiguousSliceOrdersHaveWitnessesButDisjointMaskRemainsUnknown`、`constantComparisonDomainsExcludeImpossibleUnsignedAndSignedEdges`、`alignedMasksRetainFreshReadsAndUseAcyclicWitnesses` | 过时覆盖断言／value helper 误要求全域覆盖；保留新鲜读取、边界、不可满足路径和稀疏掩码未知的断言，不完整成功额外核验闭合 LocalSupport。 |
+| `pointerCheckClosesBeforeTrapButDereferenceKeepsRecoveryUnknown` | 过时后缀原因断言；保留精确位移和局部证据，额外断言 trap PC 未进入取证 trace。 |
+| `predicateFailureClearsEarlierEventWitness`（改名为 `predicateFailureOnRequiredPathFailsButUnvisitedSuffixDoesNot`） | 原故障注入在局部成功后的 RET；增加必经事件故障必须 FAILED／候选为空的反例，后缀故障仅在实际访问时有意义。 |
+| `outputSelectionDistinguishesMissingPredicateScopesFromFalseAndOpenCode` | 过时选值合同；合格局部结果对应 ORIGINAL_USABLE，缺失／UNKNOWN 路由仍完整保留；相反值仍 CONFLICT，真实 decoder 失败阻断默认及显式选值。 |
+| `terminalSuffixKeepsRuleVisibleReadsAndExcludedCallInputs`、`constraintsThroughDeadValuesPreserveBothFeasibleOffsetsAtAJoin` | 显式请求两处独立支持，保留全部两个偏移及 CONFLICT；默认一来源足够不要求穷尽。前者同时覆盖实现缺陷：一次地址访问不得清除另一汇合状态。生产仅删除静态目标耗尽时清空 pending 的七行，不引入整函数验证。 |
+
+关闭结果：原 16 项和增长循环取消场景共 17 项，加上 `inferenceLocalSupportDoesNotRequireReturnCoverage`、`inferenceIndependentSitesSatisfyPolicyAndRepeatedSiteDoesNot`，共 19 个不同场景最终通过，0 未关闭失败／错误／跳过。分批为 13/16、2/4、4/4 通过；只重跑失败及新增／受影响场景，已通过且代码不再受影响的 13 项未重复。使用 JDK 21 Gradle、Temurin 17.0.21.1+2 和 `:engine:sleighTest --tests '*SleighRulesIntegrationTest.<对应方法>'`；末轮 exit 0，diff 检查通过。旧完整 suite 的中断记录仍为未完成，不声称全量 suite、真实镜像或 Android 已验证。功能阻断按局部合同关闭，可合并 #9；任意持续递推自动收敛未被承诺或实现。
+
+用户要求先合并 PR #9 与 #10，重点检查注释和文档，再继续优化；两项功能归入 Maven 1.1.0，调用者文档按正式版本表述。本批在独立集成工作树合并，保留原 main 与所有性能工作树；授权必要的本地提交、PR 分支更新及远端合并，取代以下历史批次的禁止合并条款，不执行 Maven 上传或 tag。
+
+按 M 级集成整理，沿用现有文档职责和已批准的两项功能合同；解决双语概念说明及版本说明冲突，统一版本、样例依赖与新增类型的 `@since 1.1.0`。不改变运行语义、公共签名或资源 owner，不重新设计管线。两项功能各自的设计与验证记录保留在下方。只运行组合后受影响的测试、Javadoc 和链接检查；实际 Maven 发布、GitHub release 和设备状态不由文档措辞推导。
+
+本批验证：engine 定向 48 通过、0 失败／错误／跳过；CLI CodecTest 24 通过、0 失败／错误／跳过；Javadoc 成功且无 warning；异步双来源示例输出 `0x1020`、`8`；692 个相对链接／锚点有效；13 个 Java 文件非注释 token 不变。Gradle／engine test 使用 JDK 21，SLEIGH／CLI test 使用已安装的 Temurin 17.0.21.1+2。未重复 Android、真实镜像或性能验证。
+
+阻断 MERGE-1.1.0-SLEIGH：扩大到现有 SLEIGH suite 后，已落盘 XML 为 44 通过、16 失败、0 错误、1 跳过；本轮未完成，不能作为全量结果。线程栈确认 `laterOverwriteProofCanForgetOldValuesButNotALiveRecurrence` 持续在 `solveConditions` 展开，执行者终止测试 JVM（exit 143），没有加入生产额度或调整生产堆。失败包括旧 `complete=true` 断言与局部搜索的 `code.search_not_exhausted` 分歧、开放 Code 自动选择和事件之后故障的期望分歧。`perCpuBaseIsNotTheTaskArgument`、`admittedCalleeSystemRegisterWritesRemainAfterReturn` 在合并树及 PR #9 工作树既有编译产物上同样失败；后者只是只读定位，不冒充本批重新构建验证。源码 `SemanticPatternRuntime.Leaf.advance/process` 明确会在局部目标耗尽／无后续目标时保留不完整，现有测试仍要求穷尽；尚不能把全部 16 项统一归为过时断言或产品缺陷。
+
+按 AGENTS.md 第 2、7 节暂停 PR #9 合并和后续优化；关闭条件是逐项对照已批准的局部证据合同，修正实际缺陷或有证据地更新测试，并只复验受影响场景。用户的合并授权不解释为越过已知失败。PR #10 独立功能已有门禁与本批异步验证，于本批合入远端 main，合并提交 `bdd6acb8ffbd9228f4a34733daddd6a22ac69e7a`。1.1.0 文档和版本准备保留在 PR #9 集成修订中；Maven 上传及 release 未执行。
+
+## Code AST/解析能力分支接入
+
+当前裁定：性能优化停止；用户要求将能力和性能优化分支分开。此项取代上一版“性能依赖随能力一起迁入”的范围，不修改公共AST/DSL，不推导规则、不发布、不加独立审查。
+
+| 分支 | 内容 |
+|---|---|
+| `codex/code-ast-parsing`（PR #9，基于main `070ef2a`） | 通用AST、Java/Kotlin DSL、CLI模型解析、SLEIGH运算语义、条件求解能力、捕获/原子/内存域、局部推测及证据终态 |
+| `codex/code-runtime-performance`（叠加于能力分支） | 持久共享状态、惰性条件图、选择性区域合并、依赖结算释放、活跃性投影、DFS后备调度、跨状态计算/求解/规范化缓存及配套测试 |
+
+能力分支使用普通集合复制状态、显式展开条件组合，不做上述跨状态复用。条件求解的支持范围和必要的读取身份规范化保留；局部目标定位、支持充分时完成和覆盖未闭合但可用属于推测语义，保留在能力分支。未知标量臂的保守解释也属于语义能力，不与已知互补区域的性能合并混淆。两分支都保持生产无工作额度、取消检查和显式未知报告。
+
+```mermaid
+flowchart LR
+    AST[AST / Java / Kotlin / CLI] --> Semantic[SLEIGH与条件解释]
+    Semantic --> Inference[局部支持与证据终态]
+    Perf[性能分支: 共享 / 缓存 / 合并 / 释放] -.内部实现增量.-> Semantic
+```
+
+来源为 `codex/sony-5.10-rules-research` 的已实现改动；原树及main工作树的既有未提交改动完整保留。Sony规则/真实报告、profiler记录、Princess/KSMT PoC及研究工程规范不纳入本分支。研究历史位于原树 `docs/analysis/kernel-5.10-rules/`，不冒充新分支测试。
+
+验证：本次使用研究阶段既有 `/tmp/kse-r15da-tests.gradle`，仅将测试JVM启动为本机已安装的JDK 21，不改项目Gradle。相关源码/测试编译通过；AST/DSL与证据22、CLI codec24、SLEIGH/条件解释57，共103项通过，失败0、错误0、跳过0；`git diff --check`通过。标准JDK 17验证仍未运行，不声称Android或真实镜像性能已重测。首次定向运行暴露一项缓存命中测试尚未迁走，随后将其与缓存实现一并迁至性能分支，能力断言未放宽。
+
+Git沿革：`8c99bc4`及PR #9最初包含必要执行闭包；本批追加拆分提交，不重写或强推已发布的分支历史。性能分支以拆分后的能力提交为基线，差异只恢复既有性能实现；不是新的性能优化。
+
+### PR #9 调用者文档修订
+
+按用户确认的文档评估推进，沿用 main 的教程、任务指南、合同参考和版本说明分工。
+
+1. 修复样例引用和见证说明，恢复布尔事件写法，核对构造限制。
+2. 用合成输入演示第一条 PRIO 规则，复用现有多来源、地址、捕获和原子关系，补充请求和结果对照。
+3. 同步中英文导航与迁移说明，按实际调用核对样例、CLI 和链接。仅修改文档、样例和注释，保留现有运行语义。
+
+本批完成。中英文规则指南和地址样例对应的 6 段 Java、5 段 Kotlin 在补入导入与外围函数后编译通过。273 个相对链接及锚点有效。使用本地 CLI 在合成输入上得到 PRIO 48、修改后 52、缺符号时无候选，捕获与原子尝试均得到 48。地址组合请求通过解析并在缺符号时生成报告，未确认三个目标的实际命中。未重跑真实镜像、Android 或性能测试。
+
+### PR #9 文档整理
+
+用户要求按已提交main的文档标准补齐。以 `origin/main=070ef2a` 的documentation-standards及现有读者路径为准，不引入主工作树未提交改动。按M级文档整理：指南保留Java/Kotlin任务步骤，新增双语规则合同承载AST/作用域/捕获/原子/内存前提/CLI节点；同步结果、证据、CLI、导航和兼容说明。原研究细节保留在研究分支及Git历史，不再混入调用者样例。公共API源码只补Javadoc，声明和可执行token不变；不改实现或新增合同，不触发独立设计审查。
+
+沿用main已登记的统一教程/任务指南/合同参考划分，不新建站点、验证task或重复schema。作者沿Java/Kotlin/CLI入口核对可用性、覆盖、条件域、构造失败及资源说明；节点标签/字段直接对照现有codec注册。验证仅含相对链接与锚点、双语节点表、Java非注释token一致性、Javadoc及diff检查；不重跑功能、Android或性能测试。状态：完成。309个相对链接/锚点有效；中英文各39个节点字段与codec一致；7个Java文件非注释token不变；`:engine:javadoc`成功且0 warning；diff检查通过。本批未重跑功能测试，前述103项结果属于能力拆分验证。
+
+以下为main基线的历史计划，不代表当前分支仍在推进其中的工作。
+
 ## 当前状态与整理批次
 
 R-ASYNC-01 基于 `070ef2a`，分支为 `codex/async-progress-design`。

@@ -10,10 +10,11 @@ index to find the class responsible for each step.
 | Responsibility | Public entry point | Usage guide |
 |---|---|---|
 | Extract facts with preparation managed by the library | `KernelExtractors` | [First lookup](../tutorials/first-symbol.md) |
-| Start, track and cancel extraction (unreleased) | `KernelExtractors.extractAsync`, `KernelExtractor.extractAsync`, `ExtractionTask`, `ExtractionProgress` | [Show progress](../guides/async-extraction.md) |
+| Start, track and cancel extraction (since 1.1.0) | `KernelExtractors.extractAsync`, `KernelExtractor.extractAsync`, `ExtractionTask`, `ExtractionProgress` | [Show progress](../guides/async-extraction.md) |
 | Declare input kind and supply immutable bytes | `KernelSource`, `ArtifactSource` | [Inputs](inputs.md) |
 | Configure an extractor with a rule set | `KernelExtractors.withCodeRules`, `KernelExtractor` | [Use Code](../guides/code-provider.md) |
 | Declare rules and match targets | `CodeRules`, `CodeTarget`, `FactQuery.matchesCodeTarget` | [Java factories and Kotlin DSL](../guides/code-rules.md) |
+| Rule values, conditions, captures and memory premises | `CodeExpression`, `CodeCondition`, `CodeCapture`, `CodeMemorySpan`, `CodeMemoryAccess`, `CodePrivateRegion` | [Rule contract (1.1.0)](code-rules.md) |
 | Ask typed questions and inspect candidates | `FactQuery`, `FactReport` | [Reading results](../guides/reading-results.md) |
 | Trace rule attempts and candidate evidence | `CodeRuleObservation`, `CodeSemanticProof`, `CodeWitnessSelection` | [Read the report](../guides/code-provider.md#read) |
 | Inspect results or opt into output selection | `FactReport.result`, `FactReport.output`, `FactOutput` | [Output selection and CLI](../guides/cli.md) |
@@ -24,13 +25,13 @@ index to find the class responsible for each step.
 
 ## Read the API documentation
 
-Download the 1.0.0 Javadoc for the
-[engine](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/1.0.0/kernel-symbol-extractor-1.0.0-javadoc.jar)
-or [Android facade](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor-android/1.0.0/kernel-symbol-extractor-android-1.0.0-javadoc.jar).
+Download the 1.1.0 Javadoc for the
+[engine](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/1.1.0/kernel-symbol-extractor-1.1.0-javadoc.jar)
+or [Android facade](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor-android/1.1.0/kernel-symbol-extractor-android-1.1.0-javadoc.jar).
 Attach the archive in your IDE or extract it and open `index.html`.
 Use the version matching your dependency.
 
-For the unreleased async API, generate Javadoc from the current checkout.
+You can also generate Javadoc from the matching source version.
 
 ```sh
 ./gradlew :engine:javadoc :android:javaDocReleaseJar

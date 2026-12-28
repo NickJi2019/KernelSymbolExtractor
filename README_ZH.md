@@ -27,7 +27,7 @@
 
 ```kotlin
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor:1.0.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor:1.1.0")
 }
 ```
 
@@ -35,12 +35,12 @@ dependencies {
 
 ```kotlin
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor-android:1.0.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor-android:1.1.0")
 }
 ```
 
 Android 制品会自动引入同版本的核心库。JVM 与 Android 共用 Java SLEIGH 后端，无需另装原生库。
-更多仓库配置见[安装指南](docs/guides/installation_ZH.md)，依赖版本请使用上面的 `1.0.0`。
+更多仓库配置见[安装指南](docs/guides/installation_ZH.md)，依赖版本请使用上面的 `1.1.0`。
 
 ## 快速上手
 
@@ -103,5 +103,5 @@ public class QuickStart {
 ```
 
 [文档首页](docs/README_ZH.md) · [API 参考](docs/reference/api_ZH.md) ·
-[版本说明](docs/release-notes/1.0.0_ZH.md) · [贡献指南](CONTRIBUTING_ZH.md) ·
+[版本说明](docs/release-notes/1.1.0_ZH.md) · [贡献指南](CONTRIBUTING_ZH.md) ·
 [Apache 2.0 许可证](LICENSE)

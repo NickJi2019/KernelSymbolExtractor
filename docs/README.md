@@ -14,9 +14,10 @@
 2. [Run a Java lookup](tutorials/first-symbol.md) or [display the same result in Android](tutorials/android.md).
 3. [Run examples for all six providers](tutorials/extraction.md).
 4. [Interpret candidates, failures and conflicts](guides/reading-results.md).
+5. [Run your first Code rule on a synthetic image](tutorials/first-code-rule.md).
 
-With the current source, you can also [extract in the background and show progress](guides/async-extraction.md).
-This feature is [unreleased](release-notes/unreleased.md).
+Since 1.1.0, you can also [extract in the background and show progress](guides/async-extraction.md).
+See the [1.1.0 release notes](release-notes/1.1.0.md).
 
 ## Start with your file
 
@@ -45,7 +46,9 @@ For other inputs, [check format support](reference/inputs.md),
 - [Physical layout](reference/physical-layout.md): region queries and limits of firmware evidence.
 - [CLI and output selection](guides/cli.md) covers structured requests and JSON reports.
 - [Android compatibility](tutorials/android.md#android-compatibility): compile SDK, Java APIs and sample baseline.
-- [Release notes](release-notes/1.0.0.md): version scope and compatibility changes.
+- [Release notes](release-notes/1.1.0.md): version scope and compatibility changes.
+
+- [Code rule contract (1.1.0)](reference/code-rules.md): AST, captures, atomics and memory domains; [compatibility changes](release-notes/1.1.0.md).
 
 ## Develop KSE
 

@@ -1,6 +1,8 @@
 package io.github.nickji2019.kernelsymbolextractor.api.execution;
 
-/** Current lifecycle stage, independent of the terminal result. */
+/** Current lifecycle stage, independent of the terminal result.
+ * @since 1.1.0
+ */
 public enum ExtractionStage {
     /** The task has been created and preparation has not started. */
     QUEUED,

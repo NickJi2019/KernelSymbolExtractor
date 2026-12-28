@@ -138,12 +138,12 @@ public record FactResult<T extends FactValue>(
      * Tests whether this result supplies a value under the query's verification policy. A recovered
      * observation alone cannot satisfy this check.
      *
-     * @return true only for a complete {@link FactState#VALUE} result whose sole candidate
-     *     satisfies the policy
+     * @return true for a unique policy-satisfying value with complete coverage or qualified
+     *     local Code support; recovered observations remain unusable
      */
     public boolean usable() {
         return state == FactState.VALUE
-                && complete
+                && (complete || io.github.nickji2019.kernelsymbolextractor.api.internal.LocalCodeEvidence.qualifiedWithoutCoverage(this))
                 && !candidates.isEmpty()
                 && candidates.get(0).policySatisfied();
     }

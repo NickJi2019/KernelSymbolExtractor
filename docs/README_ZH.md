@@ -14,9 +14,10 @@
 2. [用 Java 查询一个符号](tutorials/first-symbol_ZH.md)，或[在 Android 中显示相同的结果](tutorials/android_ZH.md)。
 3. [运行六种提取能力的示例](tutorials/extraction_ZH.md)。
 4. [读懂候选值、失败原因和冲突](guides/reading-results_ZH.md)。
+5. [用合成镜像运行第一条 Code 规则](tutorials/first-code-rule_ZH.md)。
 
-使用当前源码时，还可以[在后台提取并显示进度](guides/async-extraction_ZH.md)。
-这项功能[尚未发布](release-notes/unreleased_ZH.md)。
+自 1.1.0 起，还可以[在后台提取并显示进度](guides/async-extraction_ZH.md)。
+版本变化见 [1.1.0 说明](release-notes/1.1.0_ZH.md)。
 
 ## 按手头的文件查找示例
 
@@ -44,7 +45,9 @@
 - [物理布局](reference/physical-layout_ZH.md)说明如何查询内存区域，以及固件声明能证明什么。
 - [CLI 与输出选择](guides/cli_ZH.md)介绍结构化请求与 JSON 报告。
 - [Android 兼容性](tutorials/android_ZH.md#android-兼容性)列出编译 SDK、Java API 和示例的最低平台要求。
-- [版本说明](release-notes/1.0.0_ZH.md)记录发布范围和兼容性变化。
+- [版本说明](release-notes/1.1.0_ZH.md)记录发布范围和兼容性变化。
+
+- [Code 规则合同（1.1.0）](reference/code-rules_ZH.md)：AST、捕获、原子和内存域；[兼容变化](release-notes/1.1.0_ZH.md)。
 
 ## 参与 KSE 开发
 

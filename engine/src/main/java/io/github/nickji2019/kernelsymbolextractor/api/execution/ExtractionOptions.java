@@ -7,6 +7,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
  * and on the background coordinator for asynchronous extraction.
  * Descriptors sharing one artifact source are processed serially within a task.
  * @param maxParallelSources maximum simultaneously executing source groups, from 1 through 32
+ * @since 1.1.0
  */
 public record ExtractionOptions(int maxParallelSources) {
     /** Validates the concurrency limit. */

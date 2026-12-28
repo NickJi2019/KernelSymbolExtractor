@@ -8,7 +8,7 @@
 
 ## Android 兼容性
 
-示例使用 KSE 1.0.0、Java 17、`compileSdk = 37` 和 `minSdk = 31`。Android AAR 自动引入同版本的核心库。
+示例使用 KSE 1.1.0、Java 17、`compileSdk = 37` 和 `minSdk = 31`。Android AAR 自动引入同版本的核心库。
 JVM 和 Android 共用 Java SLEIGH 后端。ARM64 指的是输入镜像的指令集，运行示例的设备或模拟器无需使用 ARM64 处理器。
 
 ## 运行附带的应用
@@ -60,7 +60,7 @@ void showSymbol(java.util.concurrent.Executor worker, android.widget.TextView vi
 
 ## 在界面中显示进度
 
-本节使用[尚未发布的异步接口](../guides/async-extraction_ZH.md)。上面的 1.0.0 应用仍使用同步查询。
+本节使用[自 1.1.0 起可用的异步接口](../guides/async-extraction_ZH.md)。上面的应用使用同步查询。
 
 将 [LookupUi.java](../../samples/first-symbol/async/android/example/LookupUi.java) 放在应用的 `example` 包中。
 在 Activity 中导入 `example.LookupUi`，声明字段 `private LookupUi lookup;`。

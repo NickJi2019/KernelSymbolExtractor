@@ -1,6 +1,8 @@
 package io.github.nickji2019.kernelsymbolextractor.api.execution;
 
-/** Source analysis state; FINISHED does not imply its lease has closed. */
+/** Source analysis state; FINISHED does not imply its lease has closed.
+ * @since 1.1.0
+ */
 public enum SourceExecutionState {
     /** This source is waiting for preparation. */
     QUEUED,

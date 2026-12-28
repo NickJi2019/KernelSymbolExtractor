@@ -190,7 +190,7 @@ Mode.ACTIVE = 7
 
 对于保存的 sysfs 表，使用 `KernelSource.sysfsBtf(input, target)`。对于 ELF vmlinux，使用 `KernelSource.elfVmlinux(input)`。
 
-当前源码还可以[同时查询 System.map 中的符号和 BTF 中的类型大小](../guides/async-extraction_ZH.md#同时处理多个来源)，由库自动调度独立来源。
+自 1.1.0 起还可以[同时查询 System.map 中的符号和 BTF 中的类型大小](../guides/async-extraction_ZH.md#同时处理多个来源)，由库自动调度独立来源。
 
 ## Code
 

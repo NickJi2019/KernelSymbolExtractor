@@ -77,7 +77,7 @@ public final class CodeReportReader {
 }
 ```
 
-- **整项查询**看 `result.usable()`。它要求状态为 `VALUE`、结果完整且候选满足验证策略。多个 provider 给出冲突值时，保留候选供检查。
+- **整项查询**看 `result.usable()`。它要求状态为 `VALUE`、候选满足策略且证据可用。自 1.1.0 起，合格局部 Code 支持可以在覆盖不完整时可用，见[覆盖合同](../reference/code-rules_ZH.md#evidence)。多个 provider 给出冲突值时，保留候选供检查。
 - **单次规则执行**看 `attempts()`。即使没有候选，也可能有原因和观察记录。普通尝试可以没有 `codeRule()`。
 - **单个候选**看 `evidence()`。一个候选可以同时有多种来源。每份 Code 证据的索引只对应本份观察记录的 `semanticProof().witnesses()`，不能跨记录使用。
 

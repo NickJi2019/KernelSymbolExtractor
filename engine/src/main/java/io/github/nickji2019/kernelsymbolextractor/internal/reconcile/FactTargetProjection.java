@@ -197,7 +197,8 @@ public final class FactTargetProjection {
         return null;
     }
 
-    /** Returns whether the attempt reached a completed provider terminal state. */
+    /** Returns whether the attempt closed coverage. Qualified local candidates remain available
+     * through their evidence without turning this coverage projection into true. */
     private static boolean completedAttempt(FactAttempt attempt) {
         if (attempt.state() != FactAttempt.State.CANDIDATE
                 && attempt.state() != FactAttempt.State.MISS) return false;

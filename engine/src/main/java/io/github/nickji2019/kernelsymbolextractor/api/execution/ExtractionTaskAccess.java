@@ -5,6 +5,7 @@ import io.github.nickji2019.kernelsymbolextractor.internal.session.ExtractionExe
 
 /** Same-version task construction bridge, not a consumer API.
  * @hidden
+ * @since 1.1.0
  */
 @InternalEngineApi
 public final class ExtractionTaskAccess {

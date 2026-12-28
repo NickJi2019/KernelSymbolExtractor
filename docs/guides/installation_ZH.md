@@ -24,7 +24,7 @@ dependencyResolutionManagement {
 
 ```kotlin
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor:1.0.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor:1.1.0")
 }
 ```
 
@@ -34,7 +34,7 @@ dependencies {
 <dependency>
   <groupId>io.github.nickji2019</groupId>
   <artifactId>kernel-symbol-extractor</artifactId>
-  <version>1.0.0</version>
+  <version>1.1.0</version>
 </dependency>
 ```
 
@@ -57,7 +57,7 @@ dependencyResolutionManagement {
 
 ```kotlin
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor-android:1.0.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor-android:1.1.0")
 }
 ```
 
@@ -137,4 +137,4 @@ dependencyResolutionManagement {
 
 ## 运行仓库示例
 
-使用 JDK 21 运行仓库自带的 Gradle Wrapper。对于 Android，还需安装 SDK Platform 37 并设置 `ANDROID_HOME`。[Java 示例](../../samples/first-symbol/java)和 [Android 示例](../../samples/first-symbol/android)会直接从 Central 解析版本 `1.0.0`。无需在本地构建 KSE 即可运行这些示例。
+使用 JDK 21 运行仓库自带的 Gradle Wrapper。对于 Android，还需安装 SDK Platform 37 并设置 `ANDROID_HOME`。[Java 示例](../../samples/first-symbol/java)和 [Android 示例](../../samples/first-symbol/android)会直接从 Central 解析版本 `1.1.0`。无需在本地构建 KSE 即可运行这些示例。

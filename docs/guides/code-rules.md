@@ -2,23 +2,17 @@
 
 **English** · [简体中文](code-rules_ZH.md)
 
-[Documentation](../README.md) · [API](../reference/api.md) · [Compatibility changes](../release-notes/1.0.0.md)
+[Documentation home](../README.md) · [Use Code](code-provider.md) · [Rule contract](../reference/code-rules.md) · [API entry points](../reference/api.md)
 
-Using existing rules or diagnosing a result? Start with [the Code provider guide](code-provider.md).
+This guide is for Java/Kotlin callers writing rules. To load an existing rule set or read its report, use the [Code provider guide](code-provider.md). Capture, explicit-address, atomic and memory-domain extensions are available since 1.1.0. See the [1.1.0 compatibility notes](../release-notes/1.1.0.md).
 
-Java factories and the Kotlin DSL build the same immutable rules. Rules belong to the caller. `CodeRules.builtin()` is retained and currently returns an empty set; [samples/code-rules](../../samples/code-rules/README.md) provides Java and CLI examples.
+Java factories and the Kotlin DSL build the same immutable AST. Construction validates the model without reading an image. Field names do not select specialized algorithms. `CodeRules.builtin()` is currently empty; callers supply rules.
 
-| Sample target | Meaning |
-|---|---|
-| `task_struct.prio` | Task priority |
-| `task_struct.pid` | Task ID |
-| `task_struct.tgid` | Thread group ID |
+[Run the synthetic example](../tutorials/first-code-rule.md) first, then construct the same relation in Java or Kotlin.
 
-The sample covers these three members. These examples target Android 5.10 ARM64 only, have not been broadly validated, and are temporarily excluded from builtin. Results depend on the image and available symbols. Boolean queries require a caller-defined rule.
+## Start with a Java rule
 
-## Java and Kotlin share one model
-
-Java callers use factories directly, without Kotlin builders:
+Factories return public Java nodes directly, without a Kotlin receiver. This fragment uses the existing basic authoring form:
 
 ```java
 import static io.github.nickji2019.kernelsymbolextractor.api.code.CodePatterns.*;
@@ -30,15 +24,16 @@ var rule = CodeRules.memberOffset("task_struct", "prio", prio,
         returnsAll(scope("task_prio"), argument(0),
                 subtract(load32(prio), u32(100))));
 var configured = KernelExtractors.withCodeRules(new CodeRuleSet(java.util.List.of(rule)));
-// After adding samples/code-rules/java/example/TaskRules.java to your application:
-var sampled = KernelExtractors.withCodeRules(example.TaskRules.create());
 ```
 
-The Kotlin form produces the same immutable tree:
+`returnsAll` requires the same binding at every feasible normal return: read a 32-bit member through argument 0, subtract 100, and return it. Analysis finds the offset; the rule does not hard-code it.
+
+## Write PRIO and PID/TGID in Kotlin
 
 ```kotlin
 import io.github.nickji2019.kernelsymbolextractor.api.code.dsl.*
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRoot.SystemRegister.SP_EL0
 
 val rules = codeRules {
     val prio = offset("prio")
@@ -47,98 +42,204 @@ val rules = codeRules {
         returnsAll(load32(task + prio) - u32(100))
     }
     memberOffset("task_struct", "prio", prio, priority)
+
+    val pid = offset("pid")
+    val tgid = offset("tgid")
+    val packed = inFunction("bpf_get_current_pid_tgid") {
+        val task = systemRegister(SP_EL0)
+        val value = signExtend64(load32(task + pid)) or
+            (zeroExtend64(load32(task + tgid)) shl 32)
+        returnsAll {
+            case(task.isZero(), bits64(-22))
+            case(task.isNonZero(), value)
+        }
+    }
+    val relation = allOf(packed, differentOffsets(pid, tgid))
+    memberOffset("task_struct", "pid", pid, relation)
+    memberOffset("task_struct", "tgid", tgid, relation)
 }
 val configured = KernelExtractors.withCodeRules(rules)
 ```
 
-See [SleighDslIntegrationTest](../../engine/src/sleighTest/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/decoder/sleigh/SleighDslIntegrationTest.kt) for the complete, compiled PRIO and PID/TGID DSL and its public extraction call. PID/TGID share a guarded return relation: a zero SP_EL0 root returns the 64-bit `-22` value; a nonzero root returns `signExtend64(load32(pid)) OR (zeroExtend64(load32(tgid)) << 32)`. `differentOffsets(pid, tgid)` filters equal bindings. Two member rules project the two outputs from that relation.
+This expresses the same rules as the [complete Java sample](../../samples/code-rules/java/example/TaskRules.java). The sample targets Android 5.10 ARM64, has not been broadly validated, and is not a cross-kernel support claim.
 
-| Authoring form | AST semantics |
+`inFunction` returns a relation; `memberOffset` or `codePredicate` registers it as a rule. A function block must declare one terminal relation rather than rely on its last expression. Roots and expressions cannot cross function blocks. PID/TGID share a relation but project separate variables; `differentOffsets` only filters existing bindings.
+
+<a id="derive"></a>
+## Choose constraints from source
+
+For `return p->prio - 100;`, the unknown is the byte displacement from `p`. Check the field width, expanded constant and function arguments for the target build. Here we assume that argument 0 is `p`, the read is 32 bits wide and the subtraction uses 100.
+
+Choose a relation that distinguishes the field from its neighbors. Each row is an alternative inside a Kotlin `inFunction` block using `task` and `prio` from the example above.
+
+| Observed behavior | Relation | What else could match? |
+|---|---|---|
+| The function returns the computation directly | `returnsAll(load32(task + prio) - u32(100))` | Another field with the same return formula |
+| Inlining preserves the subtraction but its result feeds more operations | `valueAt(SUBTRACT_RESULT, load32(task + prio) - u32(100))` | Another field reduced by 100 in the same function |
+| Only a read is identifiable | `valueAt(LOAD_RESULT, load32(task + prio))` | Other 32-bit fields on the same object |
+
+The last two rows use constants from `RulePattern.UseKind`. After inlining, check which caller argument supplies the object. If the subtraction also disappears, look for a call argument or another use that distinguishes the field. Relying on width alone can [select 72 instead of 48](../tutorials/first-code-rule.md#local).
+
+Add an unrelated read, then change the target displacement. The rule should ignore the first change and follow the second. If several fields still qualify, add [independent sources](#callers) and inspect their binding sites. Repeating the same read cannot resolve the ambiguity.
+
+## Choose a relation
+
+| Need | Authoring form |
 |---|---|
-| `load32(task + prio)` | U32 load with an offset variable; the relation owns the root |
-| `returnsAll` | One binding must satisfy every feasible normal return; open coverage yields no return witness |
-| `allOf` | Natural join on equal variable bindings |
-| `anyOf` | Union; an unknown alternative keeps coverage incomplete |
-| `differentOffsets` | A bound-variable filter, never a source of bindings |
-| `memberOffset` | Target declaration plus the variable to project |
+| Match every normal return | `returnsAll` |
+| Observe a local instruction result | `valueAt` |
+| Match several arguments of one call | `callArguments` |
+| Match the address and value of one store | `store` |
+| Observe a comparison without asserting its result | `compareAt` |
+| Retain a value and continue in the same execution | `captureValue` |
+| Join bindings / combine alternatives | `allOf` / `anyOf` |
 
-`inFunction` returns a relation; `memberOffset` or `codePredicate` registers a rule. Each function block must declare exactly one terminal relation. Builders close on normal and exceptional exits, captured expressions cannot cross function scopes, and the resulting rule set is deeply immutable. Construction performs validation without input I/O. Field names are the rule author's semantic declarations; they do not select specialized algorithms.
+`allOf` is a natural join, not “execute A then B.” Use captures for sequencing. See [relations and scope](../reference/code-rules.md#relations) for exact semantics.
 
-## Boolean observations
+## Capture an actual value and continue
 
-Predicate keys belong to the caller and never select a special algorithm. This example observes an actual SP_EL0 read on a feasible path; it defines an explicit caller rule:
+This Java fragment reuses the static imports above and additionally imports `io.github.nickji2019.kernelsymbolextractor.api.ScalarWidth`:
 
 ```java
-var relation = exists(scope("remove_waiter"), systemRegisterRead(CodeRoot.SystemRegister.SP_EL0));
-var rule = CodeRules.codePredicate("remove_waiter.reads_sp_el0", relation);
-var query = FactQuery.codePredicate("remove_waiter.reads_sp_el0");
-var report = KernelExtractors.withCodeRules(new CodeRuleSet(java.util.List.of(rule))).extract(sources, query);
-var result = report.result(query);
-if (result.usable()) {
-    boolean observed = result.candidates().get(0).value().value();
-}
+import io.github.nickji2019.kernelsymbolextractor.api.ScalarWidth;
+
+var d = offset("real_cred");
+var credential = capture("credential", ScalarWidth.U64);
+var s = scope("get_task_cred");
+var relation = captureValue(s, credential, RulePattern.UseKind.LOAD_RESULT,
+    read64(addressOf(argument(0), d)),
+    compare(CodeCondition.Operator.NOT_EQUAL, capturedValue(credential), bits64(0)),
+    valueAt(s, argument(0), RulePattern.UseKind.LOAD_RESULT,
+        read32(capturedValue(credential))));
 ```
 
-Kotlin builds the same AST:
+
+The condition restricts the captured value; the child continues in the same state. It neither reruns the function nor rereads the same address. Empty or unknown domains do not prove absence, and behavior outside the condition is not accepted. [Address and event examples](../../samples/code-rules/address-relations.md) include Kotlin and atomic forms.
+
+## Observe a boolean event
+
+Look for an actual read of `SP_EL0`. In Java, add `io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery` to the earlier imports. Supply the image and symbol map as `sources`.
+
+```java
+var query = FactQuery.codePredicate("remove_waiter.reads_sp_el0");
+var event = exists(scope("remove_waiter"), systemRegisterRead(CodeRoot.SystemRegister.SP_EL0));
+var rule = CodeRules.codePredicate(query.key(), event);
+var extractor = KernelExtractors.withCodeRules(new CodeRuleSet(java.util.List.of(rule)));
+var result = extractor.extract(sources, query).result(query);
+if (result.usable()) {
+    System.out.println(result.candidates().get(0).value().value());
+}
+```
 
 ```kotlin
 val rules = codeRules {
-    val relation = inFunction("remove_waiter") { exists(systemRegisterRead(SP_EL0)) }
-    codePredicate("remove_waiter.reads_sp_el0", where = relation)
+    val event = inFunction("remove_waiter") { exists(systemRegisterRead(SP_EL0)) }
+    codePredicate("remove_waiter.reads_sp_el0", where = event)
 }
 ```
 
-`Exists` examines validated neutral instruction inputs, not an assembly string or an initialized root. True has feasible-path witnesses; false requires a nonempty, closed domain and full absence support. Missing or conflicting symbols, truncation, unknown instructions and exhausted budgets do not become false. A proven stable finite-state cycle may close the event search; growing state remains bounded and unknown. Only explicitly admitted callees are expanded.
+A feasible read supports `true`. A `false` result requires a nonempty, fully checked domain with no match. A missing symbol or partial search cannot establish `false`.
 
-Predicates may also wrap Returns, CallArgument, ValueAt, All and Any. Joins/unions contain positive tuples; false is projected only from a closed final empty relation. True witnesses can retain offset bindings while the result is a `FlagValue`. A constant-return predicate can use `returnsAll(argument(0), u32(0))` and still needs an actual feasible normal return to be true.
+<a id="callers"></a>
+## Cross-check independent callers
 
-Predicate witnesses carry `predicateValue()` and have no projected `byteOffset()`. False witnesses cover the entire inspected domain. Candidate selections include all witnesses of their boolean value. Opposing rules with the same key remain a conflict; missing evidence is not false. A predicate is a code observation, not a product or patch-status verdict.
-
-## Cross-check callers
-
-Register separate ordinary rules for the same target. `callArgument(scope("caller", "task_prio"), argument(0), "sink", 0, expression)` observes the first target call's argument, allowing explicit expansion of `task_prio`. `valueAt(scope("inline"), argument(1), RulePattern.UseKind.SUBTRACT_RESULT, expression)` observes a local subtraction without requiring a later return. [CodeRuleDslTest](../../engine/src/test/kotlin/io/github/nickji2019/kernelsymbolextractor/api/code/dsl/CodeRuleDslTest.kt) compares complete Java and Kotlin multi-caller trees.
+Both examples take a `List<KernelSource>` containing an Image and System.map from the same kernel. As in the CLI request below, `ProviderSelection` restricts the query to Code. `AllowIndependentRecipes` requires two independent groups of Code evidence. Setting the policy alone still allows other applicable providers to participate.
 
 ```java
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import java.util.List;
 
-var query = FactQuery.memberOffset("task_struct", "prio",
-        new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.CODE_ANALYSIS, 2));
-var report = configured.extract(sources, query);
-var result = report.result(query);
+class PriorityExample {
+    static void printPriorityOffset(List<KernelSource> sources) {
+        var extractor = KernelExtractors.withCodeRules(example.AddressTaskRules.prioritySources());
+        var query = new FactQuery.MemberOffset(
+                FactScope.kernelImage(), "task_struct", List.of("prio"),
+                new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.CODE_ANALYSIS, 2),
+                ProviderSelection.of(ProviderKind.ARM64_DISASSEMBLY));
+        var result = extractor.extract(sources, query).result(query);
+        if (result.usable()) {
+            System.out.println(result.candidates().get(0).value().value());
+        } else {
+            System.out.println("No usable offset, state=" + result.state());
+        }
+    }
+}
 ```
 
-Caller names, labels and rule counts do not add votes. Reusing the same helper's binding instruction supplies one physical group; a separate inline binding site can supply another. Unproven separation is grouped conservatively. Different offsets remain `CONFLICT`, without majority selection. The caller remains responsible for supplying sources from the same kernel.
+Add [AddressTaskRules.java](../../samples/code-rules/java/example/AddressTaskRules.java) to your sources. `prioritySources()` registers three rules. `task_prio` checks the return, `caller` checks argument 0 passed to `sink`, and `inline` checks a subtraction through argument 1. Adapt the example symbol names to your input.
 
-## Evidence and ownership
+```kotlin
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource
+import io.github.nickji2019.kernelsymbolextractor.api.code.dsl.*
+import io.github.nickji2019.kernelsymbolextractor.api.code.RulePattern.UseKind.SUBTRACT_RESULT
 
-Check `result.usable()` before consuming the value. A candidate with `complete=false` retains a valid local witness without claiming exhaustive coverage. Backend or contract failure clears the affected relation's candidates and records FAILED. Unsupported rules, absent input, unknown effects, unavailable adapters and conflicting symbols retain distinct outcomes.
-
-For each Code `CandidateEvidence`, unwrap the observation, proof and selection, then inspect the candidate's complete set of equal-value witnesses:
-
-```java
-var observation = evidence.codeRule().orElseThrow();
-var proof = observation.semanticProof().orElseThrow();
-var indexes = evidence.codeSelection().orElseThrow().witnessIndexes();
+fun printPriorityOffset(sources: List<KernelSource>) {
+    val rules = codeRules {
+        val prio = offset("prio")
+        val helper =
+            inFunction("task_prio") {
+                val task = argument(0)
+                returnsAll(load32(task + prio) - u32(100))
+            }
+        val caller =
+            inFunction("caller", callees = listOf("task_prio")) {
+                val task = argument(0)
+                callArgument("sink", 0, load32(task + prio) - u32(100))
+            }
+        val inline =
+            inFunction("inline") {
+                val task = argument(1)
+                valueAt(SUBTRACT_RESULT, load32(task + prio) - u32(100))
+            }
+        memberOffset("task_struct", "prio", prio, helper)
+        memberOffset("task_struct", "prio", prio, caller)
+        memberOffset("task_struct", "prio", prio, inline)
+    }
+    val query = FactQuery.MemberOffset(
+        FactScope.kernelImage(), "task_struct", listOf("prio"),
+        VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.CODE_ANALYSIS, 2),
+        ProviderSelection.of(ProviderKind.ARM64_DISASSEMBLY)
+    )
+    val result = KernelExtractors.withCodeRules(rules).extract(sources, query).result(query)
+    if (result.usable()) {
+        println(result.candidates().single().value().value())
+    } else {
+        println("No usable offset, state=" + result.state())
+    }
+}
 ```
 
-Each witness exposes per-variable `offsetBindingSites()`; observation `instructions()` and `mapping()` explain their coordinates. Attempts retain coverage and symbol dependencies. Pure merge preserves these references and cannot promote incomplete Code coverage to complete.
+### Tell missing, repeated and conflicting evidence apart
 
-`configured.extract(...)` owns preparation and closure. `configured.analyzer().analyzePrepared(request, resources)` uses the existing terminal `ExtractionOutcome`, borrows the resources and leaves their owner with the caller. Decoders close before the borrow ends. Default extraction and the no-argument analyzer have an empty rule set.
+From the repository root run `./gradlew :cli:installDist`, then `python3 samples/code-rules/compare-prio.py`. The last four cases of the [sample](../../samples/code-rules/compare-prio.py) use the three relations above with a Code-only query, two required independent groups and default output selection. Numbers are byte offsets. A dash means the synthetic symbol map omits that function.
 
-## Validate this branch
+| Case | task_prio | caller | inline | Report and action |
+|---|---|---|---|---|
+| `missing` | 48 | — | 48 | Two independent reads support a usable 48. The missing source contributes no opposing vote |
+| `agree` | 48 | 48 | 48 | Each function reads the field independently. The output is 48 |
+| `conflict` | 48 | 48 | 52 | 48 passes the policy, but 52 remains a competing candidate. With `state=conflict` the default output selects neither |
+| `relay` | 48 | 48 | — | `caller` forwards the return of `task_prio` to `sink`, sharing one read. The state is `value`, but 48 has `policySatisfied=false` |
 
-Synthetic tests cover the specified instruction sequences. Three BTI/PAC/AUT encodings check only the pinned SLEIGH language’s zero-effect output. They do not establish return authentication or complete architectural semantics. Runtime patches and hidden control flow in real images require separate validation.
+Each candidate lists its policy decision and supporting read sites. In `relay`, `caller@256` and `task_prio@256` refer to the same byte position in the image. The two rule labels count as one group. Conversely, in `split` one rule supports two candidates.
 
-```sh
-./gradlew :engine:test --tests '*Code*Test' :engine:sleighTest :engine:packagedSleighTest
+```text
+split         1  conflict      yes       no           -
+  candidate 48  policy unmet  task_prio@260
+  candidate 52  policy unmet  task_prio@268
 ```
 
-The engine compiles the checked-in Java SLEIGH sources directly as Java 17 and packages the original validated SLA. No upstream checkout or runtime shrinking step is needed. See [build instructions](../../CONTRIBUTING.md) and [source provenance](../../engine/src/main/resources/META-INF/kernel-symbol-extractor/sleigh/README.md). Consumers need Java 17+ or Android API 31+.
+- **Trace a candidate** by following its `evidence` in `rawResult.candidates`. For each Code entry, use `codeSelection.witnessIndexes` to select the corresponding witnesses in that entry’s `codeRule.semanticProof.witnesses`. Each sample rule binds one offset, so the sample prints the read sites from each selected witness’s `offsetBindingSites`. A single `semanticProof.byteOffset` cannot represent both candidates above.
+- **Investigate missing values** through `rawResult.attempts` and the reasons for observations that contributed no candidates. A missing symbol produces `code.no_match` here. Check symbol lookup dependencies before attributing a missing match to inlining.
 
-The decoder reads the bounded SLA resource from memory and verifies its fixed digest. Each open owns a Java runtime, per-window context and bounded identity ledger; close releases these references before resource borrows end. No library extraction, temporary files or `System.load` occurs in production. Ghidra-derived runtime sources use a private KSE namespace and depend only on the JDK.
+**Independent sites can both read the same wrong field.** Both branches in `weak` read the unrelated field at 72 first. The candidate passes the policy but identifies the wrong field. Keeping the subtraction by 100 in `specific` yields 48 at both sites. Combine relations that distinguish the field in different ways when possible.
 
-Android requires API 31+. Set SDK 37 and `ANDROID_HOME`, then run `:android:assembleRelease`. The AAR includes consumer keep rules and depends on the same-version Java engine. Production execution uses no NDK, ABI filter or `System.loadLibrary`. Default entry points still use an empty rule set.
+## Consume the result or use CLI
 
-Use standard Maven publication and test tasks for independent consumers; see the [maintainer guide](../../CONTRIBUTING.md#local-maven-artifacts-and-independent-consumers). Run AGP’s `connectedReleaseAndroidTest` on a maintainer-prepared device; Gradle no longer creates or manages AVDs. The library supplies service keep rules; the sample retains its smoke entry and required test-framework names. Existing platform results remain in the [master plan](../plan/MASTER-PLAN.md); removed custom verification tasks are historical references only.
+Check `result.usable()` before taking a candidate. Sufficient local support can give `usable=true` with `complete=false`; it is not an all-path proof and does not require automatic selection. See the [evidence contract](../reference/code-rules.md#evidence) for boolean false, explicit return relations and unknown results.
 
-These gates establish synthetic-vector behavior, loading and lifecycle, not real kernel or physical-device support.
+CLI serializes the AST, not Kotlin lambdas. Consult [node tags and fields](../reference/code-rules.md#wire) and the [complete basic request](../../samples/code-rules/requests/task-offsets.json) when writing requests; invocation is covered by the [CLI guide](cli.md).
+The caller supplies [private memory and disjoint spans](../reference/code-rules.md#memory) as premises. Use [`CaptureAtomicResult`](../reference/code-rules.md#atomic) to capture the old value or status from an atomic event. Constraining status to zero cannot establish success when the exclusive monitor relationship is unknown.

@@ -2,23 +2,17 @@
 
 [English](code-rules.md) · **简体中文**
 
-[文档首页](../README_ZH.md) · [API 入口](../reference/api_ZH.md) · [兼容变化](../release-notes/1.0.0_ZH.md)
+[文档首页](../README_ZH.md) · [使用 Code](code-provider_ZH.md) · [规则合同](../reference/code-rules_ZH.md) · [API 入口](../reference/api_ZH.md)
 
-只想使用已有规则或排查结果？先看[使用 Code provider 并读懂报告](code-provider_ZH.md)。
+本页面向编写规则的 Java/Kotlin 调用者。已有规则的加载和报告读取见 [Code provider 指南](code-provider_ZH.md)。捕获、显式地址、原子和内存域扩展自 1.1.0 起可用。兼容变化见 [1.1.0 版本说明](../release-notes/1.1.0_ZH.md)。
 
-Java 工厂和 Kotlin DSL 生成相同的不可变规则。规则由调用者提供，`CodeRules.builtin()` 保留但当前返回空规则集；[samples/code-rules](../../samples/code-rules/README.md) 提供 Java 和 CLI 示例。
+Java 工厂与 Kotlin DSL 生成同一个不可变 AST。构造规则只验证模型，不读取镜像。字段名称不选择专用算法。`CodeRules.builtin()` 当前为空，规则由调用者提供。
 
-| 示例规则目标 | 含义 |
-|---|---|
-| `task_struct.prio` | 任务优先级 |
-| `task_struct.pid` | 任务 ID |
-| `task_struct.tgid` | 线程组 ID |
+初次使用可先[运行合成镜像示例](../tutorials/first-code-rule_ZH.md)，再用下面的 Java 或 Kotlin 写法构造同一关系。
 
-样例展示以上三个成员。这些规则仅针对 Android 5.10 ARM64，尚未经广泛验证，暂不纳入 builtin。实际结果取决于镜像和符号信息。布尔查询需要自行定义规则。
+## 从 Java 规则开始
 
-## Java 调用者
-
-Java 无需 Kotlin builder。工厂生成普通不可变 AST，构造时验证位宽、作用域、变量绑定与预算，不读取输入。
+静态工厂直接返回公共 Java 节点，不需要 Kotlin receiver。下面片段使用已发布的基础写法：
 
 ```java
 import static io.github.nickji2019.kernelsymbolextractor.api.code.CodePatterns.*;
@@ -29,17 +23,12 @@ var prio = offset("prio");
 var rule = CodeRules.memberOffset("task_struct", "prio", prio,
         returnsAll(scope("task_prio"), argument(0),
                 subtract(load32(prio), u32(100))));
-var custom = new CodeRuleSet(java.util.List.of(rule));
-var configured = KernelExtractors.withCodeRules(custom);
-// 将 samples/code-rules/java/example/TaskRules.java 加入应用源码后：
-var sampled = KernelExtractors.withCodeRules(example.TaskRules.create());
+var configured = KernelExtractors.withCodeRules(new CodeRuleSet(java.util.List.of(rule)));
 ```
 
-`memberOffset` 指定目标字段与要投影的 offset 变量。`returnsAll` 要求所有可行正常返回满足同一变量赋值；这里是从参数 0 指向的对象读取 32 位字段、减去 100 后返回。它不是按函数名选择专用提取算法。函数名与字段语义的对应由规则作者声明。
+`returnsAll` 要求每个可行正常返回都满足同一绑定：从参数 0 指向的对象读取 32 位字段，减去 100 后返回。偏移由分析求得，不写死在规则中。
 
-## Kotlin 编写同一规则树
-
-下列三个规则与 `samples/code-rules` 的 Java 示例 AST 相等。完整示例由 [SleighDslIntegrationTest](../../engine/src/sleighTest/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/decoder/sleigh/SleighDslIntegrationTest.kt) 编译并通过公开入口执行。
+## 用 Kotlin 编写 PRIO、PID/TGID
 
 ```kotlin
 import io.github.nickji2019.kernelsymbolextractor.api.code.dsl.*
@@ -72,97 +61,185 @@ val rules = codeRules {
 val configured = KernelExtractors.withCodeRules(rules)
 ```
 
-`inFunction` 只产生关系；`memberOffset` 或 `codePredicate` 向规则集添加规则。函数块必须登记恰好一个终端关系，不能依赖 lambda 最后一行隐式返回。表达式和 root 不能跨函数块捕获；函数块、case builder 和外层 builder 离开作用域后均关闭，包括异常路径。最终规则集深度不可变，可供多次阻塞调用使用。
+这与[完整 Java 样例](../../samples/code-rules/java/example/TaskRules.java)表达同一组规则。样例仅针对 Android 5.10 ARM64，未经广泛验证，不是跨内核支持承诺。
 
-| 编写形式 | 底层 AST／含义 |
+`inFunction` 产生关系。`memberOffset` 或 `codePredicate` 将关系注册为规则。函数块必须登记一个终端关系，不能依赖 lambda 最后一行。不同函数块的根对象和表达式不能互用。PID/TGID 共用一个关系，但分别投影两个变量。`differentOffsets` 只过滤已有绑定。
+
+<a id="derive"></a>
+## 从源码选择约束
+
+以 `return p->prio - 100;` 为例。先确定未知量是成员相对 `p` 的字节偏移。再核对目标构建中字段的宽度、常量展开值以及函数参数。这里假定 `p` 来自参数 0，读取宽度为 32 位，减数为 100。
+
+选择一条能区分附近字段的关系。下面每行都是 Kotlin `inFunction` 块中的一种写法，`task` 和 `prio` 沿用上例。
+
+| 观察到的行为 | 关系 | 还可能匹配什么 |
+|---|---|---|
+| 函数直接返回计算结果 | `returnsAll(load32(task + prio) - u32(100))` | 具有同样返回公式的其他字段 |
+| 函数内联后，减法还在，结果用于后续运算 | `valueAt(SUBTRACT_RESULT, load32(task + prio) - u32(100))` | 同一函数中其他减 100 的字段 |
+| 只能确认一次读取 | `valueAt(LOAD_RESULT, load32(task + prio))` | 同一对象上的其他 32 位字段 |
+
+后两行的枚举来自 `RulePattern.UseKind`。内联后要在调用者中重新确认对象来自哪个参数。若减法也消失了，寻找仍能区分目标的调用参数或其他使用位置。仅凭读取宽度就命名字段可能[把 72 当成 48](../tutorials/first-code-rule_ZH.md#local)。
+
+检查规则时，先加入一次无关读取，再改变目标字段的位移。好的规则应忽略前者并跟随后者变化。若多个字段仍符合关系，增加[独立来源](#callers)，并检查各自绑定的位置。重复注册同一条读取无法消除歧义。
+
+## 按观察位置选择关系
+
+| 需求 | 写法 |
 |---|---|
-| `load32(task + pid)` | `CodeExpression.Load(U32, pid)`，root 单独属于关系 |
-| `signExtend64`／`zeroExtend64` | 明确的不同位向量运算，不隐式互换 |
-| `returnsAll { case(...) }` | `RulePattern.Returns` 的 root 零／非零返回条件 |
-| `allOf(a, b)` | 关系自然连接；相同变量必须相等 |
-| `anyOf(a, b)` | 关系并集；未知支路保留不完整状态 |
-| `differentOffsets(pid, tgid)` | 绑定后的过滤，不创造变量 |
-| `memberOffset(..., pid, relation)` | 同一关系只投影 `pid`，完整 proof 仍保留其他绑定 |
+| 全部正常返回符合关系 | `returnsAll` |
+| 在局部指令结果处取证 | `valueAt` |
+| 同一调用的多个参数 | `callArguments` |
+| 同一次写入的地址和值 | `store` |
+| 观察比较指令，不断言结果为真 | `compareAt` |
+| 保留一个值并沿原状态继续 | `captureValue` |
+| 连接已有绑定 / 合并来源 | `allOf` / `anyOf` |
 
-## 普通布尔观察
+`allOf` 是变量自然连接，不是“先执行 A 再执行 B”。有先后关系时用捕获。完整语义见[关系与作用域](../reference/code-rules_ZH.md#relations)。
 
-predicate只描述代码事实；key由调用者命名，不触发专用算法。下面观察指定函数可行路径中是否读取SP_EL0，规则由调用者显式提供。
+## 捕获实际值后继续
+
+以下 Java 片段沿用上面的静态导入，并导入 `io.github.nickji2019.kernelsymbolextractor.api.ScalarWidth`：
 
 ```java
-var relation = exists(scope("remove_waiter"), systemRegisterRead(CodeRoot.SystemRegister.SP_EL0));
-var rule = CodeRules.codePredicate("remove_waiter.reads_sp_el0", relation);
-var query = FactQuery.codePredicate("remove_waiter.reads_sp_el0");
-var report = KernelExtractors.withCodeRules(new CodeRuleSet(java.util.List.of(rule))).extract(sources, query);
-var result = report.result(query);
-if (result.usable()) {
-    boolean observed = result.candidates().get(0).value().value();
-}
+import io.github.nickji2019.kernelsymbolextractor.api.ScalarWidth;
+
+var d = offset("real_cred");
+var credential = capture("credential", ScalarWidth.U64);
+var s = scope("get_task_cred");
+var relation = captureValue(s, credential, RulePattern.UseKind.LOAD_RESULT,
+    read64(addressOf(argument(0), d)),
+    compare(CodeCondition.Operator.NOT_EQUAL, capturedValue(credential), bits64(0)),
+    valueAt(s, argument(0), RulePattern.UseKind.LOAD_RESULT,
+        read32(capturedValue(credential))));
 ```
 
-Kotlin构造同一AST：
+
+子规则沿原状态继续执行，只检查已捕获指针非空的路径。再次读取同一地址可能得到不同的值。空域和未知域不能证明不存在。条件外行为不计为通过。[地址与事件样例](../../samples/code-rules/address-relations_ZH.md)提供 Kotlin 对照及原子示例。
+
+## 观察布尔事件
+
+查询一次实际的 `SP_EL0` 读取。Java 沿用上面的导入，另导入 `io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery`。`sources` 是调用者提供的镜像和符号表。
+
+```java
+var query = FactQuery.codePredicate("remove_waiter.reads_sp_el0");
+var event = exists(scope("remove_waiter"), systemRegisterRead(CodeRoot.SystemRegister.SP_EL0));
+var rule = CodeRules.codePredicate(query.key(), event);
+var extractor = KernelExtractors.withCodeRules(new CodeRuleSet(java.util.List.of(rule)));
+var result = extractor.extract(sources, query).result(query);
+if (result.usable()) {
+    System.out.println(result.candidates().get(0).value().value());
+}
+```
 
 ```kotlin
 val rules = codeRules {
-    val relation = inFunction("remove_waiter") {
-        exists(systemRegisterRead(SP_EL0))
-    }
-    codePredicate("remove_waiter.reads_sp_el0", where = relation)
+    val event = inFunction("remove_waiter") { exists(systemRegisterRead(SP_EL0)) }
+    codePredicate("remove_waiter.reads_sp_el0", where = event)
 }
 ```
 
-`Exists`检查中性指令效果中的实际寄存器读取，不把声明`systemRegister(SP_EL0)`或初始root当作事件。`true`有可行路径witness；`false`需要非空、已闭合检查域及完整absence支持。缺函数、冲突符号、截断、未知指令和预算耗尽不产生false。可证明稳定的有限状态循环可以闭合Exists的检查域；增长状态仍受预算限制。实际callee只按scope显式允许列表展开。
+`true` 表示在可行路径观察到读取。`false` 要求完整检查非空范围且没有匹配。缺符号或仅搜索部分路径时，不能据此返回 `false`。
 
-predicate也能包装已有Returns/CallArgument/ValueAt/All/Any关系；同值offset绑定可保留在true witness中，但最终值是`FlagValue`。All连接正tuple，Any合并正tuple；false仅在最终闭域空结果上产生，不能作为tuple加入关系。常量返回可用`returnsAll(argument(0), u32(0))`表达，仍要求至少一次实际可行正常返回才能为true。
+<a id="callers"></a>
+## 用独立调用来源交叉验证
 
-predicate witness的`predicateValue()`有值、`byteOffset()`为空。false witness的physicalSites覆盖整个已检查域；候选selection必须选择同一布尔值的全部witness。true/false规则同key但不同结果会保留CONFLICT，不自动选择。其他终态仍检查`result.complete()`、`usable()`和attempt原因；配置predicate不表示某个产品或补丁状态成立。
-
-## 多 caller 交叉验证
-
-调用来源用普通规则表达。例如 Java 的 `callArgument(scope("caller", "task_prio"), argument(0), "sink", 0, expression)` 表示在首次目标调用前验证参数 0；scope 中的 `task_prio` 是明确允许展开的 callee。`valueAt(scope("inline"), argument(1), RulePattern.UseKind.SUBTRACT_RESULT, expression)` 验证局部减法结果，无需要求该前缀之后正常返回。Java 和 Kotlin 的完整多 caller 对照见 [CodeRuleDslTest](../../engine/src/test/kotlin/io/github/nickji2019/kernelsymbolextractor/api/code/dsl/CodeRuleDslTest.kt)。
-
-将这些来源分别注册为同一字段的规则，再通过既有查询策略要求两份独立 Code 支持：
+Java 和 Kotlin 示例都接收同一内核的 Image 和 System.map 组成的 `List<KernelSource>`。`ProviderSelection` 限定只运行 Code，和下面的 CLI 请求一致。`AllowIndependentRecipes` 要求两组独立的 Code 证据。只设置验证策略时，其他适用的提供者仍可参与查询。
 
 ```java
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import java.util.List;
 
-var query = FactQuery.memberOffset("task_struct", "prio",
-        new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.CODE_ANALYSIS, 2));
-var report = configured.extract(sources, query);
-var result = report.result(query);
+class PriorityExample {
+    static void printPriorityOffset(List<KernelSource> sources) {
+        var extractor = KernelExtractors.withCodeRules(example.AddressTaskRules.prioritySources());
+        var query = new FactQuery.MemberOffset(
+                FactScope.kernelImage(), "task_struct", List.of("prio"),
+                new VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.CODE_ANALYSIS, 2),
+                ProviderSelection.of(ProviderKind.ARM64_DISASSEMBLY));
+        var result = extractor.extract(sources, query).result(query);
+        if (result.usable()) {
+            System.out.println(result.candidates().get(0).value().value());
+        } else {
+            System.out.println("No usable offset, state=" + result.state());
+        }
+    }
+}
 ```
 
-不同 caller 名称、label 或规则数量不产生额外票数。重复使用同一 helper 的字段绑定指令仍是一组；实际独立的 inline 绑定站点才可能形成另一组。无法证明物理分离时保守合组。原始报告中的不同 offset 保留为 `CONFLICT`；显式输出选择见[输出指南](cli_ZH.md#默认关闭的自动选值)，不改变原报告。不同输入是否同核仍由 caller 保证。
+将 [AddressTaskRules.java](../../samples/code-rules/java/example/AddressTaskRules.java) 加入应用源码。`prioritySources()` 注册三条规则。`task_prio` 检查返回值，`caller` 检查交给 `sink` 的参数 0，`inline` 检查参数 1 所指对象参与的减法。函数名是示例占位符，请按输入符号调整。
 
-## 查看证据和管理资源
+```kotlin
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource
+import io.github.nickji2019.kernelsymbolextractor.api.code.dsl.*
+import io.github.nickji2019.kernelsymbolextractor.api.code.RulePattern.UseKind.SUBTRACT_RESULT
 
-先检查 `result.usable()`。有候选且 `complete=false` 表示有效局部 witness 尚未关闭整个搜索域；不能直接作为可用结果。后端／合同失败清除本次关系候选并保留 FAILED。无适用规则、无输入、未知指令、缺后端与符号冲突各自保留终态及原因。
-
-对每份 `CandidateEvidence`，沿 `codeRule()` 查看完整 `CodeRuleObservation.semanticProof()`，再用 `codeSelection().witnessIndexes()` 选择该候选同值的**全部** witnesses。每个 witness 的 `offsetBindingSites()` 是逐变量物理支持；`instructions()` 与 `mapping()` 解释站点坐标。完整性和 symbol dependencies 随 attempt 保留；纯 merge 不重新执行机器码，也不裁剪 selection 或把未闭合覆盖提升为完整。
-
-这些引用是 Optional。确认该份 evidence 属于 Code 后可这样解包：
-
-```java
-var observation = evidence.codeRule().orElseThrow();
-var proof = observation.semanticProof().orElseThrow();
-var indexes = evidence.codeSelection().orElseThrow().witnessIndexes();
+fun printPriorityOffset(sources: List<KernelSource>) {
+    val rules = codeRules {
+        val prio = offset("prio")
+        val helper =
+            inFunction("task_prio") {
+                val task = argument(0)
+                returnsAll(load32(task + prio) - u32(100))
+            }
+        val caller =
+            inFunction("caller", callees = listOf("task_prio")) {
+                val task = argument(0)
+                callArgument("sink", 0, load32(task + prio) - u32(100))
+            }
+        val inline =
+            inFunction("inline") {
+                val task = argument(1)
+                valueAt(SUBTRACT_RESULT, load32(task + prio) - u32(100))
+            }
+        memberOffset("task_struct", "prio", prio, helper)
+        memberOffset("task_struct", "prio", prio, caller)
+        memberOffset("task_struct", "prio", prio, inline)
+    }
+    val query = FactQuery.MemberOffset(
+        FactScope.kernelImage(), "task_struct", listOf("prio"),
+        VerificationPolicy.AllowIndependentRecipes(EvidenceFamily.CODE_ANALYSIS, 2),
+        ProviderSelection.of(ProviderKind.ARM64_DISASSEMBLY)
+    )
+    val result = KernelExtractors.withCodeRules(rules).extract(sources, query).result(query)
+    if (result.usable()) {
+        println(result.candidates().single().value().value())
+    } else {
+        println("No usable offset, state=" + result.state())
+    }
+}
 ```
 
-`configured.extract(...)` 管理准备和关闭；`configured.analyzer().analyzePrepared(request, resources)` 沿既有 `ExtractionOutcome` 返回终态，仅借用 caller 已准备的资源。decoder 在借用结束前关闭，prepared owner 仍由 caller 关闭。默认 `KernelExtractors.extract` 与无参 `KernelAnalyzer` 使用空规则集，不隐式启用 Code。
+### 从报告区分缺失、重复和冲突
 
-## 在本分支验证
+在仓库根目录构建 `./gradlew :cli:installDist`，再运行 `python3 samples/code-rules/compare-prio.py`。[样例](../../samples/code-rules/compare-prio.py)的最后四个场景使用上述三种关系，查询限定为 Code，要求两组独立支持，使用默认选值行为。数字为字节偏移，— 表示合成符号表没有该函数。
 
-合成测试只验证所列指令序列。BTI、PAC 和 AUT 的三个测试编码只检查固定 SLEIGH 语言的零效果输出，无法证明返回地址认证或完整架构语义已覆盖。真实镜像中的运行时补丁和隐藏控制流仍需单独验证。
+| 样例 | task_prio | caller | inline | 报告与处理 |
+|---|---|---|---|---|
+| `missing` | 48 | — | 48 | 两处独立读取支持 48，输出可用。缺失来源没有投反对票 |
+| `agree` | 48 | 48 | 48 | 三个函数各自读取字段，输出 48 |
+| `conflict` | 48 | 48 | 52 | 48 满足策略，52 仍是冲突候选。`state=conflict`，默认不选值 |
+| `relay` | 48 | 48 | — | `caller` 把 `task_prio` 的返回值传给 `sink`，共用一次读取。`state=value`，但 48 的 `policySatisfied=false` |
 
-```sh
-./gradlew :engine:test --tests '*Code*Test' :engine:sleighTest :engine:packagedSleighTest
+每个候选单独列出策略判定和支持它的读取位置。例如，`relay` 中的 `caller@256` 和 `task_prio@256` 指向镜像中同一个字节位置。规则名不同，仍只算一组。`split` 展示了相反的情况，同一条规则可以支持两个不同候选。
+
+```text
+split         1  conflict      yes       no           -
+  candidate 48  policy unmet  task_prio@260
+  candidate 52  policy unmet  task_prio@268
 ```
 
-engine 直接把仓内 Java SLEIGH 源码编译为 Java 17，并打包原已验证 SLA，无需下载上游源码或执行 runtime 裁剪。见[构建说明](../../CONTRIBUTING_ZH.md)和[来源记录](../../engine/src/main/resources/META-INF/kernel-symbol-extractor/sleigh/README.md)。调用者使用 Java 17+ 或 Android API 31+。
+- **追溯候选**。从 `rawResult.candidates` 逐个读取 `evidence`。对每条 Code 证据，用 `codeSelection.witnessIndexes` 选出该证据的 `codeRule.semanticProof.witnesses` 中对应的见证。样例每条规则只绑定一个偏移，读取位置取自见证的 `offsetBindingSites`。单个 `semanticProof.byteOffset` 无法表示上述两个候选。
+- **排查缺值**。从 `rawResult.attempts` 查找未贡献候选的观测和尝试原因。本例中缺少符号会显示 `code.no_match`。实际排查还要检查符号查询依赖，仅凭该原因无法断定函数被内联。
 
-decoder 从有界包内资源流读取 SLA 并核对固定摘要。每次 open 独占 Java runtime、每窗口 context 与有界身份账本；close 在资源 borrow 结束前释放引用。正式路径不提取 native 库、不创建临时文件，也不调用 `System.load`。Ghidra runtime 源码使用 KSE 私有包，仅依赖 JDK。
+**两个独立位置也可能读错同一个字段。** `weak` 的两条分支都先读取无关字段 72，策略通过但选错了值。`specific` 保留减 100 的约束后，两处都匹配到 48。交叉验证时，尽量组合有不同辨识条件的关系。
 
-Android 要求 API 31+；配置 SDK 37 和 `ANDROID_HOME` 后执行 `:android:assembleRelease`。AAR 携带consumer keep规则并依赖同版本Java engine；正式运行路径不使用NDK、ABI filter或`System.loadLibrary`。默认空规则入口仍不启用 Code。
+## 使用结果及 CLI
 
-独立 Maven consumer 使用标准发布和测试任务，命令见[维护者指南](../../CONTRIBUTING_ZH.md#本地-maven-与独立-consumer)。设备测试直接使用AGP的`connectedReleaseAndroidTest`，由维护者准备设备；Gradle不再创建或管理AVD。service keep由library提供，样例只保留自身smoke入口和测试框架所需名称。已有平台结果仍见[唯一计划](../plan/MASTER-PLAN.md)，旧自定义验证任务只保留为历史记录。
+先检查 `result.usable()`，再取候选。局部支持充分时可出现 `usable=true`、`complete=false`。这不是全路径证明，也不要求启用自动选值。布尔 false、显式返回关系和未知结果的区别见[规则证据合同](../reference/code-rules_ZH.md#evidence)。
 
-以上门验证合成向量、装载和资源生命周期，不替代真实内核或实体设备验证。
+CLI 序列化的是 AST，不是 Kotlin lambda。[节点标签与字段](../reference/code-rules_ZH.md#wire)和[完整基础请求](../../samples/code-rules/requests/task-offsets.json)可供手写请求参考。运行方法见[CLI指南](cli_ZH.md)。
+私有内存和区间分离由调用者[声明为前提](../reference/code-rules_ZH.md#memory)。要取得原子操作的旧值或状态，用 [`CaptureAtomicResult`](../reference/code-rules_ZH.md#atomic) 捕获事件结果。独占监视器关系未知时，约束状态为 0 也不能确认写入成功。

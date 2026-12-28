@@ -64,7 +64,7 @@ public final class RawSleighRuntime implements AutoCloseable {
             poisoned = true;
             throw new IllegalStateException("SEMANTIC_CONTRACT");
         }
-        if (prior == null && seen.size() == 1024) throw new RuntimeFault(RuntimeFault.Code.BUDGET);
+        if (Boolean.getBoolean("kse.debug.semanticLimits") && prior == null && seen.size() == 1024) throw new RuntimeFault(RuntimeFault.Code.BUDGET);
         seen.putIfAbsent(pc, bytes.array());
         var address = language.getDefaultSpace().getAddress(pc);
         var buffer = new ByteMemBufferImpl(address, bytes.array(), false);

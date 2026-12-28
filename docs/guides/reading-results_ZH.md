@@ -13,7 +13,7 @@
 | 直接调用 `extract`                    | 参数验证期间出现 `ModelConstructionException`           | 修正请求，例如不要传入空的查询列表。                                                                                               |
 | 直接调用 `extract`                    | `KernelExtractionCancelledException`                    | 停止操作。已被中断的线程也可能走到这条路径。                                                                                       |
 | 直接调用 `extract`                    | `KernelExtractionException`                             | 检查阶段和失败详情。清理失败具有优先级，并且可能将较早发生的失败作为 suppressed exception 携带。                                   |
-| [启动异步提取](async-extraction_ZH.md)（未发布） | `ModelConstructionException`、`KernelExtractionCancelledException` 或 `KernelExtractionException` | 尚未取得任务。分别检查参数、提交线程的中断状态或启动失败详情。 |
+| [启动异步提取](async-extraction_ZH.md)（自 1.1.0 起） | `ModelConstructionException`、`KernelExtractionCancelledException` 或 `KernelExtractionException` | 尚未取得任务。分别检查参数、提交线程的中断状态或启动失败详情。 |
 | `task.await()` | `InterruptedException` | 本次等待被中断。可再次等待，也可以显式取消任务。 |
 | `task.await()` | `KernelExtractionCancelledException` 或 `KernelExtractionException` | 任务已结束，没有报告。区分取消与提取失败，检查异常的阶段和原因。 |
 | `task.await()` 返回报告 | `SUCCEEDED` | 逐项检查 `report.result(query).usable()`。 |
@@ -21,6 +21,22 @@
 | 直接返回或 analyzer `Completed`       | 报告可用                                                | 使用下表分别检查每个查询。                                                                                                         |
 
 输入读取失败可能会出现在报告中。仅捕获异常会漏掉这些失败。反过来说，直接调用若抛出异常，则不会有报告。
+
+## 什么时候可以直接取值
+
+自 1.1.0 起，Code 规则允许在局部证据充分时提前结束。若应用还要求完整覆盖，请额外检查 `complete()`。
+
+| `state()` | `complete()` | `usable()` | 如何处理 |
+|---|---|---|---|
+| `VALUE` | true | true | 可直接取值 |
+| `VALUE` | false | true | 可采用局部推测，保留覆盖不足的信息 |
+| `VALUE` | true | false | 检查候选是否满足策略 |
+| `VALUE` | false | false | 查看证据、依赖和未覆盖原因 |
+| `CONFLICT` | — | false | 保留分歧，查看支持事实 |
+| `NO_CANDIDATE` | false | false | 检查未完成原因，不能推断不存在 |
+| `NO_CANDIDATE` | true | false | 检查未命中原因，不能用零替代 |
+
+`candidate.policySatisfied()` 只检查证据门槛。`result.usable()` 决定原始结果能否采用。`report.output(query).outputUsable()` 默认沿用原始判断。`report.output(query, true)` 另行评估[自动选值](cli_ZH.md)，可能在保留冲突时给出可用输出。
 
 ## 为什么会得到 NO_CANDIDATE？
 
@@ -68,7 +84,7 @@ System.out.println(report.result(layout).state());
 
 | 观察结果                           | 解释                                                                                                                        |
 |------------------------------------|-----------------------------------------------------------------------------------------------------------------------------|
-| `usable()`                         | 有一个完整结果满足该查询的验证策略。                                                                                        |
+| `usable()`                         | 一个值满足策略和证据要求；自 1.1.0 起，[合格局部 Code 支持](../reference/code-rules_ZH.md#evidence)可在覆盖不完整时可用。                                                                                        |
 | `VALUE` 且 `usable() == false`     | 检查完整性和候选值的策略结果。                                                                                              |
 | `CONFLICT`                         | 也要检查支撑事实。即使直接候选值为零个或一个，依赖项也可能冲突。顺序不代表值的优先级。                                        |
 | `NO_CANDIDATE`                     | 检查[尝试原因](#为什么会得到-no_candidate)和完整性。不要用零代替。                                                           |

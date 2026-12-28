@@ -12,6 +12,7 @@ import java.util.OptionalLong;
  * @param state preparation or analysis state, not resource ownership
  * @param completedSteps completed analysis steps
  * @param totalSteps planned analysis steps, absent before planning
+ * @since 1.1.0
  */
 public record SourceProgress(int inputIndex, SourceKind kind, SourceExecutionState state,
         long completedSteps, OptionalLong totalSteps) {

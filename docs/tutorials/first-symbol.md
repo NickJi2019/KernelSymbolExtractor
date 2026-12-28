@@ -8,7 +8,7 @@
 
 Use JDK 21 for the repository wrapper and run this command from the
 repository root. The [Java project](../../samples/first-symbol/java)
-resolves KSE 1.0.0 from Maven Central, loads the bundled file and prints `0x1020`.
+resolves KSE 1.1.0 from Maven Central, loads the bundled file and prints `0x1020`.
 
 ```sh
 ./gradlew -q -p samples/first-symbol/java run
@@ -125,7 +125,7 @@ and `System.map` beside this `build.gradle.kts`.
 plugins { application }
 repositories { mavenCentral() }
 dependencies {
-    implementation("io.github.nickji2019:kernel-symbol-extractor:1.0.0")
+    implementation("io.github.nickji2019:kernel-symbol-extractor:1.1.0")
 }
 application { mainClass.set("FirstSymbol") }
 ```
@@ -146,7 +146,7 @@ If the file cannot be read, `Files.readAllBytes` throws `IOException` before
 KSE receives any input. The [file-backed adapter](#read-a-large-file-without-copying-it)
 opens the file inside KSE and can instead produce `resource.open_failed`.
 
-With the current source, keep the same input and query to [run in the background and read progress](../guides/async-extraction.md).
+Since 1.1.0, keep the same input and query to [run in the background and read progress](../guides/async-extraction.md).
 
 ## Why the adapter?
 

@@ -88,9 +88,46 @@ final class ModelNodes {
                 "code_mapping.linux_image",
                 "resourceOrigin,resourceByteCount");
         record(CodeEventPattern.SystemRegisterRead.class, "event.system_register_read", "register");
+        record
+        (CodeExpression.RootValue.class, "expression.root_value", "root");
+        record
+        (CodeExpression.OffsetValue.class, "expression.offset_value", "offset");
+        record
+        (CodeExpression.Add.class, "expression.add", "left,right");
+        record
+        (CodeExpression.Read.class, "expression.read", "width,address");
+        record
+        (CodeExpression.Select.class, "expression.select", "condition,whenTrue,whenFalse");
+        record
+        (CodeCondition.class, "code_condition", "operator,left,right");
+        record
+        (RulePattern.CallInput.class, "pattern.call_input", "index,expression");
+        record
+        (RulePattern.CallArguments.class, "pattern.call_arguments", "scope,callee,inputs");
+        record
+        (RulePattern.Guarded.class, "pattern.guarded", "root,guard,child");
+        record
+        (RulePattern.AtomicAccess.class, "pattern.atomic_access", "scope,kind,address,operands");
+        record
+        (RulePattern.Store.class, "pattern.store", "scope,address,value");
+        record
+        (RulePattern.CompareAt.class, "pattern.compare_at", "scope,condition");
+        record(CodeCapture.class, "code_capture", "name,width");
+        record(CodeExpression.CapturedValue.class, "expression.captured_value", "capture");
+        record(CodeMemoryAccess.class, "code_memory_access", "address,byteSize");
+        record(RulePattern.WithAccessSeparation.class, "pattern.with_access_separation", "accesses,child");
+        record(CodeMemorySpan.class, "code_memory_span", "root,byteOffset,byteSize");
+        record(RulePattern.WithMemorySeparation.class, "pattern.with_memory_separation", "spans,child");
+        record(CodePrivateRegion.class, "code_private_region", "entryRegister,byteOffset,byteSize");
+        record(RulePattern.WithPrivateMemory.class, "pattern.with_private_memory", "regions,child");
+        record(RulePattern.OnFirstAtomic.class, "pattern.on_first_atomic", "event,child");
+        record(RulePattern.CaptureValue.class, "pattern.capture_value", "scope,capture,kind,expected,condition,child");
+        record(RulePattern.CaptureAtomicResult.class, "pattern.capture_atomic_result", "capture,access,condition,child");
         record(CodeExpression.Load.class, "expression.load", "width,offset");
         record(CodeExpression.Constant.class, "expression.constant", "width,bits");
         record(CodeExpression.Subtract.class, "expression.subtract", "left,right");
+        record
+        (CodeExpression.BitAnd.class, "expression.bit_and", "left,right");
         record(CodeExpression.BitOr.class, "expression.bit_or", "left,right");
         record(CodeExpression.ZeroExtend.class, "expression.zero_extend", "input,width");
         record(CodeExpression.SignExtend.class, "expression.sign_extend", "input,width");
