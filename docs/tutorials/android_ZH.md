@@ -70,10 +70,10 @@ void showSymbol(java.util.concurrent.Executor worker, android.widget.TextView vi
 
 ```java
 lookup = new LookupUi(bar, label, cancel, worker);
-lookup.start(map);
+lookup.start(KernelSource.systemMap(map));
 ```
 
-再次查询时调用同一实例的 `lookup.start(nextMap)`，每次使用独立快照。
+再次查询时调用同一实例的 `lookup.start(KernelSource.systemMap(nextMap))`，每次使用独立快照。
 离开页面时在主线程调用 `lookup.stop()`。若在 `onDestroy()` 中清理且视图可能尚未绑定，请先检查 `lookup != null`。
 
 ### 界面如何更新
@@ -103,7 +103,7 @@ Examples.types(source,
         "sample", "counter", "Mode", "ACTIVE");
 ```
 
-共用方法会将结果输出到标准输出，可在 Logcat 中查看。输出行中应包含 `sizeof(sample) = 8` 和 `counter offset = 4`。可直接使用报告在自己的界面中显示数值。对于其他查询，在后台任务中传入相应的 `ArtifactSource` 对象。桌面启动器及其文件路径仅适用于 JVM。共用代码在 API 31 示例基线上避免使用 `Path.of` 和 `Stream.toList`。
+共用方法会将结果输出到标准输出，可在 Logcat 中查看。输出行中应包含 `sizeof(sample) = 8` 和 `counter offset = 4`。可直接使用报告在自己的界面中显示数值。对于其他查询，在后台任务中传入相应的 `ByteBuffer` 对象。桌面启动器及其文件路径仅适用于 JVM。共用代码在 API 31 示例基线上避免使用 `Path.of` 和 `Stream.toList`。
 
 接下来，[阅读候选值和冲突](../guides/reading-results_ZH.md)。
 

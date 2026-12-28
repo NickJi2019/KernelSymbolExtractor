@@ -20,7 +20,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
  * @param childIndex zero-based child artifact index
  */
 public record ResourceAttempt(
-        ArtifactSource root,
+        KernelSource root,
         SourceKind sourceKind,
         SourceState state,
         StableCode code,

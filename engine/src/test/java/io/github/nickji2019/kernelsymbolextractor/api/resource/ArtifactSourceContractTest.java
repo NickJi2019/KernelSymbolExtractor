@@ -5,6 +5,9 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -17,8 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /** Checks byte-chunk contents in artifact source contract assertions. */
 final class ArtifactSourceContractTest {
     /** Copies the readable bytes from a chunk for stable test comparisons. */
-    private static byte[] bytes(ByteChunk chunk) {
-        byte[] result = new byte[chunk.size()];
+    private static byte[] bytes(ByteBuffer chunk) {
+        byte[] result = new byte[chunk.remaining()];
         chunk.asReadOnlyBuffer().get(result);
         return result;
     }
@@ -39,8 +42,8 @@ final class ArtifactSourceContractTest {
 
                         /** Reads the requested range from the leased source as a byte chunk. */
                         @Override
-                        public ByteChunk readFully(long offset, int length) {
-                            return ByteChunk.copyOf(
+                        public ByteBuffer readFully(long offset, int length) {
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(pinnedVersion, Math.toIntExact(offset), length)
                                             .slice()
                                             .asReadOnlyBuffer());

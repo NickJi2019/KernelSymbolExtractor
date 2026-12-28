@@ -4,6 +4,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api.fact;
 
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild;
@@ -26,7 +28,7 @@ final class FactReportMergeContractTest {
     /** Creates a device-tree view fixture for report merge cases. */
     private static DeviceTreeView view() {
         KernelInput input =
-                KernelInput.rawFdt(
+                TestSources.inputRawFdt(
                         () -> {
                             throw new AssertionError("merge opened input");
                         });

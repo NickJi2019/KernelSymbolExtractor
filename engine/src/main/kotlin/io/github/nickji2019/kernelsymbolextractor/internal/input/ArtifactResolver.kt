@@ -5,11 +5,12 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.input
 
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
+
 import io.github.nickji2019.kernelsymbolextractor.api.CheckedInterval
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfData
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfDataFillBridge
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterialAccess
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial
 import io.github.nickji2019.kernelsymbolextractor.api.fact.DamageObservation
 import io.github.nickji2019.kernelsymbolextractor.api.fact.DamageRange
@@ -70,6 +71,21 @@ internal sealed interface PreparedKernelImage {
 
 /** Converts only the caller-selected source route into an owned BTF table. */
 internal object ArtifactResolver {
+    private fun copyTable(length: Int, reader: BoundedReader, checkpoint: OperationCheckpoint, base: Long = 0): ByteBuffer {
+        val result = ByteBuffer.allocate(length)
+        var offset = base
+        while (result.hasRemaining()) {
+            checkpoint.check()
+            val count = minOf(KernelResource.MAX_READ_BYTES, result.remaining())
+            val part = result.slice().apply { limit(count) }
+            reader.readInto(offset, part)
+            if (part.hasRemaining()) throw InputFailed(StableCode("input.source_contract"))
+            result.position(result.position() + count)
+            offset = Math.addExact(offset, count.toLong())
+        }
+        return result.flip().asReadOnlyBuffer()
+    }
+
     /** Carries the state and conversion details produced while streaming artifact resolution. */
     internal data class StreamResult(
         val state: SourceState,
@@ -260,13 +276,23 @@ internal object ArtifactResolver {
                             override val size = tableSize
 
                             /** Reads a bounded byte range from the source reader. */
-                            override fun readFully(offset: Long, length: Int): ByteChunk {
+                            override fun readFully(offset: Long, length: Int): ByteBuffer {
                                 if (offset < 0 ||
                                     length < 1 ||
                                     offset > tableSize ||
                                     length.toLong() > tableSize - offset)
                                     throw InputFailed(StableCode("input.invalid_range"))
                                 return reader.readFully(base + offset, length)
+                            }
+
+                            override fun readInto(offset: Long, destination: ByteBuffer) {
+                                val length = destination.remaining()
+                                if (offset < 0 ||
+                                    length < 1 ||
+                                    offset > tableSize ||
+                                    length.toLong() > tableSize - offset)
+                                    throw InputFailed(StableCode("input.invalid_range"))
+                                reader.readInto(base + offset, destination)
                             }
                         }
                     val (state, reason) = onTable(table, discovery.endianness, tableSteps, format)
@@ -533,13 +559,23 @@ internal object ArtifactResolver {
             override val size = tableSize
 
             /** Reads bytes relative to the bounded table, rejecting reads outside its extent. */
-            override fun readFully(offset: Long, length: Int): ByteChunk {
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
                 if (offset < 0 ||
                     length < 1 ||
                     offset > tableSize ||
                     length.toLong() > tableSize - offset)
                     throw InputFailed(StableCode("input.invalid_range"))
                 return reader.readFully(Math.addExact(base, offset), length)
+            }
+
+            override fun readInto(offset: Long, destination: ByteBuffer) {
+                val length = destination.remaining()
+                if (offset < 0 ||
+                    length < 1 ||
+                    offset > tableSize ||
+                    length.toLong() > tableSize - offset)
+                    throw InputFailed(StableCode("input.invalid_range"))
+                reader.readInto(Math.addExact(base, offset), destination)
             }
         }
 
@@ -631,22 +667,19 @@ internal object ArtifactResolver {
         target: BtfTarget,
         checkpoint: OperationCheckpoint
     ): BtfMaterial {
-        var data: BtfData? = null
+        var data: ByteBuffer? = null
         val streamed =
             streamBtf(source, kind, target, checkpoint, ScratchImageFaults.NONE) { table, _ ->
-                if (table.size < 1L || table.size > BtfData.MAX_BYTES.toLong()) {
+                if (table.size < 1L || table.size > Int.MAX_VALUE.toLong()) {
                     Pair(SourceState.LIMIT_EXCEEDED, "btf.limit_exceeded")
                 } else {
                     data =
-                        BtfDataFillBridge.copyFrom(table.size.toInt()) { offset, length ->
-                            checkpoint.check()
-                            table.readFully(offset, length)
-                        }
+                        copyTable(table.size.toInt(), table, checkpoint)
                     checkpoint.check()
                     Pair(SourceState.READY, "btf.ready")
                 }
             }
-        return BtfMaterial(
+        return BtfMaterialAccess.fromOwned(
             kind,
             streamed.format,
             target,
@@ -682,9 +715,9 @@ internal object ArtifactResolver {
             state: SourceState,
             reason: String,
             steps: List<ArtifactConversionStep> = origin.steps(),
-            data: BtfData? = null
+            data: ByteBuffer? = null
         ) =
-            BtfMaterial(
+            BtfMaterialAccess.fromOwned(
                 origin.sourceKind(),
                 origin.format(),
                 target,
@@ -695,32 +728,26 @@ internal object ArtifactResolver {
                 data)
 
         if (resource is BtfTable) {
-            if (resource.size() !in 1..BtfData.MAX_BYTES.toLong())
+            if (resource.size() !in 1..Int.MAX_VALUE.toLong())
                 return material(SourceState.LIMIT_EXCEEDED, "btf.limit_exceeded")
             val copied =
-                BtfDataFillBridge.copyFrom(resource.size().toInt()) { offset, length ->
-                    checkpoint.check()
-                    reader.readFully(offset, length)
-                }
+                copyTable(resource.size().toInt(), reader, checkpoint)
             checkpoint.check()
             return material(SourceState.READY, "btf.ready", data = copied)
         }
 
         resource as Arm64Image
-        var data: BtfData? = null
+        var data: ByteBuffer? = null
         val streamed =
             streamBtf(
                 reader, SourceKind.ARM64_IMAGE, target, checkpoint, ScratchImageFaults.NONE) {
                     table,
                     _ ->
-                    if (table.size !in 1L..BtfData.MAX_BYTES.toLong())
+                    if (table.size !in 1L..Int.MAX_VALUE.toLong())
                         Pair(SourceState.LIMIT_EXCEEDED, "btf.limit_exceeded")
                     else {
                         data =
-                            BtfDataFillBridge.copyFrom(table.size.toInt()) { offset, length ->
-                                checkpoint.check()
-                                table.readFully(offset, length)
-                            }
+                            copyTable(table.size.toInt(), table, checkpoint)
                         checkpoint.check()
                         Pair(SourceState.READY, "btf.ready")
                     }
@@ -757,11 +784,11 @@ internal object ArtifactResolver {
                 checkpoint,
                 ScratchImageFaults.NONE,
                 onTable = { table, _, tableSteps, _ ->
-                    if (table.size !in 1L..BtfData.MAX_BYTES.toLong()) {
+                    if (table.size !in 1L..Int.MAX_VALUE.toLong()) {
                         val steps = origin.steps() + tableSteps
                         materials +=
                             ResolvedBtfOccurrence(
-                                BtfMaterial(
+                                BtfMaterialAccess.fromOwned(
                                     origin.sourceKind(),
                                     origin.format(),
                                     target,
@@ -773,14 +800,11 @@ internal object ArtifactResolver {
                         Pair(SourceState.LIMIT_EXCEEDED, "btf.limit_exceeded")
                     } else {
                         val data =
-                            BtfDataFillBridge.copyFrom(table.size.toInt()) { offset, length ->
-                                checkpoint.check()
-                                table.readFully(offset, length)
-                            }
+                            copyTable(table.size.toInt(), table, checkpoint)
                         checkpoint.check()
                         materials +=
                             ResolvedBtfOccurrence(
-                                BtfMaterial(
+                                BtfMaterialAccess.fromOwned(
                                     origin.sourceKind(),
                                     origin.format(),
                                     target,
@@ -810,7 +834,7 @@ internal object ArtifactResolver {
                         else SourceState.PARTIAL
                     materials +=
                         ResolvedBtfOccurrence(
-                            BtfMaterial(
+                            BtfMaterialAccess.fromOwned(
                                 origin.sourceKind(),
                                 origin.format(),
                                 target,
@@ -824,7 +848,7 @@ internal object ArtifactResolver {
         if (materials.isNotEmpty()) return materials.toList()
         return listOf(
             ResolvedBtfOccurrence(
-                BtfMaterial(
+                BtfMaterialAccess.fromOwned(
                     origin.sourceKind(),
                     origin.format(),
                     target,
@@ -843,7 +867,7 @@ internal object ArtifactResolver {
     ): BtfMaterial {
         val reader =
             view.reader
-                ?: return BtfMaterial(
+                ?: return BtfMaterialAccess.fromOwned(
                     view.sourceKind,
                     view.rootFormat,
                     target,
@@ -858,9 +882,9 @@ internal object ArtifactResolver {
             state: SourceState,
             reason: String,
             steps: List<ArtifactConversionStep> = view.steps,
-            data: BtfData? = null
+            data: ByteBuffer? = null
         ) =
-            BtfMaterial(
+            BtfMaterialAccess.fromOwned(
                 view.sourceKind,
                 view.rootFormat,
                 target,
@@ -904,14 +928,14 @@ internal object ArtifactResolver {
                     UInt64.fromBits(found.length),
                     DetectedFormat.RAW_BTF,
                     UInt64.fromBits(found.length))
-        if (found.length !in 1..BtfData.MAX_BYTES.toLong())
+        if (found.length !in 1..Int.MAX_VALUE.toLong())
             return material(SourceState.LIMIT_EXCEEDED, "btf.limit_exceeded", steps)
         val table =
             object : BoundedReader {
                 override val size = found.length
 
                 /** Reads a bounded range from the current streaming image. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (offset < 0 ||
                         length < 1 ||
                         offset > size ||
@@ -919,12 +943,19 @@ internal object ArtifactResolver {
                         throw InputFailed(StableCode("input.invalid_range"))
                     return reader.readFully(found.sourceOffset + offset, length)
                 }
+
+                override fun readInto(offset: Long, destination: ByteBuffer) {
+                    val length = destination.remaining()
+                    if (offset < 0 ||
+                        length < 1 ||
+                        offset > size ||
+                        length.toLong() > size - offset)
+                        throw InputFailed(StableCode("input.invalid_range"))
+                    reader.readInto(found.sourceOffset + offset, destination)
+                }
             }
         val copied =
-            BtfDataFillBridge.copyFrom(found.length.toInt()) { offset, length ->
-                checkpoint.check()
-                table.readFully(offset, length)
-            }
+            copyTable(found.length.toInt(), table, checkpoint)
         return material(SourceState.READY, "btf.ready", steps, copied)
     }
 
@@ -937,7 +968,7 @@ internal object ArtifactResolver {
         val reader =
             view.reader
                 ?: return listOf(
-                    BtfMaterial(
+                    BtfMaterialAccess.fromOwned(
                         view.sourceKind,
                         view.rootFormat,
                         target,
@@ -952,7 +983,7 @@ internal object ArtifactResolver {
         /** Records an invalid prepared-image state and its reason. */
         fun invalid(state: SourceState, reason: String) =
             listOf(
-                BtfMaterial(
+                BtfMaterialAccess.fromOwned(
                     view.sourceKind,
                     view.rootFormat,
                     target,
@@ -998,16 +1029,13 @@ internal object ArtifactResolver {
                         UInt64.fromBits(table.length),
                         DetectedFormat.RAW_BTF,
                         UInt64.fromBits(table.length))
-            if (table.length !in 1L..BtfData.MAX_BYTES.toLong())
+            if (table.length !in 1L..Int.MAX_VALUE.toLong())
                 return invalid(SourceState.LIMIT_EXCEEDED, "btf.limit_exceeded")
             val bounded = boundedTable(reader, table.sourceOffset, table.length)
             val data =
-                BtfDataFillBridge.copyFrom(table.length.toInt()) { offset, length ->
-                    checkpoint.check()
-                    bounded.readFully(offset, length)
-                }
+                copyTable(table.length.toInt(), bounded, checkpoint)
             materials +=
-                BtfMaterial(
+                BtfMaterialAccess.fromOwned(
                     view.sourceKind,
                     view.rootFormat,
                     target,
@@ -1020,7 +1048,7 @@ internal object ArtifactResolver {
         for (damage in found.damages) {
             checkpoint.check()
             materials +=
-                BtfMaterial(
+                BtfMaterialAccess.fromOwned(
                     view.sourceKind,
                     view.rootFormat,
                     target,
@@ -1130,7 +1158,7 @@ internal object ArtifactResolver {
             var position = 0
             while (position < size) {
                 checkpoint.check()
-                val count = minOf(ByteChunk.MAX_BYTES, size - position)
+                val count = minOf(KernelResource.MAX_READ_BYTES, size - position)
                 source
                     .readFully(payloadOffset + position, count)
                     .asReadOnlyBuffer()

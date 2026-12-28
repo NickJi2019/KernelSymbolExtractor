@@ -4,18 +4,22 @@
 
 package io.github.nickji2019.kernelsymbolextractor.android;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
+import java.nio.ByteBuffer;
+
 import android.os.MemoryFile;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -35,7 +39,7 @@ public final class MemoryFileInstrumentedTest {
         var query = FactQuery.typeSize("SyntheticExample");
         var request = AnalysisRequest.of(query);
         var analyzer = AndroidKernelExtractors.analyzer();
-        var prepared = KernelResources.prepare(KernelSource.androidBoot(source));
+        var prepared = KernelResources.prepare(KernelSourceAccess.create(SourceKind.ANDROID_BOOT, source, null, null));
         if (!(prepared instanceof PreparationOutcome.Ready ready))
             throw new AssertionError(prepared);
         CombinedFactReport report;
@@ -94,7 +98,7 @@ public final class MemoryFileInstrumentedTest {
         var one = FactQuery.typeSize("int");
         var two = FactQuery.typeSize("int", new VerificationPolicy.RequireIndependentFamilies(2));
         var request = AnalysisRequest.of(one, two);
-        var prepared = KernelResources.prepare(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE));
+        var prepared = KernelResources.prepare(KernelSourceAccess.create(SourceKind.RAW_BTF, source,  BtfTarget.AARCH64_LE, null));
         if (!(prepared instanceof PreparationOutcome.Ready ready))
             throw new AssertionError(prepared);
         CombinedFactReport report;
@@ -125,7 +129,7 @@ public final class MemoryFileInstrumentedTest {
     @Test
     public void preparationReadFailureClosesMemoryFileOnce() {
         var source = Source.boot(true);
-        var outcome = KernelResources.prepare(KernelSource.androidBoot(source));
+        var outcome = KernelResources.prepare(KernelSourceAccess.create(SourceKind.ANDROID_BOOT, source, null, null));
         if (!(outcome instanceof PreparationOutcome.Failed failed))
             throw new AssertionError(outcome);
         assertEquals(FailureStage.RESOURCE, failed.stage());
@@ -178,13 +182,13 @@ public final class MemoryFileInstrumentedTest {
 
                     /** Reads the requested byte range or raises the configured read failure. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) throws IOException {
+                    public ByteBuffer readFully(long offset, int length) throws IOException {
                         reads.incrementAndGet();
                         if (failRead) throw new IOException("fixture read failure");
                         byte[] buffer = new byte[length];
                         if (file.readBytes(buffer, Math.toIntExact(offset), 0, length) != length)
                             throw new IOException("short memory file read");
-                        return ByteChunk.copyOf(ByteBuffer.wrap(buffer).asReadOnlyBuffer());
+                        return ModelSupport.copyBytes(ByteBuffer.wrap(buffer).asReadOnlyBuffer());
                     }
 
                     /** Closes the source and records the close for cleanup assertions. */

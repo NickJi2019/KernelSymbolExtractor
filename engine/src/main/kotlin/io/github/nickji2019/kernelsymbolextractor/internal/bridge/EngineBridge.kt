@@ -5,9 +5,13 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.bridge
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
+
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
+
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfInput
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordSink
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView
@@ -18,7 +22,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport
 import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput
+import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolInput
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection
 import io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits
 import io.github.nickji2019.kernelsymbolextractor.internal.input.DirectResourceClassifier
@@ -96,7 +100,7 @@ object EngineBridge {
                     ExtractionFailure(StableCode("request.invalid"), StableCode("request.invalid")))
             lease =
                 try {
-                    source.source().openRead()
+                    KernelSourceAccess.open(source)
                 } catch (_: IOException) {
                     return finishInterruptedOr(
                         lease, scratch, failed("resource.open_failed", FailureStage.RESOURCE))
@@ -121,7 +125,7 @@ object EngineBridge {
                     try {
                         classified.attempts.map { item ->
                             ResourceAttempt(
-                                source.source(),
+                                source,
                                 source.kind(),
                                 item.state,
                                 StableCode(item.code),
@@ -138,9 +142,10 @@ object EngineBridge {
                         PreparedResourcesAccess.create(
                             attempts,
                             root.size,
-                            BiFunction<Long, Int, ByteChunk> { at, count ->
+                            BiFunction<Long, Int, ByteBuffer> { at, count ->
                                 preparedRead { root.readPreparedResource(at, count) }
                             },
+                            java.util.function.BiConsumer<Long, ByteBuffer> { at, dst -> preparedRead { root.readPreparedInto(at, dst) } },
                             listOf(AutoCloseable { leaseOwner.close() }))
                     } catch (_: OutOfMemoryError) {
                         throw InputFailed(StableCode("resource.allocation_failed"))
@@ -167,7 +172,7 @@ object EngineBridge {
                             } ?: emptyList()
                         val origin =
                             ResourceOrigin(
-                                source.source(),
+                                source,
                                 source.kind(),
                                 view.format,
                                 UInt64.fromBits(view.rootOffset),
@@ -221,7 +226,7 @@ object EngineBridge {
                     val attempts =
                         classified.attempts.map { item ->
                             ResourceAttempt(
-                                source.source(),
+                                source,
                                 source.kind(),
                                 item.state,
                                 StableCode(item.code),
@@ -235,9 +240,10 @@ object EngineBridge {
                         PreparedResourcesAccess.create(
                             attempts,
                             root.size,
-                            BiFunction<Long, Int, ByteChunk> { at, count ->
+                            BiFunction<Long, Int, ByteBuffer> { at, count ->
                                 preparedRead { root.readPreparedResource(at, count) }
                             },
+                            java.util.function.BiConsumer<Long, ByteBuffer> { at, dst -> preparedRead { root.readPreparedInto(at, dst) } },
                             listOf(AutoCloseable { leaseOwner.close() }))
                     val btfTarget =
                         if (classified.endianness == Endianness.LITTLE) BtfTarget.AARCH64_LE
@@ -282,7 +288,7 @@ object EngineBridge {
                                 UInt64.fromBits(outputSize))
                         val origin =
                             ResourceOrigin(
-                                source.source(),
+                                source,
                                 source.kind(),
                                 DetectedFormat.ELF,
                                 UInt64.fromBits(s.offset),
@@ -354,7 +360,7 @@ object EngineBridge {
                         val attemptSize = viewSize ?: root.size
                         val attempt =
                             ResourceAttempt(
-                                source.source(),
+                                source,
                                 source.kind(),
                                 classified.state,
                                 StableCode(classified.code),
@@ -367,15 +373,16 @@ object EngineBridge {
                             PreparedResourcesAccess.create(
                                 listOf(attempt),
                                 root.size,
-                                BiFunction<Long, Int, ByteChunk> { offset, count ->
+                                BiFunction<Long, Int, ByteBuffer> { offset, count ->
                                     preparedRead { root.readPreparedResource(offset, count) }
                                 },
+                            java.util.function.BiConsumer<Long, ByteBuffer> { at, dst -> preparedRead { root.readPreparedInto(at, dst) } },
                                 listOf(AutoCloseable { leaseOwner.close() }))
                         if (classified.state == SourceState.READY && viewSize != null) {
                             directFaults.beforeResourceConstruction()
                             val origin =
                                 ResourceOrigin(
-                                    source.source(),
+                                    source,
                                     source.kind(),
                                     classified.format,
                                     UInt64.fromBits(0),
@@ -420,9 +427,10 @@ object EngineBridge {
             var length = totalSize
             var detected = DetectedFormat.UNKNOWN
             val steps = ArrayList<ArtifactConversionStep>()
-            var imageReader: (Long, Int) -> ByteChunk = { at, count ->
+            var imageReader: (Long, Int) -> ByteBuffer = { at, count ->
                 root.readPreparedResource(at, count)
             }
+            var imageFill: (Long, ByteBuffer) -> Unit = { at, dst -> root.readPreparedInto(at, dst) }
             var imageOffset = 0L
             var imageLength = 0L
             var imageSize: UInt64? = null
@@ -613,9 +621,8 @@ object EngineBridge {
                                     endian =
                                         if (flags and 1L == 0L) Endianness.LITTLE
                                         else Endianness.BIG
-                                    imageReader = { at, count ->
-                                        decodedScratch.readFully(at, count)
-                                    }
+                                    imageReader = { at, count -> decodedScratch.readFully(at, count) }
+                                    imageFill = { at, dst -> decodedScratch.readInto(at, dst) }
                                 } else {
                                     attemptState = SourceState.FORMAT_UNSUPPORTED
                                     attemptCode = "input.format_unsupported"
@@ -670,7 +677,7 @@ object EngineBridge {
                         else emptyList()
                 val origin =
                     ResourceOrigin(
-                        source.source(),
+                        source,
                         source.kind(),
                         detected,
                         UInt64.fromBits(offset),
@@ -679,7 +686,7 @@ object EngineBridge {
                         mappings)
                 val attempt =
                     ResourceAttempt(
-                        source.source(),
+                        source,
                         source.kind(),
                         attemptState,
                         StableCode(attemptCode),
@@ -696,6 +703,7 @@ object EngineBridge {
                         listOf(attempt),
                         totalSize,
                         { at, count -> preparedRead { imageReader(at, count) } },
+                        { at, dst -> preparedRead { imageFill(at, dst) } },
                         releases)
                 lease = null
                 scratch = null
@@ -757,7 +765,7 @@ object EngineBridge {
             }
             val attempt =
                 ResourceAttempt(
-                    source.source(),
+                    source,
                     source.kind(),
                     attemptState,
                     StableCode(attemptCode),
@@ -820,7 +828,7 @@ object EngineBridge {
     }
 
     /** Converts a bounded read failure into the input failure used by preparation callers. */
-    private inline fun preparedRead(read: () -> ByteChunk): ByteChunk =
+    private inline fun <T> preparedRead(read: () -> T): T =
         try {
             read()
         } catch (failure: OptionalAccessDenied) {
@@ -1007,7 +1015,7 @@ object EngineBridge {
                      * Reads an admitted range from the prepared image through the bounded resource
                      * access.
                      */
-                    override fun readFully(offset: Long, length: Int): ByteChunk =
+                    override fun readFully(offset: Long, length: Int): ByteBuffer =
                         admitted.readFully(image, offset, length)
                 }
             }
@@ -1029,7 +1037,7 @@ object EngineBridge {
     /** Converts a source artifact into BTF material for the requested source kind and target. */
     @JvmStatic
     fun convertBtf(
-        source: ArtifactSource?,
+        source: KernelSource?,
         kind: SourceKind,
         target: BtfTarget?
     ): BtfConversionOutcome =
@@ -1134,7 +1142,7 @@ object EngineBridge {
     @JvmStatic
     fun scanBtfSource(
         request: AnalysisRequest,
-        source: ArtifactSource,
+        source: KernelSource,
         kind: SourceKind,
         target: BtfTarget,
         sink: KernelRecordSink
@@ -1172,7 +1180,7 @@ object EngineBridge {
     @JvmStatic
     fun scanBtfSourceWithLayoutFaults(
         request: AnalysisRequest,
-        source: ArtifactSource,
+        source: KernelSource,
         kind: SourceKind,
         target: BtfTarget,
         sink: KernelRecordSink,

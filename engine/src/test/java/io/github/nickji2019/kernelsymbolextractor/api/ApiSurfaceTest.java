@@ -4,6 +4,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+
 import io.github.nickji2019.kernelsymbolextractor.KernelAnalyzer;
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.KernelScan;
@@ -44,6 +46,24 @@ final class ApiSurfaceTest {
         assertEquals(
                 Set.of(ProviderFactReport.class, CombinedFactReport.class),
                 Set.of(FactReport.class.getPermittedSubclasses()));
+    }
+
+    /** The byte transport boundary consists of JDK inputs and JDK snapshot outputs. */
+    @Test
+    void byteInputsUseOnlyJdkTypes() throws Exception {
+        var factories = new java.util.HashMap<String, java.util.Set<Class<?>>>();
+        for (var method : KernelSource.class.getDeclaredMethods()) {
+            if (!Modifier.isPublic(method.getModifiers()) || !Modifier.isStatic(method.getModifiers())) continue;
+            assertEquals(KernelSource.class, method.getReturnType());
+            var input = method.getParameterTypes()[0];
+            assertTrue(input == java.nio.file.Path.class || input == java.nio.ByteBuffer.class);
+            factories.computeIfAbsent(method.getName(), ignored -> new java.util.HashSet<>()).add(input);
+        }
+        assertFalse(factories.isEmpty());
+        for (var inputs : factories.values())
+            assertEquals(Set.of(java.nio.file.Path.class, java.nio.ByteBuffer.class), inputs);
+        assertThrows(NoSuchMethodException.class, () -> KernelSource.class.getMethod("source"));
+        assertEquals(java.nio.ByteBuffer.class, KernelResource.class.getMethod("readFully", long.class, int.class).getReturnType());
     }
 
     /** Checks prepared analyzer overloads remain distinct after generic erasure. */
@@ -106,7 +126,9 @@ final class ApiSurfaceTest {
                         "LegacyEvidenceBridge",
                         "ProviderFactReportBridge",
                         "FactReportProjection",
-                        "MergeProjectionBridge"))
+                        "MergeProjectionBridge",
+                        "resource.ArtifactSource", "resource.ByteChunk", "btf.BtfData",
+                        "btf.BtfInput", "symbol.SymbolInput"))
             assertThrows(ClassNotFoundException.class, () -> Class.forName(API + name));
 
         for (var method : FactReport.class.getMethods())
@@ -217,7 +239,7 @@ final class ApiSurfaceTest {
                                             method.getName().equals(factory)
                                                     && java.util.Arrays.equals(
                                                             method.getParameterTypes(),
-                                                            new Class<?>[] {ArtifactSource.class})),
+                                                            new Class<?>[] {java.nio.file.Path.class})),
                     factory);
     }
 

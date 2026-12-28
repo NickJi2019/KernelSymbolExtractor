@@ -360,10 +360,17 @@ internal object KernelImageAccess {
          * Translates an image-relative read into a range-checked read from the selected source
          * slice.
          */
-        override fun readFully(offset: Long, length: Int): ByteChunk {
+        override fun readFully(offset: Long, length: Int): ByteBuffer {
             if (offset < 0 || length < 1 || offset > size || length.toLong() > size - offset)
                 throw InputFailed(StableCode("input.invalid_range"))
             return source.readFully(start + offset, length)
+        }
+
+        override fun readInto(offset: Long, destination: ByteBuffer) {
+            val length = destination.remaining()
+            if (offset < 0 || length < 1 || offset > size || length.toLong() > size - offset)
+                throw InputFailed(StableCode("input.invalid_range"))
+            source.readInto(start + offset, destination)
         }
     }
 }

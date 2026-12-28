@@ -5,12 +5,15 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree
 
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeLocation
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordAccess
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecord
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
 import io.github.nickji2019.kernelsymbolextractor.internal.input.fdt.FdtParser
 import io.github.nickji2019.kernelsymbolextractor.internal.input.fdt.FdtSpan
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
@@ -216,14 +219,14 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
                 var offset = 0
                 while (offset < property.bytes.size) {
                     checkpoint.check()
-                    val count = minOf(ByteChunk.MAX_BYTES, property.bytes.size - offset)
+                    val count = minOf(KernelResource.MAX_READ_BYTES, property.bytes.size - offset)
                     val chunk =
-                        ByteChunk.copyOf(
+                        ModelSupport.copyBytes(
                             ByteBuffer.wrap(property.bytes, offset, count)
                                 .slice()
                                 .asReadOnlyBuffer())
                     emit(
-                        DeviceTreeRecord.PropertyChunk(
+                        DeviceTreeRecordAccess.property(
                             node.path, property.name, UInt64.fromBits(offset.toLong()), chunk))
                     offset += count
                 }
@@ -294,14 +297,14 @@ internal class OverlayComposer(private val checkpoint: OperationCheckpoint) {
             var tupleOffset = 0L
             while (tupleOffset < stride) {
                 checkpoint.check()
-                val length = minOf(ByteChunk.MAX_BYTES.toLong(), stride - tupleOffset).toInt()
+                val length = minOf(KernelResource.MAX_READ_BYTES.toLong(), stride - tupleOffset).toInt()
                 val chunk =
-                    ByteChunk.copyOf(
+                    ModelSupport.copyBytes(
                         ByteBuffer.wrap(property.bytes, start + tupleOffset.toInt(), length)
                             .slice()
                             .asReadOnlyBuffer())
                 emit(
-                    DeviceTreeRecord.RegTupleChunk(
+                    DeviceTreeRecordAccess.reg(
                         node.path,
                         UInt64.fromBits(tupleIndex),
                         UInt64.fromBits(tupleOffset),

@@ -4,8 +4,12 @@
 
 package io.github.nickji2019.kernelsymbolextractor;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import io.github.nickji2019.kernelsymbolextractor.api.*;
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfInput;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.AnalysisRequestAdapter;
@@ -15,7 +19,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.probe.SourceReport;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelEvidenceProvider;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderCall;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolInput;
 import io.github.nickji2019.kernelsymbolextractor.internal.ExtractionLimits;
 import io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
@@ -286,7 +290,7 @@ final class StaticDataStreamingScaleTest {
                 PreparedResourcesAccess.create(
                         List.of(
                                 new ResourceAttempt(
-                                        root,
+                                        TestSources.borrow(root),
                                         SourceKind.ARM64_IMAGE,
                                         SourceState.READY,
                                         new StableCode("resource.ready"),
@@ -302,7 +306,7 @@ final class StaticDataStreamingScaleTest {
                                         new PreparedResourcesAccess.ReadFault(
                                                 faultKind,
                                                 new IOException("injected prepared image fault")));
-                            return ByteChunk.copyOf(
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -310,7 +314,7 @@ final class StaticDataStreamingScaleTest {
                         List.of());
         ResourceOrigin origin =
                 new ResourceOrigin(
-                        root,
+                        TestSources.borrow(root),
                         SourceKind.ARM64_IMAGE,
                         DetectedFormat.ARM64_IMAGE,
                         UInt64.fromBits(0),
@@ -341,7 +345,7 @@ final class StaticDataStreamingScaleTest {
                 PreparedResourcesAccess.create(
                         List.of(
                                 new ResourceAttempt(
-                                        root,
+                                        TestSources.borrow(root),
                                         SourceKind.ARM64_IMAGE,
                                         SourceState.READY,
                                         new StableCode("resource.ready"),
@@ -355,7 +359,7 @@ final class StaticDataStreamingScaleTest {
                                         new PreparedResourcesAccess.ReadFault(
                                                 PreparedResourcesAccess.ReadFaultKind.READ,
                                                 new IOException("converted read fault")));
-                            return ByteChunk.copyOf(
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -363,7 +367,7 @@ final class StaticDataStreamingScaleTest {
                         List.of());
         ResourceOrigin origin =
                 new ResourceOrigin(
-                        root,
+                        TestSources.borrow(root),
                         SourceKind.ARM64_IMAGE,
                         DetectedFormat.GZIP,
                         UInt64.fromBits(0),
@@ -817,8 +821,8 @@ final class StaticDataStreamingScaleTest {
 
                     /** Reads a range from the byte-array source. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) {
-                        return ByteChunk.copyOf(
+                    public ByteBuffer readFully(long offset, int length) {
+                        return ModelSupport.copyBytes(
                                 ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                         .slice()
                                         .asReadOnlyBuffer());
@@ -857,16 +861,16 @@ final class StaticDataStreamingScaleTest {
 
                     /** Reads a range while applying the configured source fault. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) throws IOException {
+                    public ByteBuffer readFully(long offset, int length) throws IOException {
                         offsets.add(offset);
                         if (offset == 64) {
                             if (fault.equals("read")) throw new IOException("read fault");
                             if (fault.equals("denied"))
                                 throw new java.nio.file.AccessDeniedException("denied");
                             if (fault.equals("security")) throw new SecurityException("denied");
-                            return ByteChunk.copyOf(ByteBuffer.allocate(0).asReadOnlyBuffer());
+                            return ModelSupport.copyBytes(ByteBuffer.allocate(0).asReadOnlyBuffer());
                         }
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                                 ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                         .slice()
                                         .asReadOnlyBuffer());
@@ -1019,7 +1023,7 @@ final class StaticDataStreamingScaleTest {
 
                     /** Reads the requested large-source range. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) {
+                    public ByteBuffer readFully(long offset, int length) {
                         if (offset < 0 || length < 1 || offset > size || length > size - offset)
                             throw new IllegalArgumentException("range");
                         byte[] bytes = new byte[length];
@@ -1046,7 +1050,7 @@ final class StaticDataStreamingScaleTest {
                                     .order(ByteOrder.LITTLE_ENDIAN)
                                     .putLong(16, PAYLOAD_SIZE);
                         }
-                        return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
+                        return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
                     }
 
                     /** Closes the large synthetic source. */
@@ -1146,12 +1150,12 @@ final class StaticDataStreamingScaleTest {
 
                     /** Reads compressed source bytes and may inject the configured failure. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) throws IOException {
+                    public ByteBuffer readFully(long offset, int length) throws IOException {
                         if (failRead && offset == 4096) {
                             if (contractFailure) throw new IllegalStateException("source contract");
                             throw new IOException("source read");
                         }
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                                 ByteBuffer.wrap(boot, Math.toIntExact(offset), length)
                                         .slice()
                                         .asReadOnlyBuffer());
@@ -1222,12 +1226,12 @@ final class StaticDataStreamingScaleTest {
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 btf.extract(
                                         dependencyRequest,
-                                        new BtfInput.Raw(source, BtfTarget.AARCH64_LE)))
+                                        TestSources.rawInput(source, BtfTarget.AARCH64_LE)))
                         .report();
         ProviderFactReport symbolReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 symbols.extract(
-                                        dependencyRequest, new SymbolInput.AndroidBoot(source)))
+                                        dependencyRequest, TestSources.symbolAndroidBoot(source)))
                         .report();
         FactReport dependencies =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -1237,7 +1241,7 @@ final class StaticDataStreamingScaleTest {
         PreparationOutcome.Ready prepared =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.androidBoot(source)));
+                        KernelResources.prepare(TestSources.androidBoot(source)));
         try (PreparedResources owner = prepared.resources()) {
             Arm64Image image = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
             ExtractionOutcome<ProviderFactReport> outcome =
@@ -1274,7 +1278,7 @@ final class StaticDataStreamingScaleTest {
                     KernelExtractors.staticData()
                             .extract(
                                     dependencyRequest,
-                                    new StaticDataInput.AndroidBootWithFacts(
+                                    TestSources.staticBoot(
                                             source, UInt64.fromBits(0), dependencies));
             assertInstanceOf(
                     ExtractionOutcome.Completed.class,
@@ -1393,7 +1397,7 @@ final class StaticDataStreamingScaleTest {
         PreparationOutcome.Ready prepared =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         try (PreparedResources owner = prepared.resources()) {
             Arm64Image image = (Arm64Image) owner.resources().get(0);
             for (FactReport dependencies : List.of(missingModule, conflictingModule)) {
@@ -1467,11 +1471,11 @@ final class StaticDataStreamingScaleTest {
         ProviderFactReport btfReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 btf.extract(
-                                        request, new BtfInput.Raw(source, BtfTarget.AARCH64_LE)))
+                                        request, TestSources.rawInput(source, BtfTarget.AARCH64_LE)))
                         .report();
         ProviderFactReport symbolReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
-                                symbols.extract(request, new SymbolInput.AndroidBoot(source)))
+                                symbols.extract(request, TestSources.symbolAndroidBoot(source)))
                         .report();
         FactReport dependencies =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -1480,7 +1484,7 @@ final class StaticDataStreamingScaleTest {
         PreparationOutcome.Ready prepared =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.androidBoot(source)));
+                        KernelResources.prepare(TestSources.androidBoot(source)));
         try (PreparedResources owner = prepared.resources()) {
             Arm64Image image = (Arm64Image) owner.resources().get(0);
             ExtractionOutcome<ProviderFactReport> outcome =
@@ -1516,7 +1520,7 @@ final class StaticDataStreamingScaleTest {
                     assertInstanceOf(
                             PreparationOutcome.Ready.class,
                             KernelResources.prepare(
-                                    KernelSource.arm64Image(
+                                    TestSources.arm64Image(
                                             faultingImageSource(failedBytes, "read"))));
             try (PreparedResources failedOwner = failedPrepared.resources()) {
                 Arm64Image failedImage = (Arm64Image) failedOwner.resources().get(0);
@@ -1634,7 +1638,7 @@ final class StaticDataStreamingScaleTest {
             PreparationOutcome.Ready prepared =
                     assertInstanceOf(
                             PreparationOutcome.Ready.class,
-                            KernelResources.prepare(KernelSource.arm64Image(source)));
+                            KernelResources.prepare(TestSources.arm64Image(source)));
             try (PreparedResources owner = prepared.resources()) {
                 Arm64Image image = (Arm64Image) owner.resources().get(0);
                 ExtractionOutcome<ProviderFactReport> outcome =
@@ -1743,7 +1747,7 @@ final class StaticDataStreamingScaleTest {
         PreparationOutcome.Ready prepared =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         try (PreparedResources owner = prepared.resources()) {
             Arm64Image image = (Arm64Image) owner.resources().get(0);
             for (var testCase :
@@ -1813,7 +1817,7 @@ final class StaticDataStreamingScaleTest {
                                                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                                                 btf.extract(
                                                                         request,
-                                                                        new BtfInput.Raw(
+                                                                        TestSources.rawInput(
                                                                                 dependencySource,
                                                                                 BtfTarget
                                                                                         .AARCH64_LE)))
@@ -1821,7 +1825,7 @@ final class StaticDataStreamingScaleTest {
                                                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                                                 symbols.extract(
                                                                         request,
-                                                                        new SymbolInput.SystemMap(
+                                                                        TestSources.symbolSystemMap(
                                                                                 dependencySource)))
                                                         .report())))
                         .report();
@@ -1833,7 +1837,7 @@ final class StaticDataStreamingScaleTest {
                 PreparedResourcesAccess.create(
                         List.of(
                                 new ResourceAttempt(
-                                        root,
+                                        TestSources.borrow(root),
                                         SourceKind.ARM64_IMAGE,
                                         SourceState.READY,
                                         new StableCode("resource.ready"),
@@ -1853,7 +1857,7 @@ final class StaticDataStreamingScaleTest {
                                     throw new UncheckedIOException(new IOException(interrupted));
                                 }
                             }
-                            return ByteChunk.copyOf(
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -1861,7 +1865,7 @@ final class StaticDataStreamingScaleTest {
                         List.of());
         ResourceOrigin origin =
                 new ResourceOrigin(
-                        root,
+                        TestSources.borrow(root),
                         SourceKind.ARM64_IMAGE,
                         DetectedFormat.ARM64_IMAGE,
                         UInt64.fromBits(0),
@@ -1969,12 +1973,12 @@ final class StaticDataStreamingScaleTest {
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 btf.extract(
                                         dependenciesRequest,
-                                        new BtfInput.Raw(source, BtfTarget.AARCH64_LE)))
+                                        TestSources.rawInput(source, BtfTarget.AARCH64_LE)))
                         .report();
         ProviderFactReport symbolReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 symbols.extract(
-                                        dependenciesRequest, new SymbolInput.SystemMap(source)))
+                                        dependenciesRequest, TestSources.symbolSystemMap(source)))
                         .report();
         FactReport dependencies =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -1984,7 +1988,7 @@ final class StaticDataStreamingScaleTest {
         PreparationOutcome.Ready prepared =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         try (PreparedResources owner = prepared.resources()) {
             Arm64Image image = (Arm64Image) owner.resources().get(0);
 
@@ -2123,11 +2127,11 @@ final class StaticDataStreamingScaleTest {
             ProviderFactReport btfReport =
                     ((ExtractionOutcome.Completed<ProviderFactReport>)
                                     btf.extract(
-                                            request, new BtfInput.Raw(root, BtfTarget.AARCH64_LE)))
+                                            request, TestSources.rawInput(root, BtfTarget.AARCH64_LE)))
                             .report();
             ProviderFactReport symbolReport =
                     ((ExtractionOutcome.Completed<ProviderFactReport>)
-                                    symbols.extract(request, new SymbolInput.AndroidBoot(root)))
+                                    symbols.extract(request, TestSources.symbolAndroidBoot(root)))
                             .report();
             FactReport dependencies =
                     ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -2135,7 +2139,7 @@ final class StaticDataStreamingScaleTest {
                                             request, List.of(btfReport, symbolReport)))
                             .report();
             KernelSource source =
-                    boot ? KernelSource.androidBoot(root) : KernelSource.arm64Image(root);
+                    boot ? TestSources.androidBoot(root) : TestSources.arm64Image(root);
             PreparationOutcome.Ready prepared =
                     assertInstanceOf(
                             PreparationOutcome.Ready.class, KernelResources.prepare(source));
@@ -2257,11 +2261,11 @@ final class StaticDataStreamingScaleTest {
                         bytes.length);
         ProviderFactReport btfReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
-                                btf.extract(request, new BtfInput.Raw(good, BtfTarget.AARCH64_LE)))
+                                btf.extract(request, TestSources.rawInput(good, BtfTarget.AARCH64_LE)))
                         .report();
         ProviderFactReport symbolReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
-                                symbols.extract(request, new SymbolInput.AndroidBoot(good)))
+                                symbols.extract(request, TestSources.symbolAndroidBoot(good)))
                         .report();
         FactReport dependencies =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -2276,7 +2280,7 @@ final class StaticDataStreamingScaleTest {
                     assertInstanceOf(
                             PreparationOutcome.Ready.class,
                             KernelResources.prepare(
-                                    KernelSource.arm64Image(
+                                    TestSources.arm64Image(
                                             faultingImageSource(
                                                     bytes, fault, opens, closes, offsets))));
             try (PreparedResources owner = prepared.resources()) {
@@ -2288,7 +2292,7 @@ final class StaticDataStreamingScaleTest {
                             EngineBridge.extractPreparedStaticData(
                                     AnalysisRequestAdapter.toLegacy(request),
                                     request,
-                                    new StaticDataInput.AndroidBootWithFacts(
+                                    TestSources.staticBoot(
                                             image.origin().root(),
                                             UInt64.fromBits(0),
                                             dependencies),
@@ -2376,7 +2380,7 @@ final class StaticDataStreamingScaleTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
                         KernelResources.prepare(
-                                KernelSource.arm64Image(faultingImageSource(bytes, "contract"))));
+                                TestSources.arm64Image(faultingImageSource(bytes, "contract"))));
         try (PreparedResources owner = prepared.resources()) {
             Arm64Image image = (Arm64Image) owner.resources().get(0);
             ExtractionOutcome<ProviderFactReport> outcome =
@@ -2408,7 +2412,7 @@ final class StaticDataStreamingScaleTest {
                         assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.arm64Image(
+                                        TestSources.arm64Image(
                                                 faultingImageSource(
                                                         imageBytes(256, 0x5a), "read"))));
                 try (PreparedResources owner = prepared.resources()) {
@@ -2500,11 +2504,11 @@ final class StaticDataStreamingScaleTest {
         ProviderFactReport btfReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 btf.extract(
-                                        request, new BtfInput.Raw(source, BtfTarget.AARCH64_LE)))
+                                        request, TestSources.rawInput(source, BtfTarget.AARCH64_LE)))
                         .report();
         ProviderFactReport symbolReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
-                                symbols.extract(request, new SymbolInput.SystemMap(source)))
+                                symbols.extract(request, TestSources.symbolSystemMap(source)))
                         .report();
         FactReport usableDependencies =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -2515,7 +2519,7 @@ final class StaticDataStreamingScaleTest {
         PreparationOutcome.Ready prepared =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         PreparedResources owner = prepared.resources();
         Arm64Image image = (Arm64Image) owner.resources().get(0);
         owner.close();
@@ -2580,7 +2584,7 @@ final class StaticDataStreamingScaleTest {
                         assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.arm64Image(
+                                        TestSources.arm64Image(
                                                 faultingImageSource(
                                                         imageBytes(256, 0x5a), "read"))));
                 try (PreparedResources owner = prepared.resources()) {
@@ -2665,7 +2669,7 @@ final class StaticDataStreamingScaleTest {
         PreparationOutcome.Ready prepared =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         try (PreparedResources owner = prepared.resources()) {
             Arm64Image image = (Arm64Image) owner.resources().get(0);
             for (FactState state :
@@ -2685,7 +2689,7 @@ final class StaticDataStreamingScaleTest {
 
                                     /** Reads the requested range from the image view. */
                                     @Override
-                                    public ByteChunk readFully(long offset, int length) {
+                                    public ByteBuffer readFully(long offset, int length) {
                                         if (offset == 64L)
                                             throw new InputFailed(
                                                     new StableCode("fixture.input_failed"));
@@ -2705,7 +2709,7 @@ final class StaticDataStreamingScaleTest {
                                 SourceState.READY,
                                 "provider.completed");
                 StaticDataInput.AndroidBootWithFacts input =
-                        new StaticDataInput.AndroidBootWithFacts(
+                        TestSources.staticBoot(
                                 image.origin().root(), UInt64.fromBits(0), dependencies);
                 ExtractionOutcome<ProviderReport> outcome =
                         StaticDataExtractionCoordinator.INSTANCE.extractPreparedBorrowed(
@@ -2783,11 +2787,11 @@ final class StaticDataStreamingScaleTest {
         ProviderFactReport btfReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 btf.extract(
-                                        request, new BtfInput.Raw(source, BtfTarget.AARCH64_LE)))
+                                        request, TestSources.rawInput(source, BtfTarget.AARCH64_LE)))
                         .report();
         ProviderFactReport symbolReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
-                                symbols.extract(request, new SymbolInput.SystemMap(source)))
+                                symbols.extract(request, TestSources.symbolSystemMap(source)))
                         .report();
         ProviderFactReport secondLayoutEvidence =
                 EngineFactReportFixtures.report(
@@ -2829,7 +2833,7 @@ final class StaticDataStreamingScaleTest {
         PreparationOutcome.Ready prepared =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         try (PreparedResources owner = prepared.resources()) {
             Arm64Image image = (Arm64Image) owner.resources().get(0);
             PreparedResourcesAccess.CallBorrow borrow =
@@ -2839,7 +2843,7 @@ final class StaticDataStreamingScaleTest {
                         EngineBridge.extractPreparedStaticData(
                                 AnalysisRequestAdapter.toLegacy(preparedRequest),
                                 preparedRequest,
-                                new StaticDataInput.AndroidBootWithFacts(
+                                TestSources.staticBoot(
                                         image.origin().root(), UInt64.fromBits(0), dependencies),
                                 image,
                                 borrow);
@@ -3273,7 +3277,7 @@ final class StaticDataStreamingScaleTest {
         PreparationOutcome.Ready prepared =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         try (PreparedResources owner = prepared.resources()) {
             Arm64Image image = (Arm64Image) owner.resources().get(0);
             ExtractionOutcome<ProviderFactReport> outcome =
@@ -3332,11 +3336,11 @@ final class StaticDataStreamingScaleTest {
         ProviderFactReport btfReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 btf.extract(
-                                        request, new BtfInput.Raw(source, BtfTarget.AARCH64_LE)))
+                                        request, TestSources.rawInput(source, BtfTarget.AARCH64_LE)))
                         .report();
         ProviderFactReport symbolReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
-                                symbols.extract(request, new SymbolInput.SystemMap(source)))
+                                symbols.extract(request, TestSources.symbolSystemMap(source)))
                         .report();
         FactReport dependencies =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -3345,7 +3349,7 @@ final class StaticDataStreamingScaleTest {
         PreparationOutcome.Ready prepared =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         try (PreparedResources owner = prepared.resources()) {
             Arm64Image image = (Arm64Image) owner.resources().get(0);
             FactQuery.InitializedObject object =
@@ -3389,11 +3393,11 @@ final class StaticDataStreamingScaleTest {
         ProviderFactReport maxBtfReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 maxBtf.extract(
-                                        request, new BtfInput.Raw(source, BtfTarget.AARCH64_LE)))
+                                        request, TestSources.rawInput(source, BtfTarget.AARCH64_LE)))
                         .report();
         ProviderFactReport maxSymbolReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
-                                maxSymbols.extract(request, new SymbolInput.SystemMap(source)))
+                                maxSymbols.extract(request, TestSources.symbolSystemMap(source)))
                         .report();
         FactReport maxDependencies =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -3403,7 +3407,7 @@ final class StaticDataStreamingScaleTest {
         PreparationOutcome.Ready maxPrepared =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         try (PreparedResources owner = maxPrepared.resources()) {
             Arm64Image image = (Arm64Image) owner.resources().get(0);
             ExtractionOutcome<ProviderFactReport> outcome =
@@ -3460,11 +3464,11 @@ final class StaticDataStreamingScaleTest {
         ProviderFactReport btfReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 btf.extract(
-                                        request, new BtfInput.Raw(source, BtfTarget.AARCH64_LE)))
+                                        request, TestSources.rawInput(source, BtfTarget.AARCH64_LE)))
                         .report();
         ProviderFactReport symbolReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
-                                symbols.extract(request, new SymbolInput.SystemMap(source)))
+                                symbols.extract(request, TestSources.symbolSystemMap(source)))
                         .report();
         FactReport dependencies =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -3478,7 +3482,7 @@ final class StaticDataStreamingScaleTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
                         KernelResources.prepare(
-                                KernelSource.arm64Image(byteSource(bigEndianBytes))));
+                                TestSources.arm64Image(byteSource(bigEndianBytes))));
         try (PreparedResources owner = bigEndianPrepared.resources()) {
             Arm64Image image = (Arm64Image) owner.resources().get(0);
             assertEquals(Endianness.BIG, image.endianness());
@@ -3503,7 +3507,7 @@ final class StaticDataStreamingScaleTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
                         KernelResources.prepare(
-                                KernelSource.arm64Image(byteSource(zeroDeclaredBytes))));
+                                TestSources.arm64Image(byteSource(zeroDeclaredBytes))));
         try (PreparedResources owner = zeroDeclaredPrepared.resources()) {
             Arm64Image image = (Arm64Image) owner.resources().get(0);
             assertEquals(UInt64.fromBits(0), image.declaredImageSize());
@@ -3554,7 +3558,7 @@ final class StaticDataStreamingScaleTest {
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 btf.extract(
                                         request,
-                                        new BtfInput.Raw(dependencySource, BtfTarget.AARCH64_LE)))
+                                        TestSources.rawInput(dependencySource, BtfTarget.AARCH64_LE)))
                         .report();
 
         for (long declaredSize : List.of(64L, 512L)) {
@@ -3572,7 +3576,7 @@ final class StaticDataStreamingScaleTest {
             ProviderFactReport symbolReport =
                     ((ExtractionOutcome.Completed<ProviderFactReport>)
                                     symbols.extract(
-                                            request, new SymbolInput.SystemMap(dependencySource)))
+                                            request, TestSources.symbolSystemMap(dependencySource)))
                             .report();
             FactReport dependencies =
                     ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -3584,7 +3588,7 @@ final class StaticDataStreamingScaleTest {
             PreparationOutcome.Ready prepared =
                     assertInstanceOf(
                             PreparationOutcome.Ready.class,
-                            KernelResources.prepare(KernelSource.arm64Image(byteSource(sized))));
+                            KernelResources.prepare(TestSources.arm64Image(byteSource(sized))));
             try (PreparedResources owner = prepared.resources()) {
                 Arm64Image image = (Arm64Image) owner.resources().get(0);
                 ExtractionOutcome<ProviderFactReport> outcome =
@@ -3672,11 +3676,11 @@ final class StaticDataStreamingScaleTest {
         ProviderFactReport btfReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 btf.extract(
-                                        request, new BtfInput.Raw(source, BtfTarget.AARCH64_LE)))
+                                        request, TestSources.rawInput(source, BtfTarget.AARCH64_LE)))
                         .report();
         ProviderFactReport symbolReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
-                                symbols.extract(request, new SymbolInput.SystemMap(source)))
+                                symbols.extract(request, TestSources.symbolSystemMap(source)))
                         .report();
         FactReport dependencies =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -3685,7 +3689,7 @@ final class StaticDataStreamingScaleTest {
         PreparationOutcome.Ready prepared =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         try (PreparedResources owner = prepared.resources()) {
             Arm64Image image = (Arm64Image) owner.resources().get(0);
             ExtractionOutcome<ProviderFactReport> outcome =
@@ -3797,12 +3801,12 @@ final class StaticDataStreamingScaleTest {
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 btf.extract(
                                         request,
-                                        new BtfInput.Raw(dependencySource, BtfTarget.AARCH64_LE)))
+                                        TestSources.rawInput(dependencySource, BtfTarget.AARCH64_LE)))
                         .report();
         ProviderFactReport symbolReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 symbols.extract(
-                                        request, new SymbolInput.SystemMap(dependencySource)))
+                                        request, TestSources.symbolSystemMap(dependencySource)))
                         .report();
         FactReport dependencies =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -3815,7 +3819,7 @@ final class StaticDataStreamingScaleTest {
             PreparationOutcome.Ready prepared =
                     assertInstanceOf(
                             PreparationOutcome.Ready.class,
-                            KernelResources.prepare(KernelSource.arm64Image(compressed)));
+                            KernelResources.prepare(TestSources.arm64Image(compressed)));
             try (PreparedResources owner = prepared.resources()) {
                 Arm64Image image = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
                 assertEquals((byte) 0x6b, image.readFully(64, 1).asReadOnlyBuffer().get());
@@ -3935,7 +3939,7 @@ final class StaticDataStreamingScaleTest {
         PreparationOutcome.Ready prepared =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(compressed)));
+                        KernelResources.prepare(TestSources.arm64Image(compressed)));
         try (PreparedResources owner = prepared.resources()) {
             Arm64Image image = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
             ExtractionOutcome<ProviderFactReport> outcome =
@@ -4003,11 +4007,11 @@ final class StaticDataStreamingScaleTest {
         ProviderFactReport btfReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 btf.extract(
-                                        request, new BtfInput.Raw(source, BtfTarget.AARCH64_LE)))
+                                        request, TestSources.rawInput(source, BtfTarget.AARCH64_LE)))
                         .report();
         ProviderFactReport symbolReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
-                                symbols.extract(request, new SymbolInput.SystemMap(source)))
+                                symbols.extract(request, TestSources.symbolSystemMap(source)))
                         .report();
         FactReport dependencies =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -4145,11 +4149,11 @@ final class StaticDataStreamingScaleTest {
 
         ProviderFactReport btfReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
-                                btf.extract(request, new BtfInput.Raw(image, BtfTarget.AARCH64_LE)))
+                                btf.extract(request, TestSources.rawInput(image, BtfTarget.AARCH64_LE)))
                         .report();
         ProviderFactReport symbolReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
-                                symbols.extract(request, new SymbolInput.AndroidBoot(image)))
+                                symbols.extract(request, TestSources.symbolAndroidBoot(image)))
                         .report();
         CombinedFactReport dependencies =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -4159,7 +4163,7 @@ final class StaticDataStreamingScaleTest {
                 KernelExtractors.staticData()
                         .extract(
                                 request,
-                                new StaticDataInput.AndroidBootWithFacts(
+                                TestSources.staticBoot(
                                         image, UInt64.fromBits(0), dependencies));
         assertInstanceOf(
                 ExtractionOutcome.Completed.class, directOutcome, () -> outcomeText(directOutcome));
@@ -4177,11 +4181,11 @@ final class StaticDataStreamingScaleTest {
                         List.of(),
                         List.of(
                                 new ProviderCall<>(
-                                        btf, new BtfInput.Raw(image, BtfTarget.AARCH64_LE)),
-                                new ProviderCall<>(symbols, new SymbolInput.AndroidBoot(image)),
+                                        btf, TestSources.rawInput(image, BtfTarget.AARCH64_LE)),
+                                new ProviderCall<>(symbols, TestSources.symbolAndroidBoot(image)),
                                 new ProviderCall<>(
                                         KernelExtractors.staticData(),
-                                        new StaticDataInput.AndroidBootWithFacts(
+                                        TestSources.staticBoot(
                                                 image, UInt64.fromBits(0), dependencies))));
         assertInstanceOf(
                 ExtractionOutcome.Completed.class,
@@ -4242,11 +4246,11 @@ final class StaticDataStreamingScaleTest {
         ProviderFactReport btfReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 btf.extract(
-                                        request, new BtfInput.Raw(source, BtfTarget.AARCH64_LE)))
+                                        request, TestSources.rawInput(source, BtfTarget.AARCH64_LE)))
                         .report();
         ProviderFactReport symbolReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
-                                symbols.extract(request, new SymbolInput.AndroidBoot(source)))
+                                symbols.extract(request, TestSources.symbolAndroidBoot(source)))
                         .report();
         CombinedFactReport dependencies =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -4351,7 +4355,7 @@ final class StaticDataStreamingScaleTest {
             ScratchImageFaults fault = faults.get(index);
             FaultingStaticProvider staticProvider = new FaultingStaticProvider(fault);
             StaticDataInput.AndroidBootWithFacts bound =
-                    new StaticDataInput.AndroidBootWithFacts(
+                    TestSources.staticBoot(
                             source, UInt64.fromBits(0), dependencies);
             try {
                 ExtractionOutcome<ProviderReport> direct = staticProvider.runRaw(request, bound);
@@ -4367,9 +4371,9 @@ final class StaticDataStreamingScaleTest {
                                 List.of(
                                         new ProviderCall<>(
                                                 btf,
-                                                new BtfInput.Raw(source, BtfTarget.AARCH64_LE)),
+                                                TestSources.rawInput(source, BtfTarget.AARCH64_LE)),
                                         new ProviderCall<>(
-                                                symbols, new SymbolInput.AndroidBoot(source)),
+                                                symbols, TestSources.symbolAndroidBoot(source)),
                                         new ProviderCall<>(staticProvider, bound)));
                 if (index == 7) assertInstanceOf(ExtractionOutcome.Cancelled.class, analyzed);
                 else if (stages[index] == FailureStage.RESOURCE) {
@@ -4413,12 +4417,12 @@ final class StaticDataStreamingScaleTest {
                     ((ExtractionOutcome.Completed<ProviderFactReport>)
                                     localBtf.extract(
                                             request,
-                                            new BtfInput.Raw(failedSource, BtfTarget.AARCH64_LE)))
+                                            TestSources.rawInput(failedSource, BtfTarget.AARCH64_LE)))
                             .report();
             ProviderFactReport localSymbolReport =
                     ((ExtractionOutcome.Completed<ProviderFactReport>)
                                     localSymbols.extract(
-                                            request, new SymbolInput.AndroidBoot(failedSource)))
+                                            request, TestSources.symbolAndroidBoot(failedSource)))
                             .report();
             CombinedFactReport localDependencies =
                     ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -4430,7 +4434,7 @@ final class StaticDataStreamingScaleTest {
             ExtractionOutcome<ProviderFactReport> direct =
                     noFault.extract(
                             request,
-                            new StaticDataInput.AndroidBootWithFacts(
+                            TestSources.staticBoot(
                                     failedSource, UInt64.fromBits(0), localDependencies));
             ExtractionOutcome<CombinedFactReport> analyzed =
                     PreparedAnalyzerTestSupport.analyze(
@@ -4439,13 +4443,13 @@ final class StaticDataStreamingScaleTest {
                             List.of(
                                     new ProviderCall<>(
                                             localBtf,
-                                            new BtfInput.Raw(failedSource, BtfTarget.AARCH64_LE)),
+                                            TestSources.rawInput(failedSource, BtfTarget.AARCH64_LE)),
                                     new ProviderCall<>(
                                             localSymbols,
-                                            new SymbolInput.AndroidBoot(failedSource)),
+                                            TestSources.symbolAndroidBoot(failedSource)),
                                     new ProviderCall<>(
                                             noFault,
-                                            new StaticDataInput.AndroidBootWithFacts(
+                                            TestSources.staticBoot(
                                                     failedSource,
                                                     UInt64.fromBits(0),
                                                     localDependencies))));
@@ -4516,11 +4520,11 @@ final class StaticDataStreamingScaleTest {
                     ((ExtractionOutcome.Completed<ProviderFactReport>)
                                     btf.extract(
                                             request,
-                                            new BtfInput.Raw(source, BtfTarget.AARCH64_LE)))
+                                            TestSources.rawInput(source, BtfTarget.AARCH64_LE)))
                             .report();
             ProviderFactReport symbolReport =
                     ((ExtractionOutcome.Completed<ProviderFactReport>)
-                                    symbols.extract(request, new SymbolInput.AndroidBoot(source)))
+                                    symbols.extract(request, TestSources.symbolAndroidBoot(source)))
                             .report();
             CombinedFactReport dependencies =
                     ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -4531,7 +4535,7 @@ final class StaticDataStreamingScaleTest {
                     KernelExtractors.staticData()
                             .extract(
                                     request,
-                                    new StaticDataInput.AndroidBootWithFacts(
+                                    TestSources.staticBoot(
                                             source, UInt64.fromBits(0), dependencies));
             assertInstanceOf(
                     ExtractionOutcome.Completed.class,
@@ -4551,7 +4555,7 @@ final class StaticDataStreamingScaleTest {
             PreparationOutcome.Ready prepared =
                     assertInstanceOf(
                             PreparationOutcome.Ready.class,
-                            KernelResources.prepare(KernelSource.androidBoot(source)));
+                            KernelResources.prepare(TestSources.androidBoot(source)));
             try (PreparedResources owner = prepared.resources()) {
                 Arm64Image image = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
                 ExtractionOutcome<ProviderFactReport> preparedOutcome =
@@ -4607,12 +4611,12 @@ final class StaticDataStreamingScaleTest {
                             List.of(),
                             List.of(
                                     new ProviderCall<>(
-                                            btf, new BtfInput.Raw(source, BtfTarget.AARCH64_LE)),
+                                            btf, TestSources.rawInput(source, BtfTarget.AARCH64_LE)),
                                     new ProviderCall<>(
-                                            symbols, new SymbolInput.AndroidBoot(source)),
+                                            symbols, TestSources.symbolAndroidBoot(source)),
                                     new ProviderCall<>(
                                             KernelExtractors.staticData(),
-                                            new StaticDataInput.AndroidBootWithFacts(
+                                            TestSources.staticBoot(
                                                     source, UInt64.fromBits(0), dependencies))));
             assertInstanceOf(
                     ExtractionOutcome.Completed.class,

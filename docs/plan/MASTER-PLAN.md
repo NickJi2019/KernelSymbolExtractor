@@ -1,5 +1,108 @@
 # KSE 当前计划
 
+## R-JDK-MAIN-PUSH · 外层 A/B/C 推送前文档核对
+
+用户要求先推送外层优化，并补充“push 之前检查文档”。本条取代下方 A/B/C 执行时的“不 commit/push”限制，仅授权本分支已有 A/B/C 成果及对应文档收口的提交与推送；不合并 main，不发布 Maven/tag/release，不迁入 #1–#3 或 additional-fixes 剩余 BTF 优化。历史执行记录保留。
+
+本批为 S 级既有合同的文档与注释纠错，无新设计，不触发新的参考调查或独立设计门。核对双语输入所有权、异步终态、CLI 快照、1.1.0 迁移与教程调用；修正租约打开即固定字节的旧注释、教程版本／示例类数量／残留适配器表述，补充来源引用对输入存储的保留以及 B/C 的发布说明。只修改文档及一处内部注释，不改生产行为，沿用 A/B/C 已完成的行为与真实输入验证，不重跑未受影响测试。推送前执行差异、相对链接／锚点和注释之外源码身份核对；验证结果随后记入本节。
+
+R-JDK-MAIN-PUSH-DOC：27 个改动 Markdown 文件共 385 处相对链接／锚点检查通过，修复历史 unreleased 文档失效链接并保留沿革；`git diff HEAD --check` 通过。C 六个生产文件的 SHA256 与 C-source-identity.json 全部一致，B 两个生产文件与批准提交 b4377ba 字节一致；ArtifactSource 本次收尾仅修改注释。BtfIndex、BtfByteReader、BtfScanMetrics 仍与 JDK 基线 7c5cef5 字节一致，不将基线已有运输适配／统计接线冒称本批新迁入 #1–#3 修复。复核已有 XML：B 24 通过，C2 36 通过，C3 44 通过／1 跳过，均 0 失败／错误；这些是原批证据，本次未重跑。当前授权推送 codex/jdk-input-main-integration，远端 main 不动，Maven／tag／release 不执行。
+
+## R-JDK-MAIN-C · CLI 输入准备与 readInto 剩余开销
+
+用户批准继续 C，取代 A/B 中暂缓 CLI 快照额度及 readInto 精简的状态。沿用 codex/jdk-input-main-integration 的 A+B 工作成果；不 commit/push/远端发布，不迁入 #1–#3。本批为 M 级内部实现优化，公开签名、JSON schema、完整输出、来源身份、异步执行 owner、取消与清理顺序不变。生产不新增额度；明确删除 SnapshotSources 的每输入 512 MiB／每调用 1 GiB 拒绝条件，保留范围／溢出／格式检查。工程守则第 6 节默认预算条款按用户此前及本轮明确裁定执行例外：不保证任意输入的资源消耗上限，真实 I/O／内存失败仍显式报告。
+
+证据：RequestCodec.read 调用 document.validate，对占位来源完整解码规则／查询；CliExecution.execute 随后 bind 快照路径又做同一解码。规则与不引用 view 的查询不依赖输入，可在文档内保存一次类型化校验结果；设备树 views／含 view 的查询必须随本次来源身份重新绑定，不能返回占位来源。SnapshotSources 每输入堆缓冲 64 KiB，逐次 read/write；JdkSources.readInto 每块调用 readFully 产生 duplicate+slice+readonly 三视图；SourceReader 及 PreparedResources 的填充分支还为忽略的返回值各建 slice+readonly。上述调用链是静态分配证据，实际分配／耗时在改动前后使用 test profile 和相同真实输入记录。
+
+参考与反向核对：复用 JDK 17 [FileChannel.transferTo](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html#transferTo(long,long,java.nio.channels.WritableByteChannel))，允许短传输或零传输，不假定一定零拷贝；分块调用保留中断检查，零传输使用原有缓冲 read/write 保证 EOF／无进展语义。复用 [ByteBuffer.duplicate](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html#duplicate()) 的共享存储和独立游标，保留隔离下游失败游标所需的工作视图，只删除未使用返回视图。无需第三方库、mmap、Unsafe、全局缓存或新调度器；Android 路径只用既有可用的 NIO 方法。快照复制仍必要，transferTo 只改变传输方式；复用的是已验证的输入无关对象，不共享不同来源的可变状态。
+
+按顺序实施 C1 快照传输、C2 文档内类型化结果复用、C3 readInto 视图精简。生产范围限 SnapshotSources、RequestDocument、RequestCodec、JdkSources、SourceReader、PreparedResources；对应 CLI 指南说明及定向测试可改。CLI 显式序列化合同与其它 JSON parser 额度不在本批重设计。C1 保持读取直到 EOF、非普通文件拒绝、取消优先及关闭后删快照；不以 Path 相等合并声明。C2 保留读取阶段完整校验，绑定前精确核对 source ID，设备树每次构造真实来源关系。C3 保留逐块范围与中断检查、异常分类、失败时调用者游标、源游标不变、独立输出快照及 prepared borrow 锁；不添加跨调用可变游标。
+
+```mermaid
+flowchart TD
+  JSON[请求 JSON] --> V[一次解码与类型化校验]
+  V --> D[文档拥有不可变规则与查询模板]
+  Files[普通输入文件] --> S[分块 transferTo；零传输时缓冲读取至 EOF]
+  S --> Snapshot[本次调用私有快照]
+  D --> Bind[复用输入无关对象；重绑定设备树来源]
+  Snapshot --> Bind
+  Bind --> P[既有 prepare 与 analyzePrepared]
+  P --> Fill[readInto 只保留必要的隔离游标]
+  Fill --> Out[完整结果与独立字节快照]
+  Out --> Close[关闭 prepared owner 后删除 CLI 快照]
+```
+
+验证：每批只跑变更影响的测试；C1 校验完整复制、旧额度之外、空文件、失败和中断清理、短／零传输；C2 校验规则／无 view 查询复用、设备树重绑定与非法请求仍在 I/O 前拒绝；C3 覆盖 heap/direct/readonly 输入、位置/mark/limit、分块／失败／取消与 prepared owner。最终复用原 Sony 5.10／5.15 的 25 项请求及 5.15 完整流，比较全部输出，记录默认堆耗时/RSS和临时清理；无强制 GC、无生产堆调整。未修改的 A/B 门不重复。
+
+C1 完成：原始测量 before-input.log 中 1,000 次绑定为 183,201,264 allocated bytes／230,988,041 ns；快照复制+逐字节比较+关闭三次为 48.1／35.5／42.9 ms。before-fill.log 的 100,000 次填充为 heap 18,877,416 bytes、direct 30,400,000 bytes（含 JIT/逃逸分析实际效果，不用静态对象数冒充实际分配）。C1 6 个不同测试通过；收尾补上零传输后取消检查，避免中断后继续 fallback read，仅复跑该取消用例通过。旧额度以上的两个 512 MiB+1 文件均逐字节复制，全部快照删除。开始 C2。
+
+C2 完成：文档以 final 字段保存一次完整校验结果；代码规则及无 view 查询复用，设备树每次重建输入与 view，绑定键检查保留。新增测试明确验证两次绑定使用不同实际来源，规则／无 view 查询身份复用、占位来源不逃逸、缺失／错误键仍拒绝。CLI codec／执行／报告组合 36 项通过，0 失败／错误／跳过；C1 字节复制代码未再修改。开始 C3。
+
+C3 完成：SourceReader 与 PreparedResources 填充分支不再创建无消费者的 slice+readonly 返回视图，readFully 分支原有结果检查保持；target.hasRemaining 契约检查保留。SourceReader 的逐块隔离 slice 留下，失败不能推进调用者当前块游标；JdkSources 内存填充仅用一次调用私有 duplicate，保留每块中断检查，不跨调用共享可变游标。45 项定向测试中 44 通过、1 跳过、0 失败／错误，含 3 个新边界／故障用例、9 个异步生命周期、2 个 execution owner、8 个转换生命周期，以及 prepared composite／缓存跨页测试。跳过仍为 NOT_RUN，未重复 Android 打包／设备门。实现 owner／token store 与 main 一致，B 两文件仍与批准版本一致。
+
+C 结果与自检：生产仅六文件 SnapshotSources、RequestDocument、RequestCodec、JdkSources、SourceReader、PreparedResources；CLI 私有快照和来源声明身份仍各自独立，EOF／零进展／中断／关闭异常路径已核对。源码预算例外只有已批准的快照字节额度移除，没有新增生产工作额度；其它 JSON schema／parser 行为未扩范围。M 级私有实现，无公共签名／序列化结构或 owner 变更，不触发新的 L 级设计门。新增两个 profile 入口和三类对照／合同测试属于 test，不进入发布主代码；性能回退疑点用既有 A 产物内的原始三个 class 家族进行只读 classloader 选择，不复制源代码／替换产品文件／构造 rollback jar。
+
+性能证据位于 [jdk-input-c-20261229](/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/jdk-input-c-20261229)：1,000 次相同 25 查询绑定，allocated 183,201,264→6,064,616 bytes（约 -96.7%），单次计时 230.99→12.48 ms。快照+逐字节比较+关闭的三个样本为原 48.08/35.52/42.92 ms、新 85.75/20.43/21.36 ms，冷启动波动明显，不单独承诺稳定传输倍率。第一次 direct fill 计时有回退，后续无并行测量的 old/new/new/old/old/new 三对中，100,000 次 fill 的 heap allocated 中位数 18,689,816→11,201,384 bytes、direct 30,674,904→12,000,000 bytes；对应耗时中位数 67.58→66.80 ms、91.33→66.87 ms。主要可信结论是分配下降；JIT／调度变动存在，不以一次计时冒充普遍性能。
+
+真实核对：C 前 artifact hashes 与上一轮 B-identity 完全相同。复用相同请求 SHA256 05e5bbf74d8b15843c90cb43a3c25493234409cfaa03bc47b98763092dff87ff 和同两镜像 fingerprint；5.10／5.15 的完整 25 项 JSON 分别 98,466／242,588 bytes，与 B 逐字节相同，exit 仍为 1／0、terminal=completed。5.15 完整流 1,874 records、330,528 bytes 与 B 相同；生产端和 RecordProtocolSink 的独立验证仍执行。CLI 临时文件 5ms 抽样峰值分别 48,246,784／47,517,696 bytes（抽样下界），两输入和完整流的临时目录均在结束后为空。序列测量 CLI 5.10 为 1.14s／300.94 MiB，5.15 为 1.55s／404.28 MiB；相较 B 的单次历史 1.16s／285.36 MiB、1.56s／428.31 MiB，耗时基本相当，不能宣称整体大幅提速。
+
+RSS 疑点关闭范围：首次完整流为约 2199 MiB，高于 B 历史单次约 1701 MiB，因此追加仅切换 C 前后三个 fill 实现的六进程交替对照，全部当前其余实现相同、默认堆、未强制 GC。old 三轮 RSS 约 2195/2206/2219 MiB，新三轮约 2198/2197/1725 MiB；中位数 old 2206.11 MiB、新 2197.30 MiB，耗时中位数 4.11→4.04s。没有复现由 C3 导致的持续 RSS 上升，历史单点不能作为确定回退判据。六份完整流逐字节相同，清理全部成功；原始异常／波动记录均保留。producer／validator token store 未改变，不靠共享验证状态、限制输出或调整生产堆参数取得结果。
+
+## R-JDK-MAIN-AB · JDK 输入接合与输入准备优化
+
+用户已批准先实施 A 并通过受影响验证，再实施 B；本节为执行入口。工作树 `codex/jdk-input-main-integration` 基于远程 main `49c04d7126c2bd0a0dd67ce407f9db02ad732699`。A 复用已批准 JDK 输入基线 `7c5cef51af6c14e7c618ec55d96f12fe8329c83e` 相对 `070ef2a` 的改动，保留主线 #9/#10 功能与 1.1.0 身份。B 只迁入 `b4377ba` 相对父提交的 `IndexedImageBytes.kt`、`EmbeddedKallsymsParser.kt` 及 `IndexedImageBytesTest.kt`、`EmbeddedScalarReadTest.kt`，不引入 #1–#3、BTF 优化或报告投影增量。不改其他工作树，不 commit/push/远端发布；标准本地 Consumer 测试仓库只用于独立消费验证。
+
+### A 合同与接合设计（L 级既有设计接合）
+
+公开格式工厂保留 KernelSource 职责，输入仅 Path/ByteBuffer；移除受支持公开 ArtifactSource/ReadLease/ByteChunk/BtfData，BtfInput/SymbolInput 保留在 internal。复用基线 JdkSources、SourceReader、PreparedResources 的 borrowed read/readInto/独立 snapshot；输出使用只读 ByteBuffer，公共构造复制，库独占完成存储可内部移交。完整迁移文件范围以 `git diff --name-only 070ef2a 7c5cef5` 为清单，MASTER-PLAN 不覆盖；旧版本和旧功能说明按当前主线收口。
+
+主线 ExtractionExecution、KernelExtractors、KernelAnalyzer 的异步/并发/取消/清理保留。新增 caller 闭包为 ExtractionTaskTest、ExtractionExecutionTest、AsyncExtractionTest、AsyncExtractionInstrumentedTest、LookupUi/LookupUiTest 及 async 文档。来源分组仍按内部来源对象身份，通过既有 KernelSourceAccess 增加隐藏 identity 访问，不按 Path.equals/ByteBuffer.equals 合并声明；同一 KernelSource 在一个 task 只准备一次。每个 reader 独立 cursor；缓存归本次 reader，不跨 worker 共享可变窗口。
+
+输入从提交前到同步返回、异步 task 终态（含清理）或显式 PreparedResources.close 完成保持有效且内容稳定；cancel 只请求停止，不能提前修改/释放。Path factory 无 I/O，实际使用时开库拥有的 channel，不提供文件快照；ByteBuffer factory 固定 remaining 区间但不复制内容，caller mapping/native memory 不由库释放。失败路径保持具名失败、interrupt、worker join、反序关闭与 cleanup 优先级；公开结果不引用可复用窗口。准备 provenance/任务句柄保留输入的既有关系不在本批改写。
+
+参考调查和反向核对沿用 JDK [ByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html) 的共享存储/独立游标及 [FileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html) 的 positional read/中断关闭合同：直接复用现成 API；borrowed readonly 不等于 immutable snapshot，文件打开不阻止外部改写。独立输出在逃逸边界复制是必要差异；不新增 Okio 公共依赖、mmap/Unsafe、缓存池、输入 registry 或调度器。作者沿真实 CLI capture/bind、Java/Android async、prepared caller 与字节结果核对范围，现有故障 seam 留内部，isolated consumer 只用公开 JDK 入口。
+
+```mermaid
+flowchart TD
+  J[Path / ByteBuffer] --> K[KernelSource 格式与目标]
+  K --> E[主线执行 owner：同步或异步、来源身份分组]
+  E --> P[prepare：借用内存或打开库拥有的文件]
+  P --> R[区间资源；压缩 Image 流式写 scratch]
+  R --> I[既有定位索引和 provider reader]
+  I --> V[内部借用或 readInto 工作窗口]
+  V --> O[完整领域输出；逃逸字节独立存储]
+  O --> C[收束使用者、关 channel、删 scratch]
+  C --> T[同步返回或异步终态]
+```
+
+验证：先 engine/CLI 生产和测试编译定位运输类型闭包，再运行受影响输入/转换/读取/公开结果/准备生命周期/异步执行测试及 CLI codec；Java isolated consumer 和 Android 编译/受影响 host test 检查公共调用迁移；设备不可用时不记 PASS。新增异步回归验证输入游标保持、同源去重、独立来源并发、取消后等待清理与结果独立。既有测试的数值、失败、清理断言不得为迁移放宽。编译失败连续两次回根因，已通过且后续未影响的测试不重跑。实际结果见本节 A 验证记录。
+
+接合审查补充：公开 isolated consumer 不再拥有 ArtifactSource 故障注入入口；确切并发/latch/关闭次数和 accepted cancellation 断言保留在 engine 测试，消费端改验 Path/ByteBuffer 多来源同步异步结果、终态与公开取消竞争，不导出 test seam。库内 LookupUiTest 可用既有隐藏桥，LookupUi.start 接收既有 KernelSource；stop 只请求取消，输入仍须独立稳定到旧 task 终态。
+
+R-JDK-MAIN-A-REVIEW：非作者 jdk_main_design_review 完成只读 design-critic 与 Java/Android caller 核查，阻断 0；确认既有隐藏 identity 桥、借用到终态、消费者黑盒与 engine 故障断言分工及 JDK 参考双向对照，无新增框架。设计审查不证明实现/性能/发布；已按用户批准进入 A。
+
+R-JDK-MAIN-A-COMPILE：基线应用仅两处 first-symbol build.gradle.kts 文本冲突，保留主线 1.1.0 固定版本。第一次 engine/CLI 编译中生产与 CLI 测试编译通过，engine 测试仅新增 async 的 kallsymsText 故障来源仍走旧工厂；改为已有 TestSources，未改断言。第二次 engine/CLI/async example、Android host/instrumentation 测试编译全部通过。另发现主线新增 SLEIGH Java/Kotlin fixture 未包含在旧基线迁移，纳入同一输入闭包；Java 的源读取和 close 计数保留，Kotlin 的无故障字节来源直接用 ByteBuffer。
+
+R-JDK-MAIN-A-CLI：首轮 CLI 35 项中 34 通过、1 失败；main JsonDocument.write 已按 key 排序，ReportVariantsTest 仍断言旧声明顺序，属于主线已有不一致。保留全部 9 个字段及精确顺序，将预期明确改为字母顺序；仅复跑该方法 1 通过。Android host 25 项中 22 通过、3 跳过。日志 /tmp/kse-jdk-a-compile.log、/tmp/kse-jdk-a-compile2.log、/tmp/kse-jdk-a-tests.log、/tmp/kse-jdk-a-tests2.log；engine 行为门及 consumer 尚未完成，不记 PASS。未运行真实设备。
+
+R-JDK-MAIN-A-PASS：engine 定向 556 项中 517 通过、0 失败／错误、39 跳过，包含异步生命周期 9 项及执行 owner 故障 2 项全部通过；SLEIGH 输入／局部证据／取消 3 项通过。CLI 最终 35 个不同测试全部通过（仅复跑旧顺序断言 1 项）；Android library host 22 通过、3 跳过。独立 Java consumer 3 项通过，external-provider 公共调用程序通过；独立 Android consumer host 13 项通过，release/R8 和 instrumentation Java 编译通过，未运行设备。Android 消费端曾因 SDK 的 Buffer 返回类型使 position(...).put(...) 无法编译，拆开语句后通过，断言不变。R8 留有既有 Kotlin metadata 版本警告，不宣称无警告或设备兼容实测。
+
+R-JDK-MAIN-A-DOC：独立复核确认执行 owner 两文件未改、内部故障与清理断言未削弱。DOC01 指出 inputs 文档误带入后续 BTF spill 段落，已删除；BTF candidate store 与 token store 增量未迁入。新 Javadoc 参数／返回说明补齐，最终 Javadoc 成功、0 警告，纯注释变更未重跑行为测试。Sony 5.10／5.15 使用原 25 项请求得到完整报告，分别 exit 1／0、terminal=completed；5.10 缺失输出不伪装为全部命中。输入 SHA256、请求 SHA256、A 产物身份和完整 JSON 在持久 evidence/jdk-input-main-20261228；B 将对照全部报告字段。A gate 已通过，开始 B。
+
+### B 私有实现迁入（M 级，A gate 后）
+
+只复用上述两处 production 增量：8×64 KiB 原始页号缓存与 hot/spare，填充成功后发布；unsignedInt 同页读取与越界 sentinel；TokenPart 环内复用；延迟名称工厂固定捕获值。定位索引与 emit 的独立读取保留；无全局缓存/统一扫描器。直接复用 A 的 readInto/JDK 存储，不另造抽象。验证两类对应测试、受影响 embedded/preparation 正确性及可用的同批真实输入；若无匹配真实输入则明确 NOT_RUN，不外推性能。A 未通过不得提前写入 B。
+
+R-JDK-MAIN-B-PASS：按批准来源精确迁入四文件，内容与 b4377ba 对应文件完全一致。IndexedImageBytesTest 6 项、EmbeddedScalarReadTest 3 项、SymbolProviderTest 的 15 项受影响用例共 24 项全部通过，0 失败／错误／跳过。覆盖跨页与大偏移、unsigned 边界、直接填充与失败不发布、页重用、旧／新编码、token 长度、取消及关闭优先级；未重跑 A 已通过且不受影响的行为门。B 只修改两个 production 文件，无生产配额，缓存容量控制驻留工作集而不截断输入或结果。ExtractionExecution、ExtractionResourceScope、LayoutTokenStore 与 main 字节一致；A 后的 8 个 Java 注释收尾文件与 A 本地 sources artifact 非注释 token 一致。
+
+R-JDK-MAIN-AB-REAL：请求 SHA256 和两镜像／产物 SHA256 绑定在 [持久证据目录](/Users/nickji/.codex/builds/KernelSymbolExtractor/evidence/jdk-input-main-20261228) 的 A-identity.json／B-identity.json。Sony 5.10 与 5.15 各 25 项完整 JSON 分别 98,466／242,588 bytes，A/B 逐字节一致，terminal 均 completed；5.10 保留 exit 1 的未全命中状态，5.15 exit 0。5.15 完整 BTF 流 1,874 条、330,528 bytes，含 621 个 TypeBegin／TypeEnd、592 个 Member，A/B SHA256 均 57969225424743a34e6f1918f75a489a85848784a7f706dcc6543bf922b7fa3f。公开扫描仍分别构建 provider LayoutTokenStore 和 RecordProtocolSink validator，完成时核对完整 summary，不共享 token store；两个成功流均关闭且临时目录为空。记录边界观测到两轮相同的 95,650 bytes／2 文件临时占用，该数字不声明捕获所有时刻的峰值。
+
+单次默认堆观测（未强制 GC／未调堆）：5.10 CLI 1.79→1.16 秒、RSS 1305.6→285.4 MiB；5.15 CLI 2.79→1.56 秒、RSS 1316.7→428.3 MiB；5.15 完整流 4.98→3.85 秒、RSS 1722.1→1700.6 MiB。完整流计时含记录边界磁盘观测开销，样本各一次，仅说明本次运行，没有统计稳定性或设备性能声明。具体比较见 comparison.json、public-stream-validation.json 和原始日志。
+
+R-JDK-MAIN-AB-PROBE：历史 SonyStream 的 debug 模式引用后续工作树才有的 scanPreparedBtfWithMetrics，A/B 均在反射查找失败，产出的空流不能作为等价证明。根因确定为测量入口不匹配，未向产品补接口／迁入 #3；改用同一既有工具的公开 scan 模式，获得上述非空完整流和成功终态。失败日志保留为 A-stream.log／B-stream.log，成功证据使用 A-public-stream.*／B-public-stream.*。未将未运行的设备测试记为通过，未发布 Maven 或合并本分支。
+
+沿革：R-JDK-MAIN-AB-APPROVED 用户已明确批准 A→B；生产不新增额度，debug 只观测，保留格式/范围/算术检查。现有 CLI 快照额度与后续 readInto 视图精简属于 C，不混入本批；#8 新 token quota 不迁入。工程规范默认预算与用户裁定冲突按既有例外执行，不重新询问同一许可。独立接合审查已通过，用户批准无需重复请求。
+
 ## 功能 PR 合并与 1.1.0 文档收口
 
 ### MERGE-1.1.0-SLEIGH 修复批次
@@ -1125,7 +1228,7 @@ M4已完成：SLEIGH正式接入macOS arm64 JVM JAR与Android arm64-v8a AAR，�
 M1/M2 的 Java AST、Kotlin DSL、统一求值与 SLEIGH 隔离接线已实施，定向65项全通过；
 独立实现审查阻断已关闭，M3双语文档同步完成。最终engine回归824项：776通过/48跳过/0失败/0错误；
 隔离SLEIGH36项全通过，Gradle与Javadoc检查exit0。上述为M1–M3历史计数；Android native现由M4结果取代，真实输入／实体设备／发布仍未验收或未授权。
-新增[规则指南](../guides/code-rules_ZH.md)与[未发布兼容说明](../release-notes/unreleased_ZH.md)，不更改0.1.0发布范围。
+新增[规则指南](../guides/code-rules_ZH.md)与当时的未发布兼容说明（现归入 [1.1.0 说明](../release-notes/1.1.0_ZH.md)），不更改0.1.0发布范围。
 
 沿革 MAIN-BASE-01：旧树带未提交研究成果，依 AGENTS.md §8 提出新基线或显式检查点提交两种路径；
 用户选择前者，因此未提交、stash 或变基旧树。

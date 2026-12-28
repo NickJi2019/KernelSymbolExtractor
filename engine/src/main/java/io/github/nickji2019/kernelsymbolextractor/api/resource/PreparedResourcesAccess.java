@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.function.BiFunction;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -41,7 +42,7 @@ public final class PreparedResourcesAccess {
     @InternalEngineApi
     public static PreparedResources create(
             List<ResourceAttempt> attempts,
-            BiFunction<Long, Integer, ByteChunk> reader,
+            BiFunction<Long, Integer, ByteBuffer> reader,
             List<? extends AutoCloseable> releases) {
         long rootSize =
                 attempts.stream()
@@ -65,11 +66,34 @@ public final class PreparedResourcesAccess {
     public static PreparedResources create(
             List<ResourceAttempt> attempts,
             long rootSourceSize,
-            BiFunction<Long, Integer, ByteChunk> reader,
+            BiFunction<Long, Integer, ByteBuffer> reader,
+            List<? extends AutoCloseable> releases) {
+        return create(attempts, rootSourceSize, reader, null, releases);
+    }
+
+    /** Uses one underlying reader for borrowed windows and direct destination fills.
+     * @param attempts outcomes recorded during preparation
+     * @param rootSourceSize size of the root input in bytes
+     * @param reader byte-range reader for this resource owner
+     * @param fill direct destination fill operation, or null to use reader windows
+     * @param releases cleanup actions to run when the owner closes
+     * @return owner retaining the root extent, readers and cleanup actions
+     * @hidden
+     */
+    public static PreparedResources create(
+            List<ResourceAttempt> attempts, long rootSourceSize,
+            BiFunction<Long, Integer, ByteBuffer> reader,
+            BiConsumer<Long, ByteBuffer> fill,
             List<? extends AutoCloseable> releases) {
         return new PreparedResources(
                 attempts,
-                reader::apply,
+                new PreparedResources.Reader() {
+                    public ByteBuffer read(long offset, int length) { return reader.apply(offset, length); }
+                    public void readInto(long offset, ByteBuffer target) throws IOException {
+                        if (fill == null) PreparedResources.Reader.super.readInto(offset, target);
+                        else fill.accept(offset, target);
+                    }
+                },
                 releases.stream()
                         .<PreparedResources.Releaser>map(
                                 release ->
@@ -662,7 +686,7 @@ public final class PreparedResourcesAccess {
          * @throws IOException if the underlying read fails
          */
         @InternalEngineApi
-        public ByteChunk readFully(KernelResource resource, long offset, int length)
+        public ByteBuffer readFully(KernelResource resource, long offset, int length)
                 throws IOException {
             if (Thread.currentThread() != caller)
                 throw new IllegalStateException("borrow thread changed");
@@ -674,11 +698,36 @@ public final class PreparedResourcesAccess {
                     .readAdmitted(view.sourceOffset(), view.size(), offset, length, caller);
         }
 
+        /**
+         * Fills exclusive result or work storage without creating intermediate leaf blocks.
+         * @param resource resource admitted by this borrow
+         * @param offset byte offset within the resource
+         * @param target destination whose remaining window is filled
+         * @throws IOException if reading the source fails
+         * @hidden
+         */
+        public void readInto(KernelResource resource, long offset, ByteBuffer target) throws IOException {
+            if (Thread.currentThread() != caller) throw new IllegalStateException("borrow thread changed");
+            if (closed) throw new IllegalStateException("borrow is closed");
+            View view = views.get(resource);
+            if (view == null) throw new IllegalArgumentException("resource is not borrowed");
+            if (view.composite() != null) readCompositeInto(view.composite(), offset, target);
+            else view.owner().readIntoAdmitted(view.sourceOffset(), view.size(), offset, target, caller);
+        }
+
         /** Reads a range spanning a composite BTF table's logical fragments. */
-        private ByteChunk readComposite(BtfTable table, long offset, int length)
+        private ByteBuffer readComposite(BtfTable table, long offset, int length) throws IOException {
+            if (length < 1 || length > KernelResource.MAX_READ_BYTES) throw new IllegalArgumentException("read range");
+            ByteBuffer output = ByteBuffer.allocate(length);
+            readCompositeInto(table, offset, output);
+            return output.flip().asReadOnlyBuffer();
+        }
+
+        private void readCompositeInto(BtfTable table, long offset, ByteBuffer output)
                 throws IOException {
+            int length = output.remaining();
             if (length < 1
-                    || length > ByteChunk.MAX_BYTES
+                    || length > KernelResource.MAX_READ_BYTES
                     || offset < 0
                     || offset > table.size()
                     || (long) length > table.size() - offset)
@@ -696,7 +745,6 @@ public final class PreparedResourcesAccess {
                 if (cursor == end) break;
             }
             if (cursor != end) throw new IllegalArgumentException("read crosses BTF gap");
-            ByteBuffer output = ByteBuffer.allocate(length);
             cursor = offset;
             for (BtfTable.FragmentOrigin fragment : table.compositeFragments()) {
                 long fragmentEnd = fragment.logicalOffset() + fragment.length();
@@ -708,21 +756,16 @@ public final class PreparedResourcesAccess {
                 View leaf = views.get(fragment.source());
                 if (leaf == null || leaf.composite() != null)
                     throw new IllegalArgumentException("BTF fragment is not borrowed");
-                output.put(
-                        leaf.owner()
-                                .readAdmitted(
-                                        leaf.sourceOffset() + sourceOffset,
-                                        leaf.size() - sourceOffset,
-                                        0,
-                                        partLength,
-                                        caller)
-                                .asReadOnlyBuffer());
+                ByteBuffer part = output.slice();
+                part.limit(partLength);
+                leaf.owner().readIntoAdmitted(
+                        leaf.sourceOffset() + sourceOffset, leaf.size() - sourceOffset,
+                        0, part, caller);
+                output.position(output.position() + partLength);
                 cursor += partLength;
                 if (cursor == end) break;
             }
             if (cursor != end) throw new IllegalArgumentException("read crosses BTF gap");
-            output.flip();
-            return ByteChunk.copyOf(output.asReadOnlyBuffer());
         }
 
         /**
@@ -789,7 +832,7 @@ public final class PreparedResourcesAccess {
          * @throws IOException if the underlying section read fails
          */
         @InternalEngineApi
-        public ByteChunk readElfCompanion(
+        public ByteBuffer readElfCompanion(
                 ElfSymbolTable resource, int sectionIndex, long offset, int length)
                 throws IOException {
             View view = view(resource);
@@ -811,6 +854,40 @@ public final class PreparedResourcesAccess {
                 throw new IllegalArgumentException("ELF companion range");
             return view.owner()
                     .readAdmitted(selected.offset(), selected.size(), offset, length, caller);
+        }
+
+        /**
+         * Fills a validated ELF companion window.
+         * @param resource borrowed ELF symbol table
+         * @param sectionIndex validated companion section index
+         * @param offset byte offset within that companion section
+         * @param target destination whose remaining window is filled
+         * @throws IOException if reading the source fails
+         * @hidden
+         */
+        public void readElfCompanionInto(
+                ElfSymbolTable resource, int sectionIndex, long offset, ByteBuffer target)
+                throws IOException {
+            int length = target.remaining();
+            View view = view(resource);
+            ElfSupport support = view.elfSupport();
+            if (support == null) throw new IllegalArgumentException("not an ELF symbol table");
+            SectionRange selected = null;
+            if (support.stringTable() != null
+                    && support.stringTable().sectionIndex() == sectionIndex)
+                selected = support.stringTable();
+            else if (support.sectionNameTable() != null
+                    && support.sectionNameTable().sectionIndex() == sectionIndex)
+                selected = support.sectionNameTable();
+            if (selected == null
+                    || !selected.validRange()
+                    || offset < 0
+                    || length < 1
+                    || offset > selected.size()
+                    || (long) length > selected.size() - offset)
+                throw new IllegalArgumentException("ELF companion range");
+            view.owner()
+                    .readIntoAdmitted(selected.offset(), selected.size(), offset, target, caller);
         }
 
         /**

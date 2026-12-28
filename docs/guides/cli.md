@@ -159,7 +159,7 @@ A missing symbol does not establish that inlining or optimization caused it. Sin
 
 ## Files, failures and limits
 
-Inputs are caller-supplied regular files copied into private stable snapshots, limited to 512 MiB per source and 1 GiB per invocation. Existing parser/decompression limits still apply. Requests are limited to 8 MiB UTF-8, depth 64, 64 KiB per string, 64 sources and 1024 queries. Unknown fields/revisions, duplicate keys and invalid references are rejected.
+Inputs are caller-supplied regular files copied into private stable snapshots through EOF. Snapshot capture has no per-source or per-invocation byte quota; disk and I/O failures remain explicit, and cancellation and cleanup semantics are unchanged. Requests are limited to 8 MiB UTF-8, depth 64, 64 KiB per string, 64 sources and 1024 queries. Unknown fields/revisions, duplicate keys and invalid references are rejected.
 
 The output target is opened directly with `CREATE_NEW`: existing files, symbolic links and concurrently created targets are never overwritten. Report writing starts after execution and input cleanup complete. No temporary report or hard link is created. The target is visible while writing; failure, cancellation or process termination may leave a partial file, which CLI does not delete automatically. `--output -` writes directly to caller-owned stdout, flushes it and leaves it open; diagnostics go to stderr. Output errors do not reopen the target, overwrite written bytes or append a second failure JSON document.
 

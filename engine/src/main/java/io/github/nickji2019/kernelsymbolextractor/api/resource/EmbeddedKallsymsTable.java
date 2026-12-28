@@ -4,6 +4,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
+import java.nio.ByteBuffer;
+
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
@@ -107,7 +109,7 @@ public final class EmbeddedKallsymsTable implements KernelResource {
      * @return requested bytes from the containing image
      * @throws IOException I/O failure while reading the containing image
      */
-    public ByteChunk readFully(long offset, int length) throws IOException {
+    public ByteBuffer readFully(long offset, int length) throws IOException {
         return image.readFully(offset, length);
     }
 

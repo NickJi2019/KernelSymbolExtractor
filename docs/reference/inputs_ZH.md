@@ -4,9 +4,23 @@
 
 [文档首页](../README_ZH.md) · [API 入口](../reference/api_ZH.md)
 
-将一个 [ArtifactSource](../tutorials/first-symbol_ZH.md#为什么需要适配器) 传给
-`KernelSource` 工厂。根据来源的内容选择工厂。
-相同的文件名可能对应不同格式。
+将 JDK `Path` 或 `ByteBuffer` 直接传给 `KernelSource` 格式工厂。数组使用
+`ByteBuffer.wrap(bytes)`。按内容选择工厂，文件名不能单独确定格式。
+
+`ByteBuffer` 入口借用 remaining 窗口，不复制 payload，也不改变调用者游标。
+阻塞调用返回、异步任务清理完成并进入终态前，或显式 prepare 得到的 `PreparedResources.close()` 完成前，调用者须
+保持所有可写别名的内容稳定。只读 view 仍共享原存储；buffer 和 mapping 始终由调用者拥有。
+关闭 owner 会释放它取得的资源，不会清除所有输入引用；保留的 `KernelSource` 或报告来源关系仍可能
+持有借用 buffer 的底层存储。
+
+`Path` 在使用时才打开。库拥有并关闭读取 channel，捕获长度并执行定位读取，不生成
+文件快照；使用期间需保持文件内容稳定。CLI 则先创建私有文件快照，在 prepared owner
+关闭后删除它。
+
+公共 `KernelResource.readFully` 返回独立的只读 `ByteBuffer` 快照，读取长度为
+1 到 `KernelResource.MAX_READ_BYTES`。BTF material 和树事件的字节访问器每次返回
+独立游标，结果字节在 owner 关闭后仍可使用；公共构造器复制传入窗口。
+公开接口不依赖 Okio，也不要求调用者实现字节块或读源类型。
 
 ## 符号文本
 

@@ -4,6 +4,10 @@
 
 package io.github.nickji2019.kernelsymbolextractor
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.TestSources
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome
@@ -31,7 +35,7 @@ class PreparedIntrospectionResourcesTest {
         val opens = AtomicInteger()
         val closes = AtomicInteger()
         val prepared =
-            KernelResources.prepare(KernelSource.arm64Image(source(bytes, opens, closes)))
+            KernelResources.prepare(TestSources.arm64Image(source(bytes, opens, closes)))
         assertTrue(prepared is PreparationOutcome.Ready, prepared.toString())
         val owner = (prepared as PreparationOutcome.Ready).resources()
         val image = owner.resources().filterIsInstance<Arm64Image>().single()
@@ -86,7 +90,7 @@ class PreparedIntrospectionResourcesTest {
             val closes = AtomicInteger()
             val prepared =
                 KernelResources.prepare(
-                    KernelSource.arm64Image(source(bytes, AtomicInteger(), closes)))
+                    TestSources.arm64Image(source(bytes, AtomicInteger(), closes)))
             assertTrue(prepared is PreparationOutcome.Ready, prepared.toString())
             val owner = (prepared as PreparationOutcome.Ready).resources()
             try {
@@ -132,7 +136,7 @@ class PreparedIntrospectionResourcesTest {
             "00001000-00001fff : System RAM\n  00001200-000012ff : Kernel code\n".toByteArray()
         val closes = AtomicInteger()
         val prepared =
-            KernelResources.prepare(KernelSource.iomem(source(text, AtomicInteger(), closes)))
+            KernelResources.prepare(TestSources.iomem(source(text, AtomicInteger(), closes)))
         assertTrue(prepared is PreparationOutcome.Ready)
         val owner = (prepared as PreparationOutcome.Ready).resources()
         try {
@@ -159,7 +163,7 @@ class PreparedIntrospectionResourcesTest {
                 override val size = 4096L
 
                 /** Returns a typed limit-exceeded symbol failure for locator reads. */
-                override fun readFully(offset: Long, length: Int): ByteChunk =
+                override fun readFully(offset: Long, length: Int): ByteBuffer =
                     throw SymbolProblem(SourceState.LIMIT_EXCEEDED, "symbol.scan_limit")
             }
         val index =
@@ -189,7 +193,7 @@ class PreparedIntrospectionResourcesTest {
 
                 /** Reads the specified source range. */
                 override fun readFully(offset: Long, length: Int) =
-                    ByteChunk.copyOf(
+                    ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
 
                 /** Closes the counted source and records the close. */

@@ -4,8 +4,9 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.input.elf
 
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactResolver
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
@@ -26,10 +27,10 @@ internal class ElfSectionDirectoryTest {
         val readOffsets = HashMap<Long, Int>()
 
         /** Returns the requested range from the in-memory reader. */
-        override fun readFully(offset: Long, length: Int): ByteChunk {
+        override fun readFully(offset: Long, length: Int): ByteBuffer {
             require(offset >= 0 && length > 0 && offset + length <= content.size)
             readOffsets.merge(offset, 1, Int::plus)
-            return ByteChunk.copyOf(
+            return ModelSupport.copyBytes(
                 ByteBuffer.wrap(content, offset.toInt(), length).slice().asReadOnlyBuffer())
         }
     }
@@ -154,9 +155,9 @@ internal class ElfSectionDirectoryTest {
                 override val size = Long.MAX_VALUE
 
                 /** Reads a section-directory range from the test reader. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     require(length > 0 && offset >= 0 && offset + length <= prefix.size)
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(prefix, offset.toInt(), length).slice().asReadOnlyBuffer())
                 }
             }
@@ -533,7 +534,7 @@ internal class ElfSectionDirectoryTest {
                 override val size: Long = virtualNamesOffset + virtualNamesSize
 
                 /** Reads the section payload range from the test reader. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     require(length > 0 && offset >= 0 && offset + length <= size)
                     maxRequested = maxOf(maxRequested, length)
                     val output = ByteArray(length)
@@ -551,7 +552,7 @@ internal class ElfSectionDirectoryTest {
                     } else {
                         image.copyInto(output, 0, offset.toInt(), offset.toInt() + length)
                     }
-                    return ByteChunk.copyOf(ByteBuffer.wrap(output).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(output).asReadOnlyBuffer())
                 }
             }
         val classified =

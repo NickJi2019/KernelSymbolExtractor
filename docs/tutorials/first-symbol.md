@@ -23,7 +23,7 @@ Gradle runs the sample in `samples/first-symbol/java`. Absolute paths also work.
 
 ## Add the lookup to your own project
 
-This standalone version includes the adapter, lookup and `main` in one file.
+This standalone version includes the snapshot helper, lookup and `main` in one file.
 It uses the default package. The repository examples put the same helper
 in package `example` and keep the launcher separate. Choose one layout.
 
@@ -44,8 +44,6 @@ import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
 
 import java.io.IOException;
@@ -54,28 +52,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 public class FirstSymbol {
-    public static ArtifactSource snapshot(byte[] input) {
-        byte[] bytes = input.clone();
-        return () -> new ArtifactSource.ReadLease() {
-            public long size() {
-                return bytes.length;
-            }
-
-            public ByteChunk readFully(long offset, int length) throws IOException {
-                if (offset < 0 || length < 1 || length > ByteChunk.MAX_BYTES
-                        || offset > bytes.length - length) {
-                    throw new IOException("Invalid read range");
-                }
-                var window = ByteBuffer.wrap(bytes, (int) offset, length);
-                return ByteChunk.copyOf(window.asReadOnlyBuffer());
-            }
-
-            public void close() {
-            }
-        };
+    public static ByteBuffer snapshot(byte[] input) {
+        return ByteBuffer.wrap(input.clone()).asReadOnlyBuffer();
     }
 
-    public static String lookup(ArtifactSource source, String name) {
+    public static String lookup(ByteBuffer source, String name) {
         var query = FactQuery.symbol(name, AddressSpace.STATIC_VIRTUAL);
         var report = KernelExtractors.extract(KernelSource.systemMap(source), query);
         var result = report.result(query);
@@ -143,64 +124,29 @@ NO_CANDIDATE (complete=true)
 ```
 
 If the file cannot be read, `Files.readAllBytes` throws `IOException` before
-KSE receives any input. The [file-backed adapter](#read-a-large-file-without-copying-it)
+KSE receives any input. The [Path input](#read-a-large-file-without-copying-it)
 opens the file inside KSE and can instead produce `resource.open_failed`.
 
 Since 1.1.0, keep the same input and query to [run in the background and read progress](../guides/async-extraction.md).
 
-## Why the adapter?
+## Input ownership
 
-KSE asks for byte ranges. Each call to `openRead()` must return a fresh lease
-whose size and contents stay fixed. KSE closes the lease. This example keeps
-a private copy in memory, so closing it needs no work.
-
-For large files, use positional reads against a stable file snapshot instead
-of copying the whole file. Read the full requested range or throw
-`IOException`. Each lease should close its own handle. Keep the source itself
-available for as long as your application needs it.
-
-Next, [try a boot image or another input](extraction.md) or
-[learn to handle partial results](../guides/reading-results.md).
+`KernelSource` accepts `Path` or `ByteBuffer` directly; no byte adapter is required.
+The memory factory borrows the remaining window. The snapshot helper above explicitly clones
+when the caller wants a private copy. A read-only view still shares its backing storage.
+Keep contents stable until a blocking call returns, an asynchronous task finishes cleanup and
+becomes terminal, or an explicit prepared owner closes. KSE does not release caller buffers or mappings.
 
 ## Read a large file without copying it
 
-Add this method to `FirstSymbol`. Replace the two statements in `main` with
-`System.out.println(lookup(file(Path.of("System.map")), "example_start"));`.
-Use a private, immutable copy of the input on disk. Opening a channel fixes
-neither the file contents nor the path across leases.
+Pass the stable file path to the format factory. The library reads on demand and closes its own
+channel. Opening the file does not freeze its contents; keep them stable during extraction.
 
 ```java
-static ArtifactSource file(Path path) {
-    return () -> {
-        var channel = java.nio.channels.FileChannel.open(path);
-        final long size;
-        try {
-            size = channel.size();
-        } catch (IOException failure) {
-            try { channel.close(); } catch (IOException close) { failure.addSuppressed(close); }
-            throw failure;
-        }
-        return new ArtifactSource.ReadLease() {
-            public long size() { return size; }
-
-            public ByteChunk readFully(long offset, int length) throws IOException {
-                if (offset < 0 || length < 1 || length > ByteChunk.MAX_BYTES
-                        || offset > size - length) {
-                    throw new IOException("Invalid read range");
-                }
-                var buffer = ByteBuffer.allocate(length);
-                while (buffer.hasRemaining()) {
-                    if (channel.read(buffer, offset + buffer.position()) <= 0) {
-                        throw new IOException("Incomplete file read");
-                    }
-                }
-                return ByteChunk.copyOf(buffer.flip().asReadOnlyBuffer());
-            }
-
-            public void close() throws IOException { channel.close(); }
-        };
-    };
-}
+var source = KernelSource.systemMap(Path.of("System.map"));
+var query = FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
+var result = KernelExtractors.extract(source, query).result(query);
+System.out.println(result.state());
 ```
 
 ## See a conflict

@@ -10,7 +10,7 @@
 |---|---|---|
 | 由库管理准备过程并提取事实 | `KernelExtractors` | [首次查询](../tutorials/first-symbol_ZH.md) |
 | 异步提取、读取进度和取消（自 1.1.0 起） | `KernelExtractors.extractAsync`, `KernelExtractor.extractAsync`, `ExtractionTask`, `ExtractionProgress` | [显示进度](../guides/async-extraction_ZH.md) |
-| 声明输入类型并提供不可变字节 | `KernelSource`, `ArtifactSource` | [输入](inputs_ZH.md) |
+| 声明输入类型并提供稳定字节 | `KernelSource`, JDK `Path` / `ByteBuffer` | [输入](inputs_ZH.md) |
 | 为提取器配置规则集 | `KernelExtractors.withCodeRules`, `KernelExtractor` | [使用 Code](../guides/code-provider_ZH.md) |
 | 声明规则并匹配目标 | `CodeRules`, `CodeTarget`, `FactQuery.matchesCodeTarget` | [Java 工厂与 Kotlin DSL](../guides/code-rules_ZH.md) |
 | 规则值、条件、捕获和内存前提 | `CodeExpression`, `CodeCondition`, `CodeCapture`, `CodeMemorySpan`, `CodeMemoryAccess`, `CodePrivateRegion` | [规则合同（1.1.0）](code-rules_ZH.md) |

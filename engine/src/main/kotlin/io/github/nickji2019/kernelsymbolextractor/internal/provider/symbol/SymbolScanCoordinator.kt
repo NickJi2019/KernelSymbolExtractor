@@ -15,7 +15,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink
 import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderSummary
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput
+import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolInput
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolNeighborDirection
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider

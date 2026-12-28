@@ -4,6 +4,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
+import java.nio.ByteBuffer;
+
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
@@ -26,8 +28,8 @@ import java.util.Map;
 public final class PreparedResources implements AutoCloseable {
     private final List<KernelResource> resources = new ArrayList<>();
     private final List<ResourceAttempt> attempts;
-    private final List<Releaser> releases;
-    private final Reader reader;
+    private List<Releaser> releases;
+    private Reader reader;
     private final long rootSourceSize;
     private final Object lock = new Object();
     private final Map<Thread, Integer> borrowers = new IdentityHashMap<>();
@@ -286,7 +288,17 @@ public final class PreparedResources implements AutoCloseable {
     }
 
     /** Reads a resource range on behalf of a thread that has already been admitted. */
-    ByteChunk readAdmitted(long sourceOffset, long size, long offset, int length, Thread caller)
+    ByteBuffer readAdmitted(long sourceOffset, long size, long offset, int length, Thread caller)
+            throws IOException {
+        return readAdmitted(sourceOffset, size, offset, length, caller, null);
+    }
+
+    void readIntoAdmitted(long sourceOffset, long size, long offset, ByteBuffer target, Thread caller)
+            throws IOException {
+        readAdmitted(sourceOffset, size, offset, target.remaining(), caller, target);
+    }
+
+    private ByteBuffer readAdmitted(long sourceOffset, long size, long offset, int length, Thread caller, ByteBuffer target)
             throws IOException {
         if (Thread.currentThread() != caller)
             throw new IllegalStateException("borrow thread changed");
@@ -294,24 +306,32 @@ public final class PreparedResources implements AutoCloseable {
             if (closed || borrowers.getOrDefault(caller, 0) == 0)
                 throw new IllegalStateException("borrow is not active");
             if (length < 1
-                    || length > ByteChunk.MAX_BYTES
+                    || length > KernelResource.MAX_READ_BYTES
                     || offset < 0
                     || offset > size
                     || (long) length > size - offset)
                 throw new IllegalArgumentException("read range");
         }
-        ByteChunk block;
+        ByteBuffer block;
         try {
             long absolute = Math.addExact(sourceOffset, offset);
             synchronized (reader) {
-                block = reader.read(absolute, length);
+                if (target == null) block = reader.read(absolute, length);
+                else {
+                    // The fill caller ignores this return; only read callers need a result view.
+                    block = target;
+                    reader.readInto(absolute, target);
+                    if (target.hasRemaining()) throw new PreparedResourcesAccess.ReadFault(
+                            PreparedResourcesAccess.ReadFaultKind.SOURCE_CONTRACT,
+                            new IOException("input.source_contract"));
+                }
             }
         } catch (UncheckedIOException failure) {
             throw failure.getCause();
         } catch (ArithmeticException overflow) {
             throw new IOException("input.invalid_range", overflow);
         }
-        if (block == null || block.size() != length)
+        if (block == null || (target == null && block.remaining() != length))
             throw new PreparedResourcesAccess.ReadFault(
                     PreparedResourcesAccess.ReadFaultKind.SOURCE_CONTRACT,
                     new IOException("prepared reader returned null or a short block"));
@@ -319,13 +339,13 @@ public final class PreparedResources implements AutoCloseable {
     }
 
     /** Reads a resource-relative range after validating it against the view and root source. */
-    ByteChunk readResource(long sourceOffset, long size, long offset, int length)
+    ByteBuffer readResource(long sourceOffset, long size, long offset, int length)
             throws IOException {
         Thread current = Thread.currentThread();
         synchronized (lock) {
             if (closing || closed) throw new IllegalStateException("resources are closed");
             if (length < 1
-                    || length > ByteChunk.MAX_BYTES
+                    || length > KernelResource.MAX_READ_BYTES
                     || offset < 0
                     || offset > size
                     || (long) length > size - offset)
@@ -337,10 +357,15 @@ public final class PreparedResources implements AutoCloseable {
             active++;
         }
         try {
-            ByteChunk block;
+            ByteBuffer block;
             try {
                 synchronized (reader) {
-                    block = reader.read(Math.addExact(sourceOffset, offset), length);
+                    ByteBuffer owned = ByteBuffer.allocate(length);
+                    reader.readInto(Math.addExact(sourceOffset, offset), owned);
+                    if (owned.hasRemaining()) throw new PreparedResourcesAccess.ReadFault(
+                            PreparedResourcesAccess.ReadFaultKind.SOURCE_CONTRACT,
+                            new IOException("input.source_contract"));
+                    block = owned.flip().asReadOnlyBuffer();
                 }
             } catch (UncheckedIOException failure) {
                 IOException cause = failure.getCause();
@@ -348,8 +373,10 @@ public final class PreparedResources implements AutoCloseable {
                     throw publicReadFailure(fault);
                 throw cause;
             }
-            if (block == null || block.size() != length)
-                throw new IOException("input.source_contract");
+            if (block == null || block.remaining() != length)
+                throw new PreparedResourcesAccess.ReadFault(
+                            PreparedResourcesAccess.ReadFaultKind.SOURCE_CONTRACT,
+                            new IOException("input.source_contract"));
             return block;
         } finally {
             synchronized (lock) {
@@ -421,6 +448,8 @@ public final class PreparedResources implements AutoCloseable {
                 else failure.addSuppressed(wrapped);
             }
         synchronized (lock) {
+            reader = null;
+            releases = List.of();
             closeFailure = failure;
             closeFatal = fatal;
             closed = true;
@@ -439,7 +468,14 @@ public final class PreparedResources implements AutoCloseable {
     @FunctionalInterface
     interface Reader {
         /** Reads bytes from the root source for the requested range. */
-        ByteChunk read(long offset, int length) throws IOException;
+        ByteBuffer read(long offset, int length) throws IOException;
+        default void readInto(long offset, ByteBuffer target) throws IOException {
+            ByteBuffer part = read(offset, target.remaining());
+            if (part == null || part.remaining() != target.remaining()) throw new PreparedResourcesAccess.ReadFault(
+                            PreparedResourcesAccess.ReadFaultKind.SOURCE_CONTRACT,
+                            new IOException("input.source_contract"));
+            target.put(part.duplicate());
+        }
     }
 
     /** Releases an owned resource or backing source. */

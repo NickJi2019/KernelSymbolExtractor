@@ -4,6 +4,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
@@ -27,10 +29,10 @@ class OutputSelectionTest {
                     null,
                     SourceTreeState.UNKNOWN);
     final FactQuery.MemberOffset query = FactQuery.memberOffset("task_struct", "prio");
-    final ArtifactSource root =
+    final KernelSource root = TestSources.borrow(
             () -> {
                 throw new java.io.IOException("fixture.metadata_only");
-            };
+            });
     final CodeAddressMapping mapping =
             new CodeAddressMapping.LinuxImage(
                     new ResourceOrigin(

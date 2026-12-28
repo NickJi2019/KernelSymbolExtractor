@@ -4,16 +4,20 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.TestSources
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
 import io.github.nickji2019.kernelsymbolextractor.LegacySymbolOracle
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfInput
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput
+import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolInput
 import io.github.nickji2019.kernelsymbolextractor.internal.session.ExtractionCoordinator
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -53,7 +57,7 @@ internal class A301SoProfileParityTest {
             }
         val material =
             (ExtractionCoordinator.convert(
-                    source, SourceKind.ANDROID_BOOT, BtfTarget.AARCH64_LE, StandardLimits.btf)
+                    TestSources.borrow(source), SourceKind.ANDROID_BOOT, BtfTarget.AARCH64_LE, StandardLimits.btf)
                     as BtfConversionOutcome.Completed)
                 .material()
         val btf =
@@ -65,7 +69,7 @@ internal class A301SoProfileParityTest {
         val symbols =
             (LegacySymbolOracle.symbols()
                     .extract(
-                        AnalysisRequest.of(symbolAddressQuery), SymbolInput.AndroidBoot(source))
+                        AnalysisRequest.of(symbolAddressQuery), TestSources.symbolAndroidBoot(source))
                     as ExtractionOutcome.Completed)
                 .report()
         val base =
@@ -98,7 +102,7 @@ internal class A301SoProfileParityTest {
                     as ExtractionOutcome.Completed)
                 .report()
         val symbolFacts =
-            (LegacySymbolOracle.symbols().extract(request, SymbolInput.AndroidBoot(source))
+            (LegacySymbolOracle.symbols().extract(request, TestSources.symbolAndroidBoot(source))
                     as ExtractionOutcome.Completed)
                 .report()
         val dependencies =
@@ -109,7 +113,7 @@ internal class A301SoProfileParityTest {
             (KernelExtractors.staticData()
                     .extract(
                         request,
-                        StaticDataInput.AndroidBootWithFacts(
+                        TestSources.staticBoot(
                             source, UInt64.fromBits(0), dependencies))
                     as ExtractionOutcome.Completed)
                 .report()
@@ -161,11 +165,11 @@ internal class A301SoProfileParityTest {
             override fun size() = file.length()
 
             /** Reads the requested range from the file source. */
-            override fun readFully(offset: Long, length: Int): ByteChunk {
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
                 val bytes = ByteArray(length)
                 file.seek(offset)
                 file.readFully(bytes)
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
             }
 
             /** Closes the file source. */
@@ -242,7 +246,7 @@ internal class A301SoProfileParityTest {
             }
         val converted =
             ExtractionCoordinator.convert(
-                fileSource(image),
+                TestSources.borrow(fileSource(image)),
                 SourceKind.ANDROID_BOOT,
                 BtfTarget.AARCH64_LE,
                 StandardLimits.btf)
@@ -272,7 +276,7 @@ internal class A301SoProfileParityTest {
         val symbolReport =
             (LegacySymbolOracle.symbols()
                     .extract(
-                        AnalysisRequest(symbolQueries), SymbolInput.AndroidBoot(fileSource(image)))
+                        AnalysisRequest(symbolQueries), TestSources.symbolAndroidBoot(fileSource(image)))
                     as ExtractionOutcome.Completed)
                 .report()
 
@@ -302,7 +306,7 @@ internal class A301SoProfileParityTest {
         val image = Path.of(text!!)
         val material =
             (ExtractionCoordinator.convert(
-                    fileSource(image),
+                    TestSources.borrow(fileSource(image)),
                     SourceKind.ANDROID_BOOT,
                     BtfTarget.AARCH64_LE,
                     StandardLimits.btf) as BtfConversionOutcome.Completed)
@@ -326,7 +330,7 @@ internal class A301SoProfileParityTest {
         val symbolRequest = AnalysisRequest(listOf(symbol))
         val symbols =
             (LegacySymbolOracle.symbols()
-                    .extract(symbolRequest, SymbolInput.AndroidBoot(fileSource(image)))
+                    .extract(symbolRequest, TestSources.symbolAndroidBoot(fileSource(image)))
                     as ExtractionOutcome.Completed)
                 .report()
         assertEquals(

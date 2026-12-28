@@ -4,8 +4,13 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.btf
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
+
+import java.nio.ByteBuffer
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
+
 import io.github.nickji2019.kernelsymbolextractor.api.*
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfInput
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
 import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary
@@ -110,19 +115,21 @@ internal object BtfScanCoordinator {
             }
         val routeKind = if (resource is Arm64Image) SourceKind.ARM64_IMAGE else SourceKind.RAW_BTF
         val rootBytes = borrow.rootSourceSize(resource)
-        val source = ArtifactSource {
+        val source = KernelSourceAccess.create(routeKind, ArtifactSource {
             object : ArtifactSource.ReadLease {
                 /** Returns the prepared resource's bounded byte size. */
                 override fun size(): Long = resource.size()
 
                 /** Reads a bounded byte chunk through the admitted resource borrow. */
-                override fun readFully(offset: Long, length: Int): ByteChunk =
+                override fun readFully(offset: Long, length: Int): ByteBuffer =
                     borrow.readFully(resource, offset, length)
+
+                override fun readInto(offset: Long, destination: ByteBuffer) = borrow.readInto(resource, offset, destination)
 
                 /** Closes the local borrowed reader without closing the caller-owned resource. */
                 override fun close() {}
             }
-        }
+        }, target, null)
         val projectedSink =
             object : KernelRecordSink {
                 /**
@@ -159,7 +166,7 @@ internal object BtfScanCoordinator {
      */
     fun scanSource(
         request: AnalysisRequest?,
-        sourceInput: ArtifactSource,
+        sourceInput: KernelSource,
         kind: SourceKind,
         target: BtfTarget,
         sink: KernelRecordSink,

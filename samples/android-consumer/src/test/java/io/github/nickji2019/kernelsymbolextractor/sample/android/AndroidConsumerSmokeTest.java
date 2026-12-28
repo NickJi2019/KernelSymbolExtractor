@@ -27,10 +27,8 @@ import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionOperation;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTable;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
@@ -139,35 +137,8 @@ public final class AndroidConsumerSmokeTest {
                 FactQuery.initializedObject(
                         "init_cred", "cred", new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(object);
-        AtomicInteger opens = new AtomicInteger();
         byte[] invalidBoot = new byte[16];
-        ArtifactSource source =
-                () -> {
-                    opens.incrementAndGet();
-                    return new ArtifactSource.ReadLease() {
-                        /** Returns the test artifact size. */
-                        @Override
-                        public long size() {
-                            return invalidBoot.length;
-                        }
-
-                        /** Reads the requested test artifact range. */
-                        @Override
-                        public ByteChunk readFully(long offset, int length) {
-                            return ByteChunk.copyOf(
-                                    ByteBuffer.wrap(
-                                                    java.util.Arrays.copyOfRange(
-                                                            invalidBoot,
-                                                            Math.toIntExact(offset),
-                                                            Math.toIntExact(offset) + length))
-                                            .asReadOnlyBuffer());
-                        }
-
-                        /** No cleanup is required for this in-memory fixture. */
-                        @Override
-                        public void close() {}
-                    };
-                };
+        ByteBuffer source = ByteBuffer.wrap(invalidBoot);
         PreparationOutcome outcome = KernelResources.prepare(KernelSource.androidBoot(source));
         if (outcome instanceof PreparationOutcome.Ready ready) {
             try (PreparedResources owner = ready.resources()) {
@@ -190,7 +161,6 @@ public final class AndroidConsumerSmokeTest {
                             || outcome instanceof PreparationOutcome.Failed
                             || outcome instanceof PreparationOutcome.Cancelled);
         }
-        assertEquals(1, opens.get());
     }
 
     /** Checks that the new fact facade delegates to the shared analyzer. */
@@ -223,31 +193,7 @@ public final class AndroidConsumerSmokeTest {
         byte[] bytes =
                 "1000 T _text\n1200 D init_task\n"
                         .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        ArtifactSource source =
-                () ->
-                        new ArtifactSource.ReadLease() {
-                            /** Reports the staged symbol artifact size. */
-                            @Override
-                            public long size() {
-                                return bytes.length;
-                            }
-
-                            /** Reads the requested symbol artifact range. */
-                            @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
-                                        ByteBuffer.wrap(
-                                                        java.util.Arrays.copyOfRange(
-                                                                bytes,
-                                                                (int) offset,
-                                                                (int) offset + length))
-                                                .asReadOnlyBuffer());
-                            }
-
-                            /** No cleanup is required for this in-memory fixture. */
-                            @Override
-                            public void close() {}
-                        };
+        ByteBuffer source = ByteBuffer.wrap(bytes);
         java.util.ArrayList<KernelRecord> records = new java.util.ArrayList<>();
         PreparationOutcome prepared = KernelResources.prepare(KernelSource.systemMap(source));
         assertTrue(String.valueOf(prepared), prepared instanceof PreparationOutcome.Ready);
@@ -275,31 +221,7 @@ public final class AndroidConsumerSmokeTest {
             gzip.write(image);
         }
         byte[] encoded = output.toByteArray();
-        ArtifactSource source =
-                () ->
-                        new ArtifactSource.ReadLease() {
-                            /** Reports the compressed fixture size. */
-                            @Override
-                            public long size() {
-                                return encoded.length;
-                            }
-
-                            /** Reads the compressed fixture range. */
-                            @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
-                                        ByteBuffer.wrap(
-                                                        java.util.Arrays.copyOfRange(
-                                                                encoded,
-                                                                (int) offset,
-                                                                (int) offset + length))
-                                                .asReadOnlyBuffer());
-                            }
-
-                            /** No cleanup is required for this in-memory fixture. */
-                            @Override
-                            public void close() {}
-                        };
+        ByteBuffer source = ByteBuffer.wrap(encoded);
         java.nio.file.Path temp = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"));
         long before;
         try (var files = java.nio.file.Files.list(temp)) {
@@ -334,37 +256,7 @@ public final class AndroidConsumerSmokeTest {
     @Test
     public void stagedFacadeConvertsExtractsAndMergesJavaObjects() throws Exception {
         byte[] bytes = tinyBtf();
-        AtomicInteger opens = new AtomicInteger();
-        AtomicInteger closes = new AtomicInteger();
-        ArtifactSource source =
-                () -> {
-                    opens.incrementAndGet();
-                    return new ArtifactSource.ReadLease() {
-                        /** Reports the conversion fixture size. */
-                        @Override
-                        public long size() {
-                            return bytes.length;
-                        }
-
-                        /** Reads bytes from the conversion fixture. */
-                        @Override
-                        public ByteChunk readFully(long offset, int length) {
-                            return ByteChunk.copyOf(
-                                    ByteBuffer.wrap(
-                                                    java.util.Arrays.copyOfRange(
-                                                            bytes,
-                                                            (int) offset,
-                                                            (int) offset + length))
-                                            .asReadOnlyBuffer());
-                        }
-
-                        /** Closes the conversion fixture lease. */
-                        @Override
-                        public void close() {
-                            closes.incrementAndGet();
-                        }
-                    };
-                };
+        ByteBuffer source = ByteBuffer.wrap(bytes);
         FactQuery.MemberOffset query =
                 FactQuery.memberOffset(
                         "foo",
@@ -389,8 +281,6 @@ public final class AndroidConsumerSmokeTest {
         FactResult<FactValue.OffsetValue> result = report.result(query);
         assertTrue(result.usable());
         assertEquals(UInt64.fromBits(4), result.candidates().get(0).value().value());
-        assertEquals(1, opens.get());
-        assertEquals(1, closes.get());
         assertEquals(1, report.attempts().size());
     }
 
@@ -398,42 +288,14 @@ public final class AndroidConsumerSmokeTest {
     @Test
     public void stagedFacadeConvertsElfVmlinux() {
         byte[] bytes = tinyElf();
-        AtomicInteger closes = new AtomicInteger();
-        ArtifactSource source =
-                () ->
-                        new ArtifactSource.ReadLease() {
-                            /** Reports the ELF fixture size. */
-                            @Override
-                            public long size() {
-                                return bytes.length;
-                            }
-
-                            /** Reads the requested ELF fixture range. */
-                            @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
-                                        ByteBuffer.wrap(
-                                                        java.util.Arrays.copyOfRange(
-                                                                bytes,
-                                                                (int) offset,
-                                                                (int) offset + length))
-                                                .asReadOnlyBuffer());
-                            }
-
-                            /** Closes the ELF fixture lease. */
-                            @Override
-                            public void close() {
-                                closes.incrementAndGet();
-                            }
-                        };
+        ByteBuffer source = ByteBuffer.wrap(bytes);
         BtfConversionOutcome converted =
-                AndroidBtfConversions.fromVmlinux(source, BtfTarget.AARCH64_LE);
+                AndroidBtfConversions.convert(KernelSource.elfVmlinux(source), BtfTarget.AARCH64_LE);
         assertTrue(converted instanceof BtfConversionOutcome.Completed);
         BtfMaterial material = ((BtfConversionOutcome.Completed) converted).material();
         assertEquals(SourceKind.ELF_VMLINUX, material.sourceKind());
         assertEquals(DetectedFormat.ELF, material.detectedFormat());
         assertEquals(SourceState.READY, material.state());
-        assertEquals(1, closes.get());
     }
 
     /** Checks staged conversion of a gzip-compressed kernel image. */
@@ -449,36 +311,9 @@ public final class AndroidConsumerSmokeTest {
             gzip.write(image);
         }
         byte[] bytes = compressed.toByteArray();
-        AtomicInteger closes = new AtomicInteger();
-        ArtifactSource source =
-                () ->
-                        new ArtifactSource.ReadLease() {
-                            /** Reports the gzip fixture length. */
-                            @Override
-                            public long size() {
-                                return bytes.length;
-                            }
-
-                            /** Reads the requested compressed fixture range. */
-                            @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
-                                        ByteBuffer.wrap(
-                                                        java.util.Arrays.copyOfRange(
-                                                                bytes,
-                                                                (int) offset,
-                                                                (int) offset + length))
-                                                .asReadOnlyBuffer());
-                            }
-
-                            /** Closes the gzip fixture lease. */
-                            @Override
-                            public void close() {
-                                closes.incrementAndGet();
-                            }
-                        };
+        ByteBuffer source = ByteBuffer.wrap(bytes);
         BtfConversionOutcome converted =
-                AndroidBtfConversions.fromArm64Image(source, BtfTarget.AARCH64_LE);
+                AndroidBtfConversions.convert(KernelSource.arm64Image(source), BtfTarget.AARCH64_LE);
         assertTrue(converted instanceof BtfConversionOutcome.Completed);
         BtfMaterial material = ((BtfConversionOutcome.Completed) converted).material();
         assertEquals(SourceState.READY, material.state());
@@ -490,8 +325,7 @@ public final class AndroidConsumerSmokeTest {
         assertEquals(
                 ArtifactConversionOperation.IMAGE_BTF_SLICE,
                 material.conversionSteps().get(1).operation());
-        assertEquals(btf.length, material.data().size());
-        assertEquals(1, closes.get());
+        assertEquals(btf.length, material.data().remaining());
     }
 
     /** Checks that symbol and BTF provider reports merge their facts in the staged facade. */
@@ -500,34 +334,7 @@ public final class AndroidConsumerSmokeTest {
         byte[] text =
                 "0000000000001000 T _text\n0000000000001200 D init_task\n"
                         .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        AtomicInteger closes = new AtomicInteger();
-        ArtifactSource textSource =
-                () ->
-                        new ArtifactSource.ReadLease() {
-                            /** Reports the symbol input size. */
-                            @Override
-                            public long size() {
-                                return text.length;
-                            }
-
-                            /** Reads the requested symbol input range. */
-                            @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
-                                        ByteBuffer.wrap(
-                                                        java.util.Arrays.copyOfRange(
-                                                                text,
-                                                                (int) offset,
-                                                                (int) offset + length))
-                                                .asReadOnlyBuffer());
-                            }
-
-                            /** Closes the symbol input lease. */
-                            @Override
-                            public void close() {
-                                closes.incrementAndGet();
-                            }
-                        };
+        ByteBuffer textSource = ByteBuffer.wrap(text);
         FactQuery.MemberOffset btfQuery =
                 FactQuery.memberOffset(
                         "foo",
@@ -539,32 +346,7 @@ public final class AndroidConsumerSmokeTest {
                         AddressSpace.STATIC_VIRTUAL,
                         new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(btfQuery, symbolQuery);
-        ArtifactSource btfSource =
-                () ->
-                        new ArtifactSource.ReadLease() {
-                            /** Reports the BTF input size. */
-                            @Override
-                            public long size() {
-                                return tinyBtf().length;
-                            }
-
-                            /** Reads the requested BTF input range. */
-                            @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                byte[] data = tinyBtf();
-                                return ByteChunk.copyOf(
-                                        ByteBuffer.wrap(
-                                                        java.util.Arrays.copyOfRange(
-                                                                data,
-                                                                (int) offset,
-                                                                (int) offset + length))
-                                                .asReadOnlyBuffer());
-                            }
-
-                            /** No cleanup is required for this in-memory fixture. */
-                            @Override
-                            public void close() {}
-                        };
+        ByteBuffer btfSource = ByteBuffer.wrap(tinyBtf());
         PreparationOutcome btfPreparation =
                 KernelResources.prepare(KernelSource.rawBtf(btfSource, BtfTarget.AARCH64_LE));
         PreparationOutcome symbolPreparation =
@@ -593,6 +375,5 @@ public final class AndroidConsumerSmokeTest {
                 UInt64.fromBits(0x1200),
                 merged.result(symbolQuery).candidates().get(0).value().value());
         assertSame(merged.attempts().get(0), merged.sources().get(0).providerAttempt());
-        assertEquals(1, closes.get());
     }
 }

@@ -7,7 +7,7 @@ package io.github.nickji2019.kernelsymbolextractor.api.provider;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
 
 import java.util.List;
 
@@ -29,7 +29,7 @@ public sealed interface RecognitionCall permits RecognitionCall.Btf, Recognition
      * @param input symbol input to recognize
      * @return symbol recognition call for the supplied input
      */
-    static Symbols symbols(SymbolInput input) {
+    static Symbols symbols(KernelSource input) {
         return new Symbols(input);
     }
 
@@ -67,7 +67,7 @@ public sealed interface RecognitionCall permits RecognitionCall.Btf, Recognition
      *
      * @param input symbol input captured by this recognition call
      */
-    record Symbols(SymbolInput input) implements RecognitionCall {
+    record Symbols(KernelSource input) implements RecognitionCall {
         /** Requires and stores the symbol input to recognize. */
         public Symbols {
             ModelSupport.require(input, "input");

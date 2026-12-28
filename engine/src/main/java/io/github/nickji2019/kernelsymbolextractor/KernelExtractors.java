@@ -10,7 +10,7 @@ import io.github.nickji2019.kernelsymbolextractor.internal.session.ExtractionExe
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfInput;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordSink;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
@@ -21,7 +21,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.SourceReport;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolInput;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
 import io.github.nickji2019.kernelsymbolextractor.internal.reconcile.FactTargetProjection;
@@ -298,7 +298,7 @@ public final class KernelExtractors {
     }
 
     /** Starts background extraction with a per-task limit. The task copies source references
-     * and queries on submission. Each read pins its bytes when the source opens.
+     * and queries on submission. Submission does not snapshot bytes; keep their contents stable through cleanup.
      * Keep inputs available until the task ends. After startup, observe execution failures
      * with {@link ExtractionTask#await()}.
      *
@@ -425,7 +425,7 @@ public final class KernelExtractors {
             List<Integer> rootIndices = new ArrayList<>();
             for (int i = 0; i < rootSnapshot.size(); i++) rootIndices.add(i);
             try {
-                execution.map(rootIndices, i -> rootSnapshot.get(i).source(), i -> {
+                execution.map(rootIndices, i -> KernelSourceAccess.identity(rootSnapshot.get(i)), i -> {
                     execution.preparing(i);
                     PreparationOutcome prepared = KernelResources.prepare(rootSnapshot.get(i));
                     preparedSlots[i] = prepared;

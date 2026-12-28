@@ -4,6 +4,11 @@
 
 package io.github.nickji2019.kernelsymbolextractor;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
@@ -39,7 +44,7 @@ final class PreparedAnalyzerContractTest {
 
                     /** Reads a byte range and records the read. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                    public ByteBuffer readFully(long offset, int length) throws java.io.IOException {
                         if (offset < 0
                                 || length < 1
                                 || offset > content.length
@@ -47,7 +52,7 @@ final class PreparedAnalyzerContractTest {
                             throw new java.io.IOException("range");
                         reads.incrementAndGet();
                         events.add("read");
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                                 ByteBuffer.wrap(content, (int) offset, length)
                                         .slice()
                                         .asReadOnlyBuffer());
@@ -72,13 +77,13 @@ final class PreparedAnalyzerContractTest {
 
                 /** Reads a requested range from the counted source. */
                 @Override
-                public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                public ByteBuffer readFully(long offset, int length) throws java.io.IOException {
                     if (offset < 0
                             || length < 1
                             || offset > content.length
                             || length > content.length - offset)
                         throw new java.io.IOException("range");
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                             ByteBuffer.wrap(content, (int) offset, length)
                                     .slice()
                                     .asReadOnlyBuffer());
@@ -106,14 +111,14 @@ final class PreparedAnalyzerContractTest {
 
                     /** Reads image bytes and records the requested object range. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                    public ByteBuffer readFully(long offset, int length) throws java.io.IOException {
                         if (offset < 0
                                 || length < 1
                                 || offset > content.length
                                 || length > content.length - offset)
                             throw new java.io.IOException("range");
                         if (offset == 2560) objectReads.add(tag);
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                                 ByteBuffer.wrap(content, (int) offset, length)
                                         .slice()
                                         .asReadOnlyBuffer());
@@ -345,13 +350,13 @@ final class PreparedAnalyzerContractTest {
                         assertInstanceOf(
                                         PreparationOutcome.Ready.class,
                                         KernelResources.prepare(
-                                                KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)))
+                                                TestSources.rawBtf(source, BtfTarget.AARCH64_LE)))
                                 .resources();
                 var builtIn =
                         assertInstanceOf(
                                         PreparationOutcome.Ready.class,
                                         KernelResources.prepare(
-                                                KernelSource.rawBtf(local, BtfTarget.AARCH64_LE)))
+                                                TestSources.rawBtf(local, BtfTarget.AARCH64_LE)))
                                 .resources()) {
             var table = assertInstanceOf(BtfTable.class, external.resources().get(0));
             var outcome =
@@ -405,7 +410,7 @@ final class PreparedAnalyzerContractTest {
         var opens = new AtomicInteger();
         var closes = new AtomicInteger();
         var source =
-                KernelSource.rawBtf(
+                TestSources.rawBtf(
                         countedBytes(tinyFooBtf(), opens, closes), BtfTarget.AARCH64_LE);
         for (FactReport report : reportsAfterClose(source, closes)) {
             assertLookupBoundary(report);
@@ -424,7 +429,7 @@ final class PreparedAnalyzerContractTest {
     void closedImageReportsKeepMissingMetadataDistinctFromAnUnrequestedQuery() throws Exception {
         var opens = new AtomicInteger();
         var closes = new AtomicInteger();
-        var source = KernelSource.arm64Image(countedBytes(arm64ImageWithBtf(64), opens, closes));
+        var source = TestSources.arm64Image(countedBytes(arm64ImageWithBtf(64), opens, closes));
         for (FactReport report : reportsAfterClose(source, closes)) {
             assertLookupBoundary(report);
             for (String name : List.of("int", "absent")) {
@@ -477,14 +482,14 @@ final class PreparedAnalyzerContractTest {
 
         AtomicInteger sameFamilyOpens = new AtomicInteger();
         AtomicInteger sameFamilyCloses = new AtomicInteger();
-        ArtifactSource sameFamilySource =
-                countedBytes(systemMap(), sameFamilyOpens, sameFamilyCloses);
+        KernelSource sameFamilySource =
+                TestSources.systemMap(countedBytes(systemMap(), sameFamilyOpens, sameFamilyCloses));
         var sameFamilyOutcome =
                 PreparedAnalyzerTestSupport.analyze(
                         request,
                         List.of(
-                                KernelInput.systemMap(sameFamilySource),
-                                KernelInput.systemMap(sameFamilySource)));
+                                TestSources.inputSystemMap(sameFamilySource),
+                                TestSources.inputSystemMap(sameFamilySource)));
         assertInstanceOf(
                 ExtractionOutcome.Completed.class,
                 sameFamilyOutcome,
@@ -499,8 +504,8 @@ final class PreparedAnalyzerContractTest {
                 PreparedAnalyzerTestSupport.analyze(
                         request,
                         List.of(
-                                KernelInput.systemMap(sharedFamilySource),
-                                KernelInput.procKallsyms(sharedFamilySource)));
+                                TestSources.inputSystemMap(sharedFamilySource),
+                                TestSources.inputProcKallsyms(sharedFamilySource)));
         assertInstanceOf(
                 ExtractionOutcome.Completed.class, familyOutcome, outcomeDetail(familyOutcome));
         assertEquals(
@@ -517,9 +522,9 @@ final class PreparedAnalyzerContractTest {
                 PreparedAnalyzerTestSupport.analyze(
                         request,
                         List.of(
-                                KernelInput.kallsymsText(
+                                TestSources.inputKallsymsText(
                                         sharedDeclarationSource, AddressSpace.STATIC_VIRTUAL),
-                                KernelInput.kallsymsText(
+                                TestSources.inputKallsymsText(
                                         sharedDeclarationSource, AddressSpace.RUNTIME_VIRTUAL)));
         assertInstanceOf(
                 ExtractionOutcome.Completed.class,
@@ -546,11 +551,11 @@ final class PreparedAnalyzerContractTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         PreparedResources unselectedOwner =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
-                                KernelResources.prepare(KernelSource.arm64Image(source)))
+                                KernelResources.prepare(TestSources.arm64Image(source)))
                         .resources();
         try (PreparedResources owner = ready.resources();
                 PreparedResources ignored = unselectedOwner) {
@@ -718,7 +723,7 @@ final class PreparedAnalyzerContractTest {
         PreparationOutcome.Ready prepared =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         try (PreparedResources owner = prepared.resources()) {
             Arm64Image preparedImage =
                     owner.resources().stream()
@@ -853,7 +858,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.arm64Image(
+                                        TestSources.arm64Image(
                                                 taggedImageBytes(
                                                         tinyImageWithFooObject(),
                                                         "first",
@@ -863,7 +868,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.arm64Image(
+                                        TestSources.arm64Image(
                                                 taggedImageBytes(
                                                         tinyImageWithFooObject(),
                                                         "second",
@@ -950,7 +955,7 @@ final class PreparedAnalyzerContractTest {
         PreparedResources prepared =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
-                                KernelResources.prepare(KernelSource.arm64Image(source)))
+                                KernelResources.prepare(TestSources.arm64Image(source)))
                         .resources();
         try (prepared) {
             Arm64Image image =
@@ -1055,7 +1060,7 @@ final class PreparedAnalyzerContractTest {
         AtomicInteger reads = new AtomicInteger();
         ArrayList<String> events = new ArrayList<>();
         ArtifactSource source = bytes(systemMap(), reads, events);
-        PreparationOutcome prepOutcome = KernelResources.prepare(KernelSource.systemMap(source));
+        PreparationOutcome prepOutcome = KernelResources.prepare(TestSources.systemMap(source));
         PreparedResources prepared =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
@@ -1137,7 +1142,7 @@ final class PreparedAnalyzerContractTest {
     void selectedClosedResourceIsRejectedBeforeAnyBuiltInRead() throws Exception {
         AtomicInteger reads = new AtomicInteger();
         ArtifactSource source = bytes(systemMap(), reads, new ArrayList<>());
-        PreparationOutcome prepOutcome = KernelResources.prepare(KernelSource.systemMap(source));
+        PreparationOutcome prepOutcome = KernelResources.prepare(TestSources.systemMap(source));
         PreparedResources owner =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
@@ -1197,13 +1202,13 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.rawBtf(firstRoot, BtfTarget.AARCH64_LE)))
+                                        TestSources.rawBtf(firstRoot, BtfTarget.AARCH64_LE)))
                         .resources();
         PreparedResources second =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.rawBtf(secondRoot, BtfTarget.AARCH64_LE)))
+                                        TestSources.rawBtf(secondRoot, BtfTarget.AARCH64_LE)))
                         .resources();
         try (first;
                 second) {
@@ -1253,7 +1258,7 @@ final class PreparedAnalyzerContractTest {
                     assertInstanceOf(
                                     PreparationOutcome.Ready.class,
                                     KernelResources.prepare(
-                                            KernelSource.rawBtf(
+                                            TestSources.rawBtf(
                                                     bytes(
                                                             tinyBtf(),
                                                             new AtomicInteger(),
@@ -1264,7 +1269,7 @@ final class PreparedAnalyzerContractTest {
                     assertInstanceOf(
                                     PreparationOutcome.Ready.class,
                                     KernelResources.prepare(
-                                            KernelSource.rawBtf(
+                                            TestSources.rawBtf(
                                                     bytes(
                                                             malformedBytes,
                                                             new AtomicInteger(),
@@ -1326,7 +1331,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.rawBtf(
+                                        TestSources.rawBtf(
                                                 bytes(
                                                         tinyBtf(16),
                                                         new AtomicInteger(),
@@ -1337,7 +1342,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.rawBtf(
+                                        TestSources.rawBtf(
                                                 bytes(
                                                         tinyBtf(32),
                                                         new AtomicInteger(),
@@ -1427,7 +1432,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)))
+                                        TestSources.rawBtf(source, BtfTarget.AARCH64_LE)))
                         .resources()) {
             int before = reads.get();
             var outcome =
@@ -1462,7 +1467,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.arm64Image(
+                                        TestSources.arm64Image(
                                                 bytes(
                                                         content,
                                                         new AtomicInteger(),
@@ -1524,12 +1529,12 @@ final class PreparedAnalyzerContractTest {
 
                             /** Reads the requested fixture bytes and may throw an I/O error. */
                             @Override
-                            public ByteChunk readFully(long offset, int length)
+                            public ByteBuffer readFully(long offset, int length)
                                     throws java.io.IOException {
                                 if (deny.get())
                                     throw new java.nio.file.AccessDeniedException(
                                             "denied after preparation");
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(content, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -1543,7 +1548,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)))
+                                        TestSources.rawBtf(source, BtfTarget.AARCH64_LE)))
                         .resources();
         try (owner) {
             BtfTable table =
@@ -1591,7 +1596,7 @@ final class PreparedAnalyzerContractTest {
                             new VerificationPolicy.RequireIndependentFamilies(1));
             AnalysisRequest request = AnalysisRequest.of(query);
             PreparationOutcome prepOutcome =
-                    KernelResources.prepare(KernelSource.arm64Image(source));
+                    KernelResources.prepare(TestSources.arm64Image(source));
             PreparedResources owner =
                     assertInstanceOf(
                                     PreparationOutcome.Ready.class,
@@ -1655,7 +1660,7 @@ final class PreparedAnalyzerContractTest {
         PreparedResources owner =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
-                                KernelResources.prepare(KernelSource.arm64Image(source)))
+                                KernelResources.prepare(TestSources.arm64Image(source)))
                         .resources();
         try (owner) {
             Arm64Image image =
@@ -1851,7 +1856,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.systemMap(bytes(systemMap(), reads, events))))
+                                        TestSources.systemMap(bytes(systemMap(), reads, events))))
                         .resources();
         SymbolText symbols =
                 owner.resources().stream()
@@ -1913,7 +1918,7 @@ final class PreparedAnalyzerContractTest {
         PreparedResources owner =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
-                                KernelResources.prepare(KernelSource.systemMap(source)))
+                                KernelResources.prepare(TestSources.systemMap(source)))
                         .resources();
         try (owner) {
             SymbolText symbols =
@@ -1993,7 +1998,7 @@ final class PreparedAnalyzerContractTest {
                         List.of("bar"),
                         new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(query);
-        PreparationOutcome prepOutcome = KernelResources.prepare(KernelSource.arm64Image(source));
+        PreparationOutcome prepOutcome = KernelResources.prepare(TestSources.arm64Image(source));
         PreparedResources owner =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,

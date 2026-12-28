@@ -73,7 +73,7 @@ the others.
 ## Query several facts
 
 This method body assumes `btf` is an AArch64 little-endian BTF snapshot
-provided as an `ArtifactSource`. Import `KernelExtractors`, `FactQuery` and
+provided as a `ByteBuffer`. Import `KernelExtractors`, `FactQuery` and
 `KernelSource` as in [FirstSymbol](../tutorials/first-symbol.md), plus
 `io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget`.
 

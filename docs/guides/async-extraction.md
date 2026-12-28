@@ -123,16 +123,17 @@ pass `api.execution.ExtractionOptions` with a limit from 1 to 32. Each task has 
 | Process inputs sequentially on the calling thread | `KernelExtractors.extract(sources, new ExtractionOptions(1), query)` |
 | Process inputs sequentially in the background | `KernelExtractors.extractAsync(sources, new ExtractionOptions(1), query)` |
 
-The library prepares each distinct `KernelSource` object once and serializes access to a shared
-`ArtifactSource` within a task. If different objects share state that is unsafe to access concurrently,
-isolate that state or set the limit to one. Coordinate access yourself when sharing inputs across tasks.
+The library prepares each distinct `KernelSource` object once. Each reader has its own cursor;
+source declarations are not merged by equal paths or equal bytes. Keep shared contents stable
+and coordinate access yourself when sharing inputs across tasks.
 
 ## When to release inputs
 
-The task automatically releases the resources it acquires. Keep your own file descriptors open
-until **the whole task ends**. Other steps may still use a source marked `FINISHED`.
-Each background read pins the bytes at `openRead()`. Take a snapshot first if you need
-the contents at submission time.
+The task automatically releases its channels and scratch files. Keep input bytes, files and
+caller-owned mappings valid and unchanged until **the whole task ends after cleanup**.
+Other steps may still use a source marked `FINISHED`. Submission copies references, not bytes;
+opening a file does not freeze its contents. Take a private snapshot first when needed.
+`cancel()` only requests cancellation; wait for the terminal state before reusing input storage.
 
 If you need to stop early and wait for cleanup, call `task.close()` in the background.
 It requests cancellation if still active and waits for cleanup. Returning from `try (task)`

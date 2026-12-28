@@ -4,6 +4,10 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.input.elf
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.TestSources
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.KernelResources
 import io.github.nickji2019.kernelsymbolextractor.api.FailureStage
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*
@@ -25,7 +29,7 @@ internal class ElfVmlinuxPreparationTest {
     fun openReadAndCloseFaultsUseElfResourceAndCleanupContracts() {
         val openFailure =
             KernelResources.prepare(
-                KernelSource.elfVmlinux(ArtifactSource { throw IOException("open") }))
+                TestSources.elfVmlinux(ArtifactSource { throw IOException("open") }))
                 as PreparationOutcome.Failed
         assertEquals(FailureStage.RESOURCE, openFailure.stage())
         assertEquals("resource.open_failed", openFailure.failure().code().value())
@@ -34,7 +38,7 @@ internal class ElfVmlinuxPreparationTest {
         val reads = AtomicInteger()
         val closes = AtomicInteger()
         val readAndCloseFailure = source(data, reads, closes, failOffset = 556, failClose = true)
-        val readResult = KernelResources.prepare(KernelSource.elfVmlinux(readAndCloseFailure))
+        val readResult = KernelResources.prepare(TestSources.elfVmlinux(readAndCloseFailure))
         val readFailure =
             assertInstanceOf(
                 PreparationOutcome.Failed::class.java,
@@ -58,7 +62,7 @@ internal class ElfVmlinuxPreparationTest {
                 closes,
                 afterRead = { offset, _ -> if (offset == 64L) Thread.currentThread().interrupt() })
         try {
-            val outcome = KernelResources.prepare(KernelSource.elfVmlinux(source))
+            val outcome = KernelResources.prepare(TestSources.elfVmlinux(source))
             assertInstanceOf(PreparationOutcome.Cancelled::class.java, outcome)
             assertEquals(1, closes.get())
         } finally {
@@ -83,7 +87,7 @@ internal class ElfVmlinuxPreparationTest {
             }
         val result =
             EngineBridge.prepareResources(
-                KernelSource.elfVmlinux(source), ScratchImageFaults.NONE, fault)
+                TestSources.elfVmlinux(source), ScratchImageFaults.NONE, fault)
         val outcome =
             assertInstanceOf(
                 PreparationOutcome.Failed::class.java,
@@ -104,7 +108,7 @@ internal class ElfVmlinuxPreparationTest {
         val reads = AtomicInteger()
         val closes = AtomicInteger()
         val source = source(data, reads, closes, failOffset = 622)
-        val result = KernelResources.prepare(KernelSource.elfVmlinux(source))
+        val result = KernelResources.prepare(TestSources.elfVmlinux(source))
         val ready =
             assertInstanceOf(
                 PreparationOutcome.Ready::class.java,
@@ -128,7 +132,7 @@ internal class ElfVmlinuxPreparationTest {
         val reads = AtomicInteger()
         val closes = AtomicInteger()
         val source = source(data, reads, closes)
-        val result = KernelResources.prepare(KernelSource.elfVmlinux(source))
+        val result = KernelResources.prepare(TestSources.elfVmlinux(source))
         val ready =
             assertInstanceOf(
                 PreparationOutcome.Ready::class.java,
@@ -183,7 +187,7 @@ internal class ElfVmlinuxPreparationTest {
         val reads = AtomicInteger()
         val closes = AtomicInteger()
         val source = source(expanded, reads, closes)
-        val result = KernelResources.prepare(KernelSource.elfVmlinux(source))
+        val result = KernelResources.prepare(TestSources.elfVmlinux(source))
         val ready =
             assertInstanceOf(
                 PreparationOutcome.Ready::class.java,
@@ -232,11 +236,11 @@ internal class ElfVmlinuxPreparationTest {
             override fun size() = bytes.size.toLong()
 
             /** Reads a requested source range and applies the configured read fault. */
-            override fun readFully(offset: Long, length: Int): ByteChunk {
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
                 reads.incrementAndGet()
                 if (offset == failOffset) throw IOException("read")
                 afterRead(offset, length)
-                return ByteChunk.copyOf(
+                return ModelSupport.copyBytes(
                     ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
             }
 

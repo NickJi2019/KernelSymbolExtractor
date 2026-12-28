@@ -279,17 +279,13 @@ class CliTest {
     @Test
     void inputSnapshotsStayStableAndCloseTheirLeases() throws Exception {
         Path input = write("source", new byte[] {1, 2, 3});
-        ArtifactSource source;
+        Path source;
         try (SnapshotSources snapshots = SnapshotSources.capture(Map.of("source", input))) {
             source = snapshots.sources().get("source");
             Files.write(input, new byte[] {9, 9, 9});
-            try (var lease = source.openRead()) {
-                assertEquals(1, lease.readFully(0, 1).asReadOnlyBuffer().get());
-                assertEquals(2, lease.readFully(1, 1).asReadOnlyBuffer().get());
-                assertThrows(IOException.class, () -> lease.readFully(3, 1));
-            }
+            assertArrayEquals(new byte[] {1, 2, 3}, Files.readAllBytes(source));
         }
-        assertThrows(IOException.class, source::openRead);
+        assertFalse(Files.exists(source));
     }
 
     /** Checks that output does not replace an existing or concurrently created target. */

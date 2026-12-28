@@ -12,7 +12,7 @@
 导入语句和完整的 `inspectType` 方法请参见
 [ImageQueries.java](../../samples/first-symbol/common/example/ImageQueries.java)。
 
-为包含 BTF 的 boot v3/v4 镜像提供稳定的 `ArtifactSource source`。
+为包含 BTF 的 boot v3/v4 镜像提供稳定的 `ByteBuffer source`。
 第一次查询会检查某个类型的大小。只有检查成功后，第二次查询才会获取其布局。
 准备过程会处理原始、gzip 和 legacy LZ4 Image 负载。对于独立的 Image，
 请改用 `KernelSource.arm64Image(source)`。

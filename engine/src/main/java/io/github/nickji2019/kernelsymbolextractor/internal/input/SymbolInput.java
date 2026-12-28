@@ -2,12 +2,12 @@
  * Describes the supported artifact forms used as symbol sources.
  */
 
-package io.github.nickji2019.kernelsymbolextractor.api.symbol;
+package io.github.nickji2019.kernelsymbolextractor.internal.input;
 
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
 
 /** A caller-declared symbol source. The provider detects its byte format separately. */
 public sealed interface SymbolInput
@@ -23,14 +23,14 @@ public sealed interface SymbolInput
      *
      * @return source artifact
      */
-    ArtifactSource source();
+    KernelSource source();
 
     /**
      * Describes symbols supplied in a Linux System.map file.
      *
      * @param source source of stable bytes for this input
      */
-    record SystemMap(ArtifactSource source) implements SymbolInput {
+    record SystemMap(KernelSource source) implements SymbolInput {
         /** Requires and stores the System.map artifact source. */
         public SystemMap {
             ModelSupport.require(source, "source");
@@ -43,7 +43,7 @@ public sealed interface SymbolInput
      * @param source source of stable bytes for this input
      * @param declaredSpace address space declared for the symbols
      */
-    record KallsymsText(ArtifactSource source, AddressSpace declaredSpace) implements SymbolInput {
+    record KallsymsText(KernelSource source, AddressSpace declaredSpace) implements SymbolInput {
         /** Validates and stores the text source and declared address space. */
         public KallsymsText {
             ModelSupport.require(source, "source");
@@ -61,7 +61,7 @@ public sealed interface SymbolInput
      *
      * @param source source of stable bytes for this input
      */
-    record ProcKallsyms(ArtifactSource source) implements SymbolInput {
+    record ProcKallsyms(KernelSource source) implements SymbolInput {
         /** Requires and stores the proc kallsyms source. */
         public ProcKallsyms {
             ModelSupport.require(source, "source");
@@ -73,7 +73,7 @@ public sealed interface SymbolInput
      *
      * @param source source of stable bytes for this input
      */
-    record AndroidBoot(ArtifactSource source) implements SymbolInput {
+    record AndroidBoot(KernelSource source) implements SymbolInput {
         /** Requires and stores the Android boot source. */
         public AndroidBoot {
             ModelSupport.require(source, "source");
@@ -85,7 +85,7 @@ public sealed interface SymbolInput
      *
      * @param source source of stable bytes for this input
      */
-    record Arm64Image(ArtifactSource source) implements SymbolInput {
+    record Arm64Image(KernelSource source) implements SymbolInput {
         /** Requires and stores the ARM64 image source. */
         public Arm64Image {
             ModelSupport.require(source, "source");
@@ -97,7 +97,7 @@ public sealed interface SymbolInput
      *
      * @param source source of stable bytes for this input
      */
-    record Vmlinux(ArtifactSource source) implements SymbolInput {
+    record Vmlinux(KernelSource source) implements SymbolInput {
         /** Requires and stores the vmlinux source. */
         public Vmlinux {
             ModelSupport.require(source, "source");

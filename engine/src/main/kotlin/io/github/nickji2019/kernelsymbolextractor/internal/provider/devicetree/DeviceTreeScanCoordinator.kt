@@ -4,6 +4,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree
 
+import java.nio.ByteBuffer
+
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.*
 import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind
@@ -27,7 +29,7 @@ internal object DeviceTreeScanCoordinator {
     private data class Selected(val child: DeviceTreeChild, val input: KernelInput)
 
     /** Groups selected children that share an artifact source so it can be opened once. */
-    private data class Root(val source: ArtifactSource, val children: MutableList<Selected>)
+    private data class Root(val source: KernelSource, val children: MutableList<Selected>)
 
     /**
      * Scans already selected, bounded FDT resources without reopening or rediscovering their roots.
@@ -249,7 +251,7 @@ internal object DeviceTreeScanCoordinator {
                 if (item.input !is KernelInput.ElfWithDeviceTrees && item.child.usesElfSpan())
                     return rejected("device_tree.selector_kind_mismatch")
             }
-            val rootsByIdentity = IdentityHashMap<ArtifactSource, Root>()
+            val rootsByIdentity = IdentityHashMap<KernelSource, Root>()
             val roots = ArrayList<Root>()
             for (item in selected) {
                 val source = item.input.source()
@@ -262,7 +264,7 @@ internal object DeviceTreeScanCoordinator {
                 root.children.add(item)
             }
             val checkpoint = OperationCheckpoint()
-            val readers = IdentityHashMap<ArtifactSource, BoundedReader>()
+            val readers = IdentityHashMap<KernelSource, BoundedReader>()
             var emitted = 0L
             /**
              * Forwards a record to the sink with cancellation checks and checked output counting.
@@ -347,7 +349,7 @@ internal object DeviceTreeScanCoordinator {
     private fun scanSelected(
         view: DeviceTreeView,
         selected: List<Selected>,
-        readers: IdentityHashMap<ArtifactSource, BoundedReader>,
+        readers: IdentityHashMap<KernelSource, BoundedReader>,
         checkpoint: OperationCheckpoint,
         emit: (DeviceTreeRecord) -> Unit
     ) {
@@ -428,10 +430,10 @@ internal object DeviceTreeScanCoordinator {
                 path: String,
                 name: String,
                 propertyOffset: Long,
-                bytes: ByteChunk
+                bytes: ByteBuffer
             ) =
                 emit(
-                    DeviceTreeRecord.PropertyChunk(
+                    io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordAccess.property(
                         path, name, UInt64.fromBits(propertyOffset), bytes))
 
             /** Emits the start of one `reg` tuple with its cell counts and source location. */
@@ -457,10 +459,10 @@ internal object DeviceTreeScanCoordinator {
                 path: String,
                 tupleIndex: Long,
                 tupleOffset: Long,
-                bytes: ByteChunk
+                bytes: ByteBuffer
             ) =
                 emit(
-                    DeviceTreeRecord.RegTupleChunk(
+                    io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordAccess.reg(
                         path, UInt64.fromBits(tupleIndex), UInt64.fromBits(tupleOffset), bytes))
 
             /** Emits an unavailable `reg` tuple record with its reason and source location. */

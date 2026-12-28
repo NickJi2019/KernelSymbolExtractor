@@ -4,6 +4,9 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceFamily;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValueType;
@@ -14,7 +17,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.probe.ExtractionRequestSet
 import io.github.nickji2019.kernelsymbolextractor.api.probe.FactRequirement;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.SourceReport;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolInput;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -100,20 +103,25 @@ final class ModelConstructionTest {
     @Test
     void symbolInputsKeepSourceKindsAndRejectUnsupportedCoordinates() {
         ArtifactSource source = () -> null;
-        assertSame(source, new SymbolInput.SystemMap(source).source());
-        assertSame(
-                source, new SymbolInput.KallsymsText(source, AddressSpace.STATIC_VIRTUAL).source());
-        assertSame(source, new SymbolInput.ProcKallsyms(source).source());
-        assertSame(source, new SymbolInput.AndroidBoot(source).source());
-        assertSame(source, new SymbolInput.Arm64Image(source).source());
-        assertSame(source, new SymbolInput.Vmlinux(source).source());
-        assertThrows(ModelConstructionException.class, () -> new SymbolInput.SystemMap(null));
+        var map = TestSources.systemMap(source);
+        assertSame(map, new SymbolInput.SystemMap(map).source());
+        var text = TestSources.kallsymsText(source, AddressSpace.STATIC_VIRTUAL);
+        assertSame(text, new SymbolInput.KallsymsText(text, AddressSpace.STATIC_VIRTUAL).source());
+        var proc = TestSources.procKallsyms(source);
+        assertSame(proc, new SymbolInput.ProcKallsyms(proc).source());
+        var boot = TestSources.androidBoot(source);
+        assertSame(boot, new SymbolInput.AndroidBoot(boot).source());
+        var image = TestSources.arm64Image(source);
+        assertSame(image, new SymbolInput.Arm64Image(image).source());
+        var elf = TestSources.elfVmlinux(source);
+        assertSame(elf, new SymbolInput.Vmlinux(elf).source());
+        assertThrows(ModelConstructionException.class, () -> TestSources.symbolSystemMap((ArtifactSource) null));
         assertThrows(
                 ModelConstructionException.class,
-                () -> new SymbolInput.KallsymsText(source, AddressSpace.PHYSICAL));
+                () -> TestSources.symbolKallsymsText(source, AddressSpace.PHYSICAL));
         assertThrows(
                 ModelConstructionException.class,
-                () -> new SymbolInput.KallsymsText(source, AddressSpace.TEXT_RELATIVE));
+                () -> TestSources.symbolKallsymsText(source, AddressSpace.TEXT_RELATIVE));
     }
 
     /** Checks source-state requirements for BTF material and unknown lengths. */

@@ -22,7 +22,7 @@
 
 ## 在自己的项目中查询符号
 
-这个独立版本将适配器、查询逻辑和 `main` 放在同一个文件中。
+这个独立版本将快照辅助方法、查询逻辑和 `main` 放在同一个文件中。
 它使用默认包。仓库中的示例将同一个辅助方法放在 `example` 包中，
 并将启动器单独存放。任选一种布局即可。
 
@@ -43,8 +43,6 @@ import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
 
 import java.io.IOException;
@@ -53,28 +51,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 public class FirstSymbol {
-    public static ArtifactSource snapshot(byte[] input) {
-        byte[] bytes = input.clone();
-        return () -> new ArtifactSource.ReadLease() {
-            public long size() {
-                return bytes.length;
-            }
-
-            public ByteChunk readFully(long offset, int length) throws IOException {
-                if (offset < 0 || length < 1 || length > ByteChunk.MAX_BYTES
-                        || offset > bytes.length - length) {
-                    throw new IOException("Invalid read range");
-                }
-                var window = ByteBuffer.wrap(bytes, (int) offset, length);
-                return ByteChunk.copyOf(window.asReadOnlyBuffer());
-            }
-
-            public void close() {
-            }
-        };
+    public static ByteBuffer snapshot(byte[] input) {
+        return ByteBuffer.wrap(input.clone()).asReadOnlyBuffer();
     }
 
-    public static String lookup(ArtifactSource source, String name) {
+    public static String lookup(ByteBuffer source, String name) {
         var query = FactQuery.symbol(name, AddressSpace.STATIC_VIRTUAL);
         var report = KernelExtractors.extract(KernelSource.systemMap(source), query);
         var result = report.result(query);
@@ -140,61 +121,27 @@ NO_CANDIDATE (complete=true)
 ```
 
 如果文件无法读取，KSE 收到任何输入之前，`Files.readAllBytes` 就会抛出 `IOException`。
-[文件适配器](#不复制文件读取大文件) 会在 KSE 内打开文件，因此打开失败时会报告 `resource.open_failed`。
+[Path 输入](#不复制文件读取大文件) 会在 KSE 内打开文件，因此打开失败时会报告 `resource.open_failed`。
 
 自 1.1.0 起，可以保留同一个来源和查询，[改在后台提取并读取进度](../guides/async-extraction_ZH.md)。
 
-## 为什么需要适配器？
+## 输入的所有权
 
-KSE 会请求字节范围。每次调用 `openRead()` 都必须返回一个新的读取租约，
-其大小和内容保持固定。KSE 会关闭该读取租约。此示例会在内存中保留私有副本，
-因此关闭时无需执行任何操作。
-
-对于大文件，应针对稳定的文件快照执行定位读取，而不要复制整个文件。读取完整的请求范围，
-否则就抛出 `IOException`。每个读取租约都应关闭自己的句柄。只要应用程序仍需要该来源，
-就应让它保持可用。
-
-接下来，[尝试启动镜像或其他输入](extraction_ZH.md)，或
-[学习如何处理部分结果](../guides/reading-results_ZH.md)。
+`KernelSource` 直接接收 `Path` 或 `ByteBuffer`，无需实现字节适配器。
+内存入口只借用 remaining 区间；上面的 snapshot helper 主动 clone，供调用者需要私有副本时使用。
+只读视图仍共享底层存储，内容应保持稳定到同步返回、异步任务清理完成后的终态，或显式 prepared owner 关闭。
+调用者自己的缓冲区和 mapping 不由 KSE 关闭。
 
 ## 不复制文件读取大文件
 
-将此方法添加到 `FirstSymbol`。把 `main` 中的两条语句替换为
-`System.out.println(lookup(file(Path.of("System.map")), "example_start"));`。
-在磁盘上使用输入的私有不可变副本。打开通道并不能保证各个读取租约期间文件内容或路径不变。
+直接将稳定文件路径交给格式工厂，库按需读取并关闭自己打开的 channel。
+打开文件不会冻结内容；解析期间应保持文件稳定。
 
 ```java
-static ArtifactSource file(Path path) {
-    return () -> {
-        var channel = java.nio.channels.FileChannel.open(path);
-        final long size;
-        try {
-            size = channel.size();
-        } catch (IOException failure) {
-            try { channel.close(); } catch (IOException close) { failure.addSuppressed(close); }
-            throw failure;
-        }
-        return new ArtifactSource.ReadLease() {
-            public long size() { return size; }
-
-            public ByteChunk readFully(long offset, int length) throws IOException {
-                if (offset < 0 || length < 1 || length > ByteChunk.MAX_BYTES
-                        || offset > size - length) {
-                    throw new IOException("Invalid read range");
-                }
-                var buffer = ByteBuffer.allocate(length);
-                while (buffer.hasRemaining()) {
-                    if (channel.read(buffer, offset + buffer.position()) <= 0) {
-                        throw new IOException("Incomplete file read");
-                    }
-                }
-                return ByteChunk.copyOf(buffer.flip().asReadOnlyBuffer());
-            }
-
-            public void close() throws IOException { channel.close(); }
-        };
-    };
-}
+var source = KernelSource.systemMap(Path.of("System.map"));
+var query = FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
+var result = KernelExtractors.extract(source, query).result(query);
+System.out.println(result.state());
 ```
 
 ## 查看冲突

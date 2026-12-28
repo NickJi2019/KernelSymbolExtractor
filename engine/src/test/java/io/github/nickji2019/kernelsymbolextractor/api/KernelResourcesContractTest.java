@@ -5,6 +5,11 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import com.sun.jdi.VirtualMachine;
 import com.sun.jdi.event.MonitorContendedEnterEvent;
 import com.sun.jdi.event.VMDisconnectEvent;
@@ -87,7 +92,7 @@ class KernelResourcesContractTest {
         OracleAccumulator oracle = new OracleAccumulator();
         long offset = 0;
         while (offset < image.size()) {
-            int length = (int) Math.min(ByteChunk.MAX_BYTES, image.size() - offset);
+            int length = (int) Math.min(KernelResource.MAX_READ_BYTES, image.size() - offset);
             oracle.accept(bytes(image.readFully(offset, length)), length);
             offset += length;
         }
@@ -114,13 +119,13 @@ class KernelResourcesContractTest {
                  * Reads exactly the requested file range into an owned byte chunk, failing on a
                  * short read.
                  */
-                public ByteChunk readFully(long offset, int length) throws IOException {
+                public ByteBuffer readFully(long offset, int length) throws IOException {
                     ByteBuffer bytes = ByteBuffer.allocate(length);
                     while (bytes.hasRemaining()) {
                         int count = channel.read(bytes, offset + bytes.position());
                         if (count < 1) throw new IOException("short read");
                     }
-                    return ByteChunk.copyOf(bytes.flip().asReadOnlyBuffer());
+                    return ModelSupport.copyBytes(bytes.flip().asReadOnlyBuffer());
                 }
 
                 /** Closes the file channel backing this lease. */
@@ -246,11 +251,11 @@ class KernelResourcesContractTest {
                         Arrays.copyOf(original, 64),
                         Arrays.copyOfRange(original, original.length - 64, original.length));
 
-        var source = fileSource(path);
+        var source = KernelSource.androidBoot(path);
         var ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.androidBoot(source)));
+                        KernelResources.prepare(TestSources.androidBoot(source)));
         Arm64Image view;
         try (var owner = ready.resources()) {
             assertEquals(1, owner.resources().size());
@@ -263,7 +268,7 @@ class KernelResourcesContractTest {
                 assertContent(expected, independentGzipOracle(path, payload.length));
                 assertGzipBootView(view, payload.length, expected);
             }
-            int start = ByteChunk.MAX_BYTES - 17;
+            int start = KernelResource.MAX_READ_BYTES - 17;
             assertArrayEquals(
                     Arrays.copyOfRange(original, start, start + 41),
                     bytes(view.readFully(start, 41)));
@@ -275,7 +280,7 @@ class KernelResourcesContractTest {
             assertThrows(IllegalArgumentException.class, () -> view.readFully(view.size() - 1, 2));
             assertThrows(
                     IllegalArgumentException.class,
-                    () -> view.readFully(0, ByteChunk.MAX_BYTES + 1));
+                    () -> view.readFully(0, KernelResource.MAX_READ_BYTES + 1));
         }
         assertThrows(IllegalStateException.class, () -> view.readFully(0, 1));
     }
@@ -341,10 +346,10 @@ class KernelResourcesContractTest {
                             }
 
                             /** Returns an owned chunk for the requested in-memory source range. */
-                            public ByteChunk readFully(long offset, int length) throws IOException {
+                            public ByteBuffer readFully(long offset, int length) throws IOException {
                                 var current = gate.get();
                                 if (current != null) current.enter();
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(data, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -357,7 +362,7 @@ class KernelResourcesContractTest {
                         };
         PreparedResources owner =
                 ((PreparationOutcome.Ready)
-                                KernelResources.prepare(KernelSource.arm64Image(source)))
+                                KernelResources.prepare(TestSources.arm64Image(source)))
                         .resources();
         Arm64Image image = (Arm64Image) owner.resources().get(0);
         var readers = new ReadGate();
@@ -449,10 +454,10 @@ class KernelResourcesContractTest {
                     }
 
                     /** Copies the requested range from the fixture bytes into a byte chunk. */
-                    public ByteChunk readFully(long offset, int length) throws IOException {
+                    public ByteBuffer readFully(long offset, int length) throws IOException {
                         if (offset < 0 || length < 0 || offset + length > bytes.length)
                             throw new IOException("range");
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                                 ByteBuffer.wrap(bytes, (int) offset, length)
                                         .slice()
                                         .asReadOnlyBuffer());
@@ -516,7 +521,7 @@ class KernelResourcesContractTest {
     }
 
     /** Copies the readable bytes from a byte chunk into an array. */
-    private static byte[] bytes(ByteChunk chunk) {
+    private static byte[] bytes(ByteBuffer chunk) {
         ByteBuffer view = chunk.asReadOnlyBuffer();
         byte[] bytes = new byte[view.remaining()];
         view.get(bytes);
@@ -537,7 +542,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.systemMap(source(bytes))));
+                        KernelResources.prepare(TestSources.systemMap(source(bytes))));
         try (PreparedResources owner = ready.resources()) {
             SymbolText text = assertInstanceOf(SymbolText.class, owner.resources().get(0));
             FactQuery.SymbolLookup query = FactQuery.symbol("_text", AddressSpace.STATIC_VIRTUAL);
@@ -601,7 +606,7 @@ class KernelResourcesContractTest {
 
                                 /** Reads the requested byte range from this test fixture. */
                                 @Override
-                                public ByteChunk readFully(long offset, int length)
+                                public ByteBuffer readFully(long offset, int length)
                                         throws IOException {
                                     if (fail.get()) {
                                         if (fault.equals("access"))
@@ -610,9 +615,9 @@ class KernelResourcesContractTest {
                                             throw new SecurityException("denied");
                                         if (fault.equals("io")) throw new IOException("read");
                                         if (fault.equals("null")) return null;
-                                        return ByteChunk.copyOf(ByteBuffer.allocate(0));
+                                        return ModelSupport.copyBytes(ByteBuffer.allocate(0));
                                     }
-                                    return ByteChunk.copyOf(
+                                    return ModelSupport.copyBytes(
                                             ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                                     .slice()
                                                     .asReadOnlyBuffer());
@@ -630,7 +635,7 @@ class KernelResourcesContractTest {
             PreparedResources owner =
                     assertInstanceOf(
                                     PreparationOutcome.Ready.class,
-                                    KernelResources.prepare(KernelSource.arm64Image(source)))
+                                    KernelResources.prepare(TestSources.arm64Image(source)))
                             .resources();
             Arm64Image image = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
             fail.set(true);
@@ -684,7 +689,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.systemMap(source(bytes))));
+                        KernelResources.prepare(TestSources.systemMap(source(bytes))));
         try (PreparedResources owner = ready.resources()) {
             SymbolText text = assertInstanceOf(SymbolText.class, owner.resources().get(0));
             FactQuery.SymbolLookup moduleQuery =
@@ -711,7 +716,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.systemMap(source(bytes))));
+                        KernelResources.prepare(TestSources.systemMap(source(bytes))));
         try (PreparedResources owner = ready.resources()) {
             SymbolText text = assertInstanceOf(SymbolText.class, owner.resources().get(0));
             ExtractionOutcome.Rejected<ProviderFactReport> rejected =
@@ -748,8 +753,8 @@ class KernelResourcesContractTest {
 
                         /** Reads the requested byte range from this test fixture. */
                         @Override
-                        public ByteChunk readFully(long offset, int length) {
-                            return ByteChunk.copyOf(
+                        public ByteBuffer readFully(long offset, int length) {
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -768,7 +773,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.systemMap(source)));
+                        KernelResources.prepare(TestSources.systemMap(source)));
         PreparedResources owner = ready.resources();
         SymbolText text = assertInstanceOf(SymbolText.class, owner.resources().get(0));
         assertEquals(1, opens.get());
@@ -804,7 +809,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.systemMap(source(bytes))));
+                        KernelResources.prepare(TestSources.systemMap(source(bytes))));
         try (PreparedResources owner = ready.resources()) {
             SymbolText text = assertInstanceOf(SymbolText.class, owner.resources().get(0));
             FactQuery.SymbolLookup imageQuery =
@@ -850,8 +855,8 @@ class KernelResourcesContractTest {
 
                         /** Reads the requested byte range from this test fixture. */
                         @Override
-                        public ByteChunk readFully(long offset, int length) {
-                            return ByteChunk.copyOf(
+                        public ByteBuffer readFully(long offset, int length) {
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -865,7 +870,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         assertEquals(1, opens.get());
         try (PreparedResources owner = ready.resources()) {
             Arm64Image image = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
@@ -924,7 +929,7 @@ class KernelResourcesContractTest {
 
                             /** Reads the requested byte range from this test fixture. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) throws IOException {
+                            public ByteBuffer readFully(long offset, int length) throws IOException {
                                 if (failReads.get()) {
                                     if (fault.equals("access"))
                                         throw new java.nio.file.AccessDeniedException("denied");
@@ -932,7 +937,7 @@ class KernelResourcesContractTest {
                                         throw new SecurityException("denied");
                                     throw new IOException("late image symbol read fault");
                                 }
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -951,7 +956,7 @@ class KernelResourcesContractTest {
             PreparedResources owner =
                     assertInstanceOf(
                                     PreparationOutcome.Ready.class,
-                                    KernelResources.prepare(KernelSource.arm64Image(source)))
+                                    KernelResources.prepare(TestSources.arm64Image(source)))
                             .resources();
             Arm64Image image = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
             failReads.set(true);
@@ -1029,9 +1034,9 @@ class KernelResourcesContractTest {
 
                         /** Reads the requested byte range from this test fixture. */
                         @Override
-                        public ByteChunk readFully(long offset, int length) throws IOException {
+                        public ByteBuffer readFully(long offset, int length) throws IOException {
                             if (failReads.get()) throw new IOException("late symbol read fault");
-                            return ByteChunk.copyOf(
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -1050,7 +1055,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.systemMap(source)));
+                        KernelResources.prepare(TestSources.systemMap(source)));
         PreparedResources owner = ready.resources();
         SymbolText text = assertInstanceOf(SymbolText.class, owner.resources().get(0));
         assertEquals(1, opens.get());
@@ -1121,9 +1126,9 @@ class KernelResourcesContractTest {
 
                             /** Reads the requested byte range from this test fixture. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                ByteChunk chunk =
-                                        ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                ByteBuffer chunk =
+                                        ModelSupport.copyBytes(
                                                 ByteBuffer.wrap(
                                                                 bytes,
                                                                 Math.toIntExact(offset),
@@ -1147,7 +1152,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.systemMap(source)));
+                        KernelResources.prepare(TestSources.systemMap(source)));
         PreparedResources owner = ready.resources();
         SymbolText text = assertInstanceOf(SymbolText.class, owner.resources().get(0));
         interruptOnRead.set(true);
@@ -1172,7 +1177,7 @@ class KernelResourcesContractTest {
         ExtractionOutcome.Failed<AnalysisSummary> failed =
                 assertInstanceOf(ExtractionOutcome.Failed.class, sinkFailure);
         assertEquals("scan.sink_failed", failed.failure().detailCode().value());
-        assertEquals(1, text.readFully(0, 1).size());
+        assertEquals(1, text.readFully(0, 1).remaining());
         owner.close();
         assertEquals(1, closes.get());
     }
@@ -1202,8 +1207,8 @@ class KernelResourcesContractTest {
 
                             /** Reads the requested byte range from this test fixture. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(compressed, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -1234,7 +1239,7 @@ class KernelResourcesContractTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
                         EngineBridge.prepareResources(
-                                KernelSource.arm64Image(source), scratchFault));
+                                TestSources.arm64Image(source), scratchFault));
         PreparedResources owner = ready.resources();
         Arm64Image imageResource = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
         failResourceRead.set(true);
@@ -1281,14 +1286,14 @@ class KernelResourcesContractTest {
 
                             /** Reads the requested byte range from this test fixture. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) throws IOException {
+                            public ByteBuffer readFully(long offset, int length) throws IOException {
                                 if (fail.get()) {
                                     if (selectedFault == 0) throw new IOException("read");
                                     if (selectedFault == 1)
                                         throw new java.nio.file.AccessDeniedException("denied");
-                                    return ByteChunk.copyOf(ByteBuffer.allocate(1));
+                                    return ModelSupport.copyBytes(ByteBuffer.allocate(1));
                                 }
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -1307,7 +1312,7 @@ class KernelResourcesContractTest {
             PreparationOutcome.Ready ready =
                     assertInstanceOf(
                             PreparationOutcome.Ready.class,
-                            KernelResources.prepare(KernelSource.systemMap(source)));
+                            KernelResources.prepare(TestSources.systemMap(source)));
             PreparedResources owner = ready.resources();
             SymbolText text = assertInstanceOf(SymbolText.class, owner.resources().get(0));
             fail.set(true);
@@ -1356,7 +1361,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Failed open =
                 assertInstanceOf(
                         PreparationOutcome.Failed.class,
-                        KernelResources.prepare(KernelSource.arm64Image(openFailure)));
+                        KernelResources.prepare(TestSources.arm64Image(openFailure)));
         assertEquals(FailureStage.RESOURCE, open.stage());
         assertEquals("resource.open_failed", open.failure().code().value());
 
@@ -1369,7 +1374,7 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) throws IOException {
+                            public ByteBuffer readFully(long offset, int length) throws IOException {
                                 throw new IOException("read failure");
                             }
 
@@ -1379,14 +1384,14 @@ class KernelResourcesContractTest {
         PreparationOutcome.Failed read =
                 assertInstanceOf(
                         PreparationOutcome.Failed.class,
-                        KernelResources.prepare(KernelSource.arm64Image(readFailure)));
+                        KernelResources.prepare(TestSources.arm64Image(readFailure)));
         assertEquals(FailureStage.RESOURCE, read.stage());
         assertEquals("resource.read_failed", read.failure().code().value());
 
         PreparationOutcome.Ready corruptBoot =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.androidBoot(source(new byte[64]))));
+                        KernelResources.prepare(TestSources.androidBoot(source(new byte[64]))));
         try (PreparedResources owner = corruptBoot.resources()) {
             assertTrue(owner.resources().isEmpty());
             assertEquals(SourceState.SOURCE_CORRUPT, owner.attempts().get(0).state());
@@ -1401,7 +1406,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Ready corrupt =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source(corruptGzip))));
+                        KernelResources.prepare(TestSources.arm64Image(source(corruptGzip))));
         try (PreparedResources owner = corrupt.resources()) {
             assertTrue(owner.resources().isEmpty());
             assertEquals(SourceState.SOURCE_CORRUPT, owner.attempts().get(0).state());
@@ -1415,7 +1420,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Ready unsupported =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source(unsupportedGzip))));
+                        KernelResources.prepare(TestSources.arm64Image(source(unsupportedGzip))));
         try (PreparedResources owner = unsupported.resources()) {
             assertTrue(owner.resources().isEmpty());
             assertEquals(SourceState.FORMAT_UNSUPPORTED, owner.attempts().get(0).state());
@@ -1437,7 +1442,7 @@ class KernelResourcesContractTest {
         try {
             assertInstanceOf(
                     PreparationOutcome.Cancelled.class,
-                    KernelResources.prepare(KernelSource.arm64Image(openInterrupted)));
+                    KernelResources.prepare(TestSources.arm64Image(openInterrupted)));
         } finally {
             Thread.interrupted();
         }
@@ -1450,7 +1455,7 @@ class KernelResourcesContractTest {
         try {
             assertInstanceOf(
                     PreparationOutcome.Cancelled.class,
-                    KernelResources.prepare(KernelSource.arm64Image(nullLeaseInterrupted)));
+                    KernelResources.prepare(TestSources.arm64Image(nullLeaseInterrupted)));
         } finally {
             Thread.interrupted();
         }
@@ -1466,7 +1471,7 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) {
+                            public ByteBuffer readFully(long offset, int length) {
                                 throw new AssertionError();
                             }
 
@@ -1481,7 +1486,7 @@ class KernelResourcesContractTest {
         try {
             assertInstanceOf(
                     PreparationOutcome.Cancelled.class,
-                    KernelResources.prepare(KernelSource.arm64Image(contractInterrupted)));
+                    KernelResources.prepare(TestSources.arm64Image(contractInterrupted)));
             assertEquals(1, contractClosed.get());
         } finally {
             Thread.interrupted();
@@ -1496,7 +1501,7 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) throws IOException {
+                            public ByteBuffer readFully(long offset, int length) throws IOException {
                                 throw new IOException("read");
                             }
 
@@ -1512,7 +1517,7 @@ class KernelResourcesContractTest {
             assertInstanceOf(
                     PreparationOutcome.Cancelled.class,
                     KernelResources.prepare(
-                            KernelSource.arm64Image(closeInterruptsAfterReadFailure)));
+                            TestSources.arm64Image(closeInterruptsAfterReadFailure)));
         } finally {
             Thread.interrupted();
         }
@@ -1526,9 +1531,9 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) {
+                            public ByteBuffer readFully(long offset, int length) {
                                 Thread.currentThread().interrupt();
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(raw, (int) offset, length - 1)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -1540,7 +1545,7 @@ class KernelResourcesContractTest {
         try {
             assertInstanceOf(
                     PreparationOutcome.Cancelled.class,
-                    KernelResources.prepare(KernelSource.arm64Image(shortReadInterrupted)));
+                    KernelResources.prepare(TestSources.arm64Image(shortReadInterrupted)));
         } finally {
             Thread.interrupted();
         }
@@ -1560,8 +1565,8 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(compressed, (int) offset, length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -1591,7 +1596,7 @@ class KernelResourcesContractTest {
             assertInstanceOf(
                     PreparationOutcome.Cancelled.class,
                     EngineBridge.prepareResources(
-                            KernelSource.arm64Image(scratchInterrupted), interruptWrite));
+                            TestSources.arm64Image(scratchInterrupted), interruptWrite));
             assertEquals(1, scratchRootClosed.get());
         } finally {
             Thread.interrupted();
@@ -1606,8 +1611,8 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(compressed, (int) offset, length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -1626,7 +1631,7 @@ class KernelResourcesContractTest {
                     assertInstanceOf(
                             PreparationOutcome.Failed.class,
                             EngineBridge.prepareResources(
-                                    KernelSource.arm64Image(cleanupFault), interruptWrite));
+                                    TestSources.arm64Image(cleanupFault), interruptWrite));
             assertEquals(FailureStage.CLEANUP, failed.stage());
             assertEquals("resource.cleanup_failed", failed.failure().code().value());
         } finally {
@@ -1654,20 +1659,20 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) {
+                            public ByteBuffer readFully(long offset, int length) {
                                 ByteBuffer block = ByteBuffer.allocate(length);
                                 if (offset < prefix.length) {
                                     int copyLength = Math.min(length, prefix.length - (int) offset);
                                     block.put(prefix, (int) offset, copyLength);
                                 }
                                 block.position(length);
-                                return ByteChunk.copyOf(block.flip().asReadOnlyBuffer());
+                                return ModelSupport.copyBytes(block.flip().asReadOnlyBuffer());
                             }
 
                             /** No cleanup is required for this in-memory fixture. */
                             public void close() {}
                         };
-        PreparationOutcome outcome = KernelResources.prepare(KernelSource.arm64Image(source));
+        PreparationOutcome outcome = KernelResources.prepare(TestSources.arm64Image(source));
         assertInstanceOf(
                 PreparationOutcome.Ready.class,
                 outcome,
@@ -1700,7 +1705,7 @@ class KernelResourcesContractTest {
                     assertInstanceOf(
                             PreparationOutcome.Ready.class,
                             KernelResources.prepare(
-                                    KernelSource.arm64Image(source(image(size, 0)))));
+                                    TestSources.arm64Image(source(image(size, 0)))));
             ResourceAttempt attempt = ready.resources().attempts().get(0);
             assertEquals(SourceState.SOURCE_CORRUPT, attempt.state());
             assertEquals("input.kernel_corrupt", attempt.code().value());
@@ -1719,7 +1724,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Ready result =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.androidBoot(source(unsupported))));
+                        KernelResources.prepare(TestSources.androidBoot(source(unsupported))));
         assertTrue(result.resources().resources().isEmpty());
         assertEquals(SourceState.FORMAT_UNSUPPORTED, result.resources().attempts().get(0).state());
     }
@@ -1740,7 +1745,7 @@ class KernelResourcesContractTest {
             Thread.currentThread().interrupt();
             assertInstanceOf(
                     PreparationOutcome.Cancelled.class,
-                    KernelResources.prepare(KernelSource.arm64Image(neverOpen)));
+                    KernelResources.prepare(TestSources.arm64Image(neverOpen)));
             assertEquals(0, opened.get());
         } finally {
             Thread.interrupted();
@@ -1756,7 +1761,7 @@ class KernelResourcesContractTest {
                         }
 
                         /** Reads the requested byte range from this test fixture. */
-                        public ByteChunk readFully(long offset, int length) {
+                        public ByteBuffer readFully(long offset, int length) {
                             throw new AssertionError();
                         }
 
@@ -1772,7 +1777,7 @@ class KernelResourcesContractTest {
         try {
             assertInstanceOf(
                     PreparationOutcome.Cancelled.class,
-                    KernelResources.prepare(KernelSource.arm64Image(interruptsAtOpen)));
+                    KernelResources.prepare(TestSources.arm64Image(interruptsAtOpen)));
             assertEquals(1, closed.get());
         } finally {
             Thread.interrupted();
@@ -1798,7 +1803,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.androidBoot(source(boot))));
+                        KernelResources.prepare(TestSources.androidBoot(source(boot))));
         try (PreparedResources owner = ready.resources()) {
             Arm64Image resource = (Arm64Image) owner.resources().get(0);
             assertEquals(2, resource.origin().steps().size());
@@ -1825,7 +1830,7 @@ class KernelResourcesContractTest {
         PreparedResources owner =
                 PreparedResourcesAccess.create(
                         java.util.List.of(),
-                        (offset, length) -> ByteChunk.copyOf(ByteBuffer.allocate(length)),
+                        (offset, length) -> ModelSupport.copyBytes(ByteBuffer.allocate(length)),
                         java.util.List.of(
                                 released::incrementAndGet,
                                 () -> {
@@ -1868,12 +1873,12 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) {
+                            public ByteBuffer readFully(long offset, int length) {
                                 if (interruptNextRead.value) {
                                     interruptNextRead.value = false;
                                     Thread.currentThread().interrupt();
                                 }
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(data, (int) offset, length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -1883,7 +1888,7 @@ class KernelResourcesContractTest {
                             public void close() {}
                         };
         PreparedResources owner =
-                ((PreparationOutcome.Ready) KernelResources.prepare(KernelSource.arm64Image(src)))
+                ((PreparationOutcome.Ready) KernelResources.prepare(TestSources.arm64Image(src)))
                         .resources();
         interruptNextRead.value = true;
         try {
@@ -1915,10 +1920,10 @@ class KernelResourcesContractTest {
                         }
 
                         /** Reads the requested byte range from this test fixture. */
-                        public ByteChunk readFully(long offset, int length) throws IOException {
+                        public ByteBuffer readFully(long offset, int length) throws IOException {
                             if (offset < 0 || offset + length > image.length)
                                 throw new IOException("range");
-                            return ByteChunk.copyOf(
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(image, (int) offset, length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -1933,7 +1938,7 @@ class KernelResourcesContractTest {
                         }
                     };
                 };
-        PreparationOutcome outcome = KernelResources.prepare(KernelSource.arm64Image(source));
+        PreparationOutcome outcome = KernelResources.prepare(TestSources.arm64Image(source));
         assertInstanceOf(PreparationOutcome.Ready.class, outcome);
         PreparedResources prepared = ((PreparationOutcome.Ready) outcome).resources();
         assertEquals(1, opened.get());
@@ -1958,9 +1963,9 @@ class KernelResourcesContractTest {
      */
     @Test
     void maximumByteChunkReadSucceedsAndOversizedReadDoesNotTouchSource() throws Exception {
-        byte[] data = image(ByteChunk.MAX_BYTES + 17, ByteChunk.MAX_BYTES + 17L);
+        byte[] data = image(KernelResource.MAX_READ_BYTES + 17, KernelResource.MAX_READ_BYTES + 17L);
         byte[] boundaryBytes = {11, 22, 33, 44, 55, 66, 77, 88};
-        System.arraycopy(boundaryBytes, 0, data, ByteChunk.MAX_BYTES - 3, boundaryBytes.length);
+        System.arraycopy(boundaryBytes, 0, data, KernelResource.MAX_READ_BYTES - 3, boundaryBytes.length);
         AtomicInteger reads = new AtomicInteger();
         ArtifactSource source =
                 () ->
@@ -1973,9 +1978,9 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) {
+                            public ByteBuffer readFully(long offset, int length) {
                                 reads.incrementAndGet();
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(data, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -1986,21 +1991,21 @@ class KernelResourcesContractTest {
                         };
         PreparedResources owner =
                 ((PreparationOutcome.Ready)
-                                KernelResources.prepare(KernelSource.arm64Image(source)))
+                                KernelResources.prepare(TestSources.arm64Image(source)))
                         .resources();
         try {
             Arm64Image resource = (Arm64Image) owner.resources().get(0);
             int afterPrepare = reads.get();
-            assertEquals(ByteChunk.MAX_BYTES, resource.readFully(1, ByteChunk.MAX_BYTES).size());
+            assertEquals(KernelResource.MAX_READ_BYTES, resource.readFully(1, KernelResource.MAX_READ_BYTES).remaining());
             assertEquals(afterPrepare + 1, reads.get());
-            assertEquals(17, resource.readFully(ByteChunk.MAX_BYTES, 17).size());
+            assertEquals(17, resource.readFully(KernelResource.MAX_READ_BYTES, 17).remaining());
             assertArrayEquals(
                     boundaryBytes,
-                    bytes(resource.readFully(ByteChunk.MAX_BYTES - 3L, boundaryBytes.length)));
+                    bytes(resource.readFully(KernelResource.MAX_READ_BYTES - 3L, boundaryBytes.length)));
             int beforeInvalid = reads.get();
             assertThrows(
                     IllegalArgumentException.class,
-                    () -> resource.readFully(0, ByteChunk.MAX_BYTES + 1));
+                    () -> resource.readFully(0, KernelResource.MAX_READ_BYTES + 1));
             assertEquals(beforeInvalid, reads.get());
         } finally {
             owner.close();
@@ -2034,8 +2039,8 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(boot, (int) offset, length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -2044,7 +2049,7 @@ class KernelResourcesContractTest {
                             /** No cleanup is required for this in-memory fixture. */
                             public void close() {}
                         };
-        PreparationOutcome outcome = KernelResources.prepare(KernelSource.androidBoot(source));
+        PreparationOutcome outcome = KernelResources.prepare(TestSources.androidBoot(source));
         assertInstanceOf(PreparationOutcome.Ready.class, outcome);
         PreparedResources prepared = ((PreparationOutcome.Ready) outcome).resources();
         Arm64Image resource = assertInstanceOf(Arm64Image.class, prepared.resources().get(0));
@@ -2075,7 +2080,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.androidBoot(source(boot))));
+                        KernelResources.prepare(TestSources.androidBoot(source(boot))));
         try (PreparedResources owner = ready.resources()) {
             assertEquals(1, owner.resources().size());
             Arm64Image prepared = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
@@ -2118,9 +2123,9 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) {
+                            public ByteBuffer readFully(long offset, int length) {
                                 offsets.add(offset);
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(boot, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -2132,7 +2137,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.androidBoot(source)));
+                        KernelResources.prepare(TestSources.androidBoot(source)));
         try (PreparedResources owner = ready.resources()) {
             Arm64Image prepared = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
             offsets.clear();
@@ -2186,7 +2191,7 @@ class KernelResourcesContractTest {
                     payloadPrefix.get(58),
                     payloadPrefix.get(59)
                 });
-        PreparationOutcome outcome = KernelResources.prepare(KernelSource.androidBoot(source));
+        PreparationOutcome outcome = KernelResources.prepare(TestSources.androidBoot(source));
         assertInstanceOf(PreparationOutcome.Ready.class, outcome);
         try (PreparedResources prepared = ((PreparationOutcome.Ready) outcome).resources()) {
             assertEquals(1, prepared.resources().size());
@@ -2229,7 +2234,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.androidBoot(source)));
+                        KernelResources.prepare(TestSources.androidBoot(source)));
         try (PreparedResources owner = ready.resources()) {
             Arm64Image image = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
             assertGzipBootView(image, kernelSize, expected);
@@ -2239,23 +2244,23 @@ class KernelResourcesContractTest {
     /** Checks that a page-aligned raw boot payload is exposed as its exact file slice. */
     @Test
     void fileBootPageAlignedRawUsesExactSlice(@TempDir Path directory) throws Exception {
-        byte[] original = variedImage(ByteChunk.MAX_BYTES + 4096);
+        byte[] original = variedImage(KernelResource.MAX_READ_BYTES + 4096);
         assertFileBoot(directory, 3, DetectedFormat.ARM64_IMAGE, original, original);
     }
 
     /** Checks gzip boot preparation across multiple input and output blocks. */
     @Test
     void fileBootGzipSpansMultipleInputAndOutputBlocks(@TempDir Path directory) throws Exception {
-        byte[] original = variedImage(ByteChunk.MAX_BYTES + 113);
+        byte[] original = variedImage(KernelResource.MAX_READ_BYTES + 113);
         byte[] compressed = gzipBytes(original);
-        assertTrue(compressed.length > ByteChunk.MAX_BYTES);
+        assertTrue(compressed.length > KernelResource.MAX_READ_BYTES);
         assertFileBoot(directory, 4, DetectedFormat.GZIP, compressed, original);
     }
 
     /** Checks expansion of a short gzip stream across multiple output blocks. */
     @Test
     void fileBootShortGzipExpandsAcrossOutputBlocks(@TempDir Path directory) throws Exception {
-        int size = ByteChunk.MAX_BYTES + 113;
+        int size = KernelResource.MAX_READ_BYTES + 113;
         byte[] original = image(size, size);
         for (int i = 64; i < size; i++) original[i] = (byte) (i % 31);
         byte[] compressed = gzipBytes(original);
@@ -2276,7 +2281,7 @@ class KernelResourcesContractTest {
         assertEquals(0, opened.get());
         assertInstanceOf(
                 PreparationOutcome.Failed.class,
-                KernelResources.prepare(KernelSource.arm64Image(source)));
+                KernelResources.prepare(TestSources.arm64Image(source)));
         assertEquals(1, opened.get());
     }
 
@@ -2304,8 +2309,8 @@ class KernelResourcesContractTest {
                         }
 
                         /** Reads the requested byte range from this test fixture. */
-                        public ByteChunk readFully(long offset, int length) {
-                            return ByteChunk.copyOf(
+                        public ByteBuffer readFully(long offset, int length) {
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(compressed, (int) offset, length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -2320,7 +2325,7 @@ class KernelResourcesContractTest {
                         }
                     };
                 };
-        PreparationOutcome outcome = KernelResources.prepare(KernelSource.arm64Image(source));
+        PreparationOutcome outcome = KernelResources.prepare(TestSources.arm64Image(source));
         assertInstanceOf(PreparationOutcome.Ready.class, outcome);
         try (PreparedResources resources = ((PreparationOutcome.Ready) outcome).resources()) {
             assertEquals(1, opens.get());
@@ -2364,8 +2369,8 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(compressed, (int) offset, length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -2374,7 +2379,7 @@ class KernelResourcesContractTest {
                             /** No cleanup is required for this in-memory fixture. */
                             public void close() {}
                         };
-        PreparationOutcome outcome = KernelResources.prepare(KernelSource.arm64Image(source));
+        PreparationOutcome outcome = KernelResources.prepare(TestSources.arm64Image(source));
         assertInstanceOf(PreparationOutcome.Ready.class, outcome);
         try (PreparedResources resources = ((PreparationOutcome.Ready) outcome).resources()) {
             Arm64Image prepared = (Arm64Image) resources.resources().get(0);
@@ -2427,7 +2432,7 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) throws IOException {
+                            public ByteBuffer readFully(long offset, int length) throws IOException {
                                 if (triggerReentrant.value) {
                                     try {
                                         ownerRef.get().close();
@@ -2443,7 +2448,7 @@ class KernelResourcesContractTest {
                                         throw new IOException(interrupted);
                                     }
                                 }
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(image, (int) offset, length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -2459,7 +2464,7 @@ class KernelResourcesContractTest {
                         };
         PreparedResources owner =
                 ((PreparationOutcome.Ready)
-                                KernelResources.prepare(KernelSource.arm64Image(source)))
+                                KernelResources.prepare(TestSources.arm64Image(source)))
                         .resources();
         ownerRef.set(owner);
         triggerReentrant.value = true;
@@ -2540,7 +2545,7 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) throws IOException {
+                            public ByteBuffer readFully(long offset, int length) throws IOException {
                                 if (pauseNextRead.compareAndSet(true, false)) {
                                     entered.countDown();
                                     try {
@@ -2551,7 +2556,7 @@ class KernelResourcesContractTest {
                                         throw new IOException(stopped);
                                     }
                                 }
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(data, Math.toIntExact(offset), length)
                                                 .asReadOnlyBuffer());
                             }
@@ -2567,7 +2572,7 @@ class KernelResourcesContractTest {
         var ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         try (var owner = ready.resources();
                 var survivor = PreparedResourcesAccess.borrow(owner.resources())) {
             var view = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
@@ -2620,8 +2625,8 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(data, Math.toIntExact(offset), length)
                                                 .asReadOnlyBuffer());
                             }
@@ -2646,7 +2651,7 @@ class KernelResourcesContractTest {
         var owner =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
-                                KernelResources.prepare(KernelSource.arm64Image(source)))
+                                KernelResources.prepare(TestSources.arm64Image(source)))
                         .resources();
         var view = assertInstanceOf(Arm64Image.class, owner.resources().get(0));
         var first = new FutureTask<>(() -> assertThrows(IOException.class, owner::close));
@@ -2680,7 +2685,7 @@ class KernelResourcesContractTest {
                 PreparedResourcesAccess.create(
                         java.util.List.of(),
                         (offset, length) ->
-                                ByteChunk.copyOf(
+                                ModelSupport.copyBytes(
                                         ByteBuffer.wrap(new byte[length]).asReadOnlyBuffer()),
                         java.util.List.of(
                                 () -> {
@@ -2713,8 +2718,8 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(raw, (int) offset, length - 1)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -2724,7 +2729,7 @@ class KernelResourcesContractTest {
                             public void close() {}
                         };
         PreparationOutcome shortOutcome =
-                KernelResources.prepare(KernelSource.arm64Image(shortRead));
+                KernelResources.prepare(TestSources.arm64Image(shortRead));
         PreparationOutcome.Failed shortFailure =
                 assertInstanceOf(PreparationOutcome.Failed.class, shortOutcome);
         assertEquals(FailureStage.COORDINATION, shortFailure.stage());
@@ -2739,7 +2744,7 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) throws IOException {
+                            public ByteBuffer readFully(long offset, int length) throws IOException {
                                 throw new IOException("read");
                             }
 
@@ -2754,7 +2759,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Failed cleanup =
                 assertInstanceOf(
                         PreparationOutcome.Failed.class,
-                        KernelResources.prepare(KernelSource.arm64Image(cleanupFailure)));
+                        KernelResources.prepare(TestSources.arm64Image(cleanupFailure)));
         assertEquals(FailureStage.CLEANUP, cleanup.stage());
         assertEquals("resource.cleanup_failed", cleanup.failure().code().value());
 
@@ -2769,9 +2774,9 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) {
-                                ByteChunk result =
-                                        ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                ByteBuffer result =
+                                        ModelSupport.copyBytes(
                                                 ByteBuffer.wrap(raw, (int) offset, length)
                                                         .slice()
                                                         .asReadOnlyBuffer());
@@ -2786,7 +2791,7 @@ class KernelResourcesContractTest {
             PreparationOutcome.Cancelled cancelled =
                     assertInstanceOf(
                             PreparationOutcome.Cancelled.class,
-                            KernelResources.prepare(KernelSource.arm64Image(interrupting)));
+                            KernelResources.prepare(TestSources.arm64Image(interrupting)));
             assertEquals(CancellationReason.CALLER_REQUEST, cancelled.reason());
         } finally {
             Thread.interrupted();
@@ -2813,8 +2818,8 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(compressed, (int) offset, length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -2848,7 +2853,7 @@ class KernelResourcesContractTest {
             PreparationOutcome.Failed failed =
                     assertInstanceOf(
                             PreparationOutcome.Failed.class,
-                            EngineBridge.prepareResources(KernelSource.arm64Image(source), fault));
+                            EngineBridge.prepareResources(TestSources.arm64Image(source), fault));
             assertEquals(FailureStage.RESOURCE, failed.stage());
             assertEquals("resource.scratch_failed", failed.failure().code().value());
         }
@@ -2878,8 +2883,8 @@ class KernelResourcesContractTest {
                             }
 
                             /** Reads the requested byte range from this test fixture. */
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(compressed, (int) offset, length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -2907,7 +2912,7 @@ class KernelResourcesContractTest {
         PreparationOutcome.Failed readFailure =
                 assertInstanceOf(
                         PreparationOutcome.Failed.class,
-                        EngineBridge.prepareResources(KernelSource.arm64Image(source), readFault));
+                        EngineBridge.prepareResources(TestSources.arm64Image(source), readFault));
         assertEquals("resource.scratch_failed", readFailure.failure().code().value());
 
         ScratchImageFaults deleteFault =
@@ -2926,7 +2931,7 @@ class KernelResourcesContractTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
                         EngineBridge.prepareResources(
-                                KernelSource.arm64Image(source), deleteFault));
+                                TestSources.arm64Image(source), deleteFault));
         IOException closeFailure = assertThrows(IOException.class, ready.resources()::close);
         assertEquals("resource.cleanup_failed", closeFailure.getMessage());
         assertEquals(java.util.List.of("root", "scratch", "root"), closeOrder);
@@ -2956,8 +2961,8 @@ class KernelResourcesContractTest {
 
                             /** Reads the requested byte range from this test fixture. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(
                                                         corruptGzip,
                                                         Math.toIntExact(offset),
@@ -2989,7 +2994,7 @@ class KernelResourcesContractTest {
                 };
 
         PreparationOutcome outcome =
-                EngineBridge.prepareResources(KernelSource.arm64Image(source), deleteFault);
+                EngineBridge.prepareResources(TestSources.arm64Image(source), deleteFault);
 
         PreparationOutcome.Failed failed =
                 assertInstanceOf(PreparationOutcome.Failed.class, outcome);

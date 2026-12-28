@@ -433,6 +433,7 @@ private constructor(
         active.add(root.id)
         metrics?.path(stack.size)
         while (stack.isNotEmpty()) {
+            metrics?.visit()
             checkpoint.check()
             val frame = stack.last()
             if (frame.next == frame.record.vlen) {
@@ -476,6 +477,7 @@ private constructor(
         val seen = HashSet<Int>()
         var id = startId
         while (true) {
+            metrics?.visit()
             checkpoint.check()
             if (seen.size > maxDepth) throw BtfProblem("btf.depth_limit")
             if (id < 1 || id > typeCount || !seen.add(id.toInt()))
@@ -497,6 +499,7 @@ private constructor(
         var multiplier = 1L
         var multiplierOverflow = false
         while (id != 0L) {
+            metrics?.visit()
             checkpoint.check()
             if (seen.size > maxDepth) throw BtfProblem("btf.depth_limit")
             if (id < 1 || id > typeCount || !seen.add(id.toInt()))
@@ -591,6 +594,7 @@ private constructor(
         var requested: Int? = typeId
         var result: LayoutType? = null
         while (true) {
+            metrics?.visit()
             checkpoint.check()
             if (requested != null) {
                 val id = requested
@@ -655,6 +659,7 @@ private constructor(
                             val childIds = ArrayList<Int?>(current.vlen)
                             val values = ArrayList<LayoutType?>(current.vlen)
                             for (index in 0 until current.vlen) {
+                                metrics?.visit()
                                 checkpoint.check()
                                 val at = current.extraOffset + index.toLong() * 12L
                                 val memberName = name(reader.u32(at))
@@ -779,6 +784,7 @@ private constructor(
         val pending = ArrayDeque<Pending>()
         pending.addLast(Pending(rootId, false))
         while (pending.isNotEmpty()) {
+            metrics?.visit()
             checkpoint.check()
             val item = pending.removeLast()
             if (item.exit) {
@@ -837,6 +843,7 @@ private constructor(
                     else -> emptyList()
                 }
             for (reference in references.asReversed()) {
+                metrics?.visit()
                 if (reference == 0L) continue
                 if (reference > typeCount.toLong()) throw BtfProblem("btf.malformed")
                 val child = reference.toInt()
@@ -1012,6 +1019,7 @@ private constructor(
             try {
                 val stride = if (record.kind == 6) 8 else 12
                 for (index in 0 until record.vlen) {
+                    metrics?.visit()
                     val offset = record.extraOffset + index.toLong() * stride
                     if (!nameEquals(reader.u32(offset), memberTarget)) continue
                     val value =
@@ -1106,6 +1114,7 @@ private constructor(
 
     /** Computes the stable hash used to group requested type names for lookup. */
     private fun hashName(bytes: ByteArray): Long {
+        metrics?.bytes(bytes.size.toLong())
         var hash = 1_125_899_906_842_597L
         for (byte in bytes) hash = hash * 31 + (byte.toInt() and 255)
         return hash
@@ -1218,6 +1227,7 @@ private constructor(
     }
 
     companion object {
+
         /** Returns the number of checkpoint pages needed to scan a type of the supplied length. */
         internal fun checkpointPageCount(typeLength: Long): Int {
             if (typeLength < 0 || typeLength > 0xffff_ffffL) throw BtfProblem("btf.limit_exceeded")
@@ -1252,7 +1262,7 @@ private constructor(
             limits: ExtractionLimits,
             checkpoint: OperationCheckpoint,
             streaming: Boolean,
-            metrics: BtfScanMetrics? = null,
+            metrics: BtfScanMetrics? = reader.metrics,
             allowPartialPrefix: Boolean = false
         ): BtfIndex {
             checkpoint.check()
@@ -1326,9 +1336,9 @@ private constructor(
                     }
                     checkpoints[page]!![index % 1024] = cursor
                 }
-                val decoded =
+                val length =
                     try {
-                        decode(cursor, id, typeEnd, reader)
+                        recordLengthAt(cursor, typeEnd, reader)
                     } catch (problem: BtfProblem) {
                         if (!allowPartialPrefix ||
                             id == 1 ||
@@ -1342,7 +1352,6 @@ private constructor(
                         unknownSuffix = UnknownSuffix(cursor, typeEnd, problem.code)
                         break
                     }
-                val (record, length) = decoded
                 if (!streaming &&
                     (id > limits.maxBtfTypes() ||
                         stringLength + id.toLong() * 64L > limits.maxTemporaryBytes().toBits()))
@@ -1372,6 +1381,7 @@ private constructor(
             metrics?.sample()
             /** Validates a BTF type reference and optionally permits the void type ID. */
             fun typeRef(value: Long, allowVoid: Boolean = false) {
+                metrics?.visit()
                 if (value == 0L && allowVoid) return
                 if (value < 1L || value > count.toLong()) throw BtfProblem("btf.malformed")
             }
@@ -1424,6 +1434,7 @@ private constructor(
                             5,
                             15 ->
                                 for (member in 0 until record.vlen) {
+                                    metrics?.visit()
                                     val at =
                                         record.extraOffset +
                                             member.toLong() * 12 +
@@ -1444,6 +1455,7 @@ private constructor(
                             }
                         if (stride != 0)
                             for (member in 0 until record.vlen) {
+                                metrics?.visit()
                                 val at = record.extraOffset + member.toLong() * stride
                                 faultOffset = at
                                 index.validateName(reader.u32(at))
@@ -1483,7 +1495,23 @@ private constructor(
             id: Int,
             end: Long,
             reader: BtfByteReader
-        ): Pair<Record, Long> {
+        ): Pair<Record, Long> =
+            withRecordHeader(cursor, end, reader) { nameOffset, kind, flag, vlen, sizeOrType, length ->
+                Record(id, cursor, nameOffset, kind, flag, vlen, sizeOrType,
+                    cursor + 12, length.toInt()) to length
+            }
+
+        private fun recordLengthAt(cursor: Long, end: Long, reader: BtfByteReader): Long =
+            withRecordHeader(cursor, end, reader) { _, _, _, _, _, length -> length }
+
+        // Even length-only callers read all three fields, preserving read failures and metrics.
+        private inline fun <T> withRecordHeader(
+            cursor: Long,
+            end: Long,
+            reader: BtfByteReader,
+            consume: (Long, Int, Boolean, Int, Long, Long) -> T
+        ): T {
+            reader.metrics?.visit()
             if (end - cursor < 12) throw BtfProblem("btf.malformed")
             val nameOffset = reader.u32(cursor)
             val info = reader.u32(cursor + 4)
@@ -1516,16 +1544,7 @@ private constructor(
                 }
             val length = 12L + extra
             if (length > end - cursor) throw BtfProblem("btf.malformed")
-            return Record(
-                id,
-                cursor,
-                nameOffset,
-                kind,
-                flag,
-                vlen,
-                sizeOrType,
-                cursor + 12,
-                length.toInt()) to length
+            return consume(nameOffset, kind, flag, vlen, sizeOrType, length)
         }
     }
 }

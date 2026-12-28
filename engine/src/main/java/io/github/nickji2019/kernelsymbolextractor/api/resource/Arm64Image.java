@@ -4,6 +4,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
+import java.nio.ByteBuffer;
+
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
@@ -80,7 +82,7 @@ public final class Arm64Image implements KernelResource {
      * @return requested bytes from the image
      * @throws IOException I/O failure while reading the image bytes
      */
-    public ByteChunk readFully(long offset, int length) throws IOException {
+    public ByteBuffer readFully(long offset, int length) throws IOException {
         return owner.readResource(sourceOffset, size, offset, length);
     }
 

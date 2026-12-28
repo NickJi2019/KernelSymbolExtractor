@@ -20,10 +20,10 @@ import java.util.*;
 final class ReportWriter {
     private final IdentityHashMap<Object, String> ids = new IdentityHashMap<>();
     private final List<Object> pending = new ArrayList<>();
-    private final Map<ArtifactSource, String> sources;
+    private final Map<KernelSource, String> sources;
 
     /** Creates a writer that maps artifact identities to declared request source identifiers. */
-    ReportWriter(Map<ArtifactSource, String> sources) {
+    ReportWriter(Map<KernelSource, String> sources) {
         this.sources = Collections.unmodifiableMap(new IdentityHashMap<>(sources));
     }
 
@@ -103,7 +103,7 @@ final class ReportWriter {
         Object scalar = ModelNodes.scalar(value);
         if (scalar != ModelNodes.NOT_SCALAR) return scalar;
         if (value instanceof Optional<?> optional) return reference(optional.orElse(null));
-        if (value instanceof ArtifactSource source) {
+        if (value instanceof KernelSource source) {
             String id = sources.get(source);
             if (id == null) throw new IllegalStateException("document.unbound_source");
             return Map.of("source", id);

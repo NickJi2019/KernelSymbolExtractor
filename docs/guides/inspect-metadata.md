@@ -6,7 +6,7 @@
 
 To extract values immediately, use the [runnable examples](../tutorials/extraction.md).
 
-Choose the section for your input. The examples take an `ArtifactSource`
+Choose the section for your input. The examples take a `ByteBuffer`
 and inspect a bounded view. They show the ready path. Handle other
 [preparation outcomes](prepared-resources.md#who-closes-what) in your caller.
 
@@ -29,7 +29,7 @@ if (outcome instanceof PreparationOutcome.Ready ready) {
             // Inspect prepared.attempts(); Ready may contain no matching resource.
             return;
         }
-        ByteChunk header = table.readFully(0, 24);
+        ByteBuffer header = table.readFully(0, 24);
         var bytes = header.asReadOnlyBuffer();
         System.out.printf("BTF magic bytes = %02x %02x, version = %d%n",
                 bytes.get(0) & 0xff, bytes.get(1) & 0xff, bytes.get(2) & 0xff);
@@ -61,7 +61,7 @@ if (symbols instanceof PreparationOutcome.Ready ready) {
         }
         int length = (int) Math.min(64L, text.size());
         if (length > 0) {
-            ByteChunk prefix = text.readFully(0, length);
+            ByteBuffer prefix = text.readFully(0, length);
             System.out.print(java.nio.charset.StandardCharsets.US_ASCII
                     .decode(prefix.asReadOnlyBuffer()));
         }

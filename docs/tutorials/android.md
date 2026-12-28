@@ -83,10 +83,10 @@ in the background above as `map`.
 
 ```java
 lookup = new LookupUi(bar, label, cancel, worker);
-lookup.start(map);
+lookup.start(KernelSource.systemMap(map));
 ```
 
-For another lookup, call `lookup.start(nextMap)` on the same instance with an independent snapshot.
+For another lookup, call `lookup.start(KernelSource.systemMap(nextMap))` on the same instance with an independent snapshot.
 Call `lookup.stop()` on the main thread when leaving the screen. If you do this in `onDestroy()`
 and binding might not have happened yet, check `lookup != null` first.
 
@@ -131,7 +131,7 @@ Examples.types(source,
 The shared methods print results to standard output, visible in Logcat.
 Expect `sizeof(sample) = 8` and `counter offset = 4` among the lines.
 Use the report directly to render values in your own UI. For the other
-queries, pass the corresponding `ArtifactSource` objects on the worker.
+queries, pass the corresponding `ByteBuffer` objects on the worker.
 The desktop launcher and its file paths are JVM-only. The shared code
 avoids `Path.of` and `Stream.toList` on the API 31 sample baseline.
 

@@ -32,7 +32,7 @@ internal object ExtractionCoordinator {
      * artifact-size limit.
      */
     fun convert(
-        source: ArtifactSource?,
+        source: KernelSource?,
         kind: SourceKind,
         target: BtfTarget?,
         limits: ExtractionLimits
@@ -257,7 +257,7 @@ internal object ExtractionCoordinator {
                         SourceState.REDACTED,
                         SourceState.DENIED))
                     return rejected("provider.contract_violation")
-                val size = material.data()?.size()?.toLong() ?: 0L
+                val size = material.data()?.remaining()?.toLong() ?: 0L
                 if (size > limits.maxTemporaryBytes().toBits() - total)
                     return rejected("object.limit")
                 total += size

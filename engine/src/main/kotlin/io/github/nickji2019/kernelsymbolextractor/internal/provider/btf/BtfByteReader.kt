@@ -5,18 +5,20 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.btf
 
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import java.nio.ByteBuffer
 
 /** Two input owners with one BTF decoding interface. */
-internal sealed class BtfByteReader(val size: Long, private val little: Boolean) {
+internal sealed class BtfByteReader(
+    val size: Long, private val little: Boolean, val metrics: BtfScanMetrics? = null
+) {
     /** Reads one byte from the concrete BTF input owner. */
     protected abstract fun readByte(offset: Long): Byte
 
     /** Returns a checked byte at a BTF offset. */
     fun byte(offset: Long): Byte {
         if (offset < 0 || offset >= size) throw BtfProblem("btf.malformed")
+        metrics?.bytes(1)
         return readByte(offset)
     }
 
@@ -32,8 +34,8 @@ internal sealed class BtfByteReader(val size: Long, private val little: Boolean)
     }
 
     /** Reads BTF bytes from a read-only in-memory buffer. */
-    class Memory(private val bytes: ByteBuffer, endianness: Endianness) :
-        BtfByteReader(bytes.remaining().toLong(), endianness == Endianness.LITTLE) {
+    class Memory(private val bytes: ByteBuffer, endianness: Endianness, metrics: BtfScanMetrics? = null) :
+        BtfByteReader(bytes.remaining().toLong(), endianness == Endianness.LITTLE, metrics) {
         private val view = bytes.asReadOnlyBuffer()
 
         /** Returns the byte at the requested memory offset. */
@@ -44,8 +46,8 @@ internal sealed class BtfByteReader(val size: Long, private val little: Boolean)
     class Source(
         private val source: BoundedReader,
         endianness: Endianness,
-        private val metrics: BtfScanMetrics? = null
-    ) : BtfByteReader(source.size, endianness == Endianness.LITTLE) {
+        metrics: BtfScanMetrics? = null
+    ) : BtfByteReader(source.size, endianness == Endianness.LITTLE, metrics) {
         /** Tracks one cached source window and its most recent access time. */
         private data class Window(val start: Long, val block: ByteBuffer, var lastUse: Long)
 
@@ -66,7 +68,7 @@ internal sealed class BtfByteReader(val size: Long, private val little: Boolean)
                 two.lastUse = clock
                 return two.block.get((offset - two.start).toInt())
             }
-            val slotBytes = ByteChunk.MAX_BYTES / 2
+            val slotBytes = io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource.MAX_READ_BYTES / 2
             val start = (offset / slotBytes) * slotBytes
             val length = minOf(slotBytes.toLong(), size - start).toInt()
             val loaded = Window(start, source.readFully(start, length).asReadOnlyBuffer(), clock)

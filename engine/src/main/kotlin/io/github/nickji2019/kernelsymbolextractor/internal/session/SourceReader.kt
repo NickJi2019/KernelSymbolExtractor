@@ -5,6 +5,11 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.session
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
+
+import java.nio.ByteBuffer
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
+
 import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
@@ -54,7 +59,25 @@ internal interface BoundedReader {
     val size: Long
 
     /** Reads exactly the requested byte range or reports a source contract or access failure. */
-    fun readFully(offset: Long, length: Int): ByteChunk
+    fun readFully(offset: Long, length: Int): ByteBuffer
+
+    /** Fills caller-selected storage; implementations with positional I/O avoid intermediate blocks. */
+    fun readInto(offset: Long, destination: ByteBuffer) {
+        var at = offset
+        while (destination.hasRemaining()) {
+            val count = minOf(destination.remaining(), KernelResource.MAX_READ_BYTES)
+            destination.put(readFully(at, count).duplicate())
+            at = Math.addExact(at, count.toLong())
+        }
+    }
+
+    /** Independent bytes for a result that may outlive this reader and its source. */
+    fun snapshot(offset: Long, length: Int): ByteBuffer {
+        if (length !in 1..KernelResource.MAX_READ_BYTES) throw InputFailed(StableCode("input.invalid_range"))
+        val result = ByteBuffer.allocate(length)
+        readInto(offset, result)
+        return result.flip().asReadOnlyBuffer()
+    }
 }
 
 /**
@@ -78,28 +101,55 @@ private constructor(
     override val size: Long,
     private val checkpoint: OperationCheckpoint,
     private val classifyAccessDenial: Boolean,
-    private val readBlock: (Long, Int) -> ByteChunk?,
+    private val readTarget: ((Long, ByteBuffer) -> Unit)? = null,
+    private val readBlock: (Long, Int) -> ByteBuffer?,
 ) : BoundedReader {
     /** Reads the requested range from this resource-backed reader while enforcing its bounds. */
-    override fun readFully(offset: Long, length: Int): ByteChunk =
+    override fun readFully(offset: Long, length: Int): ByteBuffer =
         read(offset, length, classifyAccessDenial)
 
     /** Classifies a denial independently for direct access through a prepared owner. */
-    fun readPreparedResource(offset: Long, length: Int): ByteChunk = read(offset, length, true)
+    fun readPreparedResource(offset: Long, length: Int): ByteBuffer = read(offset, length, true)
 
     /**
      * Performs the underlying bounded read and optionally classifies access denial for the caller.
      */
-    private fun read(offset: Long, length: Int, classifyDenial: Boolean): ByteChunk {
+    override fun readInto(offset: Long, destination: ByteBuffer) = fill(offset, destination, classifyAccessDenial)
+
+    fun readPreparedInto(offset: Long, destination: ByteBuffer) = fill(offset, destination, true)
+
+    private fun fill(offset: Long, destination: ByteBuffer, classifyDenial: Boolean) {
+        var at = offset
+        while (destination.hasRemaining()) {
+            val count = minOf(destination.remaining(), KernelResource.MAX_READ_BYTES)
+            val part = destination.slice().apply { limit(count) }
+            read(at, count, classifyDenial, part)
+            destination.position(destination.position() + count)
+            at = Math.addExact(at, count.toLong())
+        }
+    }
+
+    private fun read(offset: Long, length: Int, classifyDenial: Boolean, target: ByteBuffer? = null): ByteBuffer {
         checkpoint.check()
-        if (length !in 1..ByteChunk.MAX_BYTES ||
+        if (length !in 1..KernelResource.MAX_READ_BYTES ||
             offset < 0 ||
             offset > size ||
             length.toLong() > size - offset)
             throw InputFailed(StableCode("input.invalid_range"))
         val block =
             try {
-                readBlock(offset, length)
+                if (target == null) readBlock(offset, length)
+                else {
+                    if (readTarget != null) readTarget.invoke(offset, target)
+                    else {
+                        val block = readBlock(offset, length)
+                        if (block == null || block.remaining() != length)
+                            throw InputFailed(StableCode("input.source_contract"))
+                        target.put(block.duplicate())
+                    }
+                    if (target.hasRemaining()) throw InputFailed(StableCode("input.source_contract"))
+                    target // The fill caller ignores the return; no result view escapes.
+                }
             } catch (fault: PreparedResourcesAccess.ReadFault) {
                 checkpoint.check()
                 when (fault.kind()) {
@@ -133,7 +183,7 @@ private constructor(
                 throw InputFailed(StableCode("input.source_contract"))
             }
         checkpoint.check()
-        if (block == null || block.size() != length)
+        if (block == null || (target == null && block.remaining() != length))
             throw InputFailed(StableCode("input.source_contract"))
         return block
     }
@@ -151,7 +201,7 @@ private constructor(
                     throw InputFailed(StableCode("input.source_contract"))
                 }
             if (size < 0) throw InputFailed(StableCode("input.source_contract"))
-            return SourceReader(size, checkpoint, false) { offset, length ->
+            return SourceReader(size, checkpoint, false, { at, dst -> lease.readInto(at, dst) }) { offset, length ->
                 lease.readFully(offset, length)
             }
         }
@@ -165,7 +215,7 @@ private constructor(
             resource: KernelResource,
             checkpoint: OperationCheckpoint
         ): SourceReader =
-            SourceReader(resource.size(), checkpoint, true) { offset, length ->
+            SourceReader(resource.size(), checkpoint, true, { at, dst -> borrow.readInto(resource, at, dst) }) { offset, length ->
                 borrow.readFully(resource, offset, length)
             }
 
@@ -180,7 +230,7 @@ private constructor(
             size: Long,
             checkpoint: OperationCheckpoint
         ): SourceReader =
-            SourceReader(size, checkpoint, true) { offset, length ->
+            SourceReader(size, checkpoint, true, { at, dst -> borrow.readElfCompanionInto(table, sectionIndex, at, dst) }) { offset, length ->
                 borrow.readElfCompanion(table, sectionIndex, offset, length)
             }
 
@@ -188,7 +238,7 @@ private constructor(
          * Opens several distinct roots without recursive calls and closes them in reverse order.
          */
         fun <T> useAll(
-            sources: List<ArtifactSource>,
+            sources: List<KernelSource>,
             checkpoint: OperationCheckpoint,
             operation: (List<SourceReader>) -> T
         ): T {
@@ -200,7 +250,7 @@ private constructor(
                     checkpoint.check()
                     val lease =
                         try {
-                            source.openRead()
+                            KernelSourceAccess.open(source)
                         } catch (_: AccessDeniedException) {
                             checkpoint.check()
                             throw OptionalOpenFailed()
@@ -228,7 +278,7 @@ private constructor(
                         }
                     if (size < 0) throw InputFailed(StableCode("input.source_contract"))
                     readers.add(
-                        SourceReader(size, checkpoint, false) { offset, length ->
+                        SourceReader(size, checkpoint, false, { at, dst -> lease.readInto(at, dst) }) { offset, length ->
                             lease.readFully(offset, length)
                         })
                 }
@@ -263,7 +313,7 @@ private constructor(
          * access-denial classification.
          */
         fun <T> use(
-            source: ArtifactSource,
+            source: KernelSource,
             checkpoint: OperationCheckpoint,
             classifyAccessDenial: Boolean = false,
             cleanupFailureDominates: Boolean = false,
@@ -272,7 +322,7 @@ private constructor(
             checkpoint.check()
             val lease =
                 try {
-                    source.openRead()
+                    KernelSourceAccess.open(source)
                 } catch (_: AccessDeniedException) {
                     checkpoint.check()
                     if (classifyAccessDenial) throw OptionalAccessDenied()
@@ -304,7 +354,7 @@ private constructor(
                     }
                 if (size < 0) throw InputFailed(StableCode("input.source_contract"))
                 return operation(
-                    SourceReader(size, checkpoint, classifyAccessDenial) { offset, length ->
+                    SourceReader(size, checkpoint, classifyAccessDenial, { at, dst -> lease.readInto(at, dst) }) { offset, length ->
                         lease.readFully(offset, length)
                     })
             } catch (error: Throwable) {

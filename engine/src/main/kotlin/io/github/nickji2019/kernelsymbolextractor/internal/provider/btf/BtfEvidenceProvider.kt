@@ -41,10 +41,11 @@ internal object BtfEvidenceProvider {
         probes: List<RequestedProbe>,
         limits: ExtractionLimits,
         checkpoint: OperationCheckpoint,
-        producer: ExtractorBuildIdentity
+        producer: ExtractorBuildIdentity,
+        metrics: BtfScanMetrics? = null
     ): ProviderReport =
         collectOccurrences(
-            materials.map(::ResolvedBtfOccurrence), probes, limits, checkpoint, producer)
+            materials.map(::ResolvedBtfOccurrence), probes, limits, checkpoint, producer, metrics)
 
     /**
      * Collects facts from resolved BTF occurrences while preserving each occurrence as a source
@@ -55,7 +56,8 @@ internal object BtfEvidenceProvider {
         probes: List<RequestedProbe>,
         limits: ExtractionLimits,
         checkpoint: OperationCheckpoint,
-        producer: ExtractorBuildIdentity
+        producer: ExtractorBuildIdentity,
+        metrics: BtfScanMetrics? = null
     ): ProviderReport {
         val materials = occurrences.map { it.material }
         val minimumObservations =
@@ -88,7 +90,7 @@ internal object BtfEvidenceProvider {
                             else Endianness.BIG
                         val index =
                             BtfIndex.parse(
-                                BtfByteReader.Memory(buffer, endianness),
+                                BtfByteReader.Memory(buffer, endianness, metrics),
                                 endianness,
                                 limits,
                                 checkpoint,

@@ -8,7 +8,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelEvidenceProvider;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink;
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolInput;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
 
 /** Test-only access to the frozen root-based Symbol implementation for parity checks. */

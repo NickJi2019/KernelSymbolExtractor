@@ -16,8 +16,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionOperation;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactConversionStep;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ElfSymbolTable;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
@@ -75,8 +73,8 @@ public final class SymbolScanPerfRunner {
         }
         KernelSource source =
                 switch (inputKind) {
-                    case "android-boot" -> KernelSource.androidBoot(fileSource(path));
-                    case "arm64-image" -> KernelSource.arm64Image(fileSource(path));
+                    case "android-boot" -> KernelSource.androidBoot(path);
+                    case "arm64-image" -> KernelSource.arm64Image(path);
                     default ->
                             throw new IllegalArgumentException(
                                     "unsupported input kind: " + inputKind);
@@ -287,44 +285,7 @@ public final class SymbolScanPerfRunner {
     }
 
     /** Opens a file as a random-access kernel resource source. */
-    private static ArtifactSource fileSource(Path path) {
-        return () -> {
-            RandomAccessFile file = new RandomAccessFile(path.toFile(), "r");
-            FileChannel channel = file.getChannel();
-            return new ArtifactSource.ReadLease() {
-                /** Returns the opened file size. */
-                @Override
-                public long size() {
-                    try {
-                        return channel.size();
-                    } catch (IOException failure) {
-                        throw new java.io.UncheckedIOException(failure);
-                    }
-                }
 
-                /** Reads the requested file bytes into a chunk. */
-                @Override
-                public ByteChunk readFully(long offset, int length) throws IOException {
-                    ByteBuffer buffer = ByteBuffer.allocate(length);
-                    long cursor = offset;
-                    while (buffer.hasRemaining()) {
-                        int read = channel.read(buffer, cursor);
-                        if (read < 0) throw new IOException("unexpected EOF");
-                        if (read == 0) continue;
-                        cursor += read;
-                    }
-                    buffer.flip();
-                    return ByteChunk.copyOf(buffer.asReadOnlyBuffer());
-                }
-
-                /** Closes the file-backed lease. */
-                @Override
-                public void close() throws IOException {
-                    file.close();
-                }
-            };
-        };
-    }
 
     /** Computes the lowercase hexadecimal SHA-256 digest for a file. */
     private static String sha256(Path path) throws IOException, NoSuchAlgorithmException {

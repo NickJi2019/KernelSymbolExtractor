@@ -16,8 +16,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicInteger;
 import io.github.nickji2019.kernelsymbolextractor.api.execution.*;
 
 /** Public API smoke entry retained in the shrunk application, not a library implementation copy. */
@@ -26,26 +24,7 @@ public final class CodeBackendSmoke {
     private CodeBackendSmoke() {}
 
     /** Creates an in-memory byte-array source for the smoke check. */
-    private static ArtifactSource bytes(byte[] data) {
-        return () ->
-                new ArtifactSource.ReadLease() {
-                    /** Returns the byte-array length. */
-                    public long size() {
-                        return data.length;
-                    }
-
-                    /** Returns the requested byte-array range as a chunk. */
-                    public ByteChunk readFully(long at, int count) {
-                        return ByteChunk.copyOf(
-                                ByteBuffer.wrap(data, Math.toIntExact(at), count)
-                                        .slice()
-                                        .asReadOnlyBuffer());
-                    }
-
-                    /** Implements the close contract without releasing any resources. */
-                    public void close() {}
-                };
-    }
+    private static ByteBuffer bytes(byte[] data) { return ByteBuffer.wrap(data); }
 
     /** Checks the sample code backend using a small in-memory artifact. */
     public static void verify() {
@@ -125,50 +104,36 @@ public final class CodeBackendSmoke {
     }
     /** Exercises async calls through the shrunk application graph. */
     public static void verifyAsync() throws Exception {
-        CountDownLatch opened = new CountDownLatch(2), release = new CountDownLatch(1);
-        AtomicInteger closed = new AtomicInteger();
+        byte[] data = "ffffff8008001000 T sample\n".getBytes(StandardCharsets.US_ASCII);
         var query = FactQuery.symbol("sample", AddressSpace.STATIC_VIRTUAL);
-        var roots = List.of(KernelSource.systemMap(asyncSource(opened, release, closed)),
-                KernelSource.systemMap(asyncSource(opened, release, closed)));
+        var input = ByteBuffer.allocateDirect(data.length + 4);
+        input.position(2);
+        input.put(data);
+        input.limit(data.length + 2).position(2).mark();
+        var roots = List.of(KernelSource.systemMap(input), KernelSource.systemMap(ByteBuffer.wrap(data)));
         try (ExtractionTask task = KernelExtractors.extractAsync(roots, new ExtractionOptions(2), query)) {
-            asyncCheck(opened.await(5, TimeUnit.SECONDS));
-            asyncEqual(ExtractionState.RUNNING, task.progress().state());
-            release.countDown();
-            asyncCheck(task.await().result(query).usable());
-            asyncEqual(2, closed.get());
+            var result = task.await();
+            asyncCheck(result.result(query).usable());
+            asyncEqual(0xffffff8008001000L, result.result(query).candidates().get(0).value().value().toBits());
+            asyncEqual(KernelExtractors.extract(roots, new ExtractionOptions(1), query).result(query), result.result(query));
             asyncEqual(ExtractionState.SUCCEEDED, task.progress().state());
             asyncEqual(task.progress().totalUnits().getAsLong(), task.progress().completedUnits());
-        } finally { release.countDown(); }
-        CountDownLatch blocked = new CountDownLatch(1), never = new CountDownLatch(1);
-        try (ExtractionTask task = KernelExtractors.extractAsync(
-                KernelSource.systemMap(asyncSource(blocked, never, closed)), query)) {
-            asyncCheck(blocked.await(5, TimeUnit.SECONDS));
-            asyncCheck(task.cancel());
-            try { task.await(); throw new AssertionError("expected cancellation"); }
-            catch (KernelExtractionCancelledException expected) { }
-            asyncEqual(ExtractionState.CANCELLED, task.progress().state());
-        } finally { never.countDown(); }
-    }
-
-    private static ArtifactSource asyncSource(CountDownLatch opened, CountDownLatch release, AtomicInteger closed) {
-        byte[] bytes = "ffffff8008001000 T sample\n".getBytes(StandardCharsets.US_ASCII);
-        return new ArtifactSource() {
-            public ReadLease openRead() throws java.io.IOException {
-                opened.countDown();
-                try {
-                    if (!release.await(5, TimeUnit.SECONDS)) throw new java.io.IOException("test timeout");
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt(); throw new java.io.IOException(interrupted);
-                }
-                return new ReadLease() {
-                    public long size() { return bytes.length; }
-                    public ByteChunk readFully(long offset, int length) {
-                        return ByteChunk.copyOf(ByteBuffer.wrap(bytes, (int) offset, length).slice().asReadOnlyBuffer());
-                    }
-                    public void close() { closed.incrementAndGet(); }
-                };
+            asyncEqual(2, input.position());
+            asyncEqual(data.length + 2, input.limit());
+            asyncEqual(2, input.reset().position());
+            input.put(2, (byte) 'x');
+            asyncEqual(0xffffff8008001000L, result.result(query).candidates().get(0).value().value().toBits());
+        }
+        try (ExtractionTask task = KernelExtractors.extractAsync(roots.get(1), query)) {
+            if (task.cancel()) {
+                try { task.await(); throw new AssertionError("expected cancellation"); }
+                catch (KernelExtractionCancelledException expected) { }
+                asyncEqual(ExtractionState.CANCELLED, task.progress().state());
+            } else {
+                asyncCheck(task.await().result(query).usable());
+                asyncEqual(ExtractionState.SUCCEEDED, task.progress().state());
             }
-        };
+        }
     }
 
     private static void asyncCheck(boolean condition) {

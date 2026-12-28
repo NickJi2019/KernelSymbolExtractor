@@ -62,7 +62,7 @@
 
 ## 查询多个事实
 
-此方法体假设 `btf` 是一个以 `ArtifactSource` 提供的 AArch64 小端 BTF 快照。按照[FirstSymbol](../tutorials/first-symbol_ZH.md) 中的方式导入 `KernelExtractors`、`FactQuery` 和 `KernelSource`，并导入 `io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget`。
+此方法体假设 `btf` 是一个以 `ByteBuffer` 提供的 AArch64 小端 BTF 快照。按照[FirstSymbol](../tutorials/first-symbol_ZH.md) 中的方式导入 `KernelExtractors`、`FactQuery` 和 `KernelSource`，并导入 `io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget`。
 
 ```java
 var size = FactQuery.typeSize("timespec64");

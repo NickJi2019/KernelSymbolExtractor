@@ -4,10 +4,12 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.input.fdt
 
+import io.github.nickji2019.kernelsymbolextractor.TestSources
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason
 import io.github.nickji2019.kernelsymbolextractor.api.FailureStage
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource
 import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge
@@ -29,9 +31,9 @@ internal class DeviceTreeContainerParserTest {
                 get() = bytes.size.toLong()
 
             /** Reads a requested range from the test reader. */
-            override fun readFully(offset: Long, length: Int): ByteChunk {
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
                 require(offset >= 0 && length > 0 && offset <= bytes.size - length)
-                return ByteChunk.copyOf(
+                return ModelSupport.copyBytes(
                     ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
             }
         }
@@ -46,10 +48,10 @@ internal class DeviceTreeContainerParserTest {
                 get() = bytes.size.toLong()
 
             /** Reads a range and appends it to the read trace. */
-            override fun readFully(offset: Long, length: Int): ByteChunk {
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
                 reads += ReadRange(offset, length)
                 require(offset >= 0 && length > 0 && offset <= bytes.size - length)
-                return ByteChunk.copyOf(
+                return ModelSupport.copyBytes(
                     ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
             }
         }
@@ -91,9 +93,9 @@ internal class DeviceTreeContainerParserTest {
             override fun size(): Long = bytes.size.toLong()
 
             /** Reads a requested artifact range. */
-            override fun readFully(offset: Long, length: Int): ByteChunk {
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
                 require(offset >= 0 && length > 0 && offset <= bytes.size - length)
-                return ByteChunk.copyOf(
+                return ModelSupport.copyBytes(
                     ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
             }
 
@@ -433,7 +435,7 @@ internal class DeviceTreeContainerParserTest {
             }
         val lateSibling =
             EngineBridge.prepareResources(
-                KernelSource.vendorBoot(artifactSource(sourceBytes, closes)),
+                TestSources.vendorBoot(artifactSource(sourceBytes, closes)),
                 ScratchImageFaults.NONE,
                 lateSiblingFault)
         val failed =
@@ -446,7 +448,7 @@ internal class DeviceTreeContainerParserTest {
         val cleanupCloses = java.util.concurrent.atomic.AtomicInteger()
         val cleanupFailure =
             EngineBridge.prepareResources(
-                KernelSource.vendorBoot(
+                TestSources.vendorBoot(
                     artifactSource(sourceBytes, cleanupCloses, failClose = true)),
                 ScratchImageFaults.NONE,
                 lateSiblingFault)
@@ -469,7 +471,7 @@ internal class DeviceTreeContainerParserTest {
         try {
             val interrupted =
                 EngineBridge.prepareResources(
-                    KernelSource.vendorBoot(
+                    TestSources.vendorBoot(
                         artifactSource(sourceBytes, interruptCloses, interruptOnClose = true)),
                     ScratchImageFaults.NONE,
                     interruptFault)

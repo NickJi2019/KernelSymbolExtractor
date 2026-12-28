@@ -12,6 +12,8 @@ import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -3234,7 +3236,7 @@ class SleighRulesIntegrationTest {
                     byte[] bytes =
                             packedImage(image(512, expected ? 0xd5384108 : NOP, RET), compression);
                     KernelSource input;
-                    if (version == 0) input = KernelSource.arm64Image(source(bytes, true));
+                    if (version == 0) input = KernelSourceAccess.create(SourceKind.ARM64_IMAGE, source(bytes, true), null, null);
                     else {
                         var boot =
                                 ByteBuffer.allocate(4096 + bytes.length)
@@ -3245,19 +3247,19 @@ class SleighRulesIntegrationTest {
                                 .putInt(40, version);
                         boot.position(4096);
                         boot.put(bytes);
-                        input = KernelSource.androidBoot(source(boot.array(), true));
+                        input = KernelSourceAccess.create(SourceKind.ANDROID_BOOT, source(boot.array(), true), null, null);
                     }
                     var report =
                             KernelExtractors.withCodeRules(predicate(read("remove_waiter")))
                                     .extract(
                                             List.of(
                                                     input,
-                                                    KernelSource.systemMap(
+                                                    KernelSourceAccess.create(SourceKind.SYSTEM_MAP,
                                                             source(
                                                                     PREDICATE_SYMBOLS.getBytes(
                                                                             StandardCharsets
                                                                                     .US_ASCII),
-                                                                    false))),
+                                                                    false), null, AddressSpace.STATIC_VIRTUAL)),
                                             READ);
                     flag(report.result(READ), expected);
                 }
@@ -3303,9 +3305,9 @@ class SleighRulesIntegrationTest {
                 }
 
                 /** Returns the requested bytes from the test artifact source. */
-                public ByteChunk readFully(long offset, int length) {
+                public ByteBuffer readFully(long offset, int length) {
                     if (code && length == 4 && offset >= 256) reads.merge(offset, 1, Integer::sum);
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                             ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                     .slice()
                                     .asReadOnlyBuffer());
@@ -3343,11 +3345,11 @@ class SleighRulesIntegrationTest {
         return KernelExtractors.withCodeRules(rules)
                 .extract(
                         List.of(
-                                KernelSource.arm64Image(source(image, true)),
-                                KernelSource.systemMap(
+                                KernelSourceAccess.create(SourceKind.ARM64_IMAGE, source(image, true), null, null),
+                                KernelSourceAccess.create(SourceKind.SYSTEM_MAP,
                                         source(
                                                 symbols.getBytes(StandardCharsets.US_ASCII),
-                                                false))),
+                                                false), null, AddressSpace.STATIC_VIRTUAL)),
                         queries);
     }
 

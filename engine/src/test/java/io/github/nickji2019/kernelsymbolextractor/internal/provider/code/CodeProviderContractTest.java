@@ -4,6 +4,11 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.code;
 
+import java.nio.ByteBuffer;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import example.TaskRules;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
@@ -45,7 +50,7 @@ class CodeProviderContractTest {
     @Test
     void configuredCodeWithoutImageKeepsBtfCandidateIncomplete() {
         var q = FactQuery.memberOffset("task_struct", "prio");
-        var source = KernelSource.rawBtf(bytes(prioBtf()), BtfTarget.AARCH64_LE);
+        var source = TestSources.rawBtf(bytes(prioBtf()), BtfTarget.AARCH64_LE);
         var defaultReport = KernelExtractors.extract(source, q);
         assertTrue(defaultReport.result(q).usable());
         assertTrue(
@@ -65,7 +70,7 @@ class CodeProviderContractTest {
     @Test
     void emptyConfigurationAndNonMatchingRuleHaveNoCodeWork() {
         var q = FactQuery.memberOffset("task_struct", "prio", ProviderKind.ARM64_DISASSEMBLY);
-        var source = KernelSource.rawBtf(bytes(prioBtf()), BtfTarget.AARCH64_LE);
+        var source = TestSources.rawBtf(bytes(prioBtf()), BtfTarget.AARCH64_LE);
         var report = KernelExtractors.withCodeRules(new CodeRuleSet(List.of())).extract(source, q);
         assertEquals(FactState.UNSUPPORTED, report.result(q).state());
         var other = FactQuery.memberOffset("task_struct", "cred", ProviderKind.ARM64_DISASSEMBLY);
@@ -94,8 +99,8 @@ class CodeProviderContractTest {
                 KernelExtractors.withCodeRules(TaskRules.create())
                         .extract(
                                 List.of(
-                                        KernelSource.arm64Image(bytes(image.array())),
-                                        KernelSource.systemMap(bytes(symbols))),
+                                        TestSources.arm64Image(bytes(image.array())),
+                                        TestSources.systemMap(bytes(symbols))),
                                 q)
                         .result(q);
         assertTrue(result.complete(), result.toString());
@@ -116,8 +121,8 @@ class CodeProviderContractTest {
                             }
 
                             /** Reads a range from the fixture source. */
-                            public ByteChunk readFully(long at, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long at, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(data, (int) at, length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -134,7 +139,7 @@ class CodeProviderContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)))
+                                        TestSources.rawBtf(source, BtfTarget.AARCH64_LE)))
                         .resources()) {
             for (int i = 0; i < 2; i++)
                 assertInstanceOf(

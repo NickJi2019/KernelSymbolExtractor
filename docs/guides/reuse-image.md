@@ -12,7 +12,7 @@ For a known batch, use [one direct request](reading-results.md#query-several-fac
 See [ImageQueries.java](../../samples/first-symbol/common/example/ImageQueries.java) for imports and the complete
 `inspectType` method.
 
-Supply a stable `ArtifactSource source` for a boot v3/v4 image containing BTF.
+Supply a stable `ByteBuffer source` for a boot v3/v4 image containing BTF.
 The first request checks the size of a type. Only if that succeeds does the
 second request fetch its layout. Preparation handles raw,
 gzip and legacy LZ4 Image payloads. For a standalone Image, substitute

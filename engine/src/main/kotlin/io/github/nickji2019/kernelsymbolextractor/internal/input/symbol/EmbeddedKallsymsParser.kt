@@ -337,7 +337,8 @@ internal object EmbeddedKallsymsParser {
                     while (prefix <= markers.count) {
                         val prefixAt =
                             checkedAdd(markers.start, Math.multiplyExact(prefix - 1L, 4L))
-                        val prefixOffset = u32(bytes, size, prefixAt, order) ?: break
+                        val prefixOffset = u32(bytes, size, prefixAt, order)
+                        if (prefixOffset < 0) break
                         lowestApproximate = minOf(lowestApproximate, markerAt - prefixOffset)
                         prefix++
                     }
@@ -357,8 +358,7 @@ internal object EmbeddedKallsymsParser {
                             work.tick()
                             val count = u32(bytes, size, countAt, order)
                             val countEnd = checkedAdd(countAt, 8)
-                            if (count != null &&
-                                count in 1L..0x1000000L &&
+                            if (count in 1L..0x1000000L &&
                                 zero(bytes, size, checkedAdd(countAt, 4), countEnd)) {
                                 val requiredMarkers = (count + 255L) / 256L
                                 val candidateMarkerAt =
@@ -366,7 +366,7 @@ internal object EmbeddedKallsymsParser {
                                         markerAt, Math.multiplyExact(requiredMarkers - 1L, 4L))
                                 val markerOffset = u32(bytes, size, candidateMarkerAt, order)
                                 val approximate =
-                                    if (markerOffset != null && requiredMarkers <= markers.count)
+                                    if (markerOffset >= 0 && requiredMarkers <= markers.count)
                                         markerAt - markerOffset
                                     else -1L
                                 val inNameRange =
@@ -626,7 +626,7 @@ internal object EmbeddedKallsymsParser {
     }
 
     /** Identifies one token region while considering candidate dictionaries. */
-    private data class TokenPart(val start: Long, val length: Long)
+    private class TokenPart(var start: Long, var length: Long)
 
     /** Enumerates token dictionary candidates using the selected eager or streaming strategy. */
     private fun tokenCandidates(
@@ -670,8 +670,11 @@ internal object EmbeddedKallsymsParser {
                 at++
                 continue
             }
-            if (parts.size == 264) parts.removeFirst()
-            parts.addLast(TokenPart(segmentStart, at - segmentStart))
+            // checkedTokens copies spans before yielding; no candidate retains these parts.
+            val part = if (parts.size == 264) parts.removeFirst() else TokenPart(0, 0)
+            part.start = segmentStart
+            part.length = at - segmentStart
+            parts.addLast(part)
             val afterNul = checkedAdd(at, 1)
             val indexAt = align(afterNul)
             if (indexAt <= size - 512) {
@@ -767,7 +770,8 @@ internal object EmbeddedKallsymsParser {
         var cursor = start + 4L
         while (cursor <= limit - 4 && (streamingTokens || count < (MAX_SYMBOLS + 255) / 256)) {
             if (count and 0xffL == 0L) checkpoint.check()
-            val next = u32(bytes, size, cursor, order) ?: break
+            val next = u32(bytes, size, cursor, order)
+            if (next < 0) break
             if (!markerDeltaAllowed(previous, next, streamingTokens)) break
             previous = next
             count++
@@ -1037,23 +1041,26 @@ internal object EmbeddedKallsymsParser {
             }
             work.tick(used.toLong())
             if (used < 2) return false
+            val nameBytes = used
+            val nameStart = cursor
+            val nameReferences = length
             val nameFactory = {
-                work.tick(used.toLong())
+                work.tick(nameBytes.toLong())
                 val decoded =
                     try {
-                        ByteArray(used)
+                        ByteArray(nameBytes)
                     } catch (_: OutOfMemoryError) {
                         throw SymbolAllocationFailure()
                     }
                 var decodedAt = 0
-                for (at in cursor until cursor + length) {
+                for (at in nameStart until nameStart + nameReferences) {
                     work.tick()
                     val token = tokens[bytes[at].toInt() and 0xff]
                     for (part in 0 until token.length.toInt()) decoded[decodedAt++] =
                         bytes[Math.addExact(token.offset, part.toLong())]
                 }
                 try {
-                    String(decoded, 1, used - 1, StandardCharsets.US_ASCII)
+                    String(decoded, 1, nameBytes - 1, StandardCharsets.US_ASCII)
                 } catch (_: OutOfMemoryError) {
                     throw SymbolAllocationFailure()
                 }
@@ -1273,8 +1280,11 @@ internal object EmbeddedKallsymsParser {
             }
         val relative = layout.width == 4
         val raw =
-            if (relative) u32(bytes, size, offset, order)?.toLong() ?: return null
-            else u64(bytes, size, offset, order) ?: return null
+            if (relative) {
+                val bits = u32(bytes, size, offset, order)
+                if (bits < 0) return null
+                bits
+            } else u64(bytes, size, offset, order) ?: return null
         val absolutePerCpu = mode.endsWith("percpu") && raw.toInt() >= 0
         val address =
             when {
@@ -1716,16 +1726,12 @@ internal object EmbeddedKallsymsParser {
     }
 
     /**
-     * Reads an unsigned 32-bit value in the supplied byte order, or returns null when out of range.
+     * Reads 0..0xffffffff in the supplied byte order, or -1 when out of range.
+     * The negative sentinel avoids boxing and cannot collide with an unsigned 32-bit value.
      */
-    internal fun u32(bytes: IndexedImageBytes, size: Long, at: Long, order: Endianness): Long? {
-        if (at < 0 || at > size - 4) return null
-        var result = 0L
-        for (index in 0..3) {
-            val shift = if (order == Endianness.LITTLE) index * 8 else (3 - index) * 8
-            result = result or ((bytes[at + index.toLong()].toLong() and 0xffL) shl shift)
-        }
-        return result
+    internal fun u32(bytes: IndexedImageBytes, size: Long, at: Long, order: Endianness): Long {
+        if (at < 0 || at > size - 4) return -1L
+        return bytes.unsignedInt(at, littleEndian = order == Endianness.LITTLE)
     }
 
     /** Reads a 64-bit value in the supplied byte order, or returns null when out of range. */

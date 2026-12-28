@@ -286,20 +286,7 @@ class SleighDslIntegrationTest {
     }
 
     /** Creates a byte-backed source for DSL integration fixtures. */
-    private fun source(bytes: ByteArray) = ArtifactSource {
-        object : ArtifactSource.ReadLease {
-            /** Returns the fixture source size. */
-            override fun size() = bytes.size.toLong()
-
-            /** Reads the requested fixture bytes. */
-            override fun readFully(at: Long, length: Int) =
-                ByteChunk.copyOf(
-                    ByteBuffer.wrap(bytes, at.toInt(), length).slice().asReadOnlyBuffer())
-
-            /** Closes the fixture source. */
-            override fun close() {}
-        }
-    }
+    private fun source(bytes: ByteArray): ByteBuffer = ByteBuffer.wrap(bytes)
 
     /**
      * Checks hand-written DSL rules extract the existing three fields through the public entry

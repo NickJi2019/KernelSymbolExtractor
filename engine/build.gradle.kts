@@ -58,14 +58,14 @@ tasks.withType<Jar>().configureEach {
     from(rootProject.files("LICENSE", "NOTICE")) { into("META-INF") }
 }
 
-// Only the test JVM injects allocation failures into ByteChunk.
-val allocationAgent = tasks.register<Jar>("byteChunkAllocationAgentJar") {
-    archiveFileName.set("byte-chunk-allocation-agent.jar")
+// Only the test JVM injects allocation failures into byte snapshots.
+val allocationAgent = tasks.register<Jar>("byteBufferAllocationAgentJar") {
+    archiveFileName.set("byte-buffer-allocation-agent.jar")
     destinationDirectory.set(layout.buildDirectory.dir("test-agent"))
     from(sourceSets.test.get().output) {
-        include("io/github/nickji2019/kernelsymbolextractor/ByteChunkAllocationAgent*.class")
+        include("io/github/nickji2019/kernelsymbolextractor/ByteBufferAllocationAgent*.class")
     }
-    manifest.attributes["Premain-Class"] = "io.github.nickji2019.kernelsymbolextractor.ByteChunkAllocationAgent"
+    manifest.attributes["Premain-Class"] = "io.github.nickji2019.kernelsymbolextractor.ByteBufferAllocationAgent"
 }
 
 tasks.test {

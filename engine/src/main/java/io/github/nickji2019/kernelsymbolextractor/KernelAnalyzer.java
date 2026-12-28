@@ -7,7 +7,7 @@ package io.github.nickji2019.kernelsymbolextractor;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleSet;
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.code.CodeRuleCoordinator;
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfInput;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
@@ -17,7 +17,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelEvidenceProvider;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderCall;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolInput;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree.OverlayComposer;
@@ -171,17 +171,7 @@ public final class KernelAnalyzer {
      */
     @SuppressWarnings("unchecked")
     private static SourceKind sourceKind(KernelInput input) {
-        if (input instanceof KernelInput.AndroidBoot) return SourceKind.ANDROID_BOOT;
-        if (input instanceof KernelInput.Arm64Image) return SourceKind.ARM64_IMAGE;
-        if (input instanceof KernelInput.Vmlinux) return SourceKind.ELF_VMLINUX;
-        if (input instanceof KernelInput.SystemMap) return SourceKind.SYSTEM_MAP;
-        if (input instanceof KernelInput.KallsymsText) return SourceKind.KALLSYMS_TEXT;
-        if (input instanceof KernelInput.ProcKallsyms) return SourceKind.PROC_KALLSYMS;
-        if (input instanceof KernelInput.RawFdt) return SourceKind.RAW_FDT;
-        if (input instanceof KernelInput.VendorBoot) return SourceKind.VENDOR_BOOT;
-        if (input instanceof KernelInput.Dtbo) return SourceKind.DTBO;
-        if (input instanceof KernelInput.ElfWithDeviceTrees) return SourceKind.ELF_DEVICE_TREES;
-        throw new IllegalArgumentException("input has no symbol source kind");
+        return input.source().kind();
     }
 
     /** Expands a provider's partial report to cover the full analysis request. */

@@ -5,10 +5,10 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.input.elf
 
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
+
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfData
 import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState
 import io.github.nickji2019.kernelsymbolextractor.internal.format.elf.ElfSectionCodec.SECTION_BYTES
 import io.github.nickji2019.kernelsymbolextractor.internal.format.elf.ElfSectionCodec.Section
@@ -150,7 +150,7 @@ internal object ElfBtfLocator {
         val btf = found ?: return Result.Absent
         if (btf.type != 1L || (btf.flags and 0x800L) != 0L) return sectionUnsupported
         if (!inside(btf.offset, btf.size, source.size)) return corrupt
-        if (btf.size > BtfData.MAX_BYTES) return limit
+        if (btf.size > Int.MAX_VALUE) return limit
         if (btf.size == 0L) return Result.Invalid(SourceState.BTF_CORRUPT, "btf.malformed")
         return Result.Ready(btf.offset, btf.size, endianness)
     }
@@ -280,7 +280,7 @@ internal object ElfBtfLocator {
         var cursor = 0
         while (cursor < length) {
             checkpoint.check()
-            val chunk = minOf(ByteChunk.MAX_BYTES, length - cursor)
+            val chunk = minOf(KernelResource.MAX_READ_BYTES, length - cursor)
             source.readFully(offset + cursor, chunk).asReadOnlyBuffer().get(result, cursor, chunk)
             cursor += chunk
         }

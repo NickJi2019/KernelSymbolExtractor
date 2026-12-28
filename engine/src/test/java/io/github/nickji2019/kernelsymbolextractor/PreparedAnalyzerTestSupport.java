@@ -4,6 +4,10 @@
 
 package io.github.nickji2019.kernelsymbolextractor;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionFailure;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.RejectionStage;
@@ -104,27 +108,27 @@ public final class PreparedAnalyzerTestSupport {
     /** Creates a kernel source corresponding to the input variant. */
     private static KernelSource source(KernelInput input) {
         if (input instanceof KernelInput.AndroidBoot value)
-            return KernelSource.androidBoot(value.source());
+            return TestSources.androidBoot(value.source());
         if (input instanceof KernelInput.Arm64Image value)
-            return KernelSource.arm64Image(value.source());
+            return TestSources.arm64Image(value.source());
         if (input instanceof KernelInput.Vmlinux value)
-            return KernelSource.elfVmlinux(value.source());
+            return TestSources.elfVmlinux(value.source());
         if (input instanceof KernelInput.RawBtf value)
-            return KernelSource.rawBtf(value.source(), value.target());
+            return TestSources.rawBtf(value.source(), value.target());
         if (input instanceof KernelInput.SysfsBtf value)
-            return KernelSource.sysfsBtf(value.source(), value.target());
+            return TestSources.sysfsBtf(value.source(), value.target());
         if (input instanceof KernelInput.SystemMap value)
-            return KernelSource.systemMap(value.source());
+            return TestSources.systemMap(value.source());
         if (input instanceof KernelInput.KallsymsText value)
-            return KernelSource.kallsymsText(value.source(), value.space());
+            return TestSources.kallsymsText(value.source(), value.space());
         if (input instanceof KernelInput.ProcKallsyms value)
-            return KernelSource.procKallsyms(value.source());
-        if (input instanceof KernelInput.RawFdt value) return KernelSource.rawFdt(value.source());
+            return TestSources.procKallsyms(value.source());
+        if (input instanceof KernelInput.RawFdt value) return TestSources.rawFdt(value.source());
         if (input instanceof KernelInput.VendorBoot value)
-            return KernelSource.vendorBoot(value.source());
-        if (input instanceof KernelInput.Dtbo value) return KernelSource.dtbo(value.source());
+            return TestSources.vendorBoot(value.source());
+        if (input instanceof KernelInput.Dtbo value) return TestSources.dtbo(value.source());
         if (input instanceof KernelInput.ElfWithDeviceTrees value)
-            return KernelSource.elfWithDeviceTrees(value.source());
+            return TestSources.elfWithDeviceTrees(value.source());
         throw new IllegalArgumentException("unsupported test fixture input: " + input);
     }
 
@@ -200,7 +204,7 @@ public final class PreparedAnalyzerTestSupport {
     }
 
     /** Captures the input family, source, and declaration used for deduplication. */
-    private record InputSelection(Class<?> family, ArtifactSource source, Object declaration) {
+    private record InputSelection(Class<?> family, KernelSource source, Object declaration) {
 
         /** Creates a comparable selection key from a kernel input. */
         static InputSelection of(KernelInput input) {

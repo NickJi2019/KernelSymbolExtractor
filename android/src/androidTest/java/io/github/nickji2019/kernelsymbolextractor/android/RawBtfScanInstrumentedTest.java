@@ -4,6 +4,12 @@
 
 package io.github.nickji2019.kernelsymbolextractor.android;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
+import java.nio.ByteBuffer;
+
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Debug;
@@ -13,14 +19,13 @@ import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfInput;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecordSink;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.btf.BtfScanCoordinator;
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.btf.BtfScanMetrics;
 import org.junit.Test;
@@ -29,7 +34,6 @@ import org.junit.runner.RunWith;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.RandomAccessFile;
-import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -242,7 +246,7 @@ public final class RawBtfScanInstrumentedTest {
     }
 
     /** Copies a byte chunk into a byte array for assertions and hashing. */
-    private static byte[] bytes(ByteChunk chunk) {
+    private static byte[] bytes(ByteBuffer chunk) {
         ByteBuffer buffer = chunk.asReadOnlyBuffer();
         byte[] result = new byte[buffer.remaining()];
         buffer.get(result);
@@ -338,7 +342,7 @@ public final class RawBtfScanInstrumentedTest {
             try (ArtifactSource.ReadLease lease = source.openRead()) {
                 long size = lease.size();
                 for (long offset = 0; offset < size; ) {
-                    int length = (int) Math.min(ByteChunk.MAX_BYTES, size - offset);
+                    int length = (int) Math.min(KernelResource.MAX_READ_BYTES, size - offset);
                     ByteBuffer bytes = lease.readFully(offset, length).asReadOnlyBuffer();
                     digest.update(bytes);
                     offset += length;
@@ -365,9 +369,9 @@ public final class RawBtfScanInstrumentedTest {
 
             /** Reads an uncompressed range and accounts for the read in the measurements. */
             @Override
-            public ByteChunk readFully(long offset, int length) {
+            public ByteBuffer readFully(long offset, int length) {
                 measure.read(length);
-                return ByteChunk.copyOf(
+                return ModelSupport.copyBytes(
                         ByteBuffer.wrap(gzip, (int) offset, length).asReadOnlyBuffer());
             }
 
@@ -387,8 +391,7 @@ public final class RawBtfScanInstrumentedTest {
         ExtractionOutcome<AnalysisSummary> result =
                 BtfScanCoordinator.INSTANCE.scan(
                         request,
-                        new BtfInput.Raw(
-                                virtualBtf(typeCount, stringBytes, measure), BtfTarget.AARCH64_LE),
+                        new BtfInput.Raw(KernelSourceAccess.create(SourceKind.RAW_BTF, virtualBtf(typeCount, stringBytes, measure), BtfTarget.AARCH64_LE, null), BtfTarget.AARCH64_LE),
                         record -> measure.sample(),
                         metrics);
         assertTrue(result instanceof ExtractionOutcome.Completed<?>);
@@ -396,7 +399,7 @@ public final class RawBtfScanInstrumentedTest {
         assertEquals(1, measure.closes.get());
         assertTrue(
                 metrics.getMaxCachedBytes() > 0
-                        && metrics.getMaxCachedBytes() <= ByteChunk.MAX_BYTES);
+                        && metrics.getMaxCachedBytes() <= KernelResource.MAX_READ_BYTES);
         assertEquals(3, metrics.getCompleteTypePasses());
         System.out.println(
                 "KSE_E1_AVD_INTERNAL cached_bytes="
@@ -412,7 +415,7 @@ public final class RawBtfScanInstrumentedTest {
             AnalysisRequest request, ArtifactSource source, KernelRecordSink sink)
             throws Exception {
         PreparationOutcome prepared =
-                KernelResources.prepare(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE));
+                KernelResources.prepare(KernelSourceAccess.create(SourceKind.RAW_BTF, source,  BtfTarget.AARCH64_LE, null));
         assertTrue(prepared instanceof PreparationOutcome.Ready);
         PreparedResources owner = ((PreparationOutcome.Ready) prepared).resources();
         try {
@@ -431,7 +434,7 @@ public final class RawBtfScanInstrumentedTest {
         final KernelRecord.FactEnd[] fact = new KernelRecord.FactEnd[1];
         final SourceState[] state = new SourceState[1];
         PreparationOutcome preparation =
-                KernelResources.prepare(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE));
+                KernelResources.prepare(KernelSourceAccess.create(SourceKind.RAW_BTF, source,  BtfTarget.AARCH64_LE, null));
         assertTrue(preparation instanceof PreparationOutcome.Ready);
         PreparedResources owner = ((PreparationOutcome.Ready) preparation).resources();
         ExtractionOutcome<AnalysisSummary> result;
@@ -461,7 +464,7 @@ public final class RawBtfScanInstrumentedTest {
                         : fact[0] instanceof KernelRecord.FactEnd.Missing);
         assertEquals(1, measure.opens.get());
         assertEquals(1, measure.closes.get());
-        assertTrue(measure.maxRead > 0 && measure.maxRead <= ByteChunk.MAX_BYTES);
+        assertTrue(measure.maxRead > 0 && measure.maxRead <= KernelResource.MAX_READ_BYTES);
         assertTrue(measure.heapHighWater > 0);
         assertTrue(measure.nativeHighWater > 0);
         System.out.println(
@@ -708,12 +711,12 @@ public final class RawBtfScanInstrumentedTest {
 
                 /** Reads the requested file range and records the bytes read. */
                 @Override
-                public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                public ByteBuffer readFully(long offset, int length) throws java.io.IOException {
                     byte[] bytes = new byte[length];
                     file.seek(offset);
                     file.readFully(bytes);
                     measure.read(length);
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
                 }
 
                 /** Closes the file-backed source and its channel. */
@@ -772,7 +775,7 @@ public final class RawBtfScanInstrumentedTest {
 
                 /** Produces the requested virtual BTF range, synthesizing bytes as needed. */
                 @Override
-                public ByteChunk readFully(long offset, int length) {
+                public ByteBuffer readFully(long offset, int length) {
                     byte[] bytes = new byte[length];
                     for (int index = 0; index < length; index++) {
                         long at = offset + index;
@@ -803,7 +806,7 @@ public final class RawBtfScanInstrumentedTest {
                         }
                     }
                     measure.read(length);
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
                 }
 
                 /** Closes the virtual source and records its final measurements. */
@@ -878,9 +881,8 @@ public final class RawBtfScanInstrumentedTest {
         final long[] values = {0};
         final SourceState[] source = {null};
         ExtractionOutcome<AnalysisSummary> outcome =
-                AndroidBtfConversions.scanFromSysfsVmlinux(
-                        request,
-                        fileSource(live, metrics),
+                AndroidBtfConversions.scan(request,
+                        KernelSourceAccess.create(SourceKind.SYSFS_BTF_VMLINUX, fileSource(live, metrics), BtfTarget.AARCH64_LE, null),
                         BtfTarget.AARCH64_LE,
                         record -> {
                             metrics.mark(record.getClass().getSimpleName());
@@ -919,7 +921,7 @@ public final class RawBtfScanInstrumentedTest {
                                         object.symbolName(),
                                         AddressSpace.TEXT_RELATIVE,
                                         object.verification())));
-        PreparationOutcome preparation = KernelResources.prepare(KernelSource.androidBoot(source));
+        PreparationOutcome preparation = KernelResources.prepare(KernelSourceAccess.create(SourceKind.ANDROID_BOOT, source, null, null));
         assertTrue(preparation instanceof PreparationOutcome.Ready);
         metrics.mark("boot-btf-resource-preparation-complete");
         PreparedResources owner = ((PreparationOutcome.Ready) preparation).resources();
@@ -932,7 +934,7 @@ public final class RawBtfScanInstrumentedTest {
         }
         metrics.mark("direct-btf-provider-complete");
         PreparationOutcome symbolPreparation =
-                KernelResources.prepare(KernelSource.androidBoot(source));
+                KernelResources.prepare(KernelSourceAccess.create(SourceKind.ANDROID_BOOT, source, null, null));
         assertTrue(symbolPreparation instanceof PreparationOutcome.Ready);
         PreparedResources symbolOwner = ((PreparationOutcome.Ready) symbolPreparation).resources();
         ProviderFactReport symbols;
@@ -952,13 +954,13 @@ public final class RawBtfScanInstrumentedTest {
                                 .extract(
                                         request,
                                         new StaticDataInput.AndroidBootWithFacts(
-                                                source, UInt64.fromBits(0), dependencies)));
+                                                KernelSourceAccess.create(SourceKind.ANDROID_BOOT, source, null, null), UInt64.fromBits(0), dependencies)));
         metrics.mark("direct-static-data-provider-complete");
         CombinedFactReport direct =
                 completed(KernelExtractors.merge(request, List.of(btf, symbols, data)));
         metrics.mark("direct-report-merge-complete");
         PreparationOutcome analysisPreparation =
-                KernelResources.prepare(KernelSource.androidBoot(source));
+                KernelResources.prepare(KernelSourceAccess.create(SourceKind.ANDROID_BOOT, source, null, null));
         assertTrue(
                 String.valueOf(analysisPreparation),
                 analysisPreparation instanceof PreparationOutcome.Ready);
@@ -1011,13 +1013,14 @@ public final class RawBtfScanInstrumentedTest {
         ArtifactSource source = fileSource(boot, metrics);
         metrics.mark("before-conversion");
         BtfConversionOutcome conversion =
-                AndroidBtfConversions.fromAndroidBoot(source, BtfTarget.AARCH64_LE);
+                AndroidBtfConversions.convert(KernelSourceAccess.create(SourceKind.ANDROID_BOOT, source, null, null),
+                        BtfTarget.AARCH64_LE);
         assertTrue(
                 "public conversion did not complete",
                 conversion instanceof BtfConversionOutcome.Completed);
         BtfMaterial material = ((BtfConversionOutcome.Completed) conversion).material();
         assertEquals(SourceState.READY, material.state());
-        assertEquals(5_638_518, material.data().size());
+        assertEquals(5_638_518, material.data().remaining());
         metrics.mark("conversion-complete");
 
         FactQuery.TypeSize taskSize = FactQuery.typeSize("task_struct", POLICY);
@@ -1031,9 +1034,8 @@ public final class RawBtfScanInstrumentedTest {
         final int[] factValues = {0};
         metrics.mark("before-public-scan");
         ExtractionOutcome<AnalysisSummary> outcome =
-                AndroidBtfConversions.scanFromAndroidBoot(
-                        request,
-                        source,
+                AndroidBtfConversions.scan(request,
+                        KernelSourceAccess.create(SourceKind.ANDROID_BOOT, source, null, null),
                         BtfTarget.AARCH64_LE,
                         record -> {
                             metrics.mark(record.getClass().getSimpleName());
@@ -1090,9 +1092,8 @@ public final class RawBtfScanInstrumentedTest {
         final long[] values = {0};
         final long[] scratchHighWater = {0};
         ExtractionOutcome<AnalysisSummary> outcome =
-                AndroidBtfConversions.scanFromSysfsVmlinux(
-                        request,
-                        fileSource(live, metrics),
+                AndroidBtfConversions.scan(request,
+                        KernelSourceAccess.create(SourceKind.SYSFS_BTF_VMLINUX, fileSource(live, metrics), BtfTarget.AARCH64_LE, null),
                         BtfTarget.AARCH64_LE,
                         record -> {
                             metrics.sample();
@@ -1120,7 +1121,7 @@ public final class RawBtfScanInstrumentedTest {
         assertEquals(2, values[0]);
         assertEquals(1, metrics.opens.get());
         assertEquals(1, metrics.closes.get());
-        assertTrue(metrics.maxRead <= ByteChunk.MAX_BYTES);
+        assertTrue(metrics.maxRead <= KernelResource.MAX_READ_BYTES);
         assertTrue(scratchHighWater[0] > 0);
         System.out.println(
                 "KSE_E2B_ANDROID members="
@@ -1155,9 +1156,8 @@ public final class RawBtfScanInstrumentedTest {
         Measurements real = new Measurements();
         final SourceState[] state = new SourceState[1];
         ExtractionOutcome<AnalysisSummary> sysfs =
-                AndroidBtfConversions.scanFromSysfsVmlinux(
-                        request,
-                        fileSource(live, real),
+                AndroidBtfConversions.scan(request,
+                        KernelSourceAccess.create(SourceKind.SYSFS_BTF_VMLINUX, fileSource(live, real), BtfTarget.AARCH64_LE, null),
                         BtfTarget.AARCH64_LE,
                         record -> {
                             real.sample();
@@ -1203,9 +1203,8 @@ public final class RawBtfScanInstrumentedTest {
         AnalysisRequest small = AnalysisRequest.of(FactQuery.typeSize("int", POLICY));
         final SourceState[] compressedState = new SourceState[1];
         ExtractionOutcome<AnalysisSummary> result =
-                AndroidBtfConversions.scanFromArm64Image(
-                        small,
-                        () -> {
+                AndroidBtfConversions.scan(small,
+                        KernelSourceAccess.create(SourceKind.ARM64_IMAGE, () -> {
                             compressed.opens.incrementAndGet();
                             return new ArtifactSource.ReadLease() {
                                 /** Returns the byte length exposed by the test source. */
@@ -1216,9 +1215,9 @@ public final class RawBtfScanInstrumentedTest {
 
                                 /** Reads a range from the test source. */
                                 @Override
-                                public ByteChunk readFully(long offset, int length) {
+                                public ByteBuffer readFully(long offset, int length) {
                                     compressed.read(length);
-                                    return ByteChunk.copyOf(
+                                    return ModelSupport.copyBytes(
                                             ByteBuffer.wrap(gzip, (int) offset, length)
                                                     .asReadOnlyBuffer());
                                 }
@@ -1229,7 +1228,7 @@ public final class RawBtfScanInstrumentedTest {
                                     compressed.closes.incrementAndGet();
                                 }
                             };
-                        },
+                        }, null, null),
                         BtfTarget.AARCH64_LE,
                         record -> {
                             compressed.sample();
@@ -1240,7 +1239,7 @@ public final class RawBtfScanInstrumentedTest {
         assertEquals(SourceState.READY, compressedState[0]);
         assertEquals(1, compressed.opens.get());
         assertEquals(1, compressed.closes.get());
-        assertTrue(compressed.maxRead > 0 && compressed.maxRead <= ByteChunk.MAX_BYTES);
+        assertTrue(compressed.maxRead > 0 && compressed.maxRead <= KernelResource.MAX_READ_BYTES);
         System.out.println(
                 "KSE_E2A_AVD heap_high_water="
                         + compressed.heapHighWater
@@ -1279,9 +1278,8 @@ public final class RawBtfScanInstrumentedTest {
         final ProviderTerminalState[] providerEnd = new ProviderTerminalState[1];
         AnalysisRequest request = AnalysisRequest.of(FactQuery.typeSize("int", POLICY));
         ExtractionOutcome<AnalysisSummary> result =
-                AndroidBtfConversions.scanFromArm64Image(
-                        request,
-                        () -> {
+                AndroidBtfConversions.scan(request,
+                        KernelSourceAccess.create(SourceKind.ARM64_IMAGE, () -> {
                             measure.opens.incrementAndGet();
                             return new ArtifactSource.ReadLease() {
                                 /** Returns the uncompressed image length. */
@@ -1292,9 +1290,9 @@ public final class RawBtfScanInstrumentedTest {
 
                                 /** Reads a requested uncompressed image range. */
                                 @Override
-                                public ByteChunk readFully(long offset, int length) {
+                                public ByteBuffer readFully(long offset, int length) {
                                     measure.read(length);
-                                    return ByteChunk.copyOf(
+                                    return ModelSupport.copyBytes(
                                             ByteBuffer.wrap(gzip, (int) offset, length)
                                                     .asReadOnlyBuffer());
                                 }
@@ -1305,7 +1303,7 @@ public final class RawBtfScanInstrumentedTest {
                                     measure.closes.incrementAndGet();
                                 }
                             };
-                        },
+                        }, null, null),
                         BtfTarget.AARCH64_LE,
                         record -> {
                             if (record instanceof KernelRecord.SourceEnd end) {
@@ -1327,7 +1325,7 @@ public final class RawBtfScanInstrumentedTest {
         assertTrue(sourceEnd[0].conversionSteps().get(0).outputByteCount().toBits() > 134_217_728L);
         assertEquals(1, measure.opens.get());
         assertEquals(1, measure.closes.get());
-        assertTrue(measure.maxRead > 0 && measure.maxRead <= ByteChunk.MAX_BYTES);
+        assertTrue(measure.maxRead > 0 && measure.maxRead <= KernelResource.MAX_READ_BYTES);
         logProducer(((ExtractionOutcome.Completed<AnalysisSummary>) result).report().producer());
         System.out.println(
                 "KSE_E2A_AVD_LARGE heap_high_water="
@@ -1367,9 +1365,8 @@ public final class RawBtfScanInstrumentedTest {
         final ProviderTerminalState[] provider = {null};
         AnalysisRequest request = AnalysisRequest.of(FactQuery.typeSize("int", POLICY));
         ExtractionOutcome<AnalysisSummary> outcome =
-                AndroidBtfConversions.scanFromArm64Image(
-                        request,
-                        () -> gzipSource(gzip, measure),
+                AndroidBtfConversions.scan(request,
+                        KernelSourceAccess.create(SourceKind.ARM64_IMAGE, () -> gzipSource(gzip, measure), null, null),
                         BtfTarget.AARCH64_LE,
                         record -> {
                             measure.mark(record.getClass().getSimpleName());
@@ -1399,9 +1396,8 @@ public final class RawBtfScanInstrumentedTest {
         AnalysisRequest request = AnalysisRequest.of(FactQuery.typeSize("absent", POLICY));
         final SourceState[] state = new SourceState[1];
         ExtractionOutcome<AnalysisSummary> result =
-                AndroidBtfConversions.scanFromSysfsVmlinux(
-                        request,
-                        virtualBtf(1, 129 * 1024 * 1024, measure),
+                AndroidBtfConversions.scan(request,
+                        KernelSourceAccess.create(SourceKind.SYSFS_BTF_VMLINUX, virtualBtf(1, 129 * 1024 * 1024, measure), BtfTarget.AARCH64_LE, null),
                         BtfTarget.AARCH64_LE,
                         record -> {
                             measure.sample();
@@ -1412,7 +1408,7 @@ public final class RawBtfScanInstrumentedTest {
         assertEquals(SourceState.READY, state[0]);
         assertEquals(1, measure.opens.get());
         assertEquals(1, measure.closes.get());
-        assertTrue(measure.maxRead > 0 && measure.maxRead <= ByteChunk.MAX_BYTES);
+        assertTrue(measure.maxRead > 0 && measure.maxRead <= KernelResource.MAX_READ_BYTES);
         System.out.println(
                 "KSE_E2A_AVD_LARGE_BTF heap_high_water="
                         + measure.heapHighWater

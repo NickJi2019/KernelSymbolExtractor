@@ -2,13 +2,14 @@
  * Selects raw BTF input or already converted BTF materials for extraction.
  */
 
-package io.github.nickji2019.kernelsymbolextractor.api.btf;
+package io.github.nickji2019.kernelsymbolextractor.internal.input;
 
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 
 import java.util.List;
+import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial;
 
 /**
  * Describes the inputs used by the earlier BTF provider API. The current built-in provider accepts
@@ -22,7 +23,7 @@ public sealed interface BtfInput permits BtfInput.Raw, BtfInput.Materials {
      * @param source source input
      * @param target rule target
      */
-    record Raw(ArtifactSource source, BtfTarget target) implements BtfInput {
+    record Raw(KernelSource source, BtfTarget target) implements BtfInput {
         /** Provides BTF from a raw input source that must be converted during processing. */
         public Raw {
             ModelSupport.require(source, "source");

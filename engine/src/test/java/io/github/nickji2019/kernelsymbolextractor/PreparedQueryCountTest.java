@@ -4,6 +4,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor;
 
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+
 import com.sun.jdi.VirtualMachine;
 import com.sun.jdi.event.MethodEntryEvent;
 import com.sun.jdi.event.VMDisconnectEvent;
@@ -131,7 +133,7 @@ final class PreparedQueryCountTest {
                     PreparedAnalyzerContractTest.countedBytes(
                             PreparedAnalyzerContractTest.tinyFooBtf(), opens, closes);
             var preparation =
-                    KernelResources.prepare(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE));
+                    KernelResources.prepare(TestSources.rawBtf(source, BtfTarget.AARCH64_LE));
             if (!(preparation instanceof PreparationOutcome.Ready ready))
                 throw new AssertionError(preparation);
             var reports = new ArrayList<CombinedFactReport>();

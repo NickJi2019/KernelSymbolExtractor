@@ -4,8 +4,10 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.input.image
 
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
@@ -45,15 +47,14 @@ internal class OwnedImageReader(
     override val size: Long = image.size.toLong()
 
     /** Reads a validated range from the owned decoded image as a copied byte chunk. */
-    override fun readFully(offset: Long, length: Int): ByteChunk {
+    override fun readFully(offset: Long, length: Int): ByteBuffer {
         checkpoint.check()
-        if (length !in 1..ByteChunk.MAX_BYTES ||
+        if (length !in 1..KernelResource.MAX_READ_BYTES ||
             offset < 0 ||
             offset > size ||
             length.toLong() > size - offset)
             throw InputFailed(StableCode("input.invalid_range"))
-        return ByteChunk.copyOf(
-            ByteBuffer.wrap(image.bytes, offset.toInt(), length).asReadOnlyBuffer())
+        return ByteBuffer.wrap(image.bytes, offset.toInt(), length).slice().asReadOnlyBuffer()
     }
 }
 
@@ -407,7 +408,7 @@ internal object CompressedKernelDecoder {
             checkpoint.check()
             if (remaining == 0L) problem(SourceState.SOURCE_CORRUPT, "input.compressed_corrupt")
             buffered = minOf(chunk.size.toLong(), remaining).toInt()
-            source.readFully(offset + position, buffered).asReadOnlyBuffer().get(chunk, 0, buffered)
+            source.readInto(offset + position, ByteBuffer.wrap(chunk, 0, buffered))
             index = 0
         }
 

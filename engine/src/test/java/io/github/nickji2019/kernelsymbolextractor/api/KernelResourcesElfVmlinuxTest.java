@@ -5,6 +5,11 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import org.junit.jupiter.api.Test;
@@ -335,7 +340,7 @@ final class KernelResourcesElfVmlinuxTest {
                 }
 
                 /** Reads the requested file window into an owned byte chunk. */
-                public ByteChunk readFully(long offset, int count) throws IOException {
+                public ByteBuffer readFully(long offset, int count) throws IOException {
                     if (offset < 0 || count < 1 || offset > length - count)
                         throw new IOException("range");
                     ByteBuffer buffer = ByteBuffer.allocate(count);
@@ -344,7 +349,7 @@ final class KernelResourcesElfVmlinuxTest {
                         if (read < 0) throw new IOException("short file");
                     }
                     buffer.flip();
-                    return ByteChunk.copyOf(buffer.asReadOnlyBuffer());
+                    return ModelSupport.copyBytes(buffer.asReadOnlyBuffer());
                 }
 
                 /** Closes the channel and records the lease close. */
@@ -369,7 +374,7 @@ final class KernelResourcesElfVmlinuxTest {
     }
 
     /** Copies the readable chunk contents into an array. */
-    private static byte[] bytes(ByteChunk chunk) {
+    private static byte[] bytes(ByteBuffer chunk) {
         ByteBuffer buffer = chunk.asReadOnlyBuffer();
         byte[] result = new byte[buffer.remaining()];
         buffer.get(result);
@@ -383,9 +388,9 @@ final class KernelResourcesElfVmlinuxTest {
                 () -> {
                     throw new AssertionError("must not open");
                 };
-        KernelSource selected = KernelSource.elfVmlinux(source);
+        KernelSource selected = TestSources.elfVmlinux(source);
         assertEquals(SourceKind.ELF_VMLINUX, selected.kind());
-        assertSame(source, selected.source());
+        assertEquals("KernelSource[kind=ELF_VMLINUX]", selected.toString());
         assertTrue(selected.btfTarget().isEmpty());
         assertTrue(selected.addressSpace().isEmpty());
         assertArrayEquals(
@@ -462,7 +467,7 @@ final class KernelResourcesElfVmlinuxTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.elfVmlinux(source)));
+                        KernelResources.prepare(TestSources.elfVmlinux(source)));
         PreparedResources owner = ready.resources();
         try {
             assertEquals(1, owner.attempts().get(0).childIndex() == null ? 1 : 0);

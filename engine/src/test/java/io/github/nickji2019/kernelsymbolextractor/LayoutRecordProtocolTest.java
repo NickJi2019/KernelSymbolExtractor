@@ -4,6 +4,11 @@
 
 package io.github.nickji2019.kernelsymbolextractor;
 
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
@@ -310,8 +315,8 @@ final class LayoutRecordProtocolTest {
 
                             /** Reads the requested source range. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(bytes, (int) offset, length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -347,7 +352,7 @@ final class LayoutRecordProtocolTest {
         ExtractionOutcome<AnalysisSummary> outcome =
                 KernelScan.scanBtfSourceForTest(
                         REQUEST,
-                        source,
+                        TestSources.borrow(source),
                         SourceKind.SYSFS_BTF_VMLINUX,
                         BtfTarget.AARCH64_LE,
                         record -> {},

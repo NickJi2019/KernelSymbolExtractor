@@ -4,7 +4,6 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.input.fdt
 
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import java.nio.ByteBuffer
 
@@ -46,10 +45,17 @@ internal class SliceReader(
     }
 
     /** Reads from a slice while rejecting offsets outside its declared extent. */
-    override fun readFully(offset: Long, length: Int): ByteChunk {
+    override fun readFully(offset: Long, length: Int): ByteBuffer {
         if (length < 1 || offset < 0 || offset > size || length.toLong() > size - offset)
             throw ContainerMalformed("container.slice.range")
         return root.readFully(start + offset, length)
+    }
+
+    override fun readInto(offset: Long, destination: ByteBuffer) {
+        val length = destination.remaining()
+        if (length < 1 || offset < 0 || offset > size || length.toLong() > size - offset)
+            throw ContainerMalformed("container.slice.range")
+        root.readInto(start + offset, destination)
     }
 }
 

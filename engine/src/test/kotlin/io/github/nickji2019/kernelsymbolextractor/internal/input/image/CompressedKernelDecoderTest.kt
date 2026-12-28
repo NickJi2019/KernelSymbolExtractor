@@ -4,6 +4,11 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.input.image
 
+import io.github.nickji2019.kernelsymbolextractor.TestSources
+
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial
@@ -32,7 +37,7 @@ internal class CompressedKernelDecoderTest {
         assertInstanceOf(
                 BtfConversionOutcome.Completed::class.java,
                 ExtractionCoordinator.convert(
-                    TestFixtures.source(bytes), kind, BtfTarget.AARCH64_LE, limits))
+                    TestSources.borrow(TestFixtures.source(bytes)), kind, BtfTarget.AARCH64_LE, limits))
             .material()
 
     /** Compresses bytes into a gzip fixture. */
@@ -77,7 +82,7 @@ internal class CompressedKernelDecoderTest {
 
     /** Decodes the supplied compressed bytes with the chosen format and output limit. */
     private fun decode(bytes: ByteArray, format: DetectedFormat, maximum: Int): DecodedKernelImage =
-        SourceReader.use(TestFixtures.source(bytes), OperationCheckpoint()) { source ->
+        SourceReader.use(TestSources.borrow(TestFixtures.source(bytes)), OperationCheckpoint()) { source ->
             CompressedKernelDecoder.decode(
                 source, 0, source.size, format, OperationCheckpoint(), maximum)
         }
@@ -353,7 +358,7 @@ internal class CompressedKernelDecoderTest {
                 DetectedFormat.LZ4_LEGACY to legacy(literalBlock(image)))) {
             for (limit in listOf(image.size.toLong(), image.size.toLong() - 1)) {
                 var written = 0L
-                SourceReader.use(TestFixtures.source(encoded), OperationCheckpoint()) { source ->
+                SourceReader.use(TestSources.borrow(TestFixtures.source(encoded)), OperationCheckpoint()) { source ->
                     val decode = {
                         CompressedKernelDecoder.decodeTo(
                             source,
@@ -390,9 +395,9 @@ internal class CompressedKernelDecoderTest {
                 override fun size() = encoded.size.toLong()
 
                 /** Reads a range from the compressed source. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (++reads > 1) throw IOException("sample read failure")
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(
                                 encoded.copyOfRange(offset.toInt(), offset.toInt() + length))
                             .asReadOnlyBuffer())
@@ -404,7 +409,7 @@ internal class CompressedKernelDecoderTest {
         }
         val read =
             ExtractionCoordinator.convert(
-                failedRead, SourceKind.ARM64_IMAGE, BtfTarget.AARCH64_LE, TestFixtures.limits())
+                TestSources.borrow(failedRead), SourceKind.ARM64_IMAGE, BtfTarget.AARCH64_LE, TestFixtures.limits())
         assertEquals(
             SourceState.READ_FAILED, (read as BtfConversionOutcome.Completed).material().state())
         val failedClose = ArtifactSource {
@@ -414,7 +419,7 @@ internal class CompressedKernelDecoderTest {
 
                 /** Reads from the source and applies the configured failure. */
                 override fun readFully(offset: Long, length: Int) =
-                    ByteChunk.copyOf(
+                    ModelSupport.copyBytes(
                         ByteBuffer.wrap(
                                 encoded.copyOfRange(offset.toInt(), offset.toInt() + length))
                             .asReadOnlyBuffer())
@@ -427,7 +432,7 @@ internal class CompressedKernelDecoderTest {
         }
         assertTrue(
             ExtractionCoordinator.convert(
-                failedClose, SourceKind.ARM64_IMAGE, BtfTarget.AARCH64_LE, TestFixtures.limits())
+                TestSources.borrow(failedClose), SourceKind.ARM64_IMAGE, BtfTarget.AARCH64_LE, TestFixtures.limits())
                 is BtfConversionOutcome.Failed)
     }
 
@@ -446,9 +451,9 @@ internal class CompressedKernelDecoderTest {
                 override fun size() = boot.size.toLong()
 
                 /** Reads the requested boot source range. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (++reads == 3) throw IOException("compressed payload read failure")
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(boot.copyOfRange(offset.toInt(), offset.toInt() + length))
                             .asReadOnlyBuffer())
                 }
@@ -461,7 +466,7 @@ internal class CompressedKernelDecoderTest {
         }
         val failed =
             ExtractionCoordinator.convert(
-                failedBoot, SourceKind.ANDROID_BOOT, BtfTarget.AARCH64_LE, TestFixtures.limits())
+                TestSources.borrow(failedBoot), SourceKind.ANDROID_BOOT, BtfTarget.AARCH64_LE, TestFixtures.limits())
                 as BtfConversionOutcome.Completed
         assertEquals(SourceState.READ_FAILED, failed.material().state())
         assertEquals(
@@ -478,7 +483,7 @@ internal class CompressedKernelDecoderTest {
             Thread.currentThread().interrupt()
             assertTrue(
                 ExtractionCoordinator.convert(
-                    preInterrupted,
+                    TestSources.borrow(preInterrupted),
                     SourceKind.ARM64_IMAGE,
                     BtfTarget.AARCH64_LE,
                     TestFixtures.limits()) is BtfConversionOutcome.Cancelled)
@@ -495,9 +500,9 @@ internal class CompressedKernelDecoderTest {
                 override fun size() = encoded.size.toLong()
 
                 /** Reads from the cleanup-failure source. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (++interruptReads == 2) Thread.currentThread().interrupt()
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(
                                 encoded.copyOfRange(offset.toInt(), offset.toInt() + length))
                             .asReadOnlyBuffer())
@@ -512,7 +517,7 @@ internal class CompressedKernelDecoderTest {
         try {
             assertTrue(
                 ExtractionCoordinator.convert(
-                    duringRead, SourceKind.ARM64_IMAGE, BtfTarget.AARCH64_LE, TestFixtures.limits())
+                    TestSources.borrow(duringRead), SourceKind.ARM64_IMAGE, BtfTarget.AARCH64_LE, TestFixtures.limits())
                     is BtfConversionOutcome.Cancelled)
             assertTrue(Thread.currentThread().isInterrupted)
             assertEquals(1, interruptCloses)

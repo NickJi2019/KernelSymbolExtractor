@@ -4,22 +4,25 @@
 
 package io.github.nickji2019.kernelsymbolextractor.android;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
+import java.nio.ByteBuffer;
+
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
-import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolFilter;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
 import org.junit.Test;
 
 import java.io.RandomAccessFile;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,8 +47,8 @@ public final class AndroidKernelExtractorsTest {
 
                     /** Copies the requested range into a byte chunk. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) {
-                        return ByteChunk.copyOf(
+                    public ByteBuffer readFully(long offset, int length) {
+                        return ModelSupport.copyBytes(
                                 java.nio.ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                         .slice()
                                         .asReadOnlyBuffer());
@@ -79,8 +82,8 @@ public final class AndroidKernelExtractorsTest {
 
                             /** Reads the requested raw-image range. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(image, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -90,7 +93,7 @@ public final class AndroidKernelExtractorsTest {
                             @Override
                             public void close() {}
                         };
-        PreparationOutcome outcome = KernelResources.prepare(KernelSource.arm64Image(source));
+        PreparationOutcome outcome = KernelResources.prepare(KernelSourceAccess.create(SourceKind.ARM64_IMAGE, source, null, null));
         assertTrue(String.valueOf(outcome), outcome instanceof PreparationOutcome.Ready);
         try (PreparedResources resources = ((PreparationOutcome.Ready) outcome).resources()) {
             assertTrue(resources.resources().get(0) instanceof Arm64Image);
@@ -131,8 +134,8 @@ public final class AndroidKernelExtractorsTest {
 
                             /** Reads a range from the device-tree fixture. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -142,7 +145,7 @@ public final class AndroidKernelExtractorsTest {
                             @Override
                             public void close() {}
                         };
-        PreparationOutcome outcome = KernelResources.prepare(KernelSource.rawFdt(source));
+        PreparationOutcome outcome = KernelResources.prepare(KernelSourceAccess.create(SourceKind.RAW_FDT, source, null, null));
         assertTrue(String.valueOf(outcome), outcome instanceof PreparationOutcome.Ready);
         try (PreparedResources resources = ((PreparationOutcome.Ready) outcome).resources()) {
             FdtBlob blob = (FdtBlob) resources.resources().get(0);
@@ -178,7 +181,7 @@ public final class AndroidKernelExtractorsTest {
                         .put((byte) 0)
                         .array();
         PreparationOutcome prepared =
-                KernelResources.prepare(KernelSource.rawBtf(source(btf), BtfTarget.AARCH64_LE));
+                KernelResources.prepare(KernelSourceAccess.create(SourceKind.RAW_BTF, source(btf),  BtfTarget.AARCH64_LE, null));
         assertTrue(prepared instanceof PreparationOutcome.Ready);
         PreparedResources owner = ((PreparationOutcome.Ready) prepared).resources();
         AndroidBtfProvider provider = new AndroidBtfProvider();
@@ -210,7 +213,7 @@ public final class AndroidKernelExtractorsTest {
 
                             /** Reads a range from the symbol fixture. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
+                            public ByteBuffer readFully(long offset, int length) {
                                 byte[] bytes = new byte[length];
                                 for (int i = 0; i < length; i++) {
                                     long at = offset + i;
@@ -219,7 +222,7 @@ public final class AndroidKernelExtractorsTest {
                                                     ? first[(int) at]
                                                     : row[(int) ((at - first.length) % row.length)];
                                 }
-                                return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
+                                return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
                             }
 
                             /** Closes the symbol fixture source. */
@@ -230,7 +233,7 @@ public final class AndroidKernelExtractorsTest {
                         };
         AtomicInteger matches = new AtomicInteger();
         AtomicReference<KernelRecord.SourceEnd> end = new AtomicReference<>();
-        PreparationOutcome preparation = KernelResources.prepare(KernelSource.systemMap(source));
+        PreparationOutcome preparation = KernelResources.prepare(KernelSourceAccess.create(SourceKind.SYSTEM_MAP, source, null, AddressSpace.STATIC_VIRTUAL));
         assertTrue(String.valueOf(preparation), preparation instanceof PreparationOutcome.Ready);
         try (PreparedResources owner = ((PreparationOutcome.Ready) preparation).resources()) {
             KernelResource resource = owner.resources().get(0);
@@ -272,12 +275,12 @@ public final class AndroidKernelExtractorsTest {
 
                         /** Reads the requested boot fixture range. */
                         @Override
-                        public ByteChunk readFully(long offset, int length)
+                        public ByteBuffer readFully(long offset, int length)
                                 throws java.io.IOException {
                             byte[] bytes = new byte[length];
                             file.seek(offset);
                             file.readFully(bytes);
-                            return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
+                            return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
                         }
 
                         /** Closes the boot fixture source. */
@@ -290,7 +293,7 @@ public final class AndroidKernelExtractorsTest {
         FactQuery.TypeSize size = FactQuery.typeSize("cred");
         FactQuery.SymbolLookup address = FactQuery.symbol("init_cred", AddressSpace.TEXT_RELATIVE);
         AnalysisRequest request = AnalysisRequest.of(size, address);
-        PreparationOutcome preparation = KernelResources.prepare(KernelSource.androidBoot(boot));
+        PreparationOutcome preparation = KernelResources.prepare(KernelSourceAccess.create(SourceKind.ANDROID_BOOT, boot, null, null));
         assertTrue(String.valueOf(preparation), preparation instanceof PreparationOutcome.Ready);
         try (PreparedResources owner = ((PreparationOutcome.Ready) preparation).resources()) {
             List<KernelResource> resources = owner.resources();

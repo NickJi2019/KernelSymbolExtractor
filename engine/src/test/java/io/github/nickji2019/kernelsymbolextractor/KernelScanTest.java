@@ -5,6 +5,11 @@
 
 package io.github.nickji2019.kernelsymbolextractor;
 
+import java.nio.ByteBuffer;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
@@ -202,8 +207,8 @@ final class KernelScanTest {
 
                             /** Reads the requested byte range from the synthetic source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         java.nio.ByteBuffer.wrap(
                                                         bytes, Math.toIntExact(offset), length)
                                                 .slice()
@@ -217,7 +222,7 @@ final class KernelScanTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.systemMap(source)));
+                        KernelResources.prepare(TestSources.systemMap(source)));
         try (PreparedResources owner = ready.resources()) {
             SymbolText text = assertInstanceOf(SymbolText.class, owner.resources().get(0));
             SymbolSelection selection =
@@ -318,8 +323,8 @@ final class KernelScanTest {
 
                         /** Reads bytes while tracking whether the source was borrowed. */
                         @Override
-                        public ByteChunk readFully(long offset, int length) {
-                            return ByteChunk.copyOf(
+                        public ByteBuffer readFully(long offset, int length) {
+                            return ModelSupport.copyBytes(
                                     java.nio.ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -335,7 +340,7 @@ final class KernelScanTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.systemMap(source)));
+                        KernelResources.prepare(TestSources.systemMap(source)));
         PreparedResources owner = ready.resources();
         SymbolText text = assertInstanceOf(SymbolText.class, owner.resources().get(0));
         ExtractionOutcome.Failed<AnalysisSummary> failed =

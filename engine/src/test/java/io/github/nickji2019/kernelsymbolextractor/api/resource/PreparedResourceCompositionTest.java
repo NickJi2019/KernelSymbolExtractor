@@ -4,6 +4,12 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import io.github.nickji2019.kernelsymbolextractor.PreparedCloseProbe;
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
@@ -39,7 +45,7 @@ final class PreparedResourceCompositionTest {
                         (offset, length) -> {
                             reads.incrementAndGet();
                             beforeRead.run();
-                            return ByteChunk.copyOf(
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(data, Math.toIntExact(offset), length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -63,7 +69,7 @@ final class PreparedResourceCompositionTest {
                     throw new IOException("test origin is not opened");
                 };
         return new ResourceOrigin(
-                source,
+                TestSources.borrow(source),
                 SourceKind.ARM64_IMAGE,
                 DetectedFormat.ARM64_IMAGE,
                 UInt64.fromBits(0),
@@ -73,7 +79,7 @@ final class PreparedResourceCompositionTest {
     }
 
     /** Copies the bytes exposed by a chunk for assertions. */
-    private static byte[] bytes(ByteChunk chunk) {
+    private static byte[] bytes(ByteBuffer chunk) {
         ByteBuffer buffer = chunk.asReadOnlyBuffer();
         byte[] result = new byte[buffer.remaining()];
         buffer.get(result);
@@ -344,7 +350,7 @@ final class PreparedResourceCompositionTest {
                                     new BtfTable.Fragment(first.image(), 0, 0, 1),
                                     new BtfTable.Fragment(second.image(), 0, 1, 1)));
             try {
-                assertEquals(2, split.readFully(0, 2).size());
+                assertEquals(2, split.readFully(0, 2).remaining());
             } finally {
                 closer.awaitCompletion();
             }
@@ -407,7 +413,7 @@ final class PreparedResourceCompositionTest {
                             (offset, length) ->
                                     returnNull
                                             ? null
-                                            : ByteChunk.copyOf(
+                                            : ModelSupport.copyBytes(
                                                     ByteBuffer.wrap(new byte[] {1})
                                                             .asReadOnlyBuffer()),
                             List.of());

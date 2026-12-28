@@ -4,13 +4,16 @@
 
 package io.github.nickji2019.kernelsymbolextractor;
 
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
+
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
 import org.junit.jupiter.api.Test;
 
@@ -39,13 +42,13 @@ final class KernelExtractorsDirectTest {
 
                 /** Reads the requested bounded range from this test artifact source. */
                 @Override
-                public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                public ByteBuffer readFully(long offset, int length) throws java.io.IOException {
                     if (offset < 0
                             || length < 1
                             || offset > bytes.length
                             || length > bytes.length - offset)
                         throw new java.io.IOException("range");
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                             ByteBuffer.wrap(bytes, (int) offset, length)
                                     .slice()
                                     .asReadOnlyBuffer());
@@ -90,14 +93,14 @@ final class KernelExtractorsDirectTest {
 
                         /** Reads the requested bounded range from this test artifact source. */
                         @Override
-                        public ByteChunk readFully(long offset, int length)
+                        public ByteBuffer readFully(long offset, int length)
                                 throws java.io.IOException {
                             if (offset < 0
                                     || length < 1
                                     || offset > btf.length
                                     || length > btf.length - offset)
                                 throw new java.io.IOException("range");
-                            return ByteChunk.copyOf(
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(btf, (int) offset, length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -116,7 +119,7 @@ final class KernelExtractorsDirectTest {
         FactQuery.TypeSize query = FactQuery.typeSize("int");
 
         CombinedFactReport report =
-                KernelExtractors.extract(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE), query);
+                KernelExtractors.extract(TestSources.rawBtf(source, BtfTarget.AARCH64_LE), query);
 
         assertEquals(1, opens.get());
         assertEquals(1, closes.get());
@@ -145,14 +148,14 @@ final class KernelExtractorsDirectTest {
 
                         /** Reads the requested bounded range from this test artifact source. */
                         @Override
-                        public ByteChunk readFully(long offset, int length)
+                        public ByteBuffer readFully(long offset, int length)
                                 throws java.io.IOException {
                             if (offset < 0
                                     || length < 1
                                     || offset > btf.length
                                     || length > btf.length - offset)
                                 throw new java.io.IOException("range");
-                            return ByteChunk.copyOf(
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(btf, (int) offset, length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -168,7 +171,7 @@ final class KernelExtractorsDirectTest {
                         }
                     };
                 };
-        KernelSource root = KernelSource.rawBtf(source, BtfTarget.AARCH64_LE);
+        KernelSource root = TestSources.rawBtf(source, BtfTarget.AARCH64_LE);
         var query = FactQuery.typeSize("int");
         var report = KernelExtractors.extract(java.util.List.of(root, root), query);
         assertTrue(report.result(query).usable());
@@ -187,14 +190,14 @@ final class KernelExtractorsDirectTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length)
+                            public ByteBuffer readFully(long offset, int length)
                                     throws java.io.IOException {
                                 if (offset < 0
                                         || length < 1
                                         || offset > btf.length
                                         || length > btf.length - offset)
                                     throw new java.io.IOException("range");
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(btf, (int) offset, length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -219,8 +222,8 @@ final class KernelExtractorsDirectTest {
                         () ->
                                 KernelExtractors.extract(
                                         java.util.List.of(
-                                                KernelSource.rawBtf(first, BtfTarget.AARCH64_LE),
-                                                KernelSource.rawBtf(
+                                                TestSources.rawBtf(first, BtfTarget.AARCH64_LE),
+                                                TestSources.rawBtf(
                                                         secondFails, BtfTarget.AARCH64_LE)),
                                         query));
         assertEquals(KernelExtractionPhase.PREPARATION, failure.phase());
@@ -238,7 +241,7 @@ final class KernelExtractorsDirectTest {
                 };
         assertThrows(
                 ModelConstructionException.class,
-                () -> KernelExtractors.extract(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)));
+                () -> KernelExtractors.extract(TestSources.rawBtf(source, BtfTarget.AARCH64_LE)));
         assertThrows(
                 ModelConstructionException.class,
                 () ->
@@ -253,7 +256,7 @@ final class KernelExtractorsDirectTest {
     void everyInvalidRequestIsCheckedBeforeAnyRootOpens() {
         AtomicInteger opens = new AtomicInteger();
         KernelSource root =
-                KernelSource.rawBtf(
+                TestSources.rawBtf(
                         () -> {
                             opens.incrementAndGet();
                             throw new java.io.IOException("must not open");
@@ -286,7 +289,7 @@ final class KernelExtractorsDirectTest {
     void preInterruptedCallPreservesFlagAndNeverOpens() {
         AtomicInteger opens = new AtomicInteger();
         KernelSource root =
-                KernelSource.rawBtf(
+                TestSources.rawBtf(
                         () -> {
                             opens.incrementAndGet();
                             throw new java.io.IOException("must not open");
@@ -313,8 +316,8 @@ final class KernelExtractorsDirectTest {
         AtomicInteger opens = new AtomicInteger();
         AtomicInteger closes = new AtomicInteger();
         ArtifactSource source = countedSource(tinyBtf(), opens, closes, null);
-        var first = KernelSource.rawBtf(source, BtfTarget.AARCH64_LE);
-        var second = KernelSource.rawBtf(source, BtfTarget.AARCH64_LE);
+        var first = TestSources.rawBtf(source, BtfTarget.AARCH64_LE);
+        var second = TestSources.rawBtf(source, BtfTarget.AARCH64_LE);
         var query = FactQuery.typeSize("int");
         var report = KernelExtractors.extract(java.util.List.of(first, second), query, query);
         assertEquals(java.util.List.of(query), report.request().queries());
@@ -334,12 +337,12 @@ final class KernelExtractorsDirectTest {
         AtomicInteger opens = new AtomicInteger();
         AtomicInteger closes = new AtomicInteger();
         var first =
-                KernelSource.rawBtf(
+                TestSources.rawBtf(
                         countedSource(
                                 tinyBtf(), opens, closes, new java.io.IOException("first close")),
                         BtfTarget.AARCH64_LE);
         var second =
-                KernelSource.rawBtf(
+                TestSources.rawBtf(
                         countedSource(
                                 tinyBtf(), opens, closes, new java.io.IOException("second close")),
                         BtfTarget.AARCH64_LE);
@@ -364,7 +367,7 @@ final class KernelExtractorsDirectTest {
     void cleanupFailureTakesPriorityOverSecondRootFailure() {
         AtomicInteger closes = new AtomicInteger();
         var first =
-                KernelSource.rawBtf(
+                TestSources.rawBtf(
                         countedSource(
                                 tinyBtf(),
                                 new AtomicInteger(),
@@ -372,7 +375,7 @@ final class KernelExtractorsDirectTest {
                                 new java.io.IOException("close failed")),
                         BtfTarget.AARCH64_LE);
         var second =
-                KernelSource.rawBtf(
+                TestSources.rawBtf(
                         () -> {
                             throw new java.io.IOException("open failed");
                         },
@@ -401,12 +404,12 @@ final class KernelExtractorsDirectTest {
     void vmErrorFromLaterRootIsNotConvertedAndEarlierOwnerCloses() {
         AtomicInteger closes = new AtomicInteger();
         var first =
-                KernelSource.rawBtf(
+                TestSources.rawBtf(
                         countedSource(tinyBtf(), new AtomicInteger(), closes, null),
                         BtfTarget.AARCH64_LE);
         InternalError fatal = new InternalError("injected VM error");
         var second =
-                KernelSource.rawBtf(
+                TestSources.rawBtf(
                         () -> {
                             throw fatal;
                         },
@@ -429,7 +432,7 @@ final class KernelExtractorsDirectTest {
         var query = FactQuery.typeSize("int", ProviderKind.BTF);
         var report =
                 KernelExtractors.extract(
-                        KernelSource.rawBtf(
+                        TestSources.rawBtf(
                                 countedSource(new byte[0], new AtomicInteger(), closes, null),
                                 BtfTarget.AARCH64_LE),
                         query);
@@ -449,7 +452,7 @@ final class KernelExtractorsDirectTest {
         var symbols = FactQuery.typeSize("int", ProviderKind.SYMBOL);
         var report =
                 KernelExtractors.extract(
-                        KernelSource.rawBtf(
+                        TestSources.rawBtf(
                                 countedSource(
                                         tinyBtf(), new AtomicInteger(), new AtomicInteger(), null),
                                 BtfTarget.AARCH64_LE),
@@ -482,8 +485,8 @@ final class KernelExtractorsDirectTest {
                             }
 
                             /** Reads the requested byte range from this fixture source. */
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(bytes, (int) offset, length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -501,14 +504,14 @@ final class KernelExtractorsDirectTest {
                         () ->
                                 KernelExtractors.extract(
                                         java.util.List.of(
-                                                KernelSource.rawBtf(
+                                                TestSources.rawBtf(
                                                         countedSource(
                                                                 bytes,
                                                                 new AtomicInteger(),
                                                                 firstCloses,
                                                                 null),
                                                         BtfTarget.AARCH64_LE),
-                                                KernelSource.rawBtf(
+                                                TestSources.rawBtf(
                                                         fatalSource, BtfTarget.AARCH64_LE)),
                                         FactQuery.typeSize("int")));
         assertSame(fatal, actual);
@@ -528,7 +531,7 @@ final class KernelExtractorsDirectTest {
                             }
 
                             /** Reads the requested byte range from this fixture source. */
-                            public ByteChunk readFully(long offset, int length)
+                            public ByteBuffer readFully(long offset, int length)
                                     throws java.io.IOException {
                                 throw new java.io.IOException("read");
                             }
@@ -543,7 +546,7 @@ final class KernelExtractorsDirectTest {
                         KernelExtractionException.class,
                         () ->
                                 KernelExtractors.extract(
-                                        KernelSource.rawBtf(broken, BtfTarget.AARCH64_LE),
+                                        TestSources.rawBtf(broken, BtfTarget.AARCH64_LE),
                                         FactQuery.typeSize("int")));
         assertEquals(KernelExtractionPhase.CLEANUP, actual.phase());
         assertEquals(FailureStage.CLEANUP.name(), actual.stage());
@@ -565,7 +568,7 @@ final class KernelExtractorsDirectTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length)
+                            public ByteBuffer readFully(long offset, int length)
                                     throws java.io.IOException {
                                 throw new java.io.IOException("read failure");
                             }
@@ -586,7 +589,7 @@ final class KernelExtractorsDirectTest {
                         InternalError.class,
                         () ->
                                 KernelExtractors.extract(
-                                        KernelSource.rawBtf(source, BtfTarget.AARCH64_LE),
+                                        TestSources.rawBtf(source, BtfTarget.AARCH64_LE),
                                         FactQuery.typeSize("int"))));
         assertEquals(1, closes.get());
     }
@@ -609,8 +612,8 @@ final class KernelExtractorsDirectTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(bytes, (int) offset, length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -633,8 +636,8 @@ final class KernelExtractorsDirectTest {
                         () ->
                                 KernelExtractors.extract(
                                         java.util.List.of(
-                                                KernelSource.rawBtf(source, BtfTarget.AARCH64_LE),
-                                                KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)),
+                                                TestSources.rawBtf(source, BtfTarget.AARCH64_LE),
+                                                TestSources.rawBtf(source, BtfTarget.AARCH64_LE)),
                                         FactQuery.typeSize("int"))));
         assertEquals(2, closes.get());
     }

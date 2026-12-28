@@ -13,18 +13,27 @@ import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.*;
 
-import java.io.IOException;
+import java.nio.file.Path;
 import java.util.*;
 
 /** CLI-owned syntax and bindings; it is not another engine request model. */
-record RequestDocument(Map<String, Object> syntax, List<Source> sources) {
+final class RequestDocument {
+    private final Map<String, Object> syntax;
+    private final List<Source> sources;
+    private final Bound validated;
+
+    Map<String, Object> syntax() { return syntax; }
+    List<Source> sources() { return sources; }
     /**
      * Validates the declared sources, code rules, and query identifiers when constructing the
      * document.
      */
-    RequestDocument {
-        syntax = Collections.unmodifiableMap(new LinkedHashMap<>(syntax));
-        sources = List.copyOf(sources);
+    RequestDocument(Map<String, Object> syntax, List<Source> sources) {
+        this.syntax = Collections.unmodifiableMap(new LinkedHashMap<>(syntax));
+        this.sources = List.copyOf(sources);
+        Map<String, Path> placeholders = new LinkedHashMap<>();
+        for (Source source : sources) placeholders.put(source.id(), Path.of(""));
+        validated = RequestCodec.bind(this, placeholders, null);
     }
 
     /** Declares a named source and the routing metadata needed to build its kernel input. */
@@ -35,7 +44,7 @@ record RequestDocument(Map<String, Object> syntax, List<Source> sources) {
             AddressSpace space,
             UInt64 textImageOffset) {
         /** Routes a bound artifact through this declaration as a kernel source. */
-        KernelSource route(ArtifactSource source) {
+        KernelSource route(Path source) {
             return switch (kind) {
                 case ANDROID_BOOT -> KernelSource.androidBoot(source);
                 case ARM64_IMAGE -> KernelSource.arm64Image(source);
@@ -54,7 +63,7 @@ record RequestDocument(Map<String, Object> syntax, List<Source> sources) {
         }
 
         /** Creates the device-tree kernel input represented by this source declaration. */
-        KernelInput treeInput(ArtifactSource source) {
+        KernelInput treeInput(KernelSource source) {
             return switch (kind) {
                 case RAW_FDT -> KernelInput.rawFdt(source);
                 case VENDOR_BOOT -> KernelInput.vendorBoot(source);
@@ -71,20 +80,18 @@ record RequestDocument(Map<String, Object> syntax, List<Source> sources) {
             CodeRuleSet rules,
             List<String> queryIds,
             Map<String, KernelSource> sources,
-            Map<String, ArtifactSource> artifacts,
             Map<String, DeviceTreeView> views) {
         /** Validates the bound request components and freezes their collections. */
         Bound {
             queryIds = List.copyOf(queryIds);
             sources = Collections.unmodifiableMap(new LinkedHashMap<>(sources));
-            artifacts = Collections.unmodifiableMap(new LinkedHashMap<>(artifacts));
             views = Collections.unmodifiableMap(new LinkedHashMap<>(views));
         }
 
         /** Returns artifact identity to declared source identifier mappings. */
-        Map<ArtifactSource, String> sourceIds() {
-            var ids = new IdentityHashMap<ArtifactSource, String>();
-            artifacts.forEach(
+        Map<KernelSource, String> sourceIds() {
+            var ids = new IdentityHashMap<KernelSource, String>();
+            sources.forEach(
                     (id, source) -> {
                         if (ids.put(source, id) != null)
                             throw JsonDocument.bad("request.aliased_source_binding", "$.sources");
@@ -93,15 +100,13 @@ record RequestDocument(Map<String, Object> syntax, List<Source> sources) {
         }
     }
 
-    /** Validates that request references and bindings are mutually consistent. */
+    /** Returns the immutable template validated when this document was constructed. */
     Bound validate() {
-        Map<String, ArtifactSource> placeholders = new LinkedHashMap<>();
-        for (Source source : sources) placeholders.put(source.id(), new UnboundSource());
-        return bind(placeholders);
+        return validated;
     }
 
     /** Resolves this document's source declarations against the supplied artifacts. */
-    Bound bind(Map<String, ArtifactSource> artifacts) {
+    Bound bind(Map<String, Path> artifacts) {
         if (!artifacts
                 .keySet()
                 .equals(
@@ -112,15 +117,7 @@ record RequestDocument(Map<String, Object> syntax, List<Source> sources) {
                                                 collectingAndThen(
                                                         toList(), Collections::unmodifiableList)))))
             throw JsonDocument.bad("request.source_bindings", "$.sources");
-        return RequestCodec.bind(this, artifacts);
+        return RequestCodec.bind(this, artifacts, validated);
     }
 
-    /** Represents a declared artifact source before the corresponding file is bound. */
-    private static final class UnboundSource implements ArtifactSource {
-        /** Rejects reads until the declared source has been bound to an artifact. */
-        @Override
-        public ReadLease openRead() throws IOException {
-            throw new IOException("source.unbound");
-        }
-    }
 }

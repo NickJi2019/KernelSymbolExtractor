@@ -12,7 +12,7 @@ when the input contains multiple trees or overlays.
 
 Use `KernelSource.rawFdt` for one tree, `vendorBoot` for an ordered DTB list,
 `dtbo` for overlay entries or `elfWithDeviceTrees` for FDTs in file-backed
-ELF load segments. Supply an `ArtifactSource dtboSource` below. The snippets
+ELF load segments. Supply a `ByteBuffer dtboSource` below. The snippets
 show the [ready path](prepared-resources.md#who-closes-what).
 
 ```java

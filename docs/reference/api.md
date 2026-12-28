@@ -11,7 +11,7 @@ index to find the class responsible for each step.
 |---|---|---|
 | Extract facts with preparation managed by the library | `KernelExtractors` | [First lookup](../tutorials/first-symbol.md) |
 | Start, track and cancel extraction (since 1.1.0) | `KernelExtractors.extractAsync`, `KernelExtractor.extractAsync`, `ExtractionTask`, `ExtractionProgress` | [Show progress](../guides/async-extraction.md) |
-| Declare input kind and supply immutable bytes | `KernelSource`, `ArtifactSource` | [Inputs](inputs.md) |
+| Declare input kind and supply stable bytes | `KernelSource`, JDK `Path` / `ByteBuffer` | [Inputs](inputs.md) |
 | Configure an extractor with a rule set | `KernelExtractors.withCodeRules`, `KernelExtractor` | [Use Code](../guides/code-provider.md) |
 | Declare rules and match targets | `CodeRules`, `CodeTarget`, `FactQuery.matchesCodeTarget` | [Java factories and Kotlin DSL](../guides/code-rules.md) |
 | Rule values, conditions, captures and memory premises | `CodeExpression`, `CodeCondition`, `CodeCapture`, `CodeMemorySpan`, `CodeMemoryAccess`, `CodePrivateRegion` | [Rule contract (1.1.0)](code-rules.md) |

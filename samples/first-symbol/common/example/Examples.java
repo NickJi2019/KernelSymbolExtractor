@@ -27,7 +27,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderCall;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import java.nio.ByteBuffer;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTable;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
@@ -42,7 +42,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolNeighborDirec
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -54,7 +53,7 @@ public final class Examples {
     /**
      * Prints the named symbol, its text-relative offset and the neighbor after the given address.
      */
-    public static void symbols(ArtifactSource input, String name, UInt64 after) {
+    public static void symbols(ByteBuffer input, String name, UInt64 after) {
         var source = KernelSource.systemMap(input);
         var address = FactQuery.symbol(name, AddressSpace.STATIC_VIRTUAL);
         var relative = FactQuery.symbol(name, AddressSpace.TEXT_RELATIVE);
@@ -78,7 +77,7 @@ public final class Examples {
 
     /** Queries BTF type-member and enum facts for the requested names. */
     public static void types(
-            ArtifactSource input,
+            ByteBuffer input,
             BtfTarget target,
             String type,
             String member,
@@ -147,8 +146,12 @@ public final class Examples {
     }
 
     /** Queries facts using a boot image and its kernel symbol information. */
-    public static void boot(ArtifactSource input, String name, String type) {
-        var source = KernelSource.androidBoot(input);
+    public static void boot(ByteBuffer input, String name, String type) {
+        boot(KernelSource.androidBoot(input), name, type);
+    }
+
+    /** Uses a file or memory source directly, without an I/O callback wrapper. */
+    public static void boot(KernelSource source, String name, String type) {
         var symbol = FactQuery.symbol(name, AddressSpace.STATIC_VIRTUAL);
         var size = FactQuery.typeSize(type);
         var report = KernelExtractors.extract(source, symbol, size);
@@ -171,8 +174,8 @@ public final class Examples {
 
     /** Combines boot and map inputs with a text-image offset to query initialized data. */
     public static void initialized(
-            ArtifactSource boot,
-            ArtifactSource map,
+            ByteBuffer boot,
+            ByteBuffer map,
             String name,
             String type,
             UInt64 textImageOffset)
@@ -212,11 +215,12 @@ public final class Examples {
     }
 
     /** Reads the selected node, a root property, compatible strings and memory ranges. */
-    public static void tree(ArtifactSource source, String path, String property)
+    public static void tree(ByteBuffer source, String path, String property)
             throws IOException {
-        var child = DeviceTreeChild.index(KernelInput.rawFdt(source), 0);
+        var selected = KernelSource.rawFdt(source);
+        var child = DeviceTreeChild.index(KernelInput.rawFdt(selected), 0);
         var view = DeviceTreeView.base(child);
-        try (var owner = prepare(KernelSource.rawFdt(source))) {
+        try (var owner = prepare(selected)) {
             var blob = only(owner, FdtBlob.class);
             var node = FactQuery.deviceTreeNode(view, path);
             var rootProperty = FactQuery.deviceTreeProperty(view, "/", property);
@@ -277,7 +281,7 @@ public final class Examples {
     }
 
     /** Streams symbol records whose names contain the requested fragment. */
-    public static void scanSymbols(ArtifactSource input, String fragment) throws IOException {
+    public static void scanSymbols(ByteBuffer input, String fragment) throws IOException {
         try (var owner = prepare(KernelSource.systemMap(input))) {
             var text = only(owner, SymbolText.class);
             var selection = new SymbolSelection.AllFragments(List.of(fragment), SymbolFilter.any());
@@ -295,7 +299,7 @@ public final class Examples {
     }
 
     /** Streams matching type records from a BTF artifact. */
-    public static void scanTypes(ArtifactSource input, BtfTarget target, String type)
+    public static void scanTypes(ByteBuffer input, BtfTarget target, String type)
             throws IOException {
         try (var owner = prepare(KernelSource.rawBtf(input, target))) {
             var table = only(owner, BtfTable.class);
@@ -316,7 +320,7 @@ public final class Examples {
     }
 
     /** Streams device-tree records from an FDT input. */
-    public static void scanTree(ArtifactSource input) throws IOException {
+    public static void scanTree(ByteBuffer input) throws IOException {
         try (var owner = prepare(KernelSource.rawFdt(input))) {
             var blob = only(owner, FdtBlob.class);
             var count = new ScanCount();
@@ -331,10 +335,11 @@ public final class Examples {
     }
 
     /** Queries a physical-layout fact from the supplied artifact and labels the output. */
-    public static void physical(ArtifactSource source, String label) throws IOException {
-        var child = DeviceTreeChild.index(KernelInput.rawFdt(source), 0);
+    public static void physical(ByteBuffer source, String label) throws IOException {
+        var selected = KernelSource.rawFdt(source);
+        var child = DeviceTreeChild.index(KernelInput.rawFdt(selected), 0);
         var view = DeviceTreeView.base(child);
-        try (var owner = prepare(KernelSource.rawFdt(source))) {
+        try (var owner = prepare(selected)) {
             var blob = only(owner, FdtBlob.class);
             var region = FactQuery.physicalRegion(view, label);
             var load = FactQuery.kernelPhysicalLoad(view);

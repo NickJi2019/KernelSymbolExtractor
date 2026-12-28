@@ -4,9 +4,29 @@
 
 [Documentation home](../README.md) · [API entry points](../reference/api.md)
 
-Pass an [ArtifactSource](../tutorials/first-symbol.md#why-the-adapter) to a
-`KernelSource` factory. Select the factory from the source's contents.
-The same filename can refer to different formats.
+Pass a JDK `Path` or `ByteBuffer` to a `KernelSource` factory. For an array,
+use `ByteBuffer.wrap(bytes)`. Select the factory from the contents; a filename
+alone does not establish the format.
+
+`ByteBuffer` input borrows its remaining window without copying or changing the
+caller cursor. Keep all writable aliases stable until the blocking call returns,
+the asynchronous task reaches its terminal state after cleanup, or
+`PreparedResources.close()` completes when preparing explicitly. A read-only view
+still shares its original storage. The caller owns any buffer or mapping.
+Closing an owner releases its acquired resources; it does not clear every reference
+to the input. A retained `KernelSource` or report provenance can still retain the
+borrowed buffer's backing storage.
+
+`Path` input opens lazily. The library owns and closes its read channel, captures
+the size, and performs positional reads. It does not snapshot the file; keep the
+contents stable during use. The CLI makes its own private file snapshot and deletes
+it after the prepared owner closes.
+
+Public `KernelResource.readFully` results are independent read-only `ByteBuffer`
+snapshots of 1 through `KernelResource.MAX_READ_BYTES` bytes. BTF material and tree
+chunk accessors return fresh cursors over independent result storage; these bytes
+remain usable after closing the prepared owner. Public constructors copy their
+input window. No caller-facing Okio dependency or custom byte-block type is required.
 
 ## Symbol text
 

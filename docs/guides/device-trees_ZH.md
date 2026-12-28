@@ -11,7 +11,7 @@
 
 单棵树使用 `KernelSource.rawFdt`，有序 DTB 列表使用
 `vendorBoot`，叠加层条目使用 `dtbo`，文件支持的 ELF 加载段中的 FDT 使用
-`elfWithDeviceTrees`。在下方提供一个 `ArtifactSource dtboSource`。代码片段展示了[资源准备成功后的处理方式](prepared-resources_ZH.md#资源由谁关闭)。
+`elfWithDeviceTrees`。在下方提供一个 `ByteBuffer dtboSource`。代码片段展示了[资源准备成功后的处理方式](prepared-resources_ZH.md#资源由谁关闭)。
 
 ```java
 PreparationOutcome outcome = KernelResources.prepare(KernelSource.dtbo(dtboSource));

@@ -6,14 +6,14 @@
 package io.github.nickji2019.kernelsymbolextractor;
 
 import io.github.nickji2019.kernelsymbolextractor.api.*;
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfInput;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.AnalysisRequestAdapter;
 import io.github.nickji2019.kernelsymbolextractor.api.probe.FactRequirement;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolInput;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.InternalEngineApi;
@@ -41,7 +41,7 @@ public final class KernelScan {
     @InternalEngineApi
     public static ExtractionOutcome<AnalysisSummary> scanBtfSourceInternal(
             AnalysisRequest request,
-            ArtifactSource source,
+            KernelSource source,
             SourceKind kind,
             BtfTarget target,
             KernelRecordSink sink) {
@@ -61,7 +61,7 @@ public final class KernelScan {
      */
     static ExtractionOutcome<AnalysisSummary> scanBtfSourceForTest(
             AnalysisRequest request,
-            ArtifactSource source,
+            KernelSource source,
             SourceKind kind,
             BtfTarget target,
             KernelRecordSink sink,
@@ -76,7 +76,7 @@ public final class KernelScan {
      */
     private static ExtractionOutcome<AnalysisSummary> scanBtfSource(
             AnalysisRequest request,
-            ArtifactSource source,
+            KernelSource source,
             SourceKind kind,
             BtfTarget target,
             KernelRecordSink sink,

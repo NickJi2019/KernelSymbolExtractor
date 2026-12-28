@@ -4,7 +4,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.input.fdt
 
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree.FdtValues
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
@@ -56,8 +57,8 @@ class FdtParserTest {
                 override val size = bytes.size.toLong()
 
                 /** Reads a range from the byte-array reader used by parser tests. */
-                override fun readFully(offset: Long, length: Int): ByteChunk =
-                    ByteChunk.copyOf(
+                override fun readFully(offset: Long, length: Int): ByteBuffer =
+                    ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
             }
         return parse(reader, selected)
@@ -144,14 +145,14 @@ class FdtParserTest {
             path: String,
             name: String,
             propertyOffset: Long,
-            bytes: ByteChunk
+            bytes: ByteBuffer
         ) {
             propertyChunks +=
                 Triple(
                     path,
                     name,
                     propertyOffset to
-                        ByteArray(bytes.size()).also { bytes.asReadOnlyBuffer().get(it) })
+                        ByteArray(bytes.remaining()).also { bytes.asReadOnlyBuffer().get(it) })
         }
 
         /** Records the start and declared shape of a reg tuple. */
@@ -171,10 +172,10 @@ class FdtParserTest {
             path: String,
             tupleIndex: Long,
             tupleOffset: Long,
-            bytes: ByteChunk
+            bytes: ByteBuffer
         ) {
             tupleChunks +=
-                tupleOffset to ByteArray(bytes.size()).also { bytes.asReadOnlyBuffer().get(it) }
+                tupleOffset to ByteArray(bytes.remaining()).also { bytes.asReadOnlyBuffer().get(it) }
         }
 
         /** Records that a reg tuple is unavailable with its reason and source extent. */
@@ -195,8 +196,8 @@ class FdtParserTest {
                 override val size = bytes.size.toLong()
 
                 /** Reads a requested range from the scan reader. */
-                override fun readFully(offset: Long, length: Int): ByteChunk =
-                    ByteChunk.copyOf(
+                override fun readFully(offset: Long, length: Int): ByteBuffer =
+                    ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
             }
         FdtParser(reader, OperationCheckpoint()).scan(visitor)
@@ -288,13 +289,13 @@ class FdtParserTest {
             override val size = total
 
             /** Reads a range from the oversized-property test reader. */
-            override fun readFully(offset: Long, length: Int): ByteChunk {
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
                 val data = ByteArray(length)
                 copyOverlap(header, 0, data, offset, length)
                 copyOverlap(structurePrefix, structureOffset, data, offset, length)
                 copyOverlap(structureEnd, structureOffset + 20 + propertySize, data, offset, length)
                 copyOverlap(strings, stringsOffset, data, offset, length)
-                return ByteChunk.copyOf(ByteBuffer.wrap(data).asReadOnlyBuffer())
+                return ModelSupport.copyBytes(ByteBuffer.wrap(data).asReadOnlyBuffer())
             }
 
             /** Copies only the overlap between source and destination ranges. */
@@ -472,10 +473,10 @@ class FdtParserTest {
                 override val size = bytes.size.toLong()
 
                 /** Reads a range from the malformed-token test reader. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (offset < structEnd && offset + length > structEnd)
                         throw AssertionError("read crossed structure block")
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
                 }
             }
@@ -697,9 +698,9 @@ class FdtParserTest {
             override val size: Long = raw.size.toLong()
 
             /** Reads a range from the traced FDT reader. */
-            override fun readFully(offset: Long, length: Int): ByteChunk {
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
                 reads += ReadRange(offset, length)
-                return ByteChunk.copyOf(
+                return ModelSupport.copyBytes(
                     ByteBuffer.wrap(raw, offset.toInt(), length).slice().asReadOnlyBuffer())
             }
         } to reads
@@ -739,9 +740,9 @@ class FdtParserTest {
                 override val size: Long = nodeBytes.size.toLong()
 
                 /** Reads a requested range from the preparation validator reader. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     nodeReads += ReadRange(offset, length)
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(nodeBytes, offset.toInt(), length)
                             .slice()
                             .asReadOnlyBuffer())
@@ -779,7 +780,7 @@ class FdtParserTest {
                 override val size = raw.size
 
                 /** Reads from the preparation test source and applies its configured fault. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     prepReads += ReadRange(offset, length)
                     if (offset <= 56 && 56 < offset + length)
                         throw java.io.IOException("reserve read")
@@ -795,7 +796,7 @@ class FdtParserTest {
                 override val size = raw.size
 
                 /** Reads from the legacy test source and applies its configured fault. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     legacyReads += ReadRange(offset, length)
                     if (offset <= 56 && 56 < offset + length)
                         throw java.io.IOException("legacy reserve read")
@@ -820,7 +821,7 @@ class FdtParserTest {
                 override val size = sparse.size
 
                 /** Reads the bounded ranges used by sparse-property preparation checks. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     reads += ReadRange(offset, length)
                     return sparse.readFully(offset, length)
                 }

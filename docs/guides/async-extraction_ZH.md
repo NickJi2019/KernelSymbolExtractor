@@ -110,13 +110,14 @@ var report = task.await();
 | 在原调用线程上依次处理 | `KernelExtractors.extract(sources, new ExtractionOptions(1), query)` |
 | 在后台依次处理 | `KernelExtractors.extractAsync(sources, new ExtractionOptions(1), query)` |
 
-同一个 `KernelSource` 对象只准备一次。同一任务中，多个来源共用一个 `ArtifactSource` 时，库会串行访问它。
-若不同对象共用非线程安全的状态，请隔离这些状态或将并行度设为 1。跨任务共享输入时，请自行协调访问。
+同一个 `KernelSource` 对象只准备一次，每个 reader 使用独立游标；不按路径或字节内容相等合并来源声明。
+共享的输入内容必须稳定，跨任务共享输入时请自行协调访问。
 
 ## 何时释放输入资源
 
-任务自动清理自己取得的资源。请保留自己持有的文件描述符，直到**整个任务结束**。
-单个来源进入 `FINISHED` 后，其他步骤仍可能使用它。后台调用 `openRead()` 时才固定读取的字节。若需要提交时的内容，请先创建快照。
+任务自动关闭自己的 channel 并删除 scratch。输入字节、文件内容和调用者自己的 mapping 必须保持有效且不变，直到**整个任务清理完成并进入终态**。
+单个来源进入 `FINISHED` 后，其他步骤仍可能使用它。提交只复制引用，打开文件也不会冻结内容；需要私有内容时请先创建快照。
+`cancel()` 只请求取消，不能在它返回后立即修改或释放输入。
 
 如果必须提前退出并确认清理结束，可在后台调用 `task.close()`。它会请求取消仍在运行的任务，并等待清理。
 在 `try (task)` 中注册界面回调后就返回，会立即触发关闭。请勿在界面线程或来源回调中调用 `await()` 或 `close()`。

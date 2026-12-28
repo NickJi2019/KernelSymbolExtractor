@@ -8,14 +8,14 @@ import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactReport;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 
-/** Caller-declared Image source and _text byte position in the decoded Image. */
+/** Source identity, dependency facts and _text position for static-data extraction. */
 public sealed interface StaticDataInput permits StaticDataInput.AndroidBootWithFacts {
     /**
      * Returns the artifact source used for static-data extraction.
      *
      * @return source artifact
      */
-    ArtifactSource source();
+    KernelSource source();
 
     /**
      * Returns the text-image offset declared for the Android boot input.
@@ -32,7 +32,7 @@ public sealed interface StaticDataInput permits StaticDataInput.AndroidBootWithF
      * @param dependencies fact report containing prerequisite facts
      */
     record AndroidBootWithFacts(
-            ArtifactSource source, UInt64 textImageOffset, FactReport dependencies)
+            KernelSource source, UInt64 textImageOffset, FactReport dependencies)
             implements StaticDataInput {
         /** Validates and stores the source, offset and dependency report. */
         public AndroidBootWithFacts {

@@ -77,7 +77,7 @@ final class CliExecution {
                 if (declaration.textImageOffset() != null)
                     for (KernelResource resource : resources)
                         if (resource instanceof Arm64Image image
-                                && image.origin().root() == bound.artifacts().get(declaration.id()))
+                                && image.origin().root() == bound.sources().get(declaration.id()))
                             offsets.put(image, declaration.textImageOffset());
             Map<DeviceTreeChild, FdtBlob> trees = new LinkedHashMap<>();
             for (DeviceTreeView view : bound.views().values()) {

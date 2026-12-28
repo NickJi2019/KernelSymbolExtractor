@@ -4,6 +4,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal
 
+import io.github.nickji2019.kernelsymbolextractor.TestSources
+
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView
@@ -11,7 +13,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactScope
 import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput
 import io.github.nickji2019.kernelsymbolextractor.internal.session.QueryPlanner
 import org.junit.jupiter.api.Assertions.*
@@ -64,7 +66,7 @@ class AnalysisScopeTest {
     @Test
     fun physicalLayoutQueriesPreplanOneHiddenPayloadQueryPerDistinctView() {
         val source = ArtifactSource { error("planning must not open a source") }
-        val input = KernelInput.rawFdt(source)
+        val input = TestSources.inputRawFdt(source)
         val view = DeviceTreeView.base(DeviceTreeChild.index(input, 0))
         val region = FactQuery.physicalRegion(view, "Kernel")
         val load = FactQuery.kernelPhysicalLoad(view)
@@ -83,7 +85,7 @@ class AnalysisScopeTest {
     @Test
     fun physicalLayoutReusesExplicitCallerPayloadQueryAndKeepsDistinctViewsSeparate() {
         val source = ArtifactSource { error("planning must not open a source") }
-        val input = KernelInput.rawFdt(source)
+        val input = TestSources.inputRawFdt(source)
         val firstView = DeviceTreeView.base(DeviceTreeChild.index(input, 0))
         val secondView = DeviceTreeView.base(DeviceTreeChild.index(input, 1))
         val payload = FactQuery.deviceTreeProperty(firstView, "/sw/uefi/uefiplat", "payload")

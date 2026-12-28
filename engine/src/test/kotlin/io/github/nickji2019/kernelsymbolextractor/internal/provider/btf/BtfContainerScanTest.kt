@@ -4,6 +4,11 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.btf
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
+import io.github.nickji2019.kernelsymbolextractor.TestSources
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.KernelBtfConversions
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
 import io.github.nickji2019.kernelsymbolextractor.KernelResources
@@ -13,7 +18,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.FailureStage
 import io.github.nickji2019.kernelsymbolextractor.api.OffsetBase
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfInput
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ProviderReportContractValidator
@@ -104,15 +109,15 @@ internal class BtfContainerScanTest {
             val result =
                 when (kind) {
                     SourceKind.SYSFS_BTF_VMLINUX ->
-                        KernelBtfConversions.scanFromSysfsVmlinux(
+                        TestSources.scanSysfs(
                             mixed, source, BtfTarget.AARCH64_LE, records::add)
 
                     SourceKind.ARM64_IMAGE ->
-                        KernelBtfConversions.scanFromArm64Image(
+                        TestSources.scanImage(
                             mixed, source, BtfTarget.AARCH64_LE, records::add)
 
                     SourceKind.ANDROID_BOOT ->
-                        KernelBtfConversions.scanFromAndroidBoot(
+                        TestSources.scanBoot(
                             mixed, source, BtfTarget.AARCH64_LE, records::add)
 
                     else -> throw AssertionError(kind)
@@ -166,7 +171,7 @@ internal class BtfContainerScanTest {
         for (tables in listOf(listOf(good, bad), listOf(bad, good))) {
             val records = ArrayList<KernelRecord>()
             val outcome =
-                KernelBtfConversions.scanFromArm64Image(
+                TestSources.scanImage(
                     request, TestFixtures.source(image(tables)), BtfTarget.AARCH64_LE, records::add)
             assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
             val ends = records.filterIsInstance<KernelRecord.SourceEnd>()
@@ -196,7 +201,7 @@ internal class BtfContainerScanTest {
         assertTrue(types > 0)
         val records = ArrayList<KernelRecord>()
         val outcome =
-            KernelBtfConversions.scanFromArm64Image(
+            TestSources.scanImage(
                 request,
                 TestFixtures.source(TestFixtures.image(malformedEnvelope)),
                 BtfTarget.AARCH64_LE,
@@ -241,7 +246,7 @@ internal class BtfContainerScanTest {
             } + types + damagedRecord + strings
         val records = ArrayList<KernelRecord>()
         val outcome =
-            KernelBtfConversions.scanFromArm64Image(
+            TestSources.scanImage(
                 request,
                 TestFixtures.source(TestFixtures.image(partial)),
                 BtfTarget.AARCH64_LE,
@@ -289,7 +294,7 @@ internal class BtfContainerScanTest {
         val directRecords = ArrayList<KernelRecord>()
         assertInstanceOf(
             ExtractionOutcome.Completed::class.java,
-            KernelBtfConversions.scanFromArm64Image(
+            TestSources.scanImage(
                 request, TestFixtures.source(image), BtfTarget.AARCH64_LE, directRecords::add))
         val directRecoveries = directRecords.filterIsInstance<KernelRecord.RecoveryCandidate>()
         assertEquals(2, directRecoveries.size)
@@ -297,7 +302,7 @@ internal class BtfContainerScanTest {
         val converted =
             assertInstanceOf(
                     BtfConversionOutcome.Completed::class.java,
-                    KernelBtfConversions.fromArm64Image(
+                    TestSources.convertImage(
                         TestFixtures.source(image), BtfTarget.AARCH64_LE))
                 .material()
         val rawProvider =
@@ -343,7 +348,7 @@ internal class BtfContainerScanTest {
         val prepared =
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
-                    KernelResources.prepare(KernelSource.arm64Image(TestFixtures.source(image))))
+                    KernelResources.prepare(TestSources.arm64Image(TestFixtures.source(image))))
                 .resources()
         try {
             val resource = prepared.resources().single()
@@ -434,7 +439,7 @@ internal class BtfContainerScanTest {
         val coordinatorOutcome =
             BtfScanCoordinator.scanSource(
                 AnalysisRequest(listOf(query)),
-                TestFixtures.source(image),
+                TestSources.borrow(TestFixtures.source(image)),
                 SourceKind.ARM64_IMAGE,
                 BtfTarget.AARCH64_LE,
                 coordinatorRecords::add)
@@ -447,7 +452,7 @@ internal class BtfContainerScanTest {
 
         val directRecords = ArrayList<KernelRecord>()
         val directOutcome =
-            KernelBtfConversions.scanFromArm64Image(
+            TestSources.scanImage(
                 AnalysisRequest(listOf(query)),
                 TestFixtures.source(image),
                 BtfTarget.AARCH64_LE,
@@ -470,7 +475,7 @@ internal class BtfContainerScanTest {
         val material =
             assertInstanceOf(
                     BtfConversionOutcome.Completed::class.java,
-                    KernelBtfConversions.fromArm64Image(
+                    TestSources.convertImage(
                         TestFixtures.source(image), BtfTarget.AARCH64_LE))
                 .material()
         val eagerOutcome =
@@ -497,7 +502,7 @@ internal class BtfContainerScanTest {
         val prepared =
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
-                    KernelResources.prepare(KernelSource.arm64Image(TestFixtures.source(image))))
+                    KernelResources.prepare(TestSources.arm64Image(TestFixtures.source(image))))
                 .resources()
         try {
             val preparedRecords = ArrayList<KernelRecord>()
@@ -591,7 +596,7 @@ internal class BtfContainerScanTest {
 
             val directRecords = ArrayList<KernelRecord>()
             val directOutcome =
-                KernelBtfConversions.scanFromArm64Image(
+                TestSources.scanImage(
                     AnalysisRequest(listOf(query)),
                     TestFixtures.source(multiImage),
                     BtfTarget.AARCH64_LE,
@@ -618,7 +623,7 @@ internal class BtfContainerScanTest {
                 tables.map { table ->
                     assertInstanceOf(
                             BtfConversionOutcome.Completed::class.java,
-                            KernelBtfConversions.fromArm64Image(
+                            TestSources.convertImage(
                                 TestFixtures.source(TestFixtures.image(table)),
                                 BtfTarget.AARCH64_LE))
                         .material()
@@ -670,7 +675,7 @@ internal class BtfContainerScanTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready::class.java,
                         KernelResources.prepare(
-                            KernelSource.arm64Image(TestFixtures.source(multiImage))))
+                            TestSources.arm64Image(TestFixtures.source(multiImage))))
                     .resources()
             try {
                 val preparedRecords = ArrayList<KernelRecord>()
@@ -797,7 +802,7 @@ internal class BtfContainerScanTest {
                 }
             val records = ArrayList<KernelRecord>()
             val outcome =
-                KernelBtfConversions.scanFromArm64Image(
+                TestSources.scanImage(
                     AnalysisRequest(listOf(query)),
                     TestFixtures.source(image),
                     BtfTarget.AARCH64_LE,
@@ -832,7 +837,7 @@ internal class BtfContainerScanTest {
                 .toByteArray()
         val accepted = ArrayList<KernelRecord>()
         val valid =
-            KernelBtfConversions.scanFromArm64Image(
+            TestSources.scanImage(
                 request,
                 TestFixtures.source(gzip + ByteArray(1_048_577)),
                 BtfTarget.AARCH64_LE,
@@ -843,7 +848,7 @@ internal class BtfContainerScanTest {
         val rejected = ArrayList<KernelRecord>()
         val badMethod = gzip.copyOf().also { it[2] = 7 }
         val outcome =
-            KernelBtfConversions.scanFromArm64Image(
+            TestSources.scanImage(
                 request, TestFixtures.source(badMethod), BtfTarget.AARCH64_LE, rejected::add)
         assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
         assertEquals(
@@ -860,7 +865,7 @@ internal class BtfContainerScanTest {
         val nameRecords = ArrayList<KernelRecord>()
         assertInstanceOf(
             ExtractionOutcome.Completed::class.java,
-            KernelBtfConversions.scanFromArm64Image(
+            TestSources.scanImage(
                 request, TestFixtures.source(longName), BtfTarget.AARCH64_LE, nameRecords::add))
         assertEquals(
             SourceState.READY,
@@ -876,7 +881,7 @@ internal class BtfContainerScanTest {
             val records = ArrayList<KernelRecord>()
             assertInstanceOf(
                 ExtractionOutcome.Completed::class.java,
-                KernelBtfConversions.scanFromArm64Image(
+                TestSources.scanImage(
                     request, TestFixtures.source(bytes), BtfTarget.AARCH64_LE, records::add))
             assertEquals(
                 expected, records.filterIsInstance<KernelRecord.SourceEnd>().single().state())
@@ -910,7 +915,7 @@ internal class BtfContainerScanTest {
         val before = scratchDirs()
         val records = ArrayList<KernelRecord>()
         val outcome =
-            KernelBtfConversions.scanFromArm64Image(
+            TestSources.scanImage(
                 request, TestFixtures.source(compressed), BtfTarget.AARCH64_LE, records::add)
         assertInstanceOf(
             ExtractionOutcome.Completed::class.java,
@@ -943,7 +948,7 @@ internal class BtfContainerScanTest {
         val outcome =
             BtfScanCoordinator.scanSource(
                 request,
-                TestFixtures.source(large),
+                TestSources.borrow(TestFixtures.source(large)),
                 SourceKind.SYSFS_BTF_VMLINUX,
                 BtfTarget.AARCH64_LE,
                 KernelRecordSink(records::add),
@@ -956,7 +961,7 @@ internal class BtfContainerScanTest {
             records.filterIsInstance<KernelRecord.ScalarCandidate>().map {
                 (it.value() as FactValue.OffsetValue).value().toBits()
             })
-        assertTrue(metrics.maxCachedBytes in 1..ByteChunk.MAX_BYTES)
+        assertTrue(metrics.maxCachedBytes in 1..KernelResource.MAX_READ_BYTES)
     }
 
     /** Verifies a large boot source scans its selected kernel payload. */
@@ -970,13 +975,13 @@ internal class BtfContainerScanTest {
                 override fun size() = 200L * 1024 * 1024
 
                 /** Reads the requested boot source range. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     val bytes = ByteArray(length)
                     if (offset < boot.size) {
                         val count = minOf(length.toLong(), boot.size - offset).toInt()
                         boot.copyInto(bytes, 0, offset.toInt(), offset.toInt() + count)
                     }
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                 }
 
                 /** Closes the boot source. */
@@ -987,7 +992,7 @@ internal class BtfContainerScanTest {
         }
         val records = ArrayList<KernelRecord>()
         val outcome =
-            KernelBtfConversions.scanFromAndroidBoot(
+            TestSources.scanBoot(
                 request, source, BtfTarget.AARCH64_LE, records::add)
         assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
         assertEquals(
@@ -1006,7 +1011,7 @@ internal class BtfContainerScanTest {
         val bootRecords = ArrayList<KernelRecord>()
         assertInstanceOf(
             ExtractionOutcome.Completed::class.java,
-            KernelBtfConversions.scanFromAndroidBoot(
+            TestSources.scanBoot(
                 request, TestFixtures.source(badBoot), BtfTarget.AARCH64_LE, bootRecords::add))
         assertEquals(
             SourceState.SOURCE_CORRUPT,
@@ -1031,7 +1036,7 @@ internal class BtfContainerScanTest {
         val elfRecords = ArrayList<KernelRecord>()
         assertInstanceOf(
             ExtractionOutcome.Completed::class.java,
-            KernelBtfConversions.scanFromVmlinux(
+            TestSources.scanElf(
                 request, TestFixtures.source(elf), BtfTarget.AARCH64_LE, elfRecords::add))
         assertEquals(
             SourceState.SOURCE_CORRUPT,
@@ -1047,7 +1052,7 @@ internal class BtfContainerScanTest {
         Thread.currentThread().interrupt()
         try {
             val result =
-                KernelBtfConversions.scanFromAndroidBoot(request, source, BtfTarget.AARCH64_LE) {
+                TestSources.scanBoot(request, source, BtfTarget.AARCH64_LE) {
                     throw AssertionError("No event")
                 }
             assertInstanceOf(ExtractionOutcome.Cancelled::class.java, result)
@@ -1076,7 +1081,7 @@ internal class BtfContainerScanTest {
             val records = ArrayList<KernelRecord>()
             assertInstanceOf(
                 ExtractionOutcome.Completed::class.java,
-                KernelBtfConversions.scanFromArm64Image(
+                TestSources.scanImage(
                     request,
                     TestFixtures.source(header(length)),
                     BtfTarget.AARCH64_LE,
@@ -1098,7 +1103,7 @@ internal class BtfContainerScanTest {
                     FactQuery.initializedObject(
                         "symbol", "foo", VerificationPolicy.RequireIndependentFamilies(1))))
         val result =
-            KernelBtfConversions.scanFromAndroidBoot(unsupported, source, BtfTarget.AARCH64_LE) {
+            TestSources.scanBoot(unsupported, source, BtfTarget.AARCH64_LE) {
                 throw AssertionError("No event")
             }
         assertInstanceOf(ExtractionOutcome.Rejected::class.java, result)
@@ -1125,7 +1130,7 @@ internal class BtfContainerScanTest {
                     FactQuery.structLayout(
                         "task_struct", VerificationPolicy.RequireIndependentFamilies(1))))
         val result =
-            KernelBtfConversions.scanFromAndroidBoot(
+            TestSources.scanBoot(
                 realRequest, source, BtfTarget.AARCH64_LE, records::add)
         assertInstanceOf(
             ExtractionOutcome.Completed::class.java,
@@ -1161,7 +1166,7 @@ internal class BtfContainerScanTest {
                         "task_struct", VerificationPolicy.RequireIndependentFamilies(1))))
         val elfRecords = ArrayList<KernelRecord>()
         val elf =
-            KernelBtfConversions.scanFromVmlinux(
+            TestSources.scanElf(
                 query, fileSource(elfPath), BtfTarget.AARCH64_LE, elfRecords::add)
         assertInstanceOf(
             ExtractionOutcome.Completed::class.java,
@@ -1183,7 +1188,7 @@ internal class BtfContainerScanTest {
         assertEquals(2, elfRecords.filterIsInstance<KernelRecord.FactEnd.Value>().size)
         val sysfsRecords = ArrayList<KernelRecord>()
         val sysfs =
-            KernelBtfConversions.scanFromSysfsVmlinux(
+            TestSources.scanSysfs(
                 query, fileSource(btfPath), BtfTarget.AARCH64_LE, sysfsRecords::add)
         assertInstanceOf(ExtractionOutcome.Completed::class.java, sysfs)
         assertEquals(
@@ -1238,7 +1243,7 @@ internal class BtfContainerScanTest {
 
         val before = scratchDirs()
         val result =
-            KernelBtfConversions.scanFromArm64Image(request, source, BtfTarget.AARCH64_LE) { record
+            TestSources.scanImage(request, source, BtfTarget.AARCH64_LE) { record
                 ->
                 if (record is KernelRecord.ScalarCandidate)
                     throw IllegalStateException("sink failed")
@@ -1314,7 +1319,7 @@ internal class BtfContainerScanTest {
             val outcome =
                 BtfScanCoordinator.scanSource(
                     request,
-                    source,
+                    TestSources.borrow(source),
                     SourceKind.ARM64_IMAGE,
                     BtfTarget.AARCH64_LE,
                     KernelRecordSink(records::add),
@@ -1354,9 +1359,9 @@ internal class BtfContainerScanTest {
                 override fun size() = gzip.size.toLong()
 
                 /** Reads from the cleanup-precedence source. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (reads.incrementAndGet() >= 3) throw IOException("read injected")
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(gzip, offset.toInt(), length).asReadOnlyBuffer())
                 }
 
@@ -1369,7 +1374,7 @@ internal class BtfContainerScanTest {
         val readResult =
             BtfScanCoordinator.scanSource(
                 request,
-                source,
+                TestSources.borrow(source),
                 SourceKind.ARM64_IMAGE,
                 BtfTarget.AARCH64_LE,
                 KernelRecordSink {},
@@ -1394,7 +1399,7 @@ internal class BtfContainerScanTest {
             val interrupted =
                 BtfScanCoordinator.scanSource(
                     request,
-                    TestFixtures.source(gzip, closes = interruptClose),
+                    TestSources.borrow(TestFixtures.source(gzip, closes = interruptClose)),
                     SourceKind.ARM64_IMAGE,
                     BtfTarget.AARCH64_LE,
                     KernelRecordSink {},
@@ -1430,12 +1435,12 @@ internal class BtfContainerScanTest {
                     override fun size() = image.size.toLong()
 
                     /** Reads a range from the image source. */
-                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
                         if (failSecondTable.get()) {
                             if (denied) throw AccessDeniedException("second table denied")
                             throw IOException("second table read failed")
                         }
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                             ByteBuffer.wrap(image, offset.toInt(), length)
                                 .slice()
                                 .asReadOnlyBuffer())
@@ -1447,7 +1452,7 @@ internal class BtfContainerScanTest {
             }
             val records = ArrayList<KernelRecord>()
             val result =
-                KernelBtfConversions.scanFromArm64Image(
+                TestSources.scanImage(
                     request,
                     source,
                     BtfTarget.AARCH64_LE,
@@ -1489,11 +1494,11 @@ internal class BtfContainerScanTest {
             override fun size() = file.length()
 
             /** Reads a requested file source range. */
-            override fun readFully(offset: Long, length: Int): ByteChunk {
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
                 val bytes = ByteArray(length)
                 file.seek(offset)
                 file.readFully(bytes)
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
             }
 
             /** Closes the file source. */

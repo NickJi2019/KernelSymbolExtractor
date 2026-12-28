@@ -12,18 +12,18 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.ProtectionDomain;
 
-/** Test-JVM-only allocation fault at ByteChunk.copyOf's ByteBuffer.allocate call. */
-public final class ByteChunkAllocationAgent {
+/** Test-JVM-only allocation fault at ModelSupport.copyBytes's ByteBuffer.allocate call. */
+public final class ByteBufferAllocationAgent {
     private static final String TARGET =
-            "io/github/nickji2019/kernelsymbolextractor/api/resource/ByteChunk";
+            "io/github/nickji2019/kernelsymbolextractor/api/internal/ModelSupport";
     private static final String ORIGINAL_OWNER = "java/nio/ByteBuffer";
     private static final String REPLACEMENT_OWNER =
-            "io/github/nickji2019/kernelsymbolextractor/ByteChunkAllocationAgent";
+            "io/github/nickji2019/kernelsymbolextractor/ByteBufferAllocationAgent";
     private static final ThreadLocal<FailureState> FAILURE =
             ThreadLocal.withInitial(FailureState::new);
 
     /** Prevents construction of the allocation agent utility class. */
-    private ByteChunkAllocationAgent() {}
+    private ByteBufferAllocationAgent() {}
 
     /** Registers the allocation transformer when the test JVM starts. */
     public static void premain(String arguments, Instrumentation instrumentation) {
@@ -36,7 +36,7 @@ public final class ByteChunkAllocationAgent {
         if (state.armed) {
             state.armed = false;
             state.consumed = true;
-            throw new OutOfMemoryError("controlled ByteChunk.copyOf allocation failure");
+            throw new OutOfMemoryError("controlled ModelSupport.copyBytes allocation failure");
         }
         return ByteBuffer.allocate(capacity);
     }
@@ -118,8 +118,8 @@ public final class ByteChunkAllocationAgent {
             int methodNameIndex = unsignedShort(input, cursor + 2);
             int methodDescriptorIndex = unsignedShort(input, cursor + 4);
             boolean copyOf =
-                    "copyOf".equals(utf8[methodNameIndex])
-                            && "(Ljava/nio/ByteBuffer;)Lio/github/nickji2019/kernelsymbolextractor/api/resource/ByteChunk;"
+                    "copyBytes".equals(utf8[methodNameIndex])
+                            && "(Ljava/nio/ByteBuffer;I)Ljava/nio/ByteBuffer;"
                                     .equals(utf8[methodDescriptorIndex]);
             int attributeCount = unsignedShort(input, cursor + 6);
             cursor += 8;
@@ -145,7 +145,7 @@ public final class ByteChunkAllocationAgent {
                                 matchingCalls++;
                                 if (!copyOf)
                                     throw new IllegalArgumentException(
-                                            "ByteBuffer.allocate call exists outside ByteChunk.copyOf");
+                                            "ByteBuffer.allocate call exists outside ModelSupport.copyBytes");
                                 copyOfCallOffset = position + 1;
                                 allocationNameAndType = second[methodReference];
                             }
@@ -158,7 +158,7 @@ public final class ByteChunkAllocationAgent {
         }
         if (matchingCalls != 1 || copyOfCallOffset < 0) {
             throw new IllegalArgumentException(
-                    "expected exactly one ByteChunk.copyOf ByteBuffer.allocate call; found "
+                    "expected exactly one ModelSupport.copyBytes ByteBuffer.allocate call; found "
                             + matchingCalls);
         }
 
@@ -337,7 +337,7 @@ public final class ByteChunkAllocationAgent {
             try {
                 return replaceCopyOfAllocation(classfileBuffer);
             } catch (RuntimeException failure) {
-                throw new IllegalStateException("could not instrument ByteChunk.copyOf", failure);
+                throw new IllegalStateException("could not instrument ModelSupport.copyBytes", failure);
             }
         }
     }

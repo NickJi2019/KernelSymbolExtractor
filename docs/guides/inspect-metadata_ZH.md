@@ -6,7 +6,7 @@
 
 若要立即提取值，请使用[可运行示例](../tutorials/extraction_ZH.md)。
 
-根据输入选择相应章节。示例接收一个 `ArtifactSource`
+根据输入选择相应章节。示例接收一个 `ByteBuffer`
 并检查一个有界视图。示例展示了资源准备成功后的处理方式。请在调用方处理其他
 [准备结果](prepared-resources_ZH.md#资源由谁关闭)。
 
@@ -28,7 +28,7 @@ if (outcome instanceof PreparationOutcome.Ready ready) {
             // Inspect prepared.attempts(); Ready may contain no matching resource.
             return;
         }
-        ByteChunk header = table.readFully(0, 24);
+        ByteBuffer header = table.readFully(0, 24);
         var bytes = header.asReadOnlyBuffer();
         System.out.printf("BTF magic bytes = %02x %02x, version = %d%n",
                 bytes.get(0) & 0xff, bytes.get(1) & 0xff, bytes.get(2) & 0xff);
@@ -59,7 +59,7 @@ if (symbols instanceof PreparationOutcome.Ready ready) {
         }
         int length = (int) Math.min(64L, text.size());
         if (length > 0) {
-            ByteChunk prefix = text.readFully(0, length);
+            ByteBuffer prefix = text.readFully(0, length);
             System.out.print(java.nio.charset.StandardCharsets.US_ASCII
                     .decode(prefix.asReadOnlyBuffer()));
         }

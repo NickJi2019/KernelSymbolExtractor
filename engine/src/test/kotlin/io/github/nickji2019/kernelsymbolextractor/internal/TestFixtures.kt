@@ -4,14 +4,15 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal
 
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValueType
 import io.github.nickji2019.kernelsymbolextractor.api.fact.ProbeSpec
 import io.github.nickji2019.kernelsymbolextractor.api.fact.VerificationPolicy
 import io.github.nickji2019.kernelsymbolextractor.api.probe.ExtractionRequestSet
 import io.github.nickji2019.kernelsymbolextractor.api.probe.FactRequirement
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
@@ -98,9 +99,9 @@ internal object TestFixtures {
             override fun size() = bytes.size.toLong()
 
             /** Reads the requested fixture source range. */
-            override fun readFully(offset: Long, length: Int): ByteChunk {
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
                 reads.incrementAndGet()
-                return ByteChunk.copyOf(
+                return ModelSupport.copyBytes(
                     ByteBuffer.wrap(bytes.copyOfRange(offset.toInt(), offset.toInt() + length))
                         .asReadOnlyBuffer())
             }

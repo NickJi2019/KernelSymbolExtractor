@@ -32,7 +32,7 @@ public sealed interface KernelInput
      * @return kernel input describing an Android boot image
      */
     static KernelInput androidBoot(
-            ArtifactSource source, BtfTarget target, UInt64 textImageOffset) {
+            KernelSource source, BtfTarget target, UInt64 textImageOffset) {
         return new AndroidBoot(source, target, textImageOffset);
     }
 
@@ -43,7 +43,7 @@ public sealed interface KernelInput
      * @param target BTF target description
      * @return kernel input describing an ARM64 image
      */
-    static KernelInput arm64Image(ArtifactSource source, BtfTarget target) {
+    static KernelInput arm64Image(KernelSource source, BtfTarget target) {
         return new Arm64Image(source, target);
     }
 
@@ -54,7 +54,7 @@ public sealed interface KernelInput
      * @param target BTF target description
      * @return kernel input describing a vmlinux ELF image
      */
-    static KernelInput vmlinux(ArtifactSource source, BtfTarget target) {
+    static KernelInput vmlinux(KernelSource source, BtfTarget target) {
         return new Vmlinux(source, target);
     }
 
@@ -65,7 +65,7 @@ public sealed interface KernelInput
      * @param target BTF target description
      * @return kernel input describing a raw BTF artifact
      */
-    static KernelInput rawBtf(ArtifactSource source, BtfTarget target) {
+    static KernelInput rawBtf(KernelSource source, BtfTarget target) {
         return new RawBtf(source, target);
     }
 
@@ -76,7 +76,7 @@ public sealed interface KernelInput
      * @param target BTF target description
      * @return kernel input describing a sysfs BTF artifact
      */
-    static KernelInput sysfsBtf(ArtifactSource source, BtfTarget target) {
+    static KernelInput sysfsBtf(KernelSource source, BtfTarget target) {
         return new SysfsBtf(source, target);
     }
 
@@ -86,7 +86,7 @@ public sealed interface KernelInput
      * @param source artifact source containing the System.map data
      * @return kernel input describing a System.map artifact
      */
-    static KernelInput systemMap(ArtifactSource source) {
+    static KernelInput systemMap(KernelSource source) {
         return new SystemMap(source);
     }
 
@@ -97,7 +97,7 @@ public sealed interface KernelInput
      * @param space address space declared for the kallsyms text
      * @return kernel input describing kallsyms text in the declared address space
      */
-    static KernelInput kallsymsText(ArtifactSource source, AddressSpace space) {
+    static KernelInput kallsymsText(KernelSource source, AddressSpace space) {
         return new KallsymsText(source, space);
     }
 
@@ -107,7 +107,7 @@ public sealed interface KernelInput
      * @param source source of stable bytes for this input
      * @return kernel input describing proc kallsyms text
      */
-    static KernelInput procKallsyms(ArtifactSource source) {
+    static KernelInput procKallsyms(KernelSource source) {
         return new ProcKallsyms(source);
     }
 
@@ -117,7 +117,7 @@ public sealed interface KernelInput
      * @param source source of stable bytes for this input
      * @return kernel input describing a raw FDT artifact
      */
-    static KernelInput rawFdt(ArtifactSource source) {
+    static KernelInput rawFdt(KernelSource source) {
         return new RawFdt(source);
     }
 
@@ -127,7 +127,7 @@ public sealed interface KernelInput
      * @param source source of stable bytes for this input
      * @return kernel input describing a vendor boot artifact
      */
-    static KernelInput vendorBoot(ArtifactSource source) {
+    static KernelInput vendorBoot(KernelSource source) {
         return new VendorBoot(source);
     }
 
@@ -137,7 +137,7 @@ public sealed interface KernelInput
      * @param source source of stable bytes for this input
      * @return kernel input describing a DTBO artifact
      */
-    static KernelInput dtbo(ArtifactSource source) {
+    static KernelInput dtbo(KernelSource source) {
         return new Dtbo(source);
     }
 
@@ -147,7 +147,7 @@ public sealed interface KernelInput
      * @param source source of stable bytes for this input
      * @return kernel input describing an ELF with device trees
      */
-    static KernelInput elfWithDeviceTrees(ArtifactSource source) {
+    static KernelInput elfWithDeviceTrees(KernelSource source) {
         return new ElfWithDeviceTrees(source);
     }
 
@@ -156,7 +156,7 @@ public sealed interface KernelInput
      *
      * @return source artifact
      */
-    ArtifactSource source();
+    KernelSource source();
 
     /**
      * Describes an Android boot image and the offset of its kernel text within the image.
@@ -165,10 +165,11 @@ public sealed interface KernelInput
      * @param target BTF target description
      * @param textImageOffset byte offset of the text base within the decoded image
      */
-    record AndroidBoot(ArtifactSource source, BtfTarget target, UInt64 textImageOffset)
+    record AndroidBoot(KernelSource source, BtfTarget target, UInt64 textImageOffset)
             implements KernelInput {
         /** Validates and stores the boot source, BTF target and text-image offset. */
         public AndroidBoot {
+            ModelSupport.requireSourceKind(source, SourceKind.ANDROID_BOOT);
             ModelSupport.require(source, "source");
             ModelSupport.require(target, "target");
             ModelSupport.require(textImageOffset, "textImageOffset");
@@ -181,9 +182,10 @@ public sealed interface KernelInput
      * @param source source of stable bytes for this input
      * @param target BTF target description
      */
-    record Arm64Image(ArtifactSource source, BtfTarget target) implements KernelInput {
+    record Arm64Image(KernelSource source, BtfTarget target) implements KernelInput {
         /** Validates and stores the image source and BTF target. */
         public Arm64Image {
+            ModelSupport.requireSourceKind(source, SourceKind.ARM64_IMAGE);
             ModelSupport.require(source, "source");
             ModelSupport.require(target, "target");
         }
@@ -195,9 +197,10 @@ public sealed interface KernelInput
      * @param source source of stable bytes for this input
      * @param target BTF target description
      */
-    record Vmlinux(ArtifactSource source, BtfTarget target) implements KernelInput {
+    record Vmlinux(KernelSource source, BtfTarget target) implements KernelInput {
         /** Validates and stores the vmlinux source and BTF target. */
         public Vmlinux {
+            ModelSupport.requireSourceKind(source, SourceKind.ELF_VMLINUX);
             ModelSupport.require(source, "source");
             ModelSupport.require(target, "target");
         }
@@ -209,11 +212,15 @@ public sealed interface KernelInput
      * @param source source of stable bytes for this input
      * @param target BTF target description
      */
-    record RawBtf(ArtifactSource source, BtfTarget target) implements KernelInput {
+    record RawBtf(KernelSource source, BtfTarget target) implements KernelInput {
         /** Validates and stores the raw BTF source and target. */
         public RawBtf {
+            ModelSupport.requireSourceKind(source, SourceKind.RAW_BTF);
             ModelSupport.require(source, "source");
             ModelSupport.require(target, "target");
+            if (!source.btfTarget().orElseThrow().equals(target))
+                throw new ModelConstructionException(
+                        ModelConstructionException.Reason.INVALID_VALUE, "target");
         }
     }
 
@@ -223,11 +230,15 @@ public sealed interface KernelInput
      * @param source source of stable bytes for this input
      * @param target BTF target description
      */
-    record SysfsBtf(ArtifactSource source, BtfTarget target) implements KernelInput {
+    record SysfsBtf(KernelSource source, BtfTarget target) implements KernelInput {
         /** Validates and stores the sysfs BTF source and target. */
         public SysfsBtf {
+            ModelSupport.requireSourceKind(source, SourceKind.SYSFS_BTF_VMLINUX);
             ModelSupport.require(source, "source");
             ModelSupport.require(target, "target");
+            if (!source.btfTarget().orElseThrow().equals(target))
+                throw new ModelConstructionException(
+                        ModelConstructionException.Reason.INVALID_VALUE, "target");
         }
     }
 
@@ -236,9 +247,10 @@ public sealed interface KernelInput
      *
      * @param source source of stable bytes for this input
      */
-    record SystemMap(ArtifactSource source) implements KernelInput {
+    record SystemMap(KernelSource source) implements KernelInput {
         /** Requires and stores the system map source. */
         public SystemMap {
+            ModelSupport.requireSourceKind(source, SourceKind.SYSTEM_MAP);
             ModelSupport.require(source, "source");
         }
     }
@@ -249,12 +261,16 @@ public sealed interface KernelInput
      * @param source source of stable bytes for this input
      * @param space address space of the target
      */
-    record KallsymsText(ArtifactSource source, AddressSpace space) implements KernelInput {
+    record KallsymsText(KernelSource source, AddressSpace space) implements KernelInput {
         /** Validates and stores the text source and address space. */
         public KallsymsText {
+            ModelSupport.requireSourceKind(source, SourceKind.KALLSYMS_TEXT);
             ModelSupport.require(source, "source");
             ModelSupport.require(space, "space");
             if (space != AddressSpace.STATIC_VIRTUAL && space != AddressSpace.RUNTIME_VIRTUAL)
+                throw new ModelConstructionException(
+                        ModelConstructionException.Reason.INVALID_VALUE, "space");
+            if (source.addressSpace().orElseThrow() != space)
                 throw new ModelConstructionException(
                         ModelConstructionException.Reason.INVALID_VALUE, "space");
         }
@@ -265,9 +281,10 @@ public sealed interface KernelInput
      *
      * @param source source of stable bytes for this input
      */
-    record ProcKallsyms(ArtifactSource source) implements KernelInput {
+    record ProcKallsyms(KernelSource source) implements KernelInput {
         /** Requires and stores the proc kallsyms source. */
         public ProcKallsyms {
+            ModelSupport.requireSourceKind(source, SourceKind.PROC_KALLSYMS);
             ModelSupport.require(source, "source");
         }
     }
@@ -277,9 +294,10 @@ public sealed interface KernelInput
      *
      * @param source source of stable bytes for this input
      */
-    record RawFdt(ArtifactSource source) implements KernelInput {
+    record RawFdt(KernelSource source) implements KernelInput {
         /** Requires and stores the raw FDT source. */
         public RawFdt {
+            ModelSupport.requireSourceKind(source, SourceKind.RAW_FDT);
             ModelSupport.require(source, "source");
         }
     }
@@ -289,9 +307,10 @@ public sealed interface KernelInput
      *
      * @param source source of stable bytes for this input
      */
-    record VendorBoot(ArtifactSource source) implements KernelInput {
+    record VendorBoot(KernelSource source) implements KernelInput {
         /** Requires and stores the vendor boot source. */
         public VendorBoot {
+            ModelSupport.requireSourceKind(source, SourceKind.VENDOR_BOOT);
             ModelSupport.require(source, "source");
         }
     }
@@ -301,9 +320,10 @@ public sealed interface KernelInput
      *
      * @param source source of stable bytes for this input
      */
-    record Dtbo(ArtifactSource source) implements KernelInput {
+    record Dtbo(KernelSource source) implements KernelInput {
         /** Requires and stores the DTBO source. */
         public Dtbo {
+            ModelSupport.requireSourceKind(source, SourceKind.DTBO);
             ModelSupport.require(source, "source");
         }
     }
@@ -313,9 +333,10 @@ public sealed interface KernelInput
      *
      * @param source source of stable bytes for this input
      */
-    record ElfWithDeviceTrees(ArtifactSource source) implements KernelInput {
+    record ElfWithDeviceTrees(KernelSource source) implements KernelInput {
         /** Requires and stores the ELF source. */
         public ElfWithDeviceTrees {
+            ModelSupport.requireSourceKind(source, SourceKind.ELF_DEVICE_TREES);
             ModelSupport.require(source, "source");
         }
     }

@@ -8,7 +8,7 @@ Imagine you want the size of a type in a kernel image. You know which
 file to read and what question to ask. The same file might contain a symbol
 table and type metadata, or neither.
 
-1. **Supply the bytes.** An `ArtifactSource` opens a stable read lease.
+1. **Supply the bytes.** A `KernelSource` borrows a stable `ByteBuffer` window or opens a `Path`.
    A `KernelSource` pairs that access with a declaration such as Android
    boot or raw BTF. The declaration tells KSE how to interpret the bytes.
 2. **Ask a typed question.** Keep the object returned by
