@@ -11,59 +11,121 @@ import java.util.List;
 
 /** Java-first factories for the shared immutable rule AST. No factory reads an input. */
 public final class CodePatterns {
-    /** Describes an explicit address pattern with an exact access width. */
+    /**
+     * Describes an explicit address pattern with an exact access width.
+     * @param address explicit 64-bit address pattern
+     * @param byteSize finite length or exact access width in bytes
+     * @return immutable model node
+     */
     public static CodeMemoryAccess memoryAccess(CodeExpression address, int byteSize) {
         return new CodeMemoryAccess(address, byteSize);
     }
 
-    /** Declares access families disjoint from the private intervals in one invocation. */
+    /**
+     * Declares access families disjoint from the private intervals in one invocation.
+     * @param accesses access patterns declared disjoint from private regions
+     * @param child relation evaluated under the declaration or after the event
+     * @return immutable model node
+     */
     public static RulePattern.WithAccessSeparation withAccessSeparation(
             List<CodeMemoryAccess> accesses, RulePattern child) {
         return new RulePattern.WithAccessSeparation(accesses, child);
     }
 
-    /** Describes a finite span without private ownership or initial contents. */
+    /**
+     * Describes a finite span without private ownership or initial contents.
+     * @param root entry root or mapped global address
+     * @param byteOffset signed byte displacement
+     * @param byteSize finite length or exact access width in bytes
+     * @return immutable model node
+     */
     public static CodeMemorySpan memorySpan(CodeRoot root, long byteOffset, int byteSize) {
         return new CodeMemorySpan(root, byteOffset, byteSize);
     }
 
-    /** Selects spans disjoint from the private regions in the child domain. */
+    /**
+     * Selects spans disjoint from the private regions in the child domain.
+     * @param spans ordinary byte spans declared disjoint from private regions
+     * @param child relation evaluated under the declaration or after the event
+     * @return immutable model node
+     */
     public static RulePattern.WithMemorySeparation withMemorySeparation(
             java.util.List<CodeMemorySpan> spans, RulePattern child) {
         return new RulePattern.WithMemorySeparation(spans, child);
     }
 
-    /** Selects a conditional domain with finite invocation-owned regions. */
+    /**
+     * Selects a conditional domain with finite invocation-owned regions.
+     * @param regions caller-declared private intervals
+     * @param child relation evaluated under the declaration or after the event
+     * @return immutable model node
+     */
     public static RulePattern.WithPrivateMemory withPrivateMemory(
             java.util.List<CodePrivateRegion> regions, RulePattern child) {
         return new RulePattern.WithPrivateMemory(regions, child);
     }
 
-    /** Declares a finite region relative to an AArch64 entry register. */
+    /**
+     * Declares a finite region relative to an AArch64 entry register.
+     * @param entryRegister AArch64 general register index at function entry, 0 through 29
+     * @param byteOffset signed byte displacement
+     * @param byteSize finite length or exact access width in bytes
+     * @return immutable model node
+     */
     public static CodePrivateRegion privateRegion(int entryRegister, long byteOffset, int byteSize) {
         return new CodePrivateRegion(entryRegister, byteOffset, byteSize);
     }
 
-    /** Declares a lexical actual-value binding. */
+    /**
+     * Declares a lexical actual-value binding.
+     * @param name lexical capture name
+     * @param width captured scalar width
+     * @return immutable model node
+     */
     public static CodeCapture capture(String name, ScalarWidth width) { return new CodeCapture(name, width); }
 
-    /** Uses a value previously captured in this rule path. */
+    /**
+     * Uses a value previously captured in this rule path.
+     * @param capture capture identity used by subsequent references
+     * @return immutable model node
+     */
     public static CodeExpression.CapturedValue capturedValue(CodeCapture capture) {
         return new CodeExpression.CapturedValue(capture);
     }
 
-    /** Selects the first atomic event and continues at the same event. */
+    /**
+     * Selects the first atomic event and continues at the same event.
+     * @param event first atomic event kind to select
+     * @param child relation evaluated under the declaration or after the event
+     * @return immutable model node
+     */
     public static RulePattern.OnFirstAtomic onFirstAtomic(RulePattern.AtomicEvent event, RulePattern child) {
         return new RulePattern.OnFirstAtomic(event, child);
     }
 
-    /** Continues after an actual matching event in an explicitly selected condition domain. */
+    /**
+     * Continues after an actual matching event in an explicitly selected condition domain.
+     * @param scope function and explicitly admitted callees
+     * @param capture capture identity used by subsequent references
+     * @param kind instruction result or use to match
+     * @param expected explicit-root expression for the actual value
+     * @param condition condition on already bound values; must not add reads
+     * @param child relation evaluated under the declaration or after the event
+     * @return immutable model node
+     */
     public static RulePattern.CaptureValue captureValue(CodeScope scope, CodeCapture capture,
             RulePattern.UseKind kind, CodeExpression expected, CodeCondition condition, RulePattern child) {
         return new RulePattern.CaptureValue(scope, capture, kind, expected, condition, child);
     }
 
-    /** Captures a modeled atomic result after matching its input event. */
+    /**
+     * Captures a modeled atomic result after matching its input event.
+     * @param capture capture identity used by subsequent references
+     * @param access atomic input event to match
+     * @param condition condition on already bound values; must not add reads
+     * @param child relation evaluated under the declaration or after the event
+     * @return immutable model node
+     */
     public static RulePattern.CaptureAtomicResult captureAtomicResult(CodeCapture capture,
             RulePattern.AtomicAccess access, CodeCondition condition, RulePattern child) {
         return new RulePattern.CaptureAtomicResult(capture, access, condition, child);

@@ -43,6 +43,8 @@
 - [Android 兼容性](tutorials/android_ZH.md#android-兼容性)列出编译 SDK、Java API 和示例的最低平台要求。
 - [版本说明](release-notes/1.0.0_ZH.md)记录发布范围和兼容性变化。
 
+- [未发布 Code 规则合同](reference/code-rules_ZH.md)：AST、捕获、原子和内存域；[兼容变化](release-notes/unreleased_ZH.md)。
+
 ## 参与 KSE 开发
 
 维护者可以从[贡献指南](../CONTRIBUTING_ZH.md)了解构建、测试、模块边界、发布流程和工程规范。

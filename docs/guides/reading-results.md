@@ -80,7 +80,7 @@ before combining them. KSE does not check that relationship.
 
 | Observation                      | How to interpret it                                                                                                       |
 |----------------------------------|---------------------------------------------------------------------------------------------------------------------------|
-| `usable()`                       | One complete answer satisfies the query's verification policy.                                                            |
+| `usable()`                       | One answer meets policy and evidence requirements; [qualified local Code support](../reference/code-rules.md#evidence) may have incomplete coverage in this unreleased branch.                                                            |
 | `VALUE` with `usable() == false` | Inspect completeness and the candidate's policy result.                                                                   |
 | `CONFLICT`                       | Check supporting facts too. A dependency can conflict even with zero or one direct candidate. Order does not rank values. |
 | `NO_CANDIDATE`                   | Check [attempt reasons](#why-did-i-get-no_candidate) and completeness. Do not substitute zero.                                                 |

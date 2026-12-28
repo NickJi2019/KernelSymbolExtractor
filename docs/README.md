@@ -44,6 +44,8 @@ For other inputs, [check format support](reference/inputs.md),
 - [Android compatibility](tutorials/android.md#android-compatibility): compile SDK, Java APIs and sample baseline.
 - [Release notes](release-notes/1.0.0.md): version scope and compatibility changes.
 
+- [Unreleased Code rule contract](reference/code-rules.md): AST, captures, atomics and memory domains; [compatibility changes](release-notes/unreleased.md).
+
 ## Develop KSE
 
 [CONTRIBUTING](../CONTRIBUTING.md) is the maintainer entry point for builds,

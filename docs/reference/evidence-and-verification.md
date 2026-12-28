@@ -4,8 +4,7 @@
 
 [Documentation home](../README.md) · [API entry points](../reference/api.md)
 
-Start with `result.usable()`. It requires a complete `VALUE` result whose
-candidate satisfies the query's verification policy. A candidate's
+Start with `result.usable()`. It requires a `VALUE` result whose candidate meets policy and whose evidence is usable. Normally coverage must be complete; this unreleased branch also admits qualified local Code support with incomplete search coverage. See the [Code evidence contract](code-rules.md#evidence) for its limits. A candidate's
 `evidenceLevel()` describes how it was supported. Its `policySatisfied()`
 answers whether that support meets the requested threshold.
 

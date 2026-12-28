@@ -16,8 +16,13 @@ public sealed interface RulePattern permits RulePattern.Returns, RulePattern.Cal
         RulePattern.DifferentOffsets, RulePattern.Store, RulePattern.CompareAt, RulePattern.Guarded,
         RulePattern.CallArguments, RulePattern.AtomicAccess, RulePattern.CaptureValue,
         RulePattern.CaptureAtomicResult, RulePattern.OnFirstAtomic, RulePattern.WithPrivateMemory, RulePattern.WithMemorySeparation, RulePattern.WithAccessSeparation {
-    /** Declares matching exact-width accesses disjoint from the child's private intervals. */
+    /**
+     * Declares matching exact-width accesses disjoint from the child's private intervals.
+     * @param accesses access patterns declared disjoint from private regions
+     * @param child relation evaluated under the declaration or after the event
+     */
     record WithAccessSeparation(List<CodeMemoryAccess> accesses, RulePattern child) implements RulePattern {
+        /** Validates and freezes this declaration; full lexical validation occurs in the rule. */
         public WithAccessSeparation {
             accesses = ModelSupport.copyList(accesses, "accesses");
             ModelSupport.require(child, "child");
@@ -42,8 +47,13 @@ public sealed interface RulePattern permits RulePattern.Returns, RulePattern.Cal
         }
     }
 
-    /** Declares ordinary spans disjoint from every private interval in the child domain. */
+    /**
+     * Declares ordinary spans disjoint from every private interval in the child domain.
+     * @param spans ordinary byte spans declared disjoint from private regions
+     * @param child relation evaluated under the declaration or after the event
+     */
     record WithMemorySeparation(List<CodeMemorySpan> spans, RulePattern child) implements RulePattern {
+        /** Validates and freezes this declaration; full lexical validation occurs in the rule. */
         public WithMemorySeparation {
             spans = ModelSupport.copyList(spans, "spans");
             ModelSupport.require(child, "child");
@@ -61,8 +71,13 @@ public sealed interface RulePattern permits RulePattern.Returns, RulePattern.Cal
         }
     }
 
-    /** Restricts a single function relation to explicitly declared private-memory assumptions. */
+    /**
+     * Restricts a single function relation to explicitly declared private-memory assumptions.
+     * @param regions caller-declared private intervals
+     * @param child relation evaluated under the declaration or after the event
+     */
     record WithPrivateMemory(List<CodePrivateRegion> regions, RulePattern child) implements RulePattern {
+        /** Validates and freezes this declaration; full lexical validation occurs in the rule. */
         public WithPrivateMemory {
             regions = ModelSupport.copyList(regions, "regions");
             ModelSupport.require(child, "child");
@@ -86,10 +101,28 @@ public sealed interface RulePattern permits RulePattern.Returns, RulePattern.Cal
     }
 
     /** Observable atomic operations, including the exclusive read preceding a write attempt. */
-    enum AtomicEvent { EXCLUSIVE_LOAD, EXCLUSIVE_STORE, COMPARE_EXCHANGE, SET, CLEAR, ADD }
+    enum AtomicEvent {
+        /** Exclusive memory read. */
+        EXCLUSIVE_LOAD,
+        /** Exclusive store attempt. */
+        EXCLUSIVE_STORE,
+        /** Atomic compare-and-exchange attempt. */
+        COMPARE_EXCHANGE,
+        /** Atomic bit-set attempt. */
+        SET,
+        /** Atomic bit-clear attempt. */
+        CLEAR,
+        /** Atomic addition attempt. */
+        ADD
+    }
 
-    /** Selects the first atomic event, then evaluates the child at that same event. */
+    /**
+     * Selects the first atomic event, then evaluates the child at that same event.
+     * @param event first atomic event kind to select
+     * @param child relation evaluated under the declaration or after the event
+     */
     record OnFirstAtomic(AtomicEvent event, RulePattern child) implements RulePattern {
+        /** Validates and freezes this declaration; full lexical validation occurs in the rule. */
         public OnFirstAtomic {
             ModelSupport.require(event, "event");
             ModelSupport.require(child, "child");
@@ -98,9 +131,16 @@ public sealed interface RulePattern permits RulePattern.Returns, RulePattern.Cal
         }
     }
 
-    /** Captures the actual result of the first atomic attempt, then continues in its condition domain. */
+    /**
+     * Captures the actual result of the first atomic attempt, then continues in its condition domain.
+     * @param capture capture identity used by subsequent references
+     * @param access atomic input event to match
+     * @param condition condition on already bound values; must not add reads
+     * @param child relation evaluated under the declaration or after the event
+     */
     record CaptureAtomicResult(CodeCapture capture, AtomicAccess access,
             CodeCondition condition, RulePattern child) implements RulePattern {
+        /** Validates and freezes this declaration; full lexical validation occurs in the rule. */
         public CaptureAtomicResult {
             ModelSupport.require(capture, "capture");
             ModelSupport.require(access, "access");
@@ -113,9 +153,18 @@ public sealed interface RulePattern permits RulePattern.Returns, RulePattern.Cal
             inspect(child, 1, new int[]{1}, new LinkedHashSet<>());
         }
     }
-    /** Captures the first matching value, restricts its domain, then continues in the same scope. */
+    /**
+     * Captures the first matching value, restricts its domain, then continues in the same scope.
+     * @param scope function and explicitly admitted callees
+     * @param capture capture identity used by subsequent references
+     * @param kind instruction result or use to match
+     * @param expected explicit-root expression for the actual value
+     * @param condition condition on already bound values; must not add reads
+     * @param child relation evaluated under the declaration or after the event
+     */
     record CaptureValue(CodeScope scope, CodeCapture capture, UseKind kind,
             CodeExpression expected, CodeCondition condition, RulePattern child) implements RulePattern {
+        /** Validates and freezes this declaration; full lexical validation occurs in the rule. */
         public CaptureValue {
             ModelSupport.require(scope, "scope");
             ModelSupport.require(capture, "capture");
@@ -129,7 +178,18 @@ public sealed interface RulePattern permits RulePattern.Returns, RulePattern.Cal
     }
 
     /** Architecture-neutral atomic instruction input events; no success or ordering claim. */
-    enum AtomicKind { EXCLUSIVE_STORE, COMPARE_EXCHANGE, SET, CLEAR, ADD }
+    enum AtomicKind {
+        /** Exclusive store attempt. */
+        EXCLUSIVE_STORE,
+        /** Atomic compare-and-exchange attempt. */
+        COMPARE_EXCHANGE,
+        /** Atomic bit-set attempt. */
+        SET,
+        /** Atomic bit-clear attempt. */
+        CLEAR,
+        /** Atomic addition attempt. */
+        ADD
+    }
 
     /**
      * Observes the first atomic write attempt on each prefix, before its effects.

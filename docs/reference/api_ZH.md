@@ -12,6 +12,7 @@
 | 声明输入类型并提供不可变字节 | `KernelSource`, `ArtifactSource` | [输入](inputs_ZH.md) |
 | 为提取器配置规则集 | `KernelExtractors.withCodeRules`, `KernelExtractor` | [使用 Code](../guides/code-provider_ZH.md) |
 | 声明规则并匹配目标 | `CodeRules`, `CodeTarget`, `FactQuery.matchesCodeTarget` | [Java 工厂与 Kotlin DSL](../guides/code-rules_ZH.md) |
+| 规则值、条件、捕获和内存前提 | `CodeExpression`, `CodeCondition`, `CodeCapture`, `CodeMemorySpan`, `CodeMemoryAccess`, `CodePrivateRegion` | [未发布规则合同](code-rules_ZH.md) |
 | 发起带类型的查询并检查候选值 | `FactQuery`, `FactReport` | [读取结果](../guides/reading-results_ZH.md) |
 | 追溯规则执行过程和候选证据 | `CodeRuleObservation`, `CodeSemanticProof`, `CodeWitnessSelection` | [读取报告](../guides/code-provider_ZH.md#read) |
 | 查看原始结果或按需选择输出 | `FactReport.result`, `FactReport.output`, `FactOutput` | [输出选择与 CLI](../guides/cli_ZH.md) |
@@ -22,8 +23,8 @@
 
 ## 阅读 API 文档
 
-下载 0.1.0 版 Javadoc：[核心库](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/0.1.0/kernel-symbol-extractor-0.1.0-javadoc.jar)
-或 [Android 封装](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor-android/0.1.0/kernel-symbol-extractor-android-0.1.0-javadoc.jar)。
+下载 1.0.0 版 Javadoc：[核心库](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/1.0.0/kernel-symbol-extractor-1.0.0-javadoc.jar)
+或 [Android 封装](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor-android/1.0.0/kernel-symbol-extractor-android-1.0.0-javadoc.jar)。
 将归档附加到 IDE，或解压后打开 `index.html`。
 使用与你的依赖版本相匹配的文档。
 

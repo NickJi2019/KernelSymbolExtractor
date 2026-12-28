@@ -159,7 +159,7 @@ CLI 加 `--auto-select` 才启用。原 `FactState`、`complete`、`policySatisf
 
 例如同一 family 的 `v,v,gap,gap` 与 `v,v,w,gap` 不同：前者一致度 1、路径覆盖 2/4；后者有真实冲突，一致度 2/3，达不到冲突选择门槛。`v,v,v,w,gap` 可以选 v，但仍保留 w 和冲突状态。
 
-只将有结构化依据的缺失作为 gap，不能从缺符号断言它由内联或优化造成。候选自身的 Code observation 必须完整；有执行但开放的 Any/部分证明不能靠其他票数补全。非 Code 候选若报告不完整、又无局部闭域证明，也保守弃权。解释中保留分组、每个候选/每个 family 的统计、覆盖路径、排除证据和阻断原因。
+只将有结构化依据的缺失作为 gap，不能从缺符号断言它由内联或优化造成。本分支未发布的改进要求候选自身的 Code observation 覆盖完整或具备合格局部支持；没有这类支持的开放 Any/部分证明不能靠其他票数补全，见[Code 证据合同](../reference/code-rules_ZH.md#evidence)。非 Code 候选若报告不完整、又无局部闭域证明，也保守弃权。解释中保留分组、每个候选/每个 family 的统计、覆盖路径、排除证据和阻断原因。
 
 ## 文件、失败与限制
 
@@ -176,3 +176,7 @@ CLI 加 `--auto-select` 才启用。原 `FactState`、`complete`、`policySatisf
 | 130 | 调用线程取消；OS 终止信号的最终进程码由 JVM/OS 决定 |
 
 可写出的硬失败使用 `terminal: "failed"` 与具名 phase/reason/detail，不附带伪造的 FactReport。CLI 不读取 proc/sysfs 或网络来补输入，也不发布 Maven artifact。
+
+## 本分支的 Code 节点扩展
+
+以上下载与入门针对已发布 1.0.0。本分支新增的捕获、显式地址、原子及内存域节点尚未发布，不能用旧发行包执行新节点。手写请求请查[Code 节点标签与字段](../reference/code-rules_ZH.md#wire)；模型构造限制与序列化字段是不同层面的校验。

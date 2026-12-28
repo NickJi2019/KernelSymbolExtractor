@@ -14,6 +14,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
  * @param byteSize interval length, from 1 through 16384 bytes
  */
 public record CodePrivateRegion(int entryRegister, long byteOffset, int byteSize) {
+    /** Validates the declared range or access; does not infer memory ownership. */
     public CodePrivateRegion {
         if (entryRegister < 0 || entryRegister > 29 || byteSize < 1 || byteSize > 16384
                 || byteOffset > Long.MAX_VALUE - byteSize)

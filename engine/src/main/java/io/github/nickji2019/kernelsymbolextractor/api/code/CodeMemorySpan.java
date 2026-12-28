@@ -12,6 +12,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
  * @param byteSize length from 1 through 16384 bytes
  */
 public record CodeMemorySpan(CodeRoot root, long byteOffset, int byteSize) {
+    /** Validates the declared range or access; does not infer memory ownership. */
     public CodeMemorySpan {
         ModelSupport.require(root, "root");
         if (root instanceof CodeRoot.PointerLoad || byteSize < 1 || byteSize > 16384

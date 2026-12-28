@@ -7,8 +7,11 @@ import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 /**
  * An access family identified by its explicit address pattern and exact byte width.
  * Reads are matched afresh at each access; this does not bind a persistent region or value.
+ * @param address explicit U64 address pattern without offset variables or captures
+ * @param byteSize exact access width, from 1 through 16384 bytes
  */
 public record CodeMemoryAccess(CodeExpression address, int byteSize) {
+    /** Validates the declared range or access; does not infer memory ownership. */
     public CodeMemoryAccess {
         ModelSupport.require(address, "address");
         if (address.width() != ScalarWidth.U64 || byteSize < 1 || byteSize > 16384

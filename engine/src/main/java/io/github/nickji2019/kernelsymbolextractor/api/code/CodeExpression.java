@@ -15,8 +15,12 @@ public sealed interface CodeExpression permits CodeExpression.Load, CodeExpressi
         CodeExpression.ShiftLeft, CodeExpression.BitOr, CodeExpression.RootValue,
         CodeExpression.OffsetValue, CodeExpression.Add, CodeExpression.Read, CodeExpression.Select,
         CodeExpression.BitAnd, CodeExpression.CapturedValue {
-    /** References a prior actual-value capture; lexical binding is checked by the complete rule. */
+    /**
+     * References a prior actual-value capture; lexical binding is checked by the complete rule.
+     * @param capture previously declared capture identity
+     */
     record CapturedValue(CodeCapture capture) implements CodeExpression {
+        /** Requires a capture identity; scope is validated by the containing rule. */
         public CapturedValue { ModelSupport.require(capture, "capture"); }
         public ScalarWidth width() { return capture.width(); }
     }
@@ -286,7 +290,11 @@ public sealed interface CodeExpression permits CodeExpression.Load, CodeExpressi
         return Collections.unmodifiableSet(result);
     }
 
-    /** Capture references appearing in an expression; binding validity belongs to its complete rule. */
+    /**
+     * Capture references appearing in an expression; binding validity belongs to its complete rule.
+     * @param expression expression to inspect
+     * @return immutable set of referenced captures
+     */
     static Set<CodeCapture> captures(CodeExpression expression) {
         variables(expression);
         Set<CodeCapture> result = new LinkedHashSet<>();
@@ -301,6 +309,11 @@ public sealed interface CodeExpression permits CodeExpression.Load, CodeExpressi
         for (CodeExpression child : children(e)) collectRoots(child, roots);
     }
 
+    /**
+     * Lists direct expression children, including a selection's condition operands.
+     * @param e expression to inspect
+     * @return immutable child list in operand order, empty for a leaf
+     */
     static List<CodeExpression> children(CodeExpression e) {
         if (e instanceof Add a)
             return List.of(a.left(), a.right());

@@ -2,8 +2,7 @@
 
 The unreleased [address and event examples](address-relations.md) show the same
 Java/Kotlin AST for `comm`, `normal_prio`, and `tasks`, including explicit addresses,
-conditional values, stores, and several arguments of one call. Actual Sony input
-results and remaining limitations are linked from that page.
+conditional values, stores, and several arguments of one call. The [contract](../../docs/reference/code-rules.md) defines their conditional domains and limits; target measurements are kept outside caller documentation.
 
 [Java rules](java/example/TaskRules.java) define the existing PRIO and PID/TGID
 relations with the public AST builders. They are examples, not part of the KSE
