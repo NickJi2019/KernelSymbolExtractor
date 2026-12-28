@@ -1,18 +1,14 @@
 # Unreleased notes
 
-Local Code inference now separates usable support from exhaustive coverage. LOAD_RESULT targets are located from lifted semantics; complete local relations can finish when the existing verification policy is satisfied. All/Any retain their binding semantics, and explicit all-return and negative predicates keep their coverage requirements. Candidate witness selections may group a nonempty subset of equal-value witnesses; physical overlap still prevents independent votes. AST/DSL, Java signatures and report fields are unchanged. The SLEIGH cumulative-window limit is also debug-only. This is an unreleased behavior change; Sony original/LSE pi_top_task requests now return usable local evidence with incomplete coverage.
+Local Code inference now separates usable support from exhaustive coverage. LOAD_RESULT targets are located from lifted semantics; complete local relations can finish when the existing verification policy is satisfied. All/Any retain their binding semantics, and explicit all-return and negative predicates keep their coverage requirements. Candidate witness selections may group a nonempty subset of equal-value witnesses; physical overlap still prevents independent votes. AST/DSL, Java signatures and report fields are unchanged. The SLEIGH cumulative-window limit is also debug-only. This is an unreleased behavior change; The prior integrated research runtime returned usable local evidence with incomplete coverage for the Sony original/LSE requests; real-image runs were not repeated after separating capability and performance changes.
 
 Code semantic work quotas are now debug-only, enabled at provider initialization with `-Dkse.debug.semanticLimits=true`. Production defaults no longer stop at those quotas; cancellation and explicit unsupported semantics remain. Public AST/DSL/Java APIs are unchanged. This supersedes earlier budget-preservation notes below. Disabling quotas does not guarantee completion within available memory; the selected Sony long-path measurements with a1GiB JVM heap ended in heap exhaustion.
-
-A rule runtime reuses pure arithmetic, bitwise, comparison and selection results for identical inputs and PCs, avoiding repeated expression construction. Memory, atomic and system reads are not cached. Existing work budgets and public AST/DSL/API contracts are unchanged.
 
 Positive constant products can participate in conditions when the entire scalar input domain fits the result width without overflow. Exact interval preimages preserve rounding and read identity; unsigned relations between scaled values use bounded monotone propagation. Potentially overflowing products, variable-by-variable multiplication and unsupported signed scaled relations remain unknown. Exceeding the existing condition budget does not prove unsatisfiability. Public AST/DSL/API contracts are unchanged. Opposite proportional unsigned bounds are checked for contradiction before propagation, so an already impossible alternative does not exhaust the movement budget. Passing this check still requires the existing feasibility proof; fresh reads at the same address remain distinct.
 
 Contiguous bit slices can participate in comparisons with other scalars when every constraint on the source read in the current alternative is confined to that same slice. Unary slice constraints are remapped and the range remains [0,2^bits); signed comparisons use the result width. Full-value links, different overlapping slices and cross-boundary constraints remain unknown, while fresh reads at the same address remain distinct. This is internal execution support and adds no public AST node.
 
 SLEIGH indirect calls retain their target value. Proven aligned targets within the mapped image use existing call matching and callee admission; unresolved targets report `code.call_target_unproven` instead of a generic unsupported effect. Public AST/DSL/API contracts are unchanged, and no callback target or return behavior is assumed.
-
-Register liveness now computes the least backward fixed point over observed instructions, allowing unused values in known cycles to leave cached state keys. Unknown successors and implicit call/return/trap/wait boundaries remain conservative; execution states and budgets are unchanged.
 
 Periodic bit constraints are shared locally when integer difference bounds prove two values equal within the current partition. This closes contradictory full-width odd/even equality without merging read identities or raising budgets. Nonzero differences and total execution budgets remain separate limitations.
 
@@ -27,8 +23,6 @@ Comparisons and zero tests of zero-extended boolean results preserve their under
 Code conditions can resolve the sign of a same-width modular difference between scalar values, including both wrapped and non-wrapped cases. Existing read identities, constraints and budgets are preserved; public AST/DSL/API contracts are unchanged.
 
 Code conditions support exact interval preimages for same-width constant XOR and zero/nonzero tests of discontiguous constant AND masks. Read identities and correlations survive; existing interval/clause limits still apply. Unsupported two-variable bitwise comparisons remain unproved.
-
-The Code runtime reprojects cached visits at a program counter when observed successors prove more registers dead. Full condition dependencies, read aliases and call state survive; execution states and budgets are unchanged. Live recurrences cannot be merged as loop invariants.
 
 Condition combination and read-name canonicalization now use a deterministic structural order, fixing differing loop obligations observed across JVM processes for the same input. Public models and budgets are unchanged.
 

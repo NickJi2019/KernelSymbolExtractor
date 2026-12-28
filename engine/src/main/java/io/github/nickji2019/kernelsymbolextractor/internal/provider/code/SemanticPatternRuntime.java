@@ -55,28 +55,8 @@ final class SemanticPatternRuntime {
      * Represents an interpreted value with its width, operands, identity, originating site, and
      * expression depth.
      */
-    private static final class Value {
-        final Form form;
-        final int width, depth;
-        final long bits, identity, site;
-        final Value a, b;
-        private final int hash;
-        Value(Form form, int width, long bits, Value a, Value b, long identity, long site, int depth) {
-            this.form = form; this.width = width; this.bits = bits; this.a = a; this.b = b;
-            this.identity = identity; this.site = site; this.depth = depth;
-            int h = 31 * form.ordinal() + width;
-            h = 31 * h + Long.hashCode(bits); h = 31 * h + Objects.hashCode(a);
-            h = 31 * h + Objects.hashCode(b); h = 31 * h + Long.hashCode(identity);
-            h = 31 * h + Long.hashCode(site); hash = 31 * h + depth;
-        }
-        @Override public int hashCode() { return hash; }
-        @Override public boolean equals(Object other) {
-            if (this == other) return true;
-            if (!(other instanceof Value v) || hash != v.hash) return false;
-            return form == v.form && width == v.width && bits == v.bits && identity == v.identity
-                    && site == v.site && depth == v.depth && Objects.equals(a, v.a) && Objects.equals(b, v.b);
-        }
-    }
+    private record Value(Form form, int width, long bits, Value a, Value b,
+            long identity, long site, int depth) {}
 
     private static final Value UNKNOWN = new Value(Form.UNKNOWN, 0, 0, null, null, 0, 0, 0);
 
@@ -148,20 +128,7 @@ final class SemanticPatternRuntime {
     private record CaptureKey(int phase, Map<CodeCapture, Value> captures, Map<OffsetVariable, UInt64> offsets) {}
 
     private record State(long pc, List<Value> registers, Map<Value, Boolean> conditions,
-            Map<MemoryAddress, Slot> stack, List<Frame> frames, Set<Long> path, Value exclusive, boolean localEvent, CaptureState progress, MergeRegion region, ExecutionDependencies.Node<VisitRegistration> dependency) {}
-
-    /** One finite forward diamond; only its two original complementary arms may merge. */
-    private static final class MergeRegion {
-        final long join;
-        final Value guard;
-        final Map<Value, Boolean> prefix;
-        State arrival;
-        int pending;
-        boolean cancelled;
-        MergeRegion(long join, Value guard, Map<Value, Boolean> prefix) {
-            this.join = join; this.guard = guard; this.prefix = SharedState.map(prefix);
-        }
-    }
+            Map<MemoryAddress, Slot> stack, List<Frame> frames, Set<Long> path, Value exclusive, boolean localEvent, CaptureState progress) {}
 
     /**
      * Keys a previously visited exploration state by its program counter and tracked machine
@@ -169,22 +136,6 @@ final class SemanticPatternRuntime {
      */
     private record Visit(long pc, List<Value> registers, Map<Value, Boolean> conditions,
             Map<MemoryAddress, Slot> stack, List<Frame> frames, Value exclusive, boolean localEvent, CaptureKey progress) {}
-
-    /** All visited variants at one PC, projected using the recorded conservative liveness mask. */
-    private record VisitBucket(long live, Map<Visit, Map<Visit, Integer>> variants,
-            Set<VisitRegistration> registrations) {}
-
-    /** Identity-owned registration; equal projected invariants can have different owners. */
-    private static final class VisitRegistration {
-        final long pc;
-        Visit key, invariant;
-        VisitRegistration(long pc, Visit key, Visit invariant) {
-            this.pc = pc; this.key = key; this.invariant = invariant;
-        }
-    }
-
-    /** Includes read identities and origin PC; it never represents a memory lookup. */
-    private record Calculation(InstructionSemantics.Kind kind, int width, long pc, List<Value> inputs) {}
 
     /** Carries a return value together with the conditions and path that produced it. */
     private record
@@ -237,11 +188,6 @@ final class SemanticPatternRuntime {
     private final boolean globalAligned;
     private final long end;
     private final Map<Long, CodeWordRecord> words = new TreeMap<>();
-    private final Map<Calculation, Value> calculations = new HashMap<>();
-    /** Exact proofs owned by this rule runtime; never shared across calls or read identities. */
-    private Map<SolverKey, SolvedComponent> solvedComponents;
-    private record SolverKey(Map<Value, Boolean> conditions, boolean witness) {}
-    private record SolvedComponent(boolean result, int partitions) {}
     private final Set<UInt64> returnSites = new LinkedHashSet<>();
     private final List<CodeSemanticProof.Obligation> obligations = new ArrayList<>();
     private String reason = "none";
@@ -798,35 +744,8 @@ final class SemanticPatternRuntime {
      * Interprets one lifted operation using the current registers, temporaries, stack slots, and
      * program counter.
      */
-    private Value calculate(
-            InstructionSemantics.Operation op,
-            List<Value> registers,
-            Map<Long, Value> temps,
-            Map<MemoryAddress, Slot> stack,
-            long pc) {
-        boolean pure = switch (op.kind()) {
-            case ADD, SUBTRACT, MULTIPLY, UNSIGNED_DIVIDE_OR_ZERO, ZERO_EXTEND, SIGN_EXTEND,
-                    BOOLEAN_NOT, BOOLEAN_AND, BOOLEAN_OR, BIT_XOR,
-                    SHIFT_RIGHT, SHIFT_LEFT, BIT_OR, BIT_AND,
-                    SIGNED_LESS, UNSIGNED_LESS, UNSIGNED_LESS_EQUAL, SIGNED_BORROW,
-                    SELECT, EQUAL, NOT_EQUAL -> true;
-            default -> false;
-        };
-        if (!pure) return calculateUncached(op, registers, temps, stack, pc);
-        session.checkpoint();
-        Calculation key = new Calculation(op.kind(), op.output().size(), pc,
-                op.inputs().stream().map(input -> read(input, registers, temps)).toList());
-        Value cached = calculations.get(key);
-        if (cached != null) return cached;
-        Value result = calculateUncached(op, registers, temps, stack, pc);
-        if (result != UNKNOWN && result.form != Form.CONSTANT
-                && calculations.size() < SemanticCodeSession.EXPRESSION_LIMIT)
-            calculations.put(key, result);
-        return result;
-    }
-
     /** Memory operations always arrive here with the current stack and fresh-load identity. */
-    private Value calculateUncached(
+    private Value calculate(
             InstructionSemantics.Operation op,
             List<Value> registers,
             Map<Long, Value> temps,
@@ -1554,20 +1473,24 @@ final class SemanticPatternRuntime {
     /** Exact disjunction; a null result is unsupported, never an empty solution set. */
     private static Iterable<Clause> combine(Iterable<Clause> a, Iterable<Clause> b, boolean conjunction) {
         if (a == null || b == null) return null;
-        long left = AlternativeGraph.size(a), right = AlternativeGraph.size(b);
-        if (SemanticCodeSession.DEBUG_LIMITS && (conjunction ? left * right : left + right) > 64)
+        List<Clause> left = new ArrayList<>(), right = new ArrayList<>();
+        a.forEach(left::add); b.forEach(right::add);
+        long size = conjunction ? (long) left.size() * right.size() : (long) left.size() + right.size();
+        if (SemanticCodeSession.DEBUG_LIMITS && size > 64)
             throw new SemanticCodeSession.Stop("code.condition_budget", false);
-        if (conjunction && (left == 0 || right == 0)) return List.of();
-        if (left == 0) return b;
-        if (right == 0) return a;
-        return new AlternativeGraph<>(a, b, conjunction ? (first, second) -> {
+        List<Clause> result = new ArrayList<>();
+        var checkpoint = new io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint();
+        if (!conjunction) { result.addAll(left); result.addAll(right); }
+        else for (Clause first : left) for (Clause second : right) {
+            checkpoint.check();
             if (SemanticCodeSession.DEBUG_LIMITS
                     && first.domains.size() + second.domains.size() + first.orders.size() + second.orders.size() > 128)
                 throw new SemanticCodeSession.Stop("code.condition_budget", false);
             List<Domain> domains = new ArrayList<>(first.domains); domains.addAll(second.domains);
             List<Order> orders = new ArrayList<>(first.orders); orders.addAll(second.orders);
-            return new Clause(List.copyOf(domains), List.copyOf(orders));
-        } : null, () -> new io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint().check());
+            result.add(new Clause(List.copyOf(domains), List.copyOf(orders)));
+        }
+        return List.copyOf(result);
     }
 
     private static Iterable<Clause> ordered(Value left, Value right, boolean strict, int signedWidth) {
@@ -2008,30 +1931,6 @@ final class SemanticPatternRuntime {
     }
 
     private Boolean solveConditionComponent(Map<Value, Boolean> conditions, int[] partitions) {
-        session.checkpoint();
-        SolverKey key = new SolverKey(SharedState.map(conditions), false);
-        SolvedComponent cached = solvedComponents == null ? null : solvedComponents.get(key);
-        if (cached != null) {
-            // Preserve the shared per-query partition bound, even when proof work is reused.
-            partitions[0] += cached.partitions;
-            if (SemanticCodeSession.DEBUG_LIMITS && partitions[0] > 128) throw new SemanticCodeSession.Stop("code.condition_budget", false);
-            return cached.result;
-        }
-        int before = partitions[0];
-        Boolean result = computeConditionComponent(conditions, partitions);
-        rememberSolution(key, result, partitions[0] - before);
-        return result;
-    }
-
-    private void rememberSolution(SolverKey key, Boolean result, int partitions) {
-        if (result == null) return;
-        if (solvedComponents == null) solvedComponents = new HashMap<>();
-        // Retention only: a full table does not introduce a new solving limit.
-        if (solvedComponents.size() < SemanticCodeSession.STATE_LIMIT)
-            solvedComponents.put(key, new SolvedComponent(result, partitions));
-    }
-
-    private Boolean computeConditionComponent(Map<Value, Boolean> conditions, int[] partitions) {
         Iterable<Clause> alternatives = List.of(TRUE_CLAUSE);
         boolean unsupported = false;
         for (var entry : orderedConditions(conditions)) {
@@ -2051,13 +1950,9 @@ final class SemanticPatternRuntime {
     /** A restricted existential witness, not an UNSAT procedure. All conditions are retained. */
     private Boolean substitutionWitness(Map<Value, Boolean> conditions) {
         session.checkpoint();
-        SolverKey key = new SolverKey(SharedState.map(conditions), true);
-        SolvedComponent cached = solvedComponents == null ? null : solvedComponents.get(key);
-        if (cached != null) return cached.result;
         Set<Value> atoms = new HashSet<>();
         for (Value condition : conditions.keySet()) conditionAtoms(condition, atoms);
         Boolean result = SemanticCodeSession.DEBUG_LIMITS && atoms.size() > 32 ? null : substitutionWitness(conditions, atoms.size());
-        rememberSolution(key, result, 0);
         return result;
     }
 
@@ -2654,20 +2549,18 @@ final class SemanticPatternRuntime {
 
     private record CaptureStage(CodeCapture capture, CodeCondition condition, RulePattern matcher) {}
 
-    /** Depth-first scheduling only: retain siblings and run the last enqueued state first. */
+    /** Retains pending paths; local inference may prioritize a target before ordinary FIFO work. */
     private static final class StateQueue {
         private final ArrayDeque<State> queue = new ArrayDeque<>();
         private java.util.function.ToLongFunction<State> priority;
 
         void add(State state) {
-            ExecutionDependencies.retain(state.dependency);
-            if (state.region != null) state.region.pending++;
             queue.addLast(state);
         }
 
         State removeNext() {
             State state;
-            if (priority == null) state = queue.removeLast();
+            if (priority == null) state = queue.removeFirst();
             else {
                 state = null;
                 long best = Long.MAX_VALUE;
@@ -2677,13 +2570,10 @@ final class SemanticPatternRuntime {
                 }
                 queue.removeLastOccurrence(state);
             }
-            if (state.region != null) state.region.pending--;
             return state;
         }
         boolean isEmpty() { return queue.isEmpty(); }
-        void clear(ExecutionDependencies<VisitRegistration> dependencies) {
-            while (!queue.isEmpty()) dependencies.release(removeNext().dependency);
-        }
+        void clear() { queue.clear(); }
     }
 
     /** A resumable leaf owns its path queue and never repeats a processed prefix. */
@@ -2694,21 +2584,13 @@ final class SemanticPatternRuntime {
         private final Set<Integer> acceptedStages = new HashSet<>(), excludedStages = new HashSet<>();
         private final Set<Integer> requiredStages = new HashSet<>(), activeSelectors = new HashSet<>();
         private CaptureState activeProgress = CaptureState.EMPTY;
-        private MergeRegion activeRegion;
-        private final Set<MergeRegion> regions = new LinkedHashSet<>();
-        private final Map<Long, Long> forwardRegions = new HashMap<>();
-        private long mergedRegions, selectedRegions, pairedRegions, registerConflicts, contextConflicts;
         private final CodeScope scope;
         private final CodeRoot root;
         private long entry;
         private List<Value> initial;
-        private final ExecutionDependencies<VisitRegistration> dependencies = new ExecutionDependencies<>(this::settleVisit);
-        private ExecutionDependencies.Node<VisitRegistration> activeDependency;
         private final StateQueue pending = new StateQueue();
-        private final Map<Long, VisitBucket> visited = new HashMap<>();
+        private final Map<Long, Map<Visit, Set<Visit>>> visited = new HashMap<>();
         private final Set<Long> invariants = new HashSet<>();
-        private final SemanticLiveness liveness = new SemanticLiveness(session::checkpoint);
-        private final Map<Long, List<InstructionSemantics.Operation>> observedOperations = new HashMap<>();
         private Set<Value> queryValues;
         private final List<ReturnValue> returns = new ArrayList<>();
         private final List<Tuple> hits = new ArrayList<>();
@@ -2963,24 +2845,13 @@ final class SemanticPatternRuntime {
                 };
             }
             pending.add(new State(start, List.copyOf(initial), Map.copyOf(assumptions), Map.of(),
-                    List.of(outer), Set.of(), UNKNOWN, false, CaptureState.EMPTY, null, null));
+                    List.of(outer), Set.of(), UNKNOWN, false, CaptureState.EMPTY));
         }
 
         @Override void advance() {
             try {
                 if (!pending.isEmpty()) {
-                    State state = pending.removeNext(); // transfers its ticket to this instruction
-                    activeRegion = state.region;
-                    activeDependency = state.dependency;
-                    try {
-                        process(state);
-                        releaseFinishedRegion(state.region);
-                        releaseFinishedRegion(activeRegion);
-                    } finally {
-                        if (activeDependency != state.dependency) dependencies.release(activeDependency);
-                        dependencies.release(state.dependency);
-                        activeDependency = null;
-                    }
+                    process(pending.removeNext());
                 }
             } catch (SemanticCodeSession.Stop stop) {
                 stopped(scope, stop);
@@ -2992,315 +2863,12 @@ final class SemanticPatternRuntime {
                 closed = false;
                 clearPending();
             }
-            if (pending.isEmpty() && !regions.isEmpty()) {
-                for (MergeRegion region : regions) {
-                    if (region.arrival != null) {
-                        pending.add(withRegion(region.arrival, null));
-                        dependencies.release(region.arrival.dependency);
-                        region.arrival = null;
-                    }
-                }
-                regions.clear();
-            }
             if (pending.isEmpty()) result = finishRelation();
         }
 
         private void clearPending() {
-            pending.clear(dependencies);
-            for (MergeRegion region : regions) {
-                if (region.arrival != null) dependencies.release(region.arrival.dependency);
-                region.arrival = null;
-            }
-            regions.clear();
-        }
-
-        private record ProofValue(Value value, long dependencies) {}
-        private record ProofStep(long pc, List<ProofValue> registers, Set<Long> path) {}
-
-        /** A failed optimization proof never changes execution, coverage or global liveness. */
-        private long terminalSuffixLive(State state, long live) {
-            if (state.frames.size() != 1 || !stages.isEmpty()
-                    || pattern instanceof RulePattern.CallArgument
-                    || pattern instanceof RulePattern.CallArguments) return live;
-            Frame frame = state.frames.get(0);
-            var registers = new ArrayList<ProofValue>();
-            for (int i = 0; i < state.registers.size(); i++)
-                registers.add(new ProofValue(state.registers.get(i), 1L << i));
-            var work = new ArrayDeque<ProofStep>();
-            work.add(new ProofStep(state.pc, registers, Set.of()));
-            long required = (1L << 31) | (1L << 37) | (1L << 43)
-                    | (1L << InstructionSemantics.TPIDR_EL1) | (1L << InstructionSemantics.TPIDR_EL2);
-            int steps = 0;
-            while (!work.isEmpty()) {
-                session.checkpoint();
-                ProofStep step = work.removeFirst();
-                // Bounded proof effort, not a new execution limit or a coverage failure.
-                if (++steps > 64 || step.path.contains(step.pc)) return live;
-                var operations = observedOperations.get(step.pc);
-                if (operations == null) return live;
-                var path = new HashSet<>(step.path);
-                path.add(step.pc);
-                var regs = new ArrayList<>(step.registers);
-                Value entrySp = regs.get(31).value;
-                regs.set(36, new ProofValue(constant(8, step.pc), 0));
-                var temps = new HashMap<Long, ProofValue>();
-                List<Long> successors = List.of(step.pc + 4);
-                for (var op : operations) {
-                    boolean supported = switch (op.kind()) {
-                        case COPY, ADD, SUBTRACT, LOAD, ZERO_EXTEND, UNSIGNED_LESS_EQUAL,
-                                SIGNED_BORROW, SIGNED_LESS, EQUAL, NOT_EQUAL, BOOLEAN_NOT,
-                                OPAQUE_BOOLEAN, CALL, BRANCH, CONDITIONAL_BRANCH, RETURN -> true;
-                        default -> false;
-                    };
-                    if (!supported) return live;
-                    var inputs = new ArrayList<ProofValue>();
-                    long dependencies = 0;
-                    for (var node : op.inputs()) {
-                        ProofValue input = proofRead(node, regs, temps);
-                        inputs.add(input);
-                        dependencies |= input.dependencies;
-                    }
-                    // Includes rule-visible reads/operations and all branch/failure inputs.
-                    required |= dependencies;
-                    if (op.kind() == InstructionSemantics.Kind.CALL) {
-                        var target = op.inputs().get(0);
-                        if (target.space() != InstructionSemantics.Space.MACHINE_ADDRESS
-                                || scope.callees().stream().anyMatch(
-                                        name -> Objects.equals(symbols.get(name), target.id()))) return live;
-                        for (int i = 0; i < 8; i++) required |= regs.get(i).dependencies;
-                        successors = List.of();
-                        break;
-                    }
-                    if (op.kind() == InstructionSemantics.Kind.RETURN) {
-                        required |= regs.get(0).dependencies;
-                        for (int i = 19; i <= 31; i++) required |= regs.get(i).dependencies;
-                        if (!inputs.get(0).value.equals(frame.continuation)
-                                || !regs.get(31).value.equals(frame.sp)) return live;
-                        for (int i = 19; i < 30; i++)
-                            if (!regs.get(i).value.equals(frame.saved.get(i - 19))) return live;
-                        successors = List.of();
-                        break;
-                    }
-                    if (op.kind() == InstructionSemantics.Kind.BRANCH
-                            || op.kind() == InstructionSemantics.Kind.CONDITIONAL_BRANCH) {
-                        var target = op.inputs().get(0);
-                        if (target.space() != InstructionSemantics.Space.MACHINE_ADDRESS) return live;
-                        successors = op.kind() == InstructionSemantics.Kind.BRANCH
-                                ? List.of(target.id()) : List.of(step.pc + 4, target.id());
-                        break;
-                    }
-                    var output = op.output();
-                    if (output == null || output.byteOffset() != 0) return live;
-                    Value a = inputs.isEmpty() ? UNKNOWN : inputs.get(0).value;
-                    Value b = inputs.size() < 2 ? UNKNOWN : inputs.get(1).value;
-                    Value result = UNKNOWN;
-                    if (op.kind() == InstructionSemantics.Kind.COPY) result = a;
-                    else if (op.kind() == InstructionSemantics.Kind.ZERO_EXTEND && a.form == Form.CONSTANT)
-                        result = constant(output.size(), a.bits);
-                    else if (op.kind() == InstructionSemantics.Kind.ADD
-                            || op.kind() == InstructionSemantics.Kind.SUBTRACT)
-                        result = proofSum(a, b, output.size(), op.kind() == InstructionSemantics.Kind.SUBTRACT);
-                    else if (op.kind() == InstructionSemantics.Kind.LOAD) {
-                        Value accessSp = displacement(entrySp) < displacement(regs.get(31).value)
-                                ? entrySp : regs.get(31).value;
-                        boolean owned = base(a).form == Form.STACK
-                                ? inFrame(a, output.size(), accessSp, frame)
-                                : inPrivateRegion(a, output.size()) && !separatedAccess(a, output.size());
-                        Slot slot = owned ? state.stack.get(new MemoryAddress(base(a), displacement(a))) : null;
-                        if (slot != null && slot.width == output.size()) result = slot.value;
-                    }
-                    ProofValue computed = new ProofValue(result, dependencies);
-                    if (output.space() == InstructionSemantics.Space.REGISTER)
-                        regs.set((int) output.id(), computed);
-                    else if (output.space() == InstructionSemantics.Space.TEMPORARY)
-                        temps.put(output.id(), computed);
-                    else return live;
-                }
-                for (long next : successors)
-                    work.add(new ProofStep(next, regs, path));
-            }
-            return live & required;
-        }
-
-        private ProofValue proofRead(InstructionSemantics.Node node, List<ProofValue> registers,
-                Map<Long, ProofValue> temps) {
-            if (node.space() == InstructionSemantics.Space.CONSTANT)
-                return new ProofValue(constant(node.size(), node.id()), 0);
-            ProofValue source = switch (node.space()) {
-                case REGISTER -> registers.get((int) node.id());
-                case TEMPORARY -> temps.getOrDefault(node.id(), new ProofValue(UNKNOWN, 0));
-                default -> new ProofValue(UNKNOWN, 0);
-            };
-            Value value = source.value;
-            if (node.byteOffset() != 0 || value.width < node.size()) value = UNKNOWN;
-            else if (value.width != node.size())
-                value = value.form == Form.CONSTANT ? constant(node.size(), value.bits) : UNKNOWN;
-            return new ProofValue(value, source.dependencies);
-        }
-
-        /** Address-only partial evaluation; does not allocate fresh values or charge execution work. */
-        private Value proofSum(Value a, Value b, int width, boolean subtract) {
-            if (!subtract && a.form == Form.CONSTANT && b.form != Form.CONSTANT) {
-                Value swap = a; a = b; b = swap;
-            }
-            if (a.form == Form.CONSTANT && b.form == Form.CONSTANT)
-                return constant(width, subtract ? a.bits - b.bits : a.bits + b.bits);
-            if (width != 8 || a == UNKNOWN || b.form != Form.CONSTANT) return UNKNOWN;
-            try {
-                long offset = Math.addExact(displacement(a), subtract ? Math.negateExact(b.bits) : b.bits);
-                return offset == 0 ? base(a) : new Value(Form.ADDRESS, 8, offset, base(a), null,
-                        0, 0, base(a).depth + 1);
-            } catch (ArithmeticException overflow) { return UNKNOWN; }
-        }
-
-        /**
-         * Enqueued paths are already feasible. Independent, unreachable old components can be
-         * forgotten existentially; supported new branch conditions are still checked below.
-         */
-        private Map<Value, Boolean> retireConditions(Map<Value, Boolean> conditions,
-                List<Value> registers, Map<Long, Value> temporaries, Map<MemoryAddress, Slot> memory,
-                List<Frame> frames, Value monitor, Value branch) {
-            Set<Value> live = liveValues(registers, memory, frames, activeProgress, monitor, queryValues);
-            // Any later rule may refer to its entry arguments, not only the current matcher.
-            initial.forEach(value -> collectLive(value, live));
-            temporaries.values().forEach(value -> collectLive(value, live));
-            collectLive(branch, live);
-            Set<Value> retained = relevantConditions(conditions, live);
-            if (retained.size() == conditions.size()) return conditions;
-            Map<Value, Boolean> result = new HashMap<>();
-            conditions.forEach((condition, truth) -> {
-                if (retained.contains(condition)) result.put(condition, truth);
-            });
-            return result;
-        }
-
-        private void releaseFinishedRegion(MergeRegion region) {
-            if (region != null && region.pending == 0 && regions.remove(region)) {
-                if (region.arrival != null) {
-                    pending.add(withRegion(region.arrival, null));
-                    dependencies.release(region.arrival.dependency);
-                }
-                region.arrival = null;
-            }
-        }
-
-        private State withRegion(State state, MergeRegion region) {
-            return new State(state.pc, state.registers, state.conditions, state.stack,
-                    state.frames, state.path, state.exclusive, state.localEvent, state.progress, region, state.dependency);
-        }
-
-        /** Find a common successor of two finite forward, single-successor arms. */
-        private long forwardRegion(long branch, long target) {
-            if (target <= branch + 4 || target >= end || (target & 3) != 0) return -1;
-            Long cached = forwardRegions.get(branch);
-            if (cached != null) return cached;
-            long left = branch + 4, right = target;
-            while (left != right) {
-                session.checkpoint();
-                long pc = Math.min(left, right);
-                var result = session.site(image, factory, pc, pc, end).result();
-                if (!(result instanceof Aarch64Decoder.LiftResult.Lifted lifted)) {
-                    forwardRegions.put(branch, -1L); return -1;
-                }
-                long next = pc + 4;
-                for (var operation : lifted.semantics().operations()) {
-                    switch (operation.kind()) {
-                        case CONDITIONAL_BRANCH, CALL, INDIRECT_CALL, RETURN, TRAP, WAIT_FOR_EVENT,
-                                LOAD_EXCLUSIVE, STORE_EXCLUSIVE, ATOMIC_COMPARE_EXCHANGE,
-                                ATOMIC_SET, ATOMIC_CLEAR, ATOMIC_ADD -> {
-                            forwardRegions.put(branch, -1L); return -1;
-                        }
-                        case BRANCH -> next = operation.inputs().get(0).id();
-                        default -> {}
-                    }
-                }
-                if (next <= pc || next >= end || (next & 3) != 0) {
-                    forwardRegions.put(branch, -1L); return -1;
-                }
-                if (left < right) left = next; else right = next;
-            }
-            forwardRegions.put(branch, left);
-            return left;
-        }
-
-        private boolean arrive(State state) {
-            MergeRegion region = state.region;
-            if (region.arrival == null) {
-                ExecutionDependencies.retain(state.dependency);
-                region.arrival = state;
-                return true;
-            }
-            State first = region.arrival;
-            region.arrival = null;
-            regions.remove(region);
-            try {
-                pairedRegions++;
-                State a = entryKey(first, liveness.at(state.pc)), b = entryKey(state, liveness.at(state.pc));
-                if (!a.registers.equals(b.registers)) registerConflicts++;
-                Boolean x = first.conditions.get(region.guard), y = state.conditions.get(region.guard);
-                boolean complementary = x != null && y != null && x != y
-                        && first.conditions.equals(SharedState.map(region.prefix).plus(region.guard, x))
-                        && state.conditions.equals(SharedState.map(region.prefix).plus(region.guard, y));
-                if (complementary && a.registers.equals(b.registers) && a.stack.equals(b.stack)
-                        && a.frames.equals(b.frames) && a.exclusive.equals(b.exclusive)
-                        && a.localEvent == b.localEvent && a.progress.equals(b.progress)) {
-                    var history = GuardedHistory.choice(region.guard,
-                            x ? first.path : state.path, x ? state.path : first.path);
-                    var joined = dependencies.create(null, first.dependency, state.dependency);
-                    try {
-                        pending.add(new State(state.pc, a.registers, region.prefix, a.stack,
-                                a.frames, history, a.exclusive, a.localEvent, a.progress, null, joined));
-                    } finally { dependencies.release(joined); }
-                    mergedRegions++;
-                } else {
-                    if (a.registers.equals(b.registers)) contextConflicts++;
-                    pending.add(withRegion(first, null));
-                    pending.add(withRegion(state, null));
-                }
-                return true;
-            } finally { dependencies.release(first.dependency); }
-        }
-
-        private record HistoryWork(GuardedHistory<Value> history, Set<Long> suffix,
-                Map<Value, Boolean> conditions) {}
-
-        /** Only loop re-entry expands historical alternatives; forward execution stays shared. */
-        private boolean restoreHistory(State state) {
-            GuardedHistory<Value> history = GuardedHistory.freeze(state.path);
-            if (history.guard == null || !history.contains(state.pc)) return false;
-            if (state.region != null) {
-                // History restoration can create more than two arms. Leave this candidate
-                // region rather than confuse their arrivals with the original sibling pair.
-                state.region.cancelled = true;
-                if (regions.remove(state.region) && state.region.arrival != null) {
-                    pending.add(withRegion(state.region.arrival, null));
-                    dependencies.release(state.region.arrival.dependency);
-                }
-                state.region.arrival = null;
-                state = withRegion(state, null);
-            }
-            var work = new ArrayDeque<HistoryWork>();
-            work.add(new HistoryWork(history, Set.of(), state.conditions));
-            while (!work.isEmpty()) {
-                session.checkpoint();
-                HistoryWork item = work.removeLast();
-                var suffix = SharedState.set(item.suffix).plusAll(item.history.suffix);
-                if (item.history.guard == null) {
-                    pending.add(new State(state.pc, state.registers, item.conditions, state.stack,
-                            state.frames, suffix, state.exclusive, state.localEvent, state.progress, state.region, state.dependency));
-                    continue;
-                }
-                for (boolean truth : new boolean[] {false, true}) {
-                    Boolean old = item.conditions.get(item.history.guard);
-                    if (old != null && old != truth) continue;
-                    var conditions = SharedState.map(item.conditions).plus(item.history.guard, truth);
-                    Boolean possible = feasible(conditions);
-                    if (possible == null) { unknown("code.path_unproven"); closed = false; }
-                    else if (possible) work.add(new HistoryWork(truth ? item.history.yes : item.history.no,
-                            suffix, conditions));
-                }
-            }
-            return true;
+            pending.clear();
+            visited.clear();
         }
 
         private void process(State state) {
@@ -3309,10 +2877,6 @@ final class SemanticPatternRuntime {
                 closed = false;
                 return;
             }
-            if (state.region != null && state.region.cancelled) state = withRegion(state, null);
-            if (state.region != null && state.pc == state.region.join && arrive(state)) return;
-            if (restoreHistory(state)) return;
-            activeRegion = state.region;
             activeProgress = state.progress;
             pattern = activeProgress.phase < stages.size()
                     ? stages.get(activeProgress.phase).matcher()
@@ -3344,17 +2908,11 @@ final class SemanticPatternRuntime {
             }
             List<InstructionSemantics.Operation> operations =
                     ((Aarch64Decoder.LiftResult.Lifted) site.result()).semantics().operations();
-            observedOperations.putIfAbsent(state.pc, operations);
-            long live = liveness.observe(state.pc, operations);
-            VisitBucket bucket = visitsAt(state.pc, live);
-            Map<Visit, Map<Visit, Integer>> visits = bucket.variants;
-            State keyState = entryKey(state, terminalSuffixLive(state,
-                    rootReturnLive(state, operations, live)));
-            VisitKeys keys = visitKeys(keyState, queryValues);
+            Map<Visit, Set<Visit>> visits = visited.computeIfAbsent(state.pc, ignored -> new HashMap<>());
+            VisitKeys keys = visitKeys(state, queryValues);
             Visit invariant = keys.invariant;
-            Visit projectionKey = keys.pruning;
-            Map<Visit, Integer> variants = visits.computeIfAbsent(projectionKey, ignored -> new HashMap<>());
-            boolean repeated = variants.containsKey(invariant);
+            Set<Visit> variants = visits.computeIfAbsent(keys.pruning, ignored -> new HashSet<>());
+            boolean repeated = variants.contains(invariant);
             boolean cycle = state.path.contains(state.pc);
             if (repeated || cycle && !variants.isEmpty()) {
                 if (!repeated || !predicate && pattern instanceof RulePattern.Returns && cycle) {
@@ -3367,18 +2925,15 @@ final class SemanticPatternRuntime {
                 }
                 return;
             }
-            VisitRegistration registration = new VisitRegistration(state.pc, projectionKey, invariant);
-            bucket.registrations.add(registration);
-            variants.merge(invariant, 1, Integer::sum);
-            activeDependency = dependencies.create(registration, activeDependency);
+            variants.add(invariant);
             session.stateChange();
-            Map<Value, Boolean> conditions = new SharedState.MapBuilder<>(state.conditions);
+            Map<Value, Boolean> conditions = new HashMap<>(state.conditions);
             boolean capturedThisInstruction = false;
             List<Value> regs = new ArrayList<>(state.registers);
             regs.set(36, constant(8, state.pc));
             Map<Long, Value> temps = new HashMap<>();
-            Map<MemoryAddress, Slot> stack = new SharedState.MapBuilder<>(state.stack);
-            Set<Long> path = new GuardedHistory.Builder<Value>(state.path);
+            Map<MemoryAddress, Slot> stack = new HashMap<>(state.stack);
+            Set<Long> path = new HashSet<>(state.path);
             path.add(state.pc);
             if (pattern instanceof RulePattern.Exists exists
                     && eventMatches(exists.event(), operations)) {
@@ -3561,23 +3116,13 @@ final class SemanticPatternRuntime {
                         Value key = existingConditionKey(conditions,
                                 condition.form == Form.CONDITION ? condition.a : condition);
                         if (SemanticCodeSession.DEBUG_LIMITS && conditions.size() >= 32 && !conditions.containsKey(key))
-                            conditions = retireConditions(conditions, regs, temps, stack,
-                                    state.frames, monitor, key);
-                        if (SemanticCodeSession.DEBUG_LIMITS && conditions.size() >= 32 && !conditions.containsKey(key))
                             throw new SemanticCodeSession.Stop("code.condition_budget", false);
-                        long join = localTargets == null && activeRegion == null && stages.isEmpty() && !conditions.containsKey(key)
-                                ? forwardRegion(state.pc, op.inputs().get(0).id()) : -1;
-                        if (join >= 0) {
-                            activeRegion = new MergeRegion(join, key, conditions);
-                            regions.add(activeRegion);
-                            selectedRegions++;
-                        }
                         for (boolean take : new boolean[] {false, true}) {
                             boolean nonzero = condition.form == Form.CONDITION
                                     ? take == (condition.bits == 1) : take;
                             Boolean previous = conditions.get(key);
                             if (previous != null && previous != nonzero) continue;
-                            Map<Value, Boolean> constraints = new SharedState.MapBuilder<>(conditions);
+                            Map<Value, Boolean> constraints = new HashMap<>(conditions);
                             constraints.put(key, nonzero);
                             Boolean possible = feasible(constraints);
                             if (possible == null) {
@@ -3695,7 +3240,7 @@ final class SemanticPatternRuntime {
                         if (state.frames.size() == 1 && activeProgress.phase == stages.size()) {
                             returnSites.add(UInt64.fromBits(state.pc));
                             returns.add(new ReturnValue(
-                                    regs.get(0), SharedState.map(conditions), GuardedHistory.<Value>freeze(path), state.pc, activeProgress));
+                                    regs.get(0), Map.copyOf(conditions), Set.copyOf(path), state.pc, activeProgress));
                         } else if (state.frames.size() > 1) {
                             // This callee was interpreted, not summarized by the ABI. RET does
                             // not clobber its actual registers or flags. Keep modifications as
@@ -3897,48 +3442,6 @@ final class SemanticPatternRuntime {
                 throw new SemanticCodeSession.Stop("code.binding_budget", false);
         }
 
-        /** Reprojects only live registrations, preserving equal keys' ownership multiplicity. */
-        private VisitBucket visitsAt(long pc, long live) {
-            VisitBucket previous = visited.get(pc);
-            if (previous != null && previous.live == live) return previous;
-            Map<Visit, Map<Visit, Integer>> rebuilt = new HashMap<>();
-            Set<VisitRegistration> registrations = previous == null
-                    ? Collections.newSetFromMap(new IdentityHashMap<>()) : previous.registrations;
-            if (previous != null) {
-                if ((live & ~previous.live) != 0)
-                    throw new SemanticCodeSession.Stop("code.liveness_contract", true);
-                for (VisitRegistration registration : registrations) {
-                    session.checkpoint();
-                    Visit old = registration.invariant;
-                    CaptureState progress = new CaptureState(old.progress.phase, old.progress.captures,
-                            old.progress.offsets, Map.of());
-                    State projected = entryKey(new State(old.pc, old.registers, old.conditions,
-                            old.stack, old.frames, Set.of(), old.exclusive, old.localEvent, progress, null, null), live);
-                    VisitKeys keys = visitKeys(projected, queryValues);
-                    registration.key = keys.pruning;
-                    registration.invariant = keys.invariant;
-                    rebuilt.computeIfAbsent(registration.key, ignored -> new HashMap<>())
-                            .merge(registration.invariant, 1, Integer::sum);
-                }
-            }
-            VisitBucket result = new VisitBucket(live, rebuilt, registrations);
-            visited.put(pc, result);
-            return result;
-        }
-
-        /** The leaf already owns resulting witnesses/obligations; only execution history retires. */
-        private void settleVisit(VisitRegistration registration) {
-            VisitBucket bucket = visited.get(registration.pc);
-            Map<Visit, Integer> variants = bucket.variants.get(registration.key);
-            int remaining = variants.get(registration.invariant) - 1;
-            if (remaining == 0) variants.remove(registration.invariant);
-            else variants.put(registration.invariant, remaining);
-            if (variants.isEmpty()) bucket.variants.remove(registration.key);
-            bucket.registrations.remove(registration);
-            registration.key = null; registration.invariant = null;
-            if (bucket.registrations.isEmpty()) visited.remove(registration.pc);
-        }
-
         /** Returns the admitted conditions, or null for an excluded/unknown capture domain. */
         private Map<Value, Boolean> admitCapture(Tuple tuple, Value actual, Map<Value, Boolean> conditions) {
             var capture = stages.get(activeProgress.phase);
@@ -3952,7 +3455,7 @@ final class SemanticPatternRuntime {
             selected = existingConditionKey(conditions, selected);
             if (SemanticCodeSession.DEBUG_LIMITS && conditions.size() >= 32 && !conditions.containsKey(selected))
                 throw new SemanticCodeSession.Stop("code.condition_budget", false);
-            Map<Value, Boolean> restricted = new SharedState.MapBuilder<>(conditions);
+            Map<Value, Boolean> restricted = new HashMap<>(conditions);
             Boolean previous = restricted.put(selected, true);
             if (Boolean.FALSE.equals(previous)) {
                 excludedStages.add(activeProgress.phase); return null;
@@ -3962,7 +3465,7 @@ final class SemanticPatternRuntime {
                 unknown("code.capture_condition_unproven"); closed = false; return null;
             }
             if (!possible) { excludedStages.add(activeProgress.phase); return null; }
-            Map<Value, Boolean> outside = new SharedState.MapBuilder<>(conditions);
+            Map<Value, Boolean> outside = new HashMap<>(conditions);
             if (!Boolean.TRUE.equals(outside.put(selected, false)) && Boolean.TRUE.equals(feasible(outside)))
                 excludedStages.add(activeProgress.phase);
             acceptedStages.add(activeProgress.phase);
@@ -3979,7 +3482,7 @@ final class SemanticPatternRuntime {
             if (target < begin || target >= end || (target & 3) != 0
                     || target - begin > 32 * 4L) return false;
             List<Value> after = new ArrayList<>(before);
-            Set<Long> joinedPath = new GuardedHistory.Builder<Value>(path);
+            Set<Long> joinedPath = new HashSet<>(path);
             Set<Long> armSites = new HashSet<>();
             for (long pc = begin; pc != target;) {
                 if (pc < 0 || pc >= end || (pc & 3) != 0
@@ -4036,8 +3539,8 @@ final class SemanticPatternRuntime {
         private void enqueue(StateQueue queue, long pc, List<Value> regs,
                 Map<Value, Boolean> conditions, Map<MemoryAddress, Slot> stack, List<Frame> frames,
                 Set<Long> path, Value monitor, boolean localEvent) {
-            queue.add(new State(pc, List.copyOf(regs), SharedState.map(conditions), SharedState.map(stack),
-                    List.copyOf(frames), GuardedHistory.<Value>freeze(path), monitor, localEvent, activeProgress, activeRegion, activeDependency));
+            queue.add(new State(pc, List.copyOf(regs), Map.copyOf(conditions), Map.copyOf(stack),
+                    List.copyOf(frames), Set.copyOf(path), monitor, localEvent, activeProgress));
         }
 
         private void activateStages(int start) {
@@ -4206,44 +3709,6 @@ final class SemanticPatternRuntime {
                 && kind == InstructionSemantics.Kind.STORE;
     }
 
-    /** Narrows only this proven root exit's key, never the shared per-PC liveness contract. */
-    private static long rootReturnLive(State state, List<InstructionSemantics.Operation> operations,
-            long live) {
-        if (state.frames.size() != 1 || operations.isEmpty() || operations.size() > 2) return live;
-        var terminal = operations.get(operations.size() - 1);
-        if (terminal.kind() != InstructionSemantics.Kind.RETURN) return live;
-        var input = terminal.inputs().get(0);
-        if (operations.size() == 2) {
-            var copy = operations.get(0);
-            if (copy.kind() != InstructionSemantics.Kind.COPY || copy.output() == null
-                    || copy.output().space() != InstructionSemantics.Space.REGISTER
-                    || copy.output().id() != 36 || copy.output().size() != 8
-                    || copy.output().byteOffset() != 0 || !input.equals(copy.output())) return live;
-            input = copy.inputs().get(0);
-        }
-        if (input.space() != InstructionSemantics.Space.REGISTER
-                || input.size() != 8 || input.byteOffset() != 0) return live;
-        Frame frame = state.frames.get(0);
-        if (!state.registers.get((int) input.id()).equals(frame.continuation)
-                || !state.registers.get(31).equals(frame.sp)
-                || !state.registers.subList(19, 30).equals(frame.saved)) return live;
-        long retained = 1L | (1L << input.id()) | (((1L << 32) - 1) & ~((1L << 19) - 1))
-                | (1L << 37) | (1L << 43) | (1L << InstructionSemantics.TPIDR_EL1)
-                | (1L << InstructionSemantics.TPIDR_EL2);
-        return live & retained;
-    }
-
-    /** Projects registers proved unused before a complete overwrite on every known successor. */
-    private static State entryKey(State state, long live) {
-        List<Value> registers = new ArrayList<>(state.registers);
-        for (int r = 0; r < registers.size(); r++)
-            if ((live & (1L << r)) == 0) registers.set(r, UNKNOWN);
-        // The interpreter writes the instruction PC before evaluating any lifted operation.
-        registers.set(36, UNKNOWN);
-        return new State(state.pc, List.copyOf(registers), state.conditions, state.stack,
-                state.frames, state.path, state.exclusive, state.localEvent, state.progress, state.region, state.dependency);
-    }
-
     /**
      * Canonicalizes fresh-read names while preserving aliases. Only the pruning key may
      * discard directly dead conditions; invariants retain their full dependency closure.
@@ -4283,7 +3748,7 @@ final class SemanticPatternRuntime {
         Map<Value, Boolean> invariantConditions = normalizedConditions(ordered, relevant, live, false, names, cache);
         Map<Value, Boolean> pruningConditions = normalizedConditions(ordered, relevant, live, true, names, cache);
         List<Value> frozenRegisters = List.copyOf(registers);
-        Map<MemoryAddress, Slot> frozenStack = SharedState.map(stack);
+        Map<MemoryAddress, Slot> frozenStack = Map.copyOf(stack);
         List<Frame> frozenFrames = List.copyOf(frames);
         CaptureKey progress = new CaptureKey(state.progress.phase, Map.copyOf(captured), state.progress.offsets);
         return new VisitKeys(
@@ -4305,7 +3770,7 @@ final class SemanticPatternRuntime {
             if (pruning ? hasLiveAtom(condition, live) : relevant.contains(condition))
                 conditions.put(renameReads(condition, names, cache), item.getValue());
         }
-        return SharedState.map(conditions);
+        return Map.copyOf(conditions);
     }
 
     private static Set<Value> liveValues(List<Value> registers, Map<MemoryAddress, Slot> stack,
@@ -4332,32 +3797,11 @@ final class SemanticPatternRuntime {
     }
 
     private record ConditionFacts(Set<Value> atoms, Boolean supportsTrue, Boolean supportsFalse) {}
-    private final Map<Value, java.lang.ref.WeakReference<ConditionFacts>> conditionFacts = new WeakHashMap<>();
-    private long conditionFactHits, conditionFactBuilds;
-
-    /** Only immutable shape metadata is memoized; the state-dependent relevance closure is not. */
     private ConditionFacts conditionFacts(Value condition, boolean truth) {
-        var reference = conditionFacts.get(condition);
-        ConditionFacts facts = reference == null ? null : reference.get();
-        if (facts != null && (truth ? facts.supportsTrue : facts.supportsFalse) != null) {
-            conditionFactHits++;
-            return facts;
-        }
-        Set<Value> atoms;
-        if (facts == null) {
-            var collected = new HashSet<Value>();
-            conditionAtoms(condition, collected);
-            atoms = Set.copyOf(collected);
-        } else atoms = facts.atoms;
-        // Do not memoize failures or evaluate an unrequested polarity.
-        Boolean supported = conditionClauses(condition, truth) != null;
-        Boolean supportsTrue = facts == null ? null : facts.supportsTrue;
-        Boolean supportsFalse = facts == null ? null : facts.supportsFalse;
-        if (truth) supportsTrue = supported; else supportsFalse = supported;
-        facts = new ConditionFacts(atoms, supportsTrue, supportsFalse);
-        conditionFacts.put(condition, new java.lang.ref.WeakReference<>(facts));
-        conditionFactBuilds++;
-        return facts;
+        Set<Value> atoms = new HashSet<>();
+        conditionAtoms(condition, atoms);
+        boolean supported = conditionClauses(condition, truth) != null;
+        return new ConditionFacts(Set.copyOf(atoms), truth ? supported : null, truth ? null : supported);
     }
 
     /** Retains transitive constraints on live atoms; unsupported constraints are never forgotten. */
@@ -4428,7 +3872,6 @@ final class SemanticPatternRuntime {
         return hasLiveAtom(value.a, live) || hasLiveAtom(value.b, live);
     }
 
-    private final Map<Value, java.lang.ref.WeakReference<Value>> canonicalValues = new WeakHashMap<>();
 
     private Value renameReads(Value value, Map<Long, Long> names, Map<Value, Value> cache) {
         if (value == null)
@@ -4442,10 +3885,6 @@ final class SemanticPatternRuntime {
                 : value.identity;
         Value renamed =
                 new Value(value.form, value.width, value.bits, a, b, id, value.site, value.depth);
-        var reference = canonicalValues.get(renamed);
-        Value existing = reference == null ? null : reference.get();
-        if (existing != null) renamed = existing;
-        else canonicalValues.put(renamed, new java.lang.ref.WeakReference<>(renamed));
         cache.put(value, renamed);
         return renamed;
     }

@@ -2,71 +2,29 @@
 
 ## Code AST/解析能力分支接入
 
-用户裁定：停止性能优化，将既有AST/解析能力改进拆到独立分支。本批仅迁移已实现能力及其依赖，不增加公共语义或新优化；不新增独立审查，不发布。
+当前裁定：性能优化停止；用户要求将能力和性能优化分支分开。此项取代上一版“性能依赖随能力一起迁入”的范围，不修改公共AST/DSL，不推导规则、不发布、不加独立审查。
 
-- 分支：`codex/code-ast-parsing`，基于已提交main `070ef2a`；主工作树未提交工作不纳入。
-- 来源：`codex/sony-5.10-rules-research` 工作树的既有改动；原研究树完整保留，作为历史证据归档，不再推进性能优化。
-- 范围：通用AST与Java/Kotlin DSL、CLI请求/报告模型解析、SLEIGH中立语义及解释执行、必要证据投影、相关测试与samples、指南及未发布变更说明。
-- 公共节点包含捕获、条件、私有内存域、内存分离、原子结果与首事件匹配；不用Sony字段专用节点。具体语义以 `docs/guides/code-rules.md` 及中文指南为准。
-- 必要执行闭包保留现有共享状态、条件求解、局部目标定位和充分支持完成逻辑及PCollections依赖/license；没有为拆分而重写执行器。故这不是“移除全部历史优化”的纯API补丁。
-- 排除：Sony规则研究目录、真实镜像/报告/profiler证据、Princess/KSMT PoC、研究工程规范增补。历史能力证据仍在原研究树 `docs/analysis/kernel-5.10-rules/`，不复制为新分支验证结论。
-- 本批验证仅针对AST/DSL、CLI codec和SLEIGH能力；不重测性能、BTF或Android。状态：`git diff --check`通过；定向Gradle验证在任务执行前因本机缺少要求的JDK 17失败，测试未运行（NOT_RUN），不引用研究树旧PASS代替本分支验证。未修改Gradle工具链配置。
-- Git：用户已授权本批本地commit，未授权push或发布；原研究树和main的既有改动不恢复、不清理。
+| 分支 | 内容 |
+|---|---|
+| `codex/code-ast-parsing`（PR #9，基于main `070ef2a`） | 通用AST、Java/Kotlin DSL、CLI模型解析、SLEIGH运算语义、条件求解能力、捕获/原子/内存域、局部推测及证据终态 |
+| `codex/code-runtime-performance`（叠加于能力分支） | 持久共享状态、惰性条件图、选择性区域合并、依赖结算释放、活跃性投影、DFS后备调度、跨状态计算/求解/规范化缓存及配套测试 |
 
-迁移文件清单：
+能力分支使用普通集合复制状态、显式展开条件组合，不做上述跨状态复用。条件求解的支持范围和必要的读取身份规范化保留；局部目标定位、支持充分时完成和覆盖未闭合但可用属于推测语义，保留在能力分支。未知标量臂的保守解释也属于语义能力，不与已知互补区域的性能合并混淆。两分支都保持生产无工作额度、取消检查和显式未知报告。
 
-- `NOTICE`
-- `cli/src/main/java/io/github/nickji2019/kernelsymbolextractor/cli/JsonDocument.java`
-- `cli/src/main/java/io/github/nickji2019/kernelsymbolextractor/cli/ModelNodes.java`
-- `cli/src/test/java/io/github/nickji2019/kernelsymbolextractor/cli/CodecTest.java`
-- `docs/guides/code-rules.md`
-- `docs/guides/code-rules_ZH.md`
-- `docs/release-notes/unreleased.md`
-- `docs/release-notes/unreleased_ZH.md`
-- `engine/build.gradle.kts`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeExpression.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodePatterns.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeWitnessSelection.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/RulePattern.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/fact/CodeRuleObservation.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/fact/FactResult.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/internal/OutputSelector.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/decoder/InstructionSemantics.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/decoder/sleigh/RawSleighRuntime.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/decoder/sleigh/SleighDecoderFactory.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/CodeRuleCoordinator.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/SemanticCodeSession.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/SemanticPatternRuntime.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/reconcile/FactTargetProjection.java`
-- `engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/api/code/dsl/CodeRuleDsl.kt`
-- `engine/src/sleighTest/java/io/github/nickji2019/kernelsymbolextractor/internal/decoder/sleigh/SleighAdapterTest.java`
-- `engine/src/sleighTest/java/io/github/nickji2019/kernelsymbolextractor/internal/decoder/sleigh/SleighRulesIntegrationTest.java`
-- `engine/src/sleighTest/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/decoder/sleigh/SleighDslIntegrationTest.kt`
-- `engine/src/test/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeEvidenceTest.java`
-- `engine/src/test/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodePredicateEvidenceTest.java`
-- `engine/src/test/kotlin/io/github/nickji2019/kernelsymbolextractor/api/code/dsl/CodeRuleDslTest.kt`
-- `samples/code-rules/README.md`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeCapture.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeCondition.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeMemoryAccess.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeMemorySpan.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodePrivateRegion.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/internal/LocalCodeEvidence.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/AlternativeGraph.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/ExecutionDependencies.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/GuardedHistory.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/LocalTargetSearch.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/SemanticLiveness.java`
-- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/SharedState.java`
-- `engine/src/main/resources/META-INF/licenses/pcollections-LICENSE.txt`
-- `engine/src/sleighTest/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/ExecutionDependenciesTest.java`
-- `engine/src/sleighTest/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/SemanticConditionSolverTest.java`
-- `engine/src/sleighTest/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/SemanticLivenessTest.java`
-- `engine/src/sleighTest/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/SharedExecutionTest.java`
-- `engine/src/sleighTest/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/VisitKeyTest.java`
-- `samples/code-rules/address-relations.md`
-- `samples/code-rules/java/example/AddressTaskRules.java`
+```mermaid
+flowchart LR
+    AST[AST / Java / Kotlin / CLI] --> Semantic[SLEIGH与条件解释]
+    Semantic --> Inference[局部支持与证据终态]
+    Perf[性能分支: 共享 / 缓存 / 合并 / 释放] -.内部实现增量.-> Semantic
+```
 
+来源为 `codex/sony-5.10-rules-research` 的已实现改动；原树及main工作树的既有未提交改动完整保留。Sony规则/真实报告、profiler记录、Princess/KSMT PoC及研究工程规范不纳入本分支。研究历史位于原树 `docs/analysis/kernel-5.10-rules/`，不冒充新分支测试。
+
+验证：本次使用研究阶段既有 `/tmp/kse-r15da-tests.gradle`，仅将测试JVM启动为本机已安装的JDK 21，不改项目Gradle。相关源码/测试编译通过；AST/DSL与证据22、CLI codec24、SLEIGH/条件解释57，共103项通过，失败0、错误0、跳过0；`git diff --check`通过。标准JDK 17验证仍未运行，不声称Android或真实镜像性能已重测。首次定向运行暴露一项缓存命中测试尚未迁走，随后将其与缓存实现一并迁至性能分支，能力断言未放宽。
+
+Git沿革：`8c99bc4`及PR #9最初包含必要执行闭包；本批追加拆分提交，不重写或强推已发布的分支历史。性能分支以拆分后的能力提交为基线，差异只恢复既有性能实现；不是新的性能优化。
+
+以下为main基线的历史计划，不代表当前分支仍在推进其中的工作。
 
 ## 当前状态与整理批次
 

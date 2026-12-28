@@ -81,34 +81,7 @@ class SemanticConditionSolverTest {
         } else assertNotNull(value.invoke(runtime, Enum.valueOf(FORM, "ADD"), 8, 0L, deep, c(8, 1), 0L, 0L));
     }
 
-    @Test
-    void repeatedProofsReuseWorkButChangedConstraintsAndReadsDoNot() throws Exception {
-        Object runtime = ALLOCATE.invoke(UNSAFE, SemanticPatternRuntime.class);
-        var session = new SemanticCodeSession(null);
-        SESSION.set(runtime, session);
-        Field expressions = SemanticCodeSession.class.getDeclaredField("expressions");
-        expressions.setAccessible(true);
-        Object x = root(1, 1), y = root(1, 2);
-        Object less = n("COMPARE", 1, 18, x, y);
-        Map<Object, Boolean> query = new HashMap<>(Map.of(less, true));
-        assertEquals(true, solve(runtime, query));
-        int charged = expressions.getInt(session);
-        assertTrue(charged > 0);
-        assertEquals(true, solve(runtime, Map.of(n("COMPARE", 1, 18, root(1, 1), root(1, 2)), true)));
-        assertEquals(charged, expressions.getInt(session));
-        query.put(n("COMPARE", 1, 18, y, x), true);
-        assertEquals(false, solve(runtime, query)); // SAT for a subset cannot answer its superset.
-        query.clear(); query.put(less, true);
-        assertEquals(true, solve(runtime, query)); // Insertion captured an immutable map.
-        assertEquals(false, solve(runtime, Map.of(x, false, sub(1, x, c(1, 0)), true)));
-        assertEquals(true, solve(runtime, Map.of(x, true, sub(1, x, c(1, 0)), true)));
-        Object address = root(8, 8), a = n("LOAD", 1, 0, address, null, 1);
-        Object b = n("LOAD", 1, 0, address, null, 2);
-        assertEquals(false, solve(runtime, Map.of(n("COMPARE", 1, 18, a, a), true)));
-        assertEquals(true, solve(runtime, Map.of(n("COMPARE", 1, 18, a, b), true)));
-        assertEquals(false, solve(runtime, Map.of(n("COMPARE", 1, 18, c(1, 255), c(1, 0)), true)));
-        assertEquals(true, solve(runtime, Map.of(n("COMPARE", 1, 18, c(2, 255), c(2, 256)), true)));
-    }
+
 
     @Test
     void cachedProofRetainsPartitionBoundaryAndChecksCancellation() throws Exception {
@@ -131,32 +104,7 @@ class SemanticConditionSolverTest {
         finally { Thread.interrupted(); }
     }
 
-    @Test
-    void witnessCacheAvoidsRepeatedRewritesAndDoesNotCacheAnAbortedProof() throws Exception {
-        Object runtime = ALLOCATE.invoke(UNSAFE, SemanticPatternRuntime.class);
-        var session = new SemanticCodeSession(null);
-        SESSION.set(runtime, session);
-        Field expressions = SemanticCodeSession.class.getDeclaredField("expressions");
-        expressions.setAccessible(true);
-        Object x = root(1, 1), y = root(1, 2);
-        var query = Map.of(sub(1, x, sub(1, y, c(1, 1))), false);
-        expressions.setInt(session, SemanticCodeSession.EXPRESSION_LIMIT);
-        if (SemanticCodeSession.DEBUG_LIMITS)
-            assertThrows(SemanticCodeSession.Stop.class, () -> solve(runtime, query));
-        else {
-            Thread.currentThread().interrupt();
-            try { assertThrows(RuntimeException.class, () -> solve(runtime, query)); }
-            finally { Thread.interrupted(); }
-        }
-        expressions.setInt(session, 0);
-        assertEquals(true, solve(runtime, query));
-        int charged = expressions.getInt(session);
-        assertTrue(charged > 0);
-        assertEquals(true, solve(runtime, query));
-        assertEquals(charged, expressions.getInt(session));
-        assertNotEquals(true, solve(runtime, Map.of(sub(1, x, sub(1, y, c(1, 1))), false,
-                x, false, y, false)));
-    }
+
 
     @Test
     void modularSubstitutionRetainsOtherConditionsAcrossWordWidths() throws Exception {

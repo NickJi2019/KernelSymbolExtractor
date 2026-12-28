@@ -11,7 +11,3 @@ from Ghidra, developed at the National Security Agency. Original source paths
 are retained in the vendored Java headers. Upstream LICENSE, NOTICE, revision
 and modification details are included in the engine JAR and sources JAR under
 META-INF/kernel-symbol-extractor/sleigh/.
-
-The engine uses PCollections 4.0.2 (org.pcollections:pcollections), licensed under
-the MIT License. Its copyright and permission notice is included in the engine
-JAR under META-INF/licenses/pcollections-LICENSE.txt.

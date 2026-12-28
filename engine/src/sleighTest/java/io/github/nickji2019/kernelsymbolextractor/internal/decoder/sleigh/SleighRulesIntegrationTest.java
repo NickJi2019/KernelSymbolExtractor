@@ -180,25 +180,7 @@ class SleighRulesIntegrationTest {
         assertTrue(different.candidates().isEmpty());
     }
 
-    @Test
-    void repeatedIndependentDiamondsShareTheirCommonSuffix() {
-        var d = offset("member");
-        var rules = new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "prio", d,
-                returnsAll(scope("task_prio"), argument(0), zeroExtend64(load32(d))))));
-        var code = new ArrayList<Integer>();
-        for (int i = 0; i < 16; i++) {
-            code.add(0xb9400041); // fresh LDR W1,[X2]
-            code.add(0x34000061); // CBZ W1, else
-            code.add(NOP);
-            code.add(0x14000002); // B join
-            code.add(NOP);
-        }
-        code.add(0xb9403000); code.add(RET);
-        var result = extract(image(1024, code.stream().mapToInt(Integer::intValue).toArray()),
-                SYMBOLS, rules, PRIO).result(PRIO);
-        value(result, 48);
-        assertTrue(result.complete());
-    }
+
 
     @Test
     void forwardRegionWithTerminatedArmReleasesSurvivorAndKeepsUnknown() {
@@ -4233,49 +4215,9 @@ class SleighRulesIntegrationTest {
         value(extract(bytes, SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 132);
     }
 
-    @Test
-    void unreachableReadConditionsDoNotFillThePathBudget() {
-        int[] words = new int[85];
-        for (int i = 0; i < 40; i++) {
-            words[2 * i] = 0xb9400068;
-            words[2 * i + 1] = 0x35000008 | ((84 - (2 * i + 1)) << 5);
-        }
-        words[80] = 0xb9400069; // fresh read may differ from every old zero read
-        words[81] = 0x34000069; // CBZ to exit
-        words[82] = 0xb9403008;
-        words[83] = RET;
-        words[84] = RET;
-        value(extract(image(1024, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
-    }
 
-    @Test
-    void conditionRetirementKeepsSavedValuesAndTransitiveEqualities() {
-        var words = new ArrayList<Integer>();
-        var rejects = new ArrayList<Integer>();
-        words.add(0xd10043ff); // allocate16 bytes
-        words.add(0xb9400068); // A
-        rejects.add(words.size()); words.add(0x35000008); // require A==0
-        words.add(0xb9400469); // B
-        words.add(0x6b09011f); // A==B
-        rejects.add(words.size()); words.add(0x54000001);
-        words.add(0xb90003e9); // only B is saved; A will be overwritten
-        words.add(0x52800008); words.add(0x52800009);
-        words.add(0x6b1f03ff); // overwrite comparison flags too; only saved B keeps A reachable
-        for (int i = 0; i < 40; i++) {
-            words.add(0xb9400868);
-            rejects.add(words.size()); words.add(0x35000008);
-        }
-        words.add(0xb94003e9);
-        int branch = words.size(); words.add(0x35000009); // B!=0 is impossible
-        int exit = words.size(); words.add(0x910043ff); words.add(RET);
-        int hit = words.size(); words.add(0xb9403008); words.add(0x910043ff); words.add(RET);
-        for (int at : rejects) words.set(at, words.get(at) | ((exit - at) << 5));
-        words.set(branch, words.get(branch) | ((hit - branch) << 5));
-        var result = extract(image(1024, words.stream().mapToInt(Integer::intValue).toArray()),
-                SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(result.complete());
-        assertTrue(result.candidates().isEmpty());
-    }
+
+
 
     @Test
     void terminalSuffixKeepsRuleVisibleReadsAndExcludedCallInputs() {
@@ -4294,22 +4236,7 @@ class SleighRulesIntegrationTest {
         assertTrue(reasons.contains(new StableCode("code.call_unproven")));
     }
 
-    @Test
-    void restoredTerminalSuffixDoesNotRetainDeadBranchTemporaries() {
-        var bytes = image(4096, 0xd280000a);
-        int pc = 0x104;
-        for (int i = 0; i < 8; i++) {
-            put(bytes, pc, 0xb9400068 | (i << 10), 0x34000068,
-                    0x9100014a | ((1 << i) << 10), 0x14000002, NOP);
-            pc += 20;
-        }
-        for (int i = 0; i < 40; i++, pc += 4) put(bytes, pc, NOP);
-        put(bytes, pc, 0xb9403000, RET);
-        var x = offset("value");
-        var rule = CodeRules.memberOffset("task_struct", "prio", x,
-                returnsAll(scope("task_prio"), argument(0), load32(x)));
-        value(extract(bytes, SYMBOLS, new CodeRuleSet(List.of(rule)), PRIO).result(PRIO), 48);
-    }
+
 
     /** A sibling's many condition combinations must not consume every chance to reach new code. */
     @Test

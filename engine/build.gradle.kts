@@ -30,7 +30,6 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 dependencies {
-    implementation("org.pcollections:pcollections:4.0.2")
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
