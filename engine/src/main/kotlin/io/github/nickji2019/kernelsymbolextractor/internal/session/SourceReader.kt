@@ -40,7 +40,7 @@ internal class OptionalReadFailed : RuntimeException()
  */
 internal class OptionalAccessDenied : RuntimeException()
 
-/** The caller thread owns the whole operation; no timer or worker survives return. */
+/** Checks the executing thread; the invocation owner propagates cancellation and joins workers. */
 internal class OperationCheckpoint {
     /** Checks whether the operation has been cancelled and stops it at the next checkpoint. */
     fun check() {

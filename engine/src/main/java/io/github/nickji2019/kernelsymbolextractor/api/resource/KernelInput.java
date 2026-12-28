@@ -9,7 +9,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 
-/** Caller-declared root artifact for one blocking analysis call. */
+/** Caller-declared root artifact; its source must remain available for the owning analysis. */
 public sealed interface KernelInput
         permits KernelInput.AndroidBoot,
                 KernelInput.Arm64Image,

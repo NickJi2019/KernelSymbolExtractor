@@ -9,6 +9,7 @@ index to find the class responsible for each step.
 
 | Responsibility | Public entry point | Usage guide |
 |---|---|---|
+| Start asynchronously, read progress or cancel | `extractAsync`, `api.execution` | [Async extraction](../guides/async-extraction.md) |
 | Extract facts with preparation managed by the library | `KernelExtractors` | [First lookup](../tutorials/first-symbol.md) |
 | Declare input kind and supply immutable bytes | `KernelSource`, `ArtifactSource` | [Inputs](inputs.md) |
 | Configure an extractor with a rule set | `KernelExtractors.withCodeRules`, `KernelExtractor` | [Use Code](../guides/code-provider.md) |

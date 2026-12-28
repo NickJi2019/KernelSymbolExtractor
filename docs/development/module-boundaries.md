@@ -15,13 +15,19 @@ flowchart TD
     JVM[Java or Kotlin/JVM application] --> Engine
     Shell[Android shell distribution] --> CLI[CLI JSON and file owner]
     CLI --> Engine
-    Engine --> Prepare[Prepare source views]
+    Engine --> Run[Invocation owner: sync or async]
+    Run --> Prepare[Bounded independent source preparation]
+    Run --> Progress[Read-only progress snapshots]
     Prepare --> Providers[Metadata and Code providers]
-    Providers --> Report[Typed report]
+    Providers --> Ledger[Coordinator-only evidence ledger]
+    Ledger --> Cleanup[Join workers and close owners]
+    Cleanup --> Report[Terminal typed report]
     Report --> Select[Optional output selection]
     Report --> CLI
     Select --> CLI
 ```
+
+High-level extraction uses one invocation owner for synchronous and asynchronous calls. Independent source groups run with a bounded concurrency limit; each worker owns its borrow. The coordinator alone records evidence and publishes the final report after worker termination and resource cleanup. Read-only progress is a separate projection. See [async extraction](../guides/async-extraction.md).
 
 | Responsibility                          | Entry point or module                              |
 |-----------------------------------------|----------------------------------------------------|

@@ -5,6 +5,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor;
 
+import io.github.nickji2019.kernelsymbolextractor.api.execution.*;
+import io.github.nickji2019.kernelsymbolextractor.internal.session.ExtractionExecution;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
@@ -249,7 +251,7 @@ public final class KernelExtractors {
     }
 
     /**
-     * Prepares caller-selected source roots in order and analyzes them as one blocking call. Each
+     * Prepares independent caller-selected roots concurrently and returns one blocking result. Each
      * distinct source object is prepared once; ownership of its acquired resources remains with
      * this method until the final report or exception is produced.
      *
@@ -260,6 +262,46 @@ public final class KernelExtractors {
     public static CombinedFactReport extract(
             List<? extends KernelSource> sources, FactQuery<?>... queries) {
         return extractConfigured(sources, queries);
+    }
+
+    /** Extracts sources with a per-call concurrency limit.
+     * @param sources selected sources
+     * @param options concurrency options
+     * @param queries requested facts
+     * @return terminal report, after cleanup
+     */
+    public static CombinedFactReport extract(List<? extends KernelSource> sources,
+            ExtractionOptions options, FactQuery<?>... queries) {
+        return extractConfigured(new CodeRuleSet(List.of()), sources, options, queries);
+    }
+
+    /** Starts an extraction without waiting for input I/O.
+     * @param source selected source
+     * @param queries requested facts
+     * @return automatically cleaned-up task
+     */
+    public static ExtractionTask extractAsync(KernelSource source, FactQuery<?>... queries) {
+        return extractAsync(java.util.Collections.singletonList(source), queries);
+    }
+
+    /** Starts an extraction with the default concurrency limit.
+     * @param sources selected sources, snapshotted before return
+     * @param queries requested facts
+     * @return automatically cleaned-up task
+     */
+    public static ExtractionTask extractAsync(List<? extends KernelSource> sources, FactQuery<?>... queries) {
+        return extractAsync(sources, ExtractionOptions.defaults(), queries);
+    }
+
+    /** Starts an extraction; keep source backing resources available until task terminal.
+     * @param sources selected sources
+     * @param options concurrency limit
+     * @param queries requested facts
+     * @return task with progress, cancellation and blocking result access
+     */
+    public static ExtractionTask extractAsync(List<? extends KernelSource> sources,
+            ExtractionOptions options, FactQuery<?>... queries) {
+        return extractAsyncConfigured(new CodeRuleSet(List.of()), sources, options, queries);
     }
 
     /** Extracts facts from sources using the configured default rules. */
@@ -283,9 +325,29 @@ public final class KernelExtractors {
         return new KernelExtractor(new CodeRuleSet(rules));
     }
 
-    /** Extracts facts from sources using the supplied code rules. */
+    /** Extracts facts using the shared synchronous execution lifecycle. */
     static CombinedFactReport extractConfigured(
             CodeRuleSet rules, List<? extends KernelSource> sources, FactQuery<?>... queries) {
+        return extractConfigured(rules, sources, ExtractionOptions.defaults(), queries);
+    }
+
+    static CombinedFactReport extractConfigured(CodeRuleSet rules, List<? extends KernelSource> sources,
+            ExtractionOptions options, FactQuery<?>... queries) {
+        Invocation invocation = invocation(sources, options, queries);
+        return invocation.execution.runSync(() -> extractOwned(rules, invocation));
+    }
+
+    static ExtractionTask extractAsyncConfigured(CodeRuleSet rules, List<? extends KernelSource> sources,
+            ExtractionOptions options, FactQuery<?>... queries) {
+        Invocation invocation = invocation(sources, options, queries);
+        return invocation.execution.start(() -> extractOwned(rules, invocation));
+    }
+
+    private record Invocation(ExtractionExecution execution, List<FactQuery<?>> queries) {}
+
+    private static Invocation invocation(List<? extends KernelSource> sources,
+            ExtractionOptions options, FactQuery<?>... queries) {
+        ModelSupport.require(options, "options");
         if (sources == null)
             throw new ModelConstructionException(
                     ModelConstructionException.Reason.NULL_FIELD, "sources");
@@ -319,50 +381,70 @@ public final class KernelExtractors {
             throw new KernelExtractionCancelledException(
                     KernelExtractionPhase.PREPARATION, CancellationReason.CALLER_REQUEST);
 
+        return new Invocation(new ExtractionExecution(rootSnapshot, options), List.copyOf(querySnapshot));
+    }
+
+    private static RuntimeException preparationFailure(PreparationOutcome prepared) {
+        if (prepared instanceof PreparationOutcome.Rejected rejected)
+            return new KernelExtractionException(KernelExtractionPhase.PREPARATION,
+                    KernelExtractionTerminalKind.REJECTED, rejected.failure().code().value(),
+                    rejected.failure().detailCode().value(), rejected.stage().name(), null);
+        if (prepared instanceof PreparationOutcome.Failed failed)
+            return new KernelExtractionException(failed.stage() == FailureStage.CLEANUP
+                    ? KernelExtractionPhase.CLEANUP : KernelExtractionPhase.PREPARATION,
+                    KernelExtractionTerminalKind.FAILED, failed.failure().code().value(),
+                    failed.failure().detailCode().value(), failed.stage().name(), null);
+        return new KernelExtractionCancelledException(KernelExtractionPhase.PREPARATION,
+                ((PreparationOutcome.Cancelled) prepared).reason());
+    }
+
+    private static CombinedFactReport extractOwned(CodeRuleSet rules, Invocation invocation) {
+        ExtractionExecution execution = invocation.execution;
+        List<KernelSource> rootSnapshot = execution.roots();
+        List<FactQuery<?>> querySnapshot = invocation.queries;
         CombinedFactReport report = null;
         RuntimeException terminal = null;
         ExtractionResourceScope scope = new ExtractionResourceScope();
-        try (scope) {
+        try {
+          try {
             AnalysisRequest request = new AnalysisRequest(querySnapshot);
             ArrayList<KernelResource> resources = new ArrayList<>();
             ArrayList<ResourceAttempt> emptyRootAttempts = new ArrayList<>();
-            IdentityHashMap<KernelSource, Boolean> preparedRoots = new IdentityHashMap<>();
-            for (KernelSource root : rootSnapshot) {
-                if (preparedRoots.put(root, Boolean.TRUE) != null) continue;
-                PreparationOutcome prepared = KernelResources.prepare(root);
-                if (prepared instanceof PreparationOutcome.Ready ready) {
-                    scope.own(ready.resources());
-                    resources.addAll(ready.resources().resources());
-                    if (ready.resources().resources().isEmpty())
-                        emptyRootAttempts.addAll(ready.resources().attempts());
-                } else if (prepared instanceof PreparationOutcome.Rejected rejected) {
-                    terminal =
-                            new KernelExtractionException(
-                                    KernelExtractionPhase.PREPARATION,
-                                    KernelExtractionTerminalKind.REJECTED,
-                                    rejected.failure().code().value(),
-                                    rejected.failure().detailCode().value(),
-                                    rejected.stage().name(),
-                                    null);
-                    break;
-                } else if (prepared instanceof PreparationOutcome.Failed failed) {
-                    terminal =
-                            new KernelExtractionException(
-                                    failed.stage() == FailureStage.CLEANUP
-                                            ? KernelExtractionPhase.CLEANUP
-                                            : KernelExtractionPhase.PREPARATION,
-                                    KernelExtractionTerminalKind.FAILED,
-                                    failed.failure().code().value(),
-                                    failed.failure().detailCode().value(),
-                                    failed.stage().name(),
-                                    null);
-                    break;
-                } else if (prepared instanceof PreparationOutcome.Cancelled cancelled) {
-                    terminal =
-                            new KernelExtractionCancelledException(
-                                    KernelExtractionPhase.PREPARATION, cancelled.reason());
-                    break;
+            PreparationOutcome[] preparedSlots = new PreparationOutcome[rootSnapshot.size()];
+            List<Integer> rootIndices = new ArrayList<>();
+            for (int i = 0; i < rootSnapshot.size(); i++) rootIndices.add(i);
+            try {
+                execution.map(rootIndices, i -> rootSnapshot.get(i).source(), i -> {
+                    execution.preparing(i);
+                    PreparationOutcome prepared = KernelResources.prepare(rootSnapshot.get(i));
+                    preparedSlots[i] = prepared;
+                    if (prepared instanceof PreparationOutcome.Ready ready) {
+                        execution.prepared(i, ready.resources());
+                    } else {
+                        throw preparationFailure(prepared);
+                    }
+                    return prepared;
+                });
+            } finally {
+                // map has joined all producers, including those interrupted after producing Ready.
+                Throwable registrationFailure = null;
+                for (PreparationOutcome prepared : preparedSlots) {
+                    if (prepared instanceof PreparationOutcome.Ready ready) {
+                        try { scope.own(ready.resources()); }
+                        catch (RuntimeException | Error failure) {
+                            // own closes a rejected owner; continue transferring every remaining slot.
+                            if (registrationFailure == null) registrationFailure = failure;
+                            else if (failure != registrationFailure) registrationFailure.addSuppressed(failure);
+                        }
+                    }
                 }
+                if (registrationFailure instanceof Error fatal) throw fatal;
+                if (registrationFailure instanceof RuntimeException failed) throw failed;
+            }
+            for (PreparationOutcome prepared : preparedSlots) {
+                PreparedResources owner = ((PreparationOutcome.Ready) prepared).resources();
+                resources.addAll(owner.resources());
+                if (owner.resources().isEmpty()) emptyRootAttempts.addAll(owner.attempts());
             }
             if (terminal == null) {
                 ExtractionOutcome<CombinedFactReport> analyzed =
@@ -373,9 +455,10 @@ public final class KernelExtractors {
                                         java.util.Map.of(),
                                         java.util.Map.of(),
                                         List.of(),
-                                        emptyRootAttempts);
+                                        emptyRootAttempts, execution);
                 if (analyzed instanceof ExtractionOutcome.Completed<CombinedFactReport> completed) {
                     report = completed.report();
+                    execution.merged();
                 } else if (analyzed
                         instanceof ExtractionOutcome.Rejected<CombinedFactReport> rejected) {
                     terminal =
@@ -405,6 +488,10 @@ public final class KernelExtractors {
                                     KernelExtractionPhase.ANALYSIS, cancelled.reason());
                 }
             }
+          } finally {
+            execution.beginCleaning();
+            scope.close();
+          }
         } catch (Error fatal) {
             for (Throwable cleanup : scope.closeFailures())
                 if (cleanup != fatal) fatal.addSuppressed(cleanup);
@@ -422,7 +509,7 @@ public final class KernelExtractors {
                                     FailureStage.COORDINATION.name(),
                                     failure);
         }
-        // try-with-resources has completed before either report or hard terminal is exposed.
+        // Resource cleanup has completed before either report or hard terminal is exposed.
         // Scope cleanup records all owner failures so cleanup retains the library's established
         // cleanup-priority behavior instead of JLS body-exception priority.
         if (!scope.closeFailures().isEmpty()) {

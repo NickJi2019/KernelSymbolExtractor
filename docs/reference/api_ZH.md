@@ -8,6 +8,7 @@
 
 | 职责 | 公共入口 | 使用指南 |
 |---|---|---|
+| 异步启动、读取进度与取消 | `extractAsync`, `api.execution` | [异步提取](../guides/async-extraction_ZH.md) |
 | 由库管理准备过程并提取事实 | `KernelExtractors` | [首次查询](../tutorials/first-symbol_ZH.md) |
 | 声明输入类型并提供不可变字节 | `KernelSource`, `ArtifactSource` | [输入](inputs_ZH.md) |
 | 为提取器配置规则集 | `KernelExtractors.withCodeRules`, `KernelExtractor` | [使用 Code](../guides/code-provider_ZH.md) |

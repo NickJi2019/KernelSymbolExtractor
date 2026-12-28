@@ -383,6 +383,7 @@ final class KernelExtractorsDirectTest {
                         () ->
                                 KernelExtractors.extract(
                                         java.util.List.of(first, second),
+                                        new io.github.nickji2019.kernelsymbolextractor.api.execution.ExtractionOptions(1),
                                         FactQuery.typeSize("int")));
         assertEquals(KernelExtractionPhase.CLEANUP, failure.phase());
         assertTrue(

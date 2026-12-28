@@ -6,7 +6,14 @@ package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
 import java.io.IOException;
 
-/** Opens read access to data prepared by the caller. */
+/** Opens read access to data prepared by the caller.
+ * High-level extraction may call source methods on library threads. Keep supporting resources
+ * available until the synchronous call returns or the asynchronous task becomes terminal.
+ * Submission does not snapshot bytes: a lease pins them when openRead runs.
+ * Distinct source objects sharing unsafe external state must be isolated by the caller, or used
+ * with concurrency one. The same source object is serialized within a high-level task;
+ * separate tasks require caller coordination.
+ */
 public interface ArtifactSource {
     /**
      * Opens a fresh, independently closeable lease. The source releases any resources it acquired
