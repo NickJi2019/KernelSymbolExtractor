@@ -37,6 +37,7 @@ It publishes the outcome after all workers exit and cleanup finishes.
 | Select sources and obtain bounded views | `api.resource`, `KernelResources` in `:engine`     |
 | Describe a question and inspect answers | `api.fact`, `FactQuery`, `FactReport` in `:engine` |
 | Run or combine requests                 | `KernelExtractors` in `:engine`                    |
+| Read progress, cancel and wait for results | `api.execution.ExtractionTask` in `:engine` |
 | Read selected input incrementally       | `KernelScan` in `:engine`                          |
 | Supply a provider                       | `api.provider` in `:engine`                        |
 | Expose the API to Android callers       | `:android`                                         |

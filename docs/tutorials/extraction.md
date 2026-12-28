@@ -212,6 +212,8 @@ Mode.ACTIVE = 7
 For a saved sysfs table use `KernelSource.sysfsBtf(input, target)`.
 For ELF vmlinux use `KernelSource.elfVmlinux(input)`.
 
+With the current source, [query a System.map symbol and a BTF type size together](../guides/async-extraction.md#process-several-sources-together). The library schedules independent sources automatically.
+
 ## Code
 
 `Examples.code()` asks a boolean question. Does every normal return from the synthetic function `sample_answer` produce 42?

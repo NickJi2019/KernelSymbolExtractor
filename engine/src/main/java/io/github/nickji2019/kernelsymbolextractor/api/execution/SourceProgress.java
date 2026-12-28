@@ -5,7 +5,9 @@ import java.util.Objects;
 import java.util.OptionalLong;
 
 /** Immutable source snapshot; contains no paths or input bytes.
- * @param inputIndex first index of this source object in the caller's list
+ * Counts exclude preparation, shared steps, reconciliation and cleanup. Use
+ * {@link ExtractionProgress#completedUnits()} for overall progress.
+ * @param inputIndex zero-based first index of this source object in the caller's list
  * @param kind selected source route
  * @param state preparation or analysis state, not resource ownership
  * @param completedSteps completed analysis steps

@@ -9,7 +9,7 @@
 | 职责 | 公共入口 | 使用指南 |
 |---|---|---|
 | 由库管理准备过程并提取事实 | `KernelExtractors` | [首次查询](../tutorials/first-symbol_ZH.md) |
-| 异步提取、读取进度和取消（未发布） | `KernelExtractors.extractAsync`, `ExtractionTask`, `ExtractionProgress` | [显示进度](../guides/async-extraction_ZH.md) |
+| 异步提取、读取进度和取消（未发布） | `KernelExtractors.extractAsync`, `KernelExtractor.extractAsync`, `ExtractionTask`, `ExtractionProgress` | [显示进度](../guides/async-extraction_ZH.md) |
 | 声明输入类型并提供不可变字节 | `KernelSource`, `ArtifactSource` | [输入](inputs_ZH.md) |
 | 为提取器配置规则集 | `KernelExtractors.withCodeRules`, `KernelExtractor` | [使用 Code](../guides/code-provider_ZH.md) |
 | 声明规则并匹配目标 | `CodeRules`, `CodeTarget`, `FactQuery.matchesCodeTarget` | [Java 工厂与 Kotlin DSL](../guides/code-rules_ZH.md) |
@@ -23,24 +23,29 @@
 
 ## 阅读 API 文档
 
-下载 0.1.0 版 Javadoc：[核心库](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/0.1.0/kernel-symbol-extractor-0.1.0-javadoc.jar)
-或 [Android 封装](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor-android/0.1.0/kernel-symbol-extractor-android-0.1.0-javadoc.jar)。
+下载 1.0.0 版 Javadoc：[核心库](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor/1.0.0/kernel-symbol-extractor-1.0.0-javadoc.jar)
+或 [Android 封装](https://repo.maven.apache.org/maven2/io/github/nickji2019/kernel-symbol-extractor-android/1.0.0/kernel-symbol-extractor-android-1.0.0-javadoc.jar)。
 将归档附加到 IDE，或解压后打开 `index.html`。
 使用与你的依赖版本相匹配的文档。
 
-对于当前检出版本，可在不发布文档的情况下生成文档：
+查阅尚未发布的异步接口时，请从当前源码生成 Javadoc。
 
 ```sh
 ./gradlew :engine:javadoc :android:javaDocReleaseJar
 ```
 
 核心库 HTML 文档入口为 `engine/build/docs/javadoc/index.html`。Android 的
-Javadoc JAR 由 AGP 生成在 `android/build/` 下。
+Javadoc JAR 生成在 `android/build/` 下。
 构建前请参阅[贡献者准备事项](../../CONTRIBUTING_ZH.md)。
 
 在生成的文档附加到项目之前，当前源码提供准确的签名和契约：
 
 - [KernelExtractors](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/KernelExtractors.java)
+- [KernelExtractor](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/KernelExtractor.java)
+- [ExtractionState](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/execution/ExtractionState.java)
+- [ExtractionStage](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/execution/ExtractionStage.java)
+- [SourceProgress](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/execution/SourceProgress.java)
+- [SourceExecutionState](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/execution/SourceExecutionState.java)
 - [ExtractionTask](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/execution/ExtractionTask.java)
 - [ExtractionProgress](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/execution/ExtractionProgress.java)
 - [ExtractionOptions](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/execution/ExtractionOptions.java)
@@ -52,4 +57,4 @@ Javadoc JAR 由 AGP 生成在 `android/build/` 下。
 - [KernelEvidenceProvider](../../engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/provider/KernelEvidenceProvider.java)
 - [AndroidKernelExtractors](../../android/src/main/java/io/github/nickji2019/kernelsymbolextractor/android/AndroidKernelExtractors.java)
 
-包含 `internal` 的包属于实现细节，即使其中的类对 Java 可见也是如此。请参阅[0.x 兼容性](../development/module-boundaries_ZH.md#api-兼容性)。
+包含 `internal` 的包属于实现细节，即使其中的类对 Java 可见也是如此。请参阅[API 兼容性](../development/module-boundaries_ZH.md#api-兼容性)。

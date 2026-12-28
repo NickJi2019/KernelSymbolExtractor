@@ -2,7 +2,10 @@ package io.github.nickji2019.kernelsymbolextractor.api.execution;
 
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 
-/** Per-task concurrency limit, not a global memory budget.
+/** Limits independent source groups in one call. Multiple tasks have separate limits.
+ * A limit of one runs all steps on the calling thread for synchronous extraction
+ * and on the background coordinator for asynchronous extraction.
+ * Descriptors sharing one artifact source are processed serially within a task.
  * @param maxParallelSources maximum simultaneously executing source groups, from 1 through 32
  */
 public record ExtractionOptions(int maxParallelSources) {
@@ -12,7 +15,7 @@ public record ExtractionOptions(int maxParallelSources) {
             throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE,
                     "maxParallelSources");
     }
-    /** Returns a conservative CPU-based default capped at four source groups.
+    /** Uses the number of available processors, with a minimum of one and a maximum of four.
      * @return default options
      */
     public static ExtractionOptions defaults() {

@@ -1,15 +1,16 @@
 package io.github.nickji2019.kernelsymbolextractor.api.execution;
 
-/** Task state; only RUNNING permits further changes. */
+/** Only {@link #RUNNING} permits further changes. All other states follow cleanup,
+ * including any failed cleanup attempts. */
 public enum ExtractionState {
-    /** running state. */
+    /** Work or cleanup is in progress, even after an accepted cancellation request. */
     RUNNING,
-    /** succeeded state. */
+    /** A report is available. Check each query for a usable answer. */
     SUCCEEDED,
-    /** rejected state. */
+    /** Extraction rejected the request. Inspect the exception from {@link ExtractionTask#await()}. */
     REJECTED,
-    /** failed state. */
+    /** Extraction or cleanup failed. Call {@link ExtractionTask#await()} for details. */
     FAILED,
-    /** cancelled state. */
+    /** Cancellation has completed and the task has finished cleanup. No report is available. */
     CANCELLED
 }

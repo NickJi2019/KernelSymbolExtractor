@@ -5,11 +5,14 @@ import java.util.Objects;
 import java.util.OptionalLong;
 
 /** Atomically published task snapshot. Counts measure steps, not elapsed time or bytes.
- * @param revision increasing snapshot revision
+ * Check {@link #state()} first. A failed or cancelled task can end without a total.
+ * Once the total is present, divide completed units by it to display progress.
+ * Reserve 100% for {@link ExtractionState#SUCCEEDED}, even when rounding a fraction.
+ * @param revision increasing revision within this task. Readers may miss intermediate revisions
  * @param state task terminal state or RUNNING
  * @param stage current lifecycle stage
- * @param cancellationRequested whether caller cancellation was accepted
- * @param completedUnits completed preparation, analysis, merge and cleanup units
+ * @param cancellationRequested whether cancellation was accepted, independent of the final outcome
+ * @param completedUnits monotonic count including preparation, analysis, merge and successful completion
  * @param totalUnits fixed after planning; absent during preparation
  * @param sources immutable snapshots in first-input order
  */

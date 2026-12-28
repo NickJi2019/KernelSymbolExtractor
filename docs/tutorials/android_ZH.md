@@ -58,6 +58,115 @@ void showSymbol(java.util.concurrent.Executor worker, android.widget.TextView vi
 
 视图应显示 `0x1020`。在带有导航功能的应用中，建议通过能感知界面生命周期的状态对象传递结果，以免请求结束时更新已销毁的视图。对于大型镜像，请使用稳定的随机访问来源，而不是这个内存适配器。
 
+## 在界面中显示进度
+
+以下示例仅适用于[当前源码的异步接口](../guides/async-extraction_ZH.md)。上面的 1.0.0 应用继续使用同步查询。
+
+在 Activity 文件顶部添加这些导入。
+
+```java
+import android.view.View;
+import android.widget.Button;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import java.util.concurrent.Executor;
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.execution.*;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+```
+
+把下面的字段和方法放入 Activity。从主线程调用 `startLookup`，传入上文已在后台创建的
+`FirstSymbol.snapshot(...)`、水平进度条、结果标签、取消按钮和应用管理的后台执行器。
+使用支持确定进度的水平样式 `?android:attr/progressBarStyleHorizontal`。
+
+```java
+private ExtractionTask current;
+
+void startLookup(ArtifactSource map, ProgressBar bar, TextView label,
+                 Button cancel, Executor worker) {
+    leaveLookup();
+    var query = FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
+    bar.setVisibility(View.VISIBLE);
+    bar.setMax(100);
+    bar.setIndeterminate(true);
+    label.setText("Starting");
+    cancel.setEnabled(false);
+    try {
+        current = KernelExtractors.extractAsync(KernelSource.systemMap(map), query);
+    } catch (ModelConstructionException | KernelExtractionException
+             | KernelExtractionCancelledException startup) {
+        bar.setVisibility(View.GONE);
+        label.setText("Could not start lookup");
+        return;
+    }
+
+    var task = current;
+    cancel.setOnClickListener(v -> {
+        if (current == task) task.cancel();
+    });
+    bar.postOnAnimation(new Runnable() {
+        public void run() {
+            if (current != task) return;
+            var p = task.progress();
+            if (p.state() != ExtractionState.RUNNING) {
+                cancel.setEnabled(false);
+                bar.setVisibility(View.GONE);
+                label.setText(p.state().name());
+                return;
+            }
+            cancel.setEnabled(!p.cancellationRequested());
+            bar.setIndeterminate(p.totalUnits().isEmpty());
+            if (p.totalUnits().isPresent()) {
+                double ratio = (double) p.completedUnits() / p.totalUnits().getAsLong();
+                bar.setProgress(Math.min(99, (int) (ratio * 100)));
+            }
+            label.setText(p.cancellationRequested() ? "Cancelling" : p.stage().name());
+            bar.postOnAnimation(this);
+        }
+    });
+
+    worker.execute(() -> {
+        String message;
+        try {
+            var result = task.await().result(query);
+            message = result.usable()
+                    ? "0x" + Long.toUnsignedString(
+                            result.candidates().get(0).value().value().toBits(), 16)
+                    : result.state().name();
+        } catch (KernelExtractionCancelledException cancelled) {
+            message = "Cancelled";
+        } catch (KernelExtractionException failure) {
+            message = failure.terminalKind().name();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            task.cancel();
+            message = "Wait interrupted";
+        }
+        String answer = message;
+        runOnUiThread(() -> {
+            if (current != task) return;
+            current = null;
+            cancel.setEnabled(false);
+            bar.setVisibility(View.GONE);
+            label.setText(answer);
+        });
+    });
+}
+
+void leaveLookup() {
+    if (current != null) current.cancel();
+    current = null;
+}
+```
+
+在 `onDestroy()` 中调用 `leaveLookup()`。如果切换页面时就要停止查询，可更早调用。
+只有主线程访问 `current`。切换任务后，旧的刷新回调和结果都会被忽略。
+小文件可能直接显示 `0x1020`，看不到中间进度。本例的快照独立持有字节。
+若改用打开的文件，请遵守[输入释放时机](../guides/async-extraction_ZH.md#何时释放输入资源)。
+
 ## 应该调用哪个 API？
 
 共用的查询功能会调用核心库中的 `KernelExtractors.extract`。Android 封装提供 `AndroidKernelExtractors.analyzer()` 和 `AndroidKernelExtractors.scanDeviceTree(...)`，用于分析已准备的资源和设备树扫描。这里没有 `AndroidKernelExtractors.extract` 重载。

@@ -14,6 +14,10 @@ retrieve its typed answer. Test `usable()` separately for each query.
 | Direct `extract`                      | `ModelConstructionException` during argument validation | Correct the request, for example an empty query list.                                                                             |
 | Direct `extract`                      | `KernelExtractionCancelledException`                    | Stop the operation. An already interrupted thread can take this path.                                                             |
 | Direct `extract`                      | `KernelExtractionException`                             | Inspect the phase and failure details. Cleanup failure takes priority and can carry an earlier failure as a suppressed exception. |
+| [Start async extraction](async-extraction.md) (unreleased) | `ModelConstructionException`, `KernelExtractionCancelledException` or `KernelExtractionException` | No task was returned. Check arguments, the submitting thread's interrupt status or startup failure details, respectively. |
+| `task.await()` | `InterruptedException` | This wait was interrupted. Wait again or explicitly cancel the task. |
+| `task.await()` | `KernelExtractionCancelledException` or `KernelExtractionException` | The task ended without a report. Distinguish cancellation from failure and inspect the phase and reason. |
+| `task.await()` returns a report | `SUCCEEDED` | Check `report.result(query).usable()` for each query. |
 | `analyzePrepared`                     | `Rejected`, `Failed` or `Cancelled`                     | Handle the terminal outcome without reading a report. Close the resources you prepared even on cancellation.                      |
 | Direct return or analyzer `Completed` | Report available                                        | Check each query separately using the table below.                                                                                |
 

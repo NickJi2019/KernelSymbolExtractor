@@ -2,16 +2,16 @@ package io.github.nickji2019.kernelsymbolextractor.api.execution;
 
 /** Current lifecycle stage, independent of the terminal result. */
 public enum ExtractionStage {
-    /** queued state. */
+    /** The task has been created and preparation has not started. */
     QUEUED,
-    /** preparing state. */
+    /** The task is opening sources and discovering resources. The overall total is unknown. */
     PREPARING,
-    /** analyzing state. */
+    /** The analysis steps are planned and the overall total is fixed. */
     ANALYZING,
-    /** reconciling state. */
+    /** The coordinator is combining evidence into a report. */
     RECONCILING,
-    /** cleaning state. */
+    /** The task is releasing resources. It is still running. */
     CLEANING,
-    /** terminal state. */
+    /** Cleanup has ended. Read {@link ExtractionProgress#state()} for the outcome. */
     TERMINAL
 }

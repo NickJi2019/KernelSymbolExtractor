@@ -68,6 +68,118 @@ result through the screen's lifecycle-aware state holder so a finished
 request cannot update an obsolete view. For large images, use a stable
 random-access source instead of this in-memory adapter.
 
+## Show progress in the UI
+
+This example requires the [async API in the current source](../guides/async-extraction.md).
+The 1.0.0 app above continues to use blocking extraction.
+
+Add these imports at the top of the activity file.
+
+```java
+import android.view.View;
+import android.widget.Button;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import java.util.concurrent.Executor;
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.api.*;
+import io.github.nickji2019.kernelsymbolextractor.api.execution.*;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+```
+
+Add the following field and methods to the activity. Call `startLookup` on the main thread
+with the `FirstSymbol.snapshot(...)` prepared in the background above, a horizontal bar,
+a label, a cancel button and an application-managed background executor. Use
+`?android:attr/progressBarStyleHorizontal` so the bar supports determinate progress.
+
+```java
+private ExtractionTask current;
+
+void startLookup(ArtifactSource map, ProgressBar bar, TextView label,
+                 Button cancel, Executor worker) {
+    leaveLookup();
+    var query = FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
+    bar.setVisibility(View.VISIBLE);
+    bar.setMax(100);
+    bar.setIndeterminate(true);
+    label.setText("Starting");
+    cancel.setEnabled(false);
+    try {
+        current = KernelExtractors.extractAsync(KernelSource.systemMap(map), query);
+    } catch (ModelConstructionException | KernelExtractionException
+             | KernelExtractionCancelledException startup) {
+        bar.setVisibility(View.GONE);
+        label.setText("Could not start lookup");
+        return;
+    }
+
+    var task = current;
+    cancel.setOnClickListener(v -> {
+        if (current == task) task.cancel();
+    });
+    bar.postOnAnimation(new Runnable() {
+        public void run() {
+            if (current != task) return;
+            var p = task.progress();
+            if (p.state() != ExtractionState.RUNNING) {
+                cancel.setEnabled(false);
+                bar.setVisibility(View.GONE);
+                label.setText(p.state().name());
+                return;
+            }
+            cancel.setEnabled(!p.cancellationRequested());
+            bar.setIndeterminate(p.totalUnits().isEmpty());
+            if (p.totalUnits().isPresent()) {
+                double ratio = (double) p.completedUnits() / p.totalUnits().getAsLong();
+                bar.setProgress(Math.min(99, (int) (ratio * 100)));
+            }
+            label.setText(p.cancellationRequested() ? "Cancelling" : p.stage().name());
+            bar.postOnAnimation(this);
+        }
+    });
+
+    worker.execute(() -> {
+        String message;
+        try {
+            var result = task.await().result(query);
+            message = result.usable()
+                    ? "0x" + Long.toUnsignedString(
+                            result.candidates().get(0).value().value().toBits(), 16)
+                    : result.state().name();
+        } catch (KernelExtractionCancelledException cancelled) {
+            message = "Cancelled";
+        } catch (KernelExtractionException failure) {
+            message = failure.terminalKind().name();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            task.cancel();
+            message = "Wait interrupted";
+        }
+        String answer = message;
+        runOnUiThread(() -> {
+            if (current != task) return;
+            current = null;
+            cancel.setEnabled(false);
+            bar.setVisibility(View.GONE);
+            label.setText(answer);
+        });
+    });
+}
+
+void leaveLookup() {
+    if (current != null) current.cancel();
+    current = null;
+}
+```
+
+Call `leaveLookup()` in `onDestroy()`, or earlier to stop work when navigating away.
+Only the main thread accesses `current`. After a new lookup starts, callbacks and results
+from earlier tasks are ignored. For small files you may see `0x1020` immediately.
+This example uses a snapshot that owns its bytes. For open files, see
+[when to release inputs](../guides/async-extraction.md#when-to-release-inputs).
+
 ## Which API should I call?
 
 The shared lookup calls `KernelExtractors.extract` from the engine. The

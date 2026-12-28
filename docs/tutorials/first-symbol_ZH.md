@@ -142,6 +142,8 @@ NO_CANDIDATE (complete=true)
 如果文件无法读取，KSE 收到任何输入之前，`Files.readAllBytes` 就会抛出 `IOException`。
 [文件适配器](#不复制文件读取大文件) 会在 KSE 内打开文件，因此打开失败时会报告 `resource.open_failed`。
 
+使用当前源码时，可以保留同一个来源和查询，[改在后台提取并读取进度](../guides/async-extraction_ZH.md)。
+
 ## 为什么需要适配器？
 
 KSE 会请求字节范围。每次调用 `openRead()` 都必须返回一个新的读取租约，

@@ -2,16 +2,16 @@ package io.github.nickji2019.kernelsymbolextractor.api.execution;
 
 /** Source analysis state; FINISHED does not imply its lease has closed. */
 public enum SourceExecutionState {
-    /** queued state. */
+    /** This source is waiting for preparation. */
     QUEUED,
-    /** preparing state. */
+    /** The task is opening or preparing this input. */
     PREPARING,
-    /** ready state. */
+    /** Preparation succeeded and the source is waiting for planning or another analysis step. */
     READY,
-    /** analyzing state. */
+    /** An analysis step for this source is running. */
     ANALYZING,
-    /** finished state. */
+    /** No analysis steps remain for this source. Keep the input available until the task ends. */
     FINISHED,
-    /** stopped state. */
+    /** The task ended before this source finished its work. */
     STOPPED
 }

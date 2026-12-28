@@ -13,6 +13,10 @@
 | 直接调用 `extract`                    | 参数验证期间出现 `ModelConstructionException`           | 修正请求，例如不要传入空的查询列表。                                                                                               |
 | 直接调用 `extract`                    | `KernelExtractionCancelledException`                    | 停止操作。已被中断的线程也可能走到这条路径。                                                                                       |
 | 直接调用 `extract`                    | `KernelExtractionException`                             | 检查阶段和失败详情。清理失败具有优先级，并且可能将较早发生的失败作为 suppressed exception 携带。                                   |
+| [启动异步提取](async-extraction_ZH.md)（未发布） | `ModelConstructionException`、`KernelExtractionCancelledException` 或 `KernelExtractionException` | 尚未取得任务。分别检查参数、提交线程的中断状态或启动失败详情。 |
+| `task.await()` | `InterruptedException` | 本次等待被中断。可再次等待，也可以显式取消任务。 |
+| `task.await()` | `KernelExtractionCancelledException` 或 `KernelExtractionException` | 任务已结束，没有报告。区分取消与提取失败，检查异常的阶段和原因。 |
+| `task.await()` 返回报告 | `SUCCEEDED` | 逐项检查 `report.result(query).usable()`。 |
 | `analyzePrepared`                     | `Rejected`、`Failed` 或 `Cancelled`                    | 处理终止结果，不要读取报告。即使操作被取消，也要关闭你准备的资源。                                                                  |
 | 直接返回或 analyzer `Completed`       | 报告可用                                                | 使用下表分别检查每个查询。                                                                                                         |
 

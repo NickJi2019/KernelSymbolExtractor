@@ -264,7 +264,8 @@ public final class KernelExtractors {
         return extractConfigured(sources, queries);
     }
 
-    /** Extracts sources with a per-call concurrency limit.
+    /** Blocks until cleanup with the supplied concurrency limit.
+     * Set the limit to one to keep source access on the calling thread.
      * @param sources selected sources
      * @param options concurrency options
      * @param queries requested facts
@@ -275,7 +276,9 @@ public final class KernelExtractors {
         return extractConfigured(new CodeRuleSet(List.of()), sources, options, queries);
     }
 
-    /** Starts an extraction without waiting for input I/O.
+    /** Starts background extraction without waiting for input I/O.
+     * Keep the source available until the task ends.
+     * @see #extractAsync(List, ExtractionOptions, FactQuery...)
      * @param source selected source
      * @param queries requested facts
      * @return automatically cleaned-up task
@@ -284,8 +287,9 @@ public final class KernelExtractors {
         return extractAsync(java.util.Collections.singletonList(source), queries);
     }
 
-    /** Starts an extraction with the default concurrency limit.
-     * @param sources selected sources, snapshotted before return
+    /** Processes independent sources in the background using {@link ExtractionOptions#defaults()}.
+     * @see #extractAsync(List, ExtractionOptions, FactQuery...)
+     * @param sources source references copied before return, with bytes read in the background
      * @param queries requested facts
      * @return automatically cleaned-up task
      */
@@ -293,7 +297,14 @@ public final class KernelExtractors {
         return extractAsync(sources, ExtractionOptions.defaults(), queries);
     }
 
-    /** Starts an extraction; keep source backing resources available until task terminal.
+    /** Starts background extraction with a per-task limit. The task copies source references
+     * and queries on submission. Each read pins its bytes when the source opens.
+     * Keep inputs available until the task ends. After startup, observe execution failures
+     * with {@link ExtractionTask#await()}.
+     *
+     * @throws io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException if arguments are invalid
+     * @throws io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionCancelledException if the submitting thread is interrupted
+     * @throws io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionException if the coordinator cannot start
      * @param sources selected sources
      * @param options concurrency limit
      * @param queries requested facts

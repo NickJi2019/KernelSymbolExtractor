@@ -1,98 +1,135 @@
-# 在提取时显示进度
+# 在后台提取并显示进度
 
 [English](async-extraction.md) · **简体中文**
 
 [文档首页](../README_ZH.md) · [API 入口](../reference/api_ZH.md)
 
-本指南使用[尚未发布的 API](../release-notes/unreleased_ZH.md)。1.0.0 不包含这些接口。
+本指南使用[尚未发布的接口](../release-notes/unreleased_ZH.md)。1.0.0 不包含这些接口。
 
-用 `extractAsync` 启动提取，将返回的 `ExtractionTask` 交给界面和后台线程。
-界面读取进度或请求取消，后台线程等待报告。
+## 将同步调用改为异步调用
 
-## 同时查询两份符号表
-
-下面的 Java 17 示例查询[首次查询](../tutorials/first-symbol_ZH.md)中的 `example_start`。
-`map` 是 System.map，`symbols` 是已保存的 kallsyms 文本。两份输入都使用静态虚拟地址。
-请确认它们来自同一内核构建。声明[地址空间](../reference/inputs_ZH.md#符号文本)不会转换运行时地址。
+沿用[首次查询](../tutorials/first-symbol_ZH.md)中的查询。这里的 `source` 是用 `KernelSource.systemMap(map)` 创建的 `KernelSource`，其中 `map` 是输入快照。将
+`var report = KernelExtractors.extract(source, query);` 换成下面这行。
 
 ```java
-import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
-import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
-import io.github.nickji2019.kernelsymbolextractor.api.execution.ExtractionOptions;
-import io.github.nickji2019.kernelsymbolextractor.api.execution.ExtractionTask;
-import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
-import java.util.List;
-
-class AsyncLookup {
-    private static final FactQuery.SymbolLookup QUERY =
-            FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
-
-    static ExtractionTask start(ArtifactSource map, ArtifactSource symbols) {
-        var sources = List.of(
-                KernelSource.systemMap(map),
-                KernelSource.kallsymsText(symbols, AddressSpace.STATIC_VIRTUAL));
-        return KernelExtractors.extractAsync(sources, new ExtractionOptions(2), QUERY);
-    }
-
-    static String result(ExtractionTask task) throws InterruptedException {
-        try (task) {
-            var result = task.await().result(QUERY);
-            if (!result.usable()) {
-                return result.state().toString();
-            }
-            long bits = result.candidates().get(0).value().value().toBits();
-            return "0x" + Long.toUnsignedString(bits, 16);
-        }
-    }
-}
+var task = KernelExtractors.extractAsync(source, query);
 ```
 
-调用 `var task = AsyncLookup.start(map, symbols);` 后即可返回界面。
-提交时库会复制来源列表和查询数组。后台打开每个来源的 `openRead()` 时才固定该次读取的字节。
-若要保留提交时的内容，请提前创建[不可变快照](../../samples/first-symbol/common/example/FirstSymbol.java)。
-
-## 刷新进度条
-
-在现有的界面刷新回调中读取一次快照。下面用控制台输出演示进度条的两种显示方式。
+保留这个任务。在界面刷新时读取进度。
 
 ```java
 var progress = task.progress();
-var total = progress.totalUnits();
-if (total.isPresent()) {
-    double fraction = (double) progress.completedUnits() / total.getAsLong();
-    System.out.printf("%s %.0f%%%n", progress.stage(), fraction * 100);
-} else {
-    System.out.println(progress.stage());
+```
+
+在后台线程等待报告。这里可能抛出 `InterruptedException`。
+
+```java
+var report = task.await();
+```
+
+如果只想让多个来源并行处理，可以继续用同步 `extract`。两种入口都[自动安排独立来源](#同时处理多个来源)。
+
+## 在界面上显示进度
+
+每次刷新只调用一次 `progress()`，用同一份快照更新进度条和文字。读取快照不会触发输入读取。
+任务可能在第一次刷新前就结束，也可能在总步数确定前失败。先看 `state()`，再决定是否显示百分比。
+
+下面的 Java 17 方法使用 `io.github.nickji2019.kernelsymbolextractor.api.execution.ExtractionProgress`。
+
+```java
+static String status(ExtractionProgress p) {
+    return switch (p.state()) {
+        case SUCCEEDED -> "100%";
+        case REJECTED -> "Rejected";
+        case FAILED -> "Failed";
+        case CANCELLED -> "Cancelled";
+        case RUNNING -> {
+            if (p.cancellationRequested()) yield "Cancelling";
+            if (p.totalUnits().isEmpty()) yield p.stage().name();
+            double ratio = (double) p.completedUnits() / p.totalUnits().getAsLong();
+            yield p.stage() + " " + Math.min(99, (int) (100 * ratio)) + "%";
+        }
+    };
 }
 ```
 
-| 何时 | 界面如何显示 |
-|---|---|
-| 准备输入，尚无总步数 | 显示当前阶段和不确定进度条。可用 `sources()` 列出每个来源的 `kind()` 和 `state()`。 |
-| 总步数已确定 | 用 `fraction` 设置进度条。总步数固定，包含准备、分析、归并和清理。单个步骤耗时较长时，百分比可能停留一段时间。 |
-| `state()` 离开 `RUNNING` | 停止刷新。根据后台返回的报告或异常显示结果。 |
+- **准备输入时**，总步数未知，显示不确定进度条和当前阶段。计划确定后，总步数固定，包含准备、分析、归并和清理。每步耗时不同，百分比不能预测剩余时间。
+- **查看各来源时**，遍历 `progress.sources()`。用 `inputIndex()` 从原列表找出文件名（从 0 开始），用 `state()` 显示该来源的状态。`completedSteps()` 和 `totalSteps()` 只计该来源的分析步骤，不能相加得到整体进度。
+- **结束时**，只要状态离开 `RUNNING` 就停止刷新。任务运行中最多显示 99%，即使完成了 201 步中的 200 步。只有成功才显示 100%。
 
-读取快照不会触发输入读取或推动任务执行。两次刷新之间可能跳过多个 `revision()`。
-若要把进度对应到文件名，用 `inputIndex()` 查找该来源在原列表中首次出现的位置，索引从 0 开始。
+参见[在 Android 界面中显示进度](../tutorials/android_ZH.md#在界面中显示进度)。
 
-## 等待结果或取消
+## 等待并读取报告
 
-在后台调用 `AsyncLookup.result(task)`。对于示例中地址一致的两份符号表，预期结果为 `0x1020`。
-`SUCCEEDED` 表示已生成报告。每项查询仍需检查 `usable()`，再[读取候选值或诊断冲突](reading-results_ZH.md)。
+在后台调用 `await()`，处理或声明 `InterruptedException`。成功后用原来的 `report.result(query).usable()` 检查每项查询。
+`SUCCEEDED` 只说明生成了报告。启动失败、等待被中断和没有可用候选值的处理方式见[阅读报告](reading-results_ZH.md#调用是否返回了报告)。
 
-- 用户点击取消时，调用 `task.cancel()`。返回 `true` 表示首次接受请求，清理可能仍在进行。
-- `await()` 在清理后返回报告，或抛出 `KernelExtractionCancelledException` 或 `KernelExtractionException`。
-  中断等待线程会抛出 `InterruptedException`，任务本身继续运行。本例退出 `try` 时还会调用 `close()`，请求取消仍在运行的任务并等待清理。
-- 任务结束时库会自动关闭自己打开的读取资源。请将自己持有的文件描述符保留到**整个任务结束**。
-  单个来源显示 `FINISHED` 时，其他步骤可能仍需使用它。请勿在界面线程或来源回调里等待或关闭任务。
+## 取消正在运行的任务
+
+取消按钮调用 `task.cancel()`，无需等待。首次接受请求时返回 `true`。
+这时可禁用按钮并显示“正在取消”。清理仍可能失败，请以最终状态为准。
+
+中断等待线程只会结束该次等待。若页面离开时也要停止提取，请主动调用 `cancel()`。
+切换任务时，更新界面前核对任务仍是当前任务，避免旧结果覆盖新结果。
+
+## 同时处理多个来源
+
+在后台运行以下方法体。用[首次查询的快照方法](../../samples/first-symbol/common/example/FirstSymbol.java)
+将 [System.map](../../samples/first-symbol/shared/System.map) 和 [types.btf](../../samples/first-symbol/shared/types.btf)
+读成 `ArtifactSource map` 和 `ArtifactSource btf`。沿用首次查询的导入，另导入
+`java.util.List` 和 `io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget`。
+方法需处理或声明 `InterruptedException`。
+
+```java
+var sources = List.of(KernelSource.systemMap(map),
+        KernelSource.sysfsBtf(btf, BtfTarget.AARCH64_LE));
+var symbol = FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
+var size = FactQuery.typeSize("sample");
+var task = KernelExtractors.extractAsync(sources, symbol, size);
+var report = task.await();
+var address = report.result(symbol);
+var bytes = report.result(size);
+if (address.usable() && bytes.usable()) {
+    long bits = address.candidates().get(0).value().value().toBits();
+    System.out.println("0x" + Long.toUnsignedString(bits, 16));
+    System.out.println(bytes.candidates().get(0).value().value().toUnsignedString());
+}
+```
+
+预期输出为两行，分别是 `0x1020` 和 `8`。换用自己的输入时，请确认它们来自同一内核构建。
+若需要直接等待结果，把启动与等待两行合并为 `var report = KernelExtractors.extract(sources, symbol, size);`。
+
+[可运行的 Java 测试](../../samples/java-consumer/src/test/java/io/github/nickji2019/kernelsymbolextractor/sample/AsyncExtractionTest.java)
+用两个独立来源检查并行读取、进度、资源关闭及同步结果。按[本地构建说明](../../CONTRIBUTING_ZH.md)准备环境，确保 Gradle 能找到 JDK 17 工具链。
+在仓库根目录运行以下命令。版本号仅用于本地验证。
+
+```sh
+version=1.1.0-async-docs.1
+./gradlew :engine:publishAllPublicationsToConsumerRepository -PVERSION_NAME="$version"
+./gradlew -p samples/java-consumer -PkseVersion="$version" \
+    -PstagedRepository="$PWD/build/consumer-repository" test --tests '*AsyncExtractionTest'
+```
 
 ## 限制并行来源数
 
-`extract` 和 `extractAsync` 默认并行处理独立来源，上限取可用处理器数和 4 中的较小值。
-`ExtractionOptions` 接受 1 到 32，只限制本次任务。若同步调用必须在原线程读取输入，
-请用 `KernelExtractors.extract(sources, new ExtractionOptions(1), query)`。
+默认上限取可用处理器数和 4 中的较小值。只有需要调整时才传入
+`api.execution.ExtractionOptions`，范围为 1 到 32，每个任务分别生效。
+
+| 需要 | 调用方式 |
+|---|---|
+| 在原调用线程上依次处理 | `KernelExtractors.extract(sources, new ExtractionOptions(1), query)` |
+| 在后台依次处理 | `KernelExtractors.extractAsync(sources, new ExtractionOptions(1), query)` |
 
 同一个 `KernelSource` 对象只准备一次。同一任务中，多个来源共用一个 `ArtifactSource` 时，库会串行访问它。
 若不同对象共用非线程安全的状态，请隔离这些状态或将并行度设为 1。跨任务共享输入时，请自行协调访问。
+
+## 何时释放输入资源
+
+提交时只复制来源列表和查询数组。每次读取的内容在后台调用 `openRead()` 时固定。
+需要保留提交时的内容时，请先创建快照。
+
+任务自动清理自己取得的资源。请保留自己持有的文件描述符，直到**整个任务结束**。
+单个来源进入 `FINISHED` 后，其他步骤仍可能使用它。
+
+如果必须提前退出并确认清理结束，可在后台调用 `task.close()`。它会请求取消仍在运行的任务，并等待清理。
+在 `try (task)` 中注册界面回调后就返回，会立即触发关闭。请勿在界面线程或来源回调中调用 `await()` 或 `close()`。

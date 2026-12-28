@@ -16,7 +16,7 @@ caller responsibilities for serialization are unchanged.
 - Synchronous and asynchronous extraction now process independent sources concurrently
   by default. Source methods may run on worker threads. If they rely on the calling
   thread's `ThreadLocal` values, [set the limit to one](../guides/async-extraction.md#limit-parallel-sources)
-  for synchronous calls.
+  for synchronous calls. Async calls still run in the background at a limit of one.
 - A fatal error stops remaining work. Parallel execution may expose a different set of
   errors from a serial run. Cleanup failures still take precedence over extraction failures.
 - `analyzePrepared`, external provider calls and streaming scans remain blocking.

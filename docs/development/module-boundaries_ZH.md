@@ -35,6 +35,7 @@ flowchart TD
 | 选择来源并获取有界视图 | `api.resource`, `KernelResources`（`:engine`） |
 | 描述问题并检查答案 | `api.fact`, `FactQuery`, `FactReport`（`:engine`） |
 | 执行或组合请求 | `KernelExtractors`（`:engine`） |
+| 读取进度、请求取消和等待结果 | `api.execution.ExtractionTask`（`:engine`） |
 | 增量读取选定输入 | `KernelScan`（`:engine`） |
 | 实现提供者 | `api.provider`（`:engine`） |
 | 向 Android 调用方公开 API | `:android` |

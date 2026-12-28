@@ -26,3 +26,12 @@ table and type metadata, or neither.
 
 Try [one direct request](../guides/reading-results.md) or
 [two requests over the same Image](../guides/reuse-image.md).
+
+## How several sources answer a query
+
+In the current source, [blocking and async extraction](../guides/async-extraction.md#process-several-sources-together)
+can prepare independent inputs in parallel. A symbol map can supply an address while BTF supplies
+a type size. Reading an object member waits for both the address and the layout.
+
+Check that the inputs belong to the same kernel build. The report groups evidence in input
+and provider order. Finishing first gives a source no priority. Conflicting candidates remain visible.

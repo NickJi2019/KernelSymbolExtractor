@@ -23,17 +23,19 @@ R-ASYNC-01 基于 `070ef2a`，分支为 `codex/async-progress-design`。
 
 ## R-ASYNC-01 · 异步调用、进度读取与多来源自动并行
 
-### 裁定、基线与范围
+### 现状与基线
 
-R-ASYNC-CONFLICT-01：前轮指出 AGENTS §4 禁止异步／进度读取与新增需求冲突，暂停实现并提出保留同步、增加异步的修订；用户本轮明确“新建工作树，同意修订，保留同步 API，新增异步调用和进度读取，自动并行处理多种来源，继续设计”。本条关闭合同方向冲突，取代该禁止条款及旧批次对新 API 的限制；只授权本轮设计，不代表最终设计或实现 gate 已批准。确认者用户；新增风险为返回后的任务／输入生命周期与并发资源压力，按下述终态与验证门偿还，不豁免工程原则。
+在 `070ef2a`，`KernelExtractors.extractConfigured` 逐个准备来源，调用 `KernelAnalyzer.analyzePrepared`，最后由 `ExtractionResourceScope` 清理资源。
+`PreparedResources` 按线程登记借用，`OperationCheckpoint` 检查当前线程中断。解码器和 `SemanticCodeSession` 不能跨线程共享。
+同一 `ArtifactSource` 的多次读取未必得到同一版本，它也不保证并发安全。Android 最低 API 为 31。
 
-改动前基线（`070ef2a`）：`KernelExtractors.extractConfigured` 逐个准备 root，再调用 `KernelAnalyzer.analyzePrepared`，finally 经 `ExtractionResourceScope` 清理后才返回／抛错；root 以 `KernelSource` 对象身份去重。`KernelAnalyzer` 依序采集基础 provider、DeviceTree／PhysicalLayout、StaticData、Code，再由 `FactDependencyGraph` 归并。`PreparedResources`／`PreparedResourcesAccess.CallBorrow` 按线程登记借用，`SourceReader.kt` 的 `OperationCheckpoint` 检查当前线程中断；`SemanticCodeSession`／decoder 不可跨线程共享。`ArtifactSource` 的单 lease 固定字节保证不等于跨 lease 同版本，也没有并发安全承诺。Android 当前 minSdk 31。
+### 目标与范围
 
-本批新增高层 `KernelExtractors` 与配置式 `KernelExtractor` 的异步入口，并使其同步／异步高层入口复用自动并行调度。输入仍为现有 `KernelSource`、`FactQuery`／`CodeRuleSet`；不扩充现有入口不能表达的 DeviceTree bindings、textImageOffsets。显式 `KernelAnalyzer.analyzePrepared`、直接 provider、streaming scan、外部 `ProviderCall`、纯 merge 保留原合同与串行路径，本批不提供它们的异步重载。新高层路径复用它们的内部步骤与同一归并逻辑，不复制 provider 算法。无新模块、Maven 坐标、依赖、规则、JSON schema、CLI 进度协议或 UI 框架。
+保留同步调用，为 `KernelExtractors` 和配置规则的 `KernelExtractor` 增加异步调用和只读进度。两者自动并行处理独立来源。
+继续使用 `KernelSource`、`FactQuery`、`CodeRuleSet` 和现有归并逻辑。显式准备分析、直接调用提供者、流式扫描、外部 `ProviderCall` 和纯归并沿用原串行路径。
+不扩展设备树绑定或 `textImageOffsets`，不引入新模块、依赖、规则、发布坐标、UI 框架或 CLI 进度协议。
 
-R-ASYNC-IMPLEMENT-01：用户已明确同意最终设计并授权在新工作树继续实现。进入 A1；新增内部文件为 `ExtractionExecution.java`（任务状态、进度与调度 owner）及隐藏 `ExtractionTaskAccess.java`（构造跨包桥），公共类型见下方调用合同。现有 facade／analyzer 定点复用，不改发布身份，不新增依赖或构建流程。
-
-### 参考调查与设计后的逐项评价
+### 参考项目与设计选择
 
 | 概念／一手来源 | 可复用机制 | 本设计对照、差异与不直接复用原因 |
 |---|---|---|
@@ -42,52 +44,28 @@ R-ASYNC-IMPLEMENT-01：用户已明确同意最终设计并授权在新工作树
 | [Volatility 3 layer](https://volatility3.readthedocs.io/en/stable/volatility3.framework.interfaces.layers.html) 与 [plugin](https://volatility3.readthedocs.io/en/stable/volatility3.framework.interfaces.plugins.html)：依赖、销毁、扫描线程安全与进度 | 依赖决定可运行顺序、能力不等于线程安全、进度与分析结果分离 | 进度投影采用 immutable snapshot，不让 worker 执行用户 UI callback；不直接复用 Python context／plugin 或引入 Python runtime。现有 KSE resource owner、FactDependencyGraph 已覆盖相应职责；不增加 layer registry。 |
 | [Android ThreadPoolExecutor](https://developer.android.com/reference/java/util/concurrent/ThreadPoolExecutor)：平台能力 | 平台线程和标准并发库在 API 31 范围内可用 | JVM／ART 共用 engine 实现，不新增 Android 调度器、不依赖虚拟线程、协程或 WorkManager；文档可用性不当作设备验证。 |
 
-设计后评价：owner 沿现有 scope／borrow，依赖沿现有 query plan；只增加异步生命周期与进度投影所需的任务壳和内部调度。保留单一账本，worker 的结果槽只是待交付批次，不是另一份事实报告。已识别 Future 提前完成、无限队列、共享 decoder 和 UI 回调阻塞 worker 等陷阱并在下文约束。未发现需要另引成熟库的职责；标准并发库直接复用，外部项目只作机制对照、不复制源码或更改许可。
+沿用既有资源作用域、按线程借用和查询依赖图。工作线程只暂存待归并的证据，协调器维护唯一账本。
+任务在所有使用者退出后公布结果，工作线程无需等待自己提交的子任务或执行界面回调。
 
-### 公共调用合同（已实现，验证状态见批次沿革）
+### 公共 API
 
-在 `KernelExtractors` 增加 static、在 `KernelExtractor` 增加同形实例方法：
+同步 `extract` 保留原签名、阻塞行为、返回类型和异常类别。异步重载返回 `ExtractionTask`。
+[API 索引](../reference/api_ZH.md)链接到方法签名和 Javadoc，[调用指南](../guides/async-extraction_ZH.md)说明进度、取消和输入生命周期。
 
-```java
-ExtractionTask extractAsync(KernelSource source, FactQuery<?>... queries);
-ExtractionTask extractAsync(List<? extends KernelSource> sources, FactQuery<?>... queries);
-```
-
-同步 `extract` 原签名、返回 `CombinedFactReport`、异常种类及阻塞到清理完成的行为保留。增加 immutable `ExtractionOptions(int maxParallelSources)`，范围 1..32，`defaults()` 取 `min(4, max(1, availableProcessors()))`；上限是资源保护而非性能结论。同步／异步各增 `(List<? extends KernelSource>, ExtractionOptions, FactQuery<?>...)` 重载；单来源可用 singleton list 配置。配置只控制一个任务，多个同时启动的任务由 caller 限制数量；不增加跨任务全局 scheduler。`maxParallelSources=1` 提供顺序执行及低内存模式。
-
-`api.execution` 下的 `ExtractionTask` 为库创建的 final handle，构造器不公开；通过内部隐藏工厂创建，不允许 caller 自行实现生命周期。方法：
-
-| 方法 | 合同 |
+| 操作 | 边界 |
 |---|---|
-| `ExtractionProgress progress()` | 不等待 I/O、worker 或清理；读取最近一次原子发布的 immutable 快照。并发安全；不会开线程、读源或推进任务。 |
-| `CombinedFactReport await() throws InterruptedException` | 等待唯一终态；成功返回同一 report，失败／取消沿同步入口的具名异常。等待线程中断只退出该次等待，不暗中取消任务；抛 InterruptedException，依 Java 约定清除该等待线程 interrupt。可重复、多线程等待。 |
-| `boolean cancel()` | 非阻塞申请停止；首次在未终态时将取消标记从 false 置 true 返回 true，重复或已终态返回 false。不等于清理完成。禁止继续调度，interrupt 正在执行准备／provider 的 worker 或协调线程；空闲协调器通过事件被唤醒。清理阶段只记取消标记，不再次中断清理。 |
-| `void close()`（实现 `AutoCloseable`） | 若仍运行则 cancel，然后无条件等待收束／清理；等待中断记住并在返回前恢复，不提前退出。只因清理失败抛既有 cleanup 异常，不重新抛普通提取失败／取消；普通终态由 await 获取。重复安全；不允许 task 自己的协调／worker 线程调用 await／close，具名 IllegalStateException 防自等待。 |
+| 提交 | 校验模型，复制来源列表和查询数组，按对象身份去重来源。此时不打开输入。后台 `openRead()` 固定本次读取的字节。 |
+| 启动失败 | 无效参数同步抛 `ModelConstructionException`。提交线程已中断时保留中断标记，抛准备阶段取消异常。协调线程启动失败同步报告 `resource.execution_start_failed`，此时还未读源。 |
+| 启动成功 | 即使任务已结束也返回句柄。工作线程启动失败通过任务报告，之前已开始的读取须先收束。 |
+| 等待 | 可多次或并发等待同一份报告。等待被中断时清除等待线程的中断标记，任务继续执行。禁止任务线程等待自己。 |
+| 关闭 | 任务自动清理。显式关闭会请求取消并等待清理，恢复等待期间的中断标记，只重新抛出清理失败。 |
 
-任务自动清理，正确完成不依赖 caller 调用 close、GC 或 Cleaner。close 是提前退出的显式收束工具，UI 线程只用 progress／cancel；如需 close／await，移到 caller 的后台执行路径。丢弃 handle 不等于取消；UI 生命周期 owner 应保留 handle 并在离开时 cancel，在后台确认终态后再释放输入支持资源。
-
-启动只校验模型、复制 sources 列表与 queries 数组、按既有规则去重，并创建任务；不打开 ArtifactSource、不解析镜像或等待任务。模型错误仍同步抛 ModelConstructionException；提交时已中断沿同步入口抛 PREPARATION 的 KernelExtractionCancelledException，不清除 interrupt。启动前分配任务容器并创建唯一协调线程；协调线程启动失败时同步抛具名 `KernelExtractionException`（RESOURCE，`resource.execution_start_failed`），此时尚无 worker 或源读取。协调线程成功启动即确定返回 handle，不再从启动入口抛后续执行失败；随后 worker 池由协调器按需创建，任何 worker 创建／启动失败都成为任务 FAILED（同一具名 code），即使另一个 worker 已经开始读源，也须收束并清理后才发布终态。允许小任务或 worker 启动失败在 handle 实际返回前已形成终态，它们仍由 await 观察；不把 worker 启动失败承诺为零源读取。
-
-`ArtifactSource` 引用不深拷贝：caller 必须保证可用到任务终态。openRead 在后台首次执行时才固定 bytes，不承诺提交瞬间快照；caller 需要该语义时自己先构造稳定源。源方法可能在库线程调用，不能依赖 UI thread／ThreadLocal 身份。任务只关闭它取得的 lease／prepared owner，不关闭 caller 自己的 source、PFD 或外部容器。重复同一 KernelSource 身份只准备一次；不同 descriptor 指向同一 ArtifactSource 时不合并语义或 lease，并对这些来源的所有 source 操作按 source 对象身份串行，保持首次输入顺序。不同 source 对象如果共享非线程安全的外部状态，caller 使用 `maxParallelSources=1` 或自行隔离；不靠路径猜别名。源的有界 I/O／保留 interrupt 要求不变。
-
-### 进度：真实计数、阶段和终态
-
-`ExtractionProgress` 包含 `long revision`、`ExtractionState state`、`ExtractionStage stage`、`boolean cancellationRequested`、`long completedUnits`、`OptionalLong totalUnits`、`List<SourceProgress> sources`。`ExtractionState` 为 RUNNING／SUCCEEDED／REJECTED／FAILED／CANCELLED；`ExtractionStage` 为 QUEUED／PREPARING／ANALYZING／RECONCILING／CLEANING／TERMINAL。state 与 stage 分离，取消请求可发生于任意活动阶段；CLEANING 仍是 RUNNING。
-
-`SourceProgress` 保存去重后的首次输入索引、SourceKind、SourceExecutionState（QUEUED／PREPARING／READY／ANALYZING／FINISHED／STOPPED）、已完成／计划分析步骤数；步骤总数在准备未完成时为空。不含路径、原始异常消息、映像数据、候选或复制的 FactReport。源 FINISHED 只代表其分析步骤结束，任务终态才代表 owner 已清理；共享跨来源步骤单独计入整体，不伪称某来源独占。
-
-开始时 `completedUnits=0,totalUnits=empty`；每个去重 root 的 prepare 正常返回（包括无适用资源）记一个单位。UI 可用 sources 计算“准备 2/3”；总体未知时显示不确定条。全部准备完成后，协调器基于实际资源和现有 query plan 一次性封存步骤表：总单位 = root 数 + 分析步骤数 + 归并 1 + 清理 1；prepared provider 的一步、一次 DeviceTree／PhysicalLayout 阶段、一次 StaticData 步骤、整次 Code collect 各为一个可辨识步骤。没有适用工作的来源状态直接 FINISHED，分析步数为 0。
-
-封存后分母不变，完成数单调递增；按单位完成比例显示的是工作步骤比例，不是耗时／字节比例，没有 ETA 保证。依赖不可用而按原语义跳过的步骤计已处理，取消／硬失败未执行的步骤不补完成数。准备中硬失败时分母可一直未知。成功只在归并并完成清理后成为 SUCCEEDED 且 `completedUnits==totalUnits`；失败／取消绝不为了视觉效果写满 100%。SUCCEEDED 表示返回报告，不代表所有 fact 可用，必须继续读 report。
-
-首版按步骤边界更新，不虚构单个长 provider 内的平滑百分比：它运行期间保留 ANALYZING／活动来源，可显示不确定动画。revision 随已发布变化递增，同一次 progress 调用获得相互一致的字段；终态快照与 report／异常一同发布，终态后不变。UI 读取可以跳过中间 revision，无事件缓存、监听注册、隐式刷新 timer；任务推进仅由实际完成／取消事件驱动。
-
-### 调度、资源与单一结果流
+### 执行过程与资源生命周期
 
 ```mermaid
 flowchart TD
     Sync[同步 extract] --> Run[单次任务协调器]
-    Async[异步 extractAsync] --> Task[任务 handle]
+    Async[异步 extractAsync] --> Task[任务句柄]
     Task --> Run
     Run --> Prepare[有界独立来源准备]
     Prepare --> Plan[封存步骤和依赖]
@@ -96,45 +74,45 @@ flowchart TD
     Ledger --> Derived[DeviceTree 后 PhysicalLayout / StaticData 后 Code]
     Derived --> Ledger
     Ledger --> Merge[唯一终态报告投影]
-    Merge --> Cleanup[停止提交 / join workers / close owners]
+    Merge --> Cleanup[停止调度、等待线程退出并清理资源]
     Cleanup --> Terminal[原子发布终态及结果]
-    Run --> Progress[只读 immutable 进度投影]
-    Progress --> UI[caller UI]
+    Run --> Progress[只读进度快照]
+    Progress --> UI[调用者界面]
     Task --> Cancel[取消标记及中断]
     Cancel --> Cleanup
 ```
 
-一次任务最多一个协调线程加 P 个平台 worker；同步入口由调用线程协调，异步由专用协调线程负责。P 为 options 与独立来源组数的较小值；P=1 时无论来源组数多少，都由协调线程直接执行全部阶段，不创建池；同步为原调用线程，异步为任务协调线程。来源内 provider 串行，不共享 CallBorrow 或 decoder；来源间基础 BTF／Symbol 等无依赖步骤并行。现有 DeviceTree 组合／PhysicalLayout、StaticData 和整次 Code collect 先保持各阶段串行并共用原预算，依赖屏障收齐前一阶段所有证据后运行，不让最早完成来源决定候选。首版不并行拆 Code rule／decoder／overlay，也不递归提交 worker 子任务。
+#### 调度与资源交接
 
-协调器用标准有界 executor（最多 P 在途工作、有限队列）与完成事件收取结果，按固定 source 输入索引和原 provider／资源顺序入账；workers 只写独占槽并发出完成信号，`FactDependencyGraph.record/merge` 只有协调器调用。不得按完成时间分配来源／attempt 顺序。单条来源的基础工作组在同一 worker 获得、使用、关闭自身 borrow，PreparedResources 的底层读序列化保留。后续阶段在执行它的线程重新 borrow；decoder 创建／使用／close 在同一线程内。
+1. 同步调用由调用线程协调，异步调用有专用协调线程。并行上限 P 取配置值和独立来源组数的较小值。P 为 1 时协调线程直接执行，其他情况用有界线程池，最多 P 个在途工作。相同 `ArtifactSource` 的描述符串行访问。
+2. 准备成功后，工作线程先把资源持有者放入预分配的位置，再通知协调器。取消或失败不能丢失已准备的资源。未能交接时由准备线程关闭。
+3. 来源内的基础分析串行，独立来源的 BTF 和符号分析可并行。每个线程自行借用和归还视图，在同一线程创建、使用和关闭解码器。协调器按输入、提供者和资源顺序调用 `FactDependencyGraph.record/merge`。
+4. 收齐依赖证据再执行设备树、物理布局、初始化数据和 Code 分析。沿用原预算，不拆分单条规则、解码器或叠加层。
+5. 停止调度后等待所有工作线程退出，再按输入逆序关闭已交接资源，最后发布终态。等待依靠完成事件和条件变量。解析和解压限制按来源计算，已准备的资源可能全部保留到归并结束。并行上限不能替代总内存预算。
 
-准备 worker 的 Ready owner 必须先写入该来源预分配的任务拥有槽，再发出完成通知；任务从槽接收所有权，即使取消／失败与 Ready 交错也必须登记。登记失败由 producer 就地关闭。scope 的 own/close 只由协调器执行，join 全部 worker 后按逆输入索引关闭所有成功准备的 owner；准备失败的 worker 沿原 prepare 自行关闭未转交 lease。不能让 Future.cancel 丢掉已产生的 Ready 结果，不能因不再消费结果队列而泄漏 owner。
+#### 取消与失败
 
-线程池在任务完成自动关闭并确认 worker 退出。完成、取消、清理等待用阻塞事件／条件变量，不以睡眠周期、isDone 轮询或定时任务驱动。同步调用线程被 interrupt 时设置任务取消、interrupt workers、等待清理后恢复 interrupt 并沿原同步取消异常退出。异步取消由 task 标记决定：协调器开始内联准备／派生阶段前，在状态锁内登记自己为执行线程并检查取消；cancel 在同一锁内中断全部登记执行线程，因此既有 checkpoint 能停止单来源、P=1 和 Code／StaticData 阶段。进入清理也在锁内撤销执行登记，记录并暂清协调线程 interrupt 以完成不可提前退出的 join／close，结束后恢复；清理不会接受后来的取消中断。同步调用线程在 join 期间再次被外部中断时同样记录、继续等待并最终恢复。提交后立即取消、派发前取消和执行后取消均检查标记，不能仅靠一次 interrupt 捕捉竞态。
+执行登记、取消和终态发布共用状态锁。取消中断所有正在执行的线程，包括正在准备或执行派生分析的协调线程。
+进入清理时撤销执行登记，暂存并清除中断标记，清理后恢复。清理期间的新取消只登记请求。同步调用被中断时仍须等待退出并恢复中断标记。
+若输入违反有界读取合同而永久阻塞，任务仍为 `RUNNING`，不能提前公布取消完成。
 
-取消与终态发布通过同一状态锁线性化：已提交 terminal 则 cancel=false；cancel 先接受时，只要没有优先的真实硬失败／清理失败，就发布 CANCELLED，不能再发布成功。终态发布后协调线程只退出，不访问输入、报告可变构造器或执行回调；worker 已 join，scope 清理已全部尝试。close／await 不暴露中间结果。普通有界 I/O 超时依 source 合同；对于违反合同而永久阻塞的源，不承诺强制杀线程或虚假的取消时限，progress 保留 RUNNING 与 cancellationRequested。
+提供者可恢复的失败进入报告。遇到不可恢复的失败时停止派发并中断其余工作，按输入和步骤顺序选择已观察到的失败，未执行的步骤不生成诊断。
+优先级依次为致命 `Error`、清理失败、提取失败、调用者取消、成功。清理时保留逆序遇到的首个失败，其余作为受抑制异常。
+异常终态没有部分报告。每次等待或关闭都为普通异常生成独立实例，避免自抑制。致命错误保留原类别，关闭不再重复抛出。
 
-失败规则：provider 可恢复结果沿原报告状态；首个硬失败事件停止新调度并中断其余在途工作，join 后按固定输入／步骤索引选择已观测硬失败，内部中断产生的 Cancelled 不遮蔽原故障。取消请求没有硬失败时才得到 Cancelled。多个失败的优先级为 fatal Error（保留原同步传播类别）> cleanup failure > 已观测硬失败 > caller cancellation > 成功；未执行工作不产生虚构诊断。多个 cleanup 依逆输入清理顺序选首个并抑制其余。异常终态不携带 partial report。普通失败保存稳定的失败描述；每次 await／close 生成独立异常外壳，不复用可变 Throwable 外壳，防止多个 waiter 相互污染以及 try-with-resources 自抑制。原 fatal Error 类别不降级，close 不重新抛同一 fatal（只抛独立 cleanup 异常），避免自抑制。成功报告在输入稳定、同一请求／规则下不受调度顺序影响；异常时因 fail-fast 可能观测到不同故障子集，不承诺与串行首错完全相同。
+### 进度计算
 
-每个来源的既有解析／解压上限保留；并发最多 P 份活跃 parser／缓冲工作集，不宣称单源上限已成为整个任务的总内存上限。所有准备 owner 仍可能保留到归并后，如现有多源调用一样；默认最多 4 个并行来源只是保守默认，不承诺任意输入在 Android 内存中成功。受控 OOM 沿资源失败清理，其他不可恢复 VM Error 尽力清理并传播；不换实现或自动吞错重试。
+`ExtractionProgress` 在状态变化时发布不可变快照。界面可能跳过中间版本，读取不推动执行。阶段与结果独立，清理期间仍为 `RUNNING`。
+每个去重来源准备完成计一步。准备结束后总步数固定为来源数、分析步数、一次归并和一次清理之和。没有适用分析的来源直接标记为 `FINISHED`。
+来源进度保留首次输入索引，只计算其分析步骤。跨来源共享步骤只计入整体进度。快照不保存路径、输入字节、异常文本或报告。
 
-### 兼容、调用者路径与改动清单
+按依赖判定跳过的步骤计为已处理。失败或取消未执行的步骤不补计数，准备失败时总步数可能始终未知。
+只有生成报告并成功清理才能完成全部计数。长步骤内部没有连续百分比，进度不能用来估算耗时。
 
-同步 caller 原代码继续阻塞获取 report；新的工作线程意味着 source 回调执行线程会变化，必须在 release notes 说明，提供 maxParallelSources=1 保留高层同步的单线程执行。显式 prepared／外部 provider 路径不改变线程。异步 await 使用原具名提取异常，不添加 ExecutionException 包装；等待中断独立于任务取消。公共返回模型、候选／独立性／输出选择、JSON 和发布坐标保持不变。具体下一版本在发布批次决定，不重发 1.0.0。
+### 兼容性与改动清单
 
-caller 示例（说明合同，非已编译代码）：
-
-```java
-ExtractionTask task = extractor.extractAsync(sources, ExtractionOptions.defaults(), query);
-// UI 原有刷新回调中，只取快照并渲染。
-ExtractionProgress p = task.progress();
-// 用户点击取消时 task.cancel(); 不在 UI 回调中 await()/close()。
-// caller 的后台路径中获取结果；退出时确保收束。
-try (task) {
-    CombinedFactReport report = task.await();
-    consume(report);
-}
-```
+同步调用默认可在工作线程读取来源。需要调用线程亲和性时将同步并行度设为 1。异步调用的等待沿用原提取异常。
+输入和查询稳定时，报告顺序与完成先后无关。提前终止可能使并行与串行观察到的错误集合不同。
 
 | 文件／位置（均相对仓库） | 设计／实现职责 |
 |---|---|
@@ -146,11 +124,9 @@ try (task) {
 | `engine/src/main/kotlin/.../internal/session/SourceReader.kt` | 仅核对／调整 cancellation checkpoint 接线与过时 caller-thread 注释；不重写 reader。 |
 | `engine/src/main/java/.../api/resource/ArtifactSource.java`、`KernelInput.java` | 说明高层 source 线程／提交快照边界，去除将所有输入限定为阻塞调用的过时表述；不增加 source SPI 方法。 |
 | `engine/src/test/`、`samples/java-consumer`、`samples/android-consumer` | 在既有测试／consumer 内验证新合同；不新建验证模块／脚本。 |
-| `docs/reference/`、`docs/guides/`、`docs/development/module-boundaries.md`／`module-boundaries_ZH.md`、后续 release notes | 实现批次更新读者入口和运行时结构图，链接本设计；当前运行时文档不提前宣称功能可用。 |
+| `docs/reference/`、`docs/guides/`、`docs/development/module-boundaries.md`／`module-boundaries_ZH.md`、后续 release notes | 提供调用指南、运行时结构图和兼容性说明。 |
 
-实际实施前按上述闭包细化新增 internal 类文件名，不扩大 provider 能力或借机清理。默认输出在本工作树 module build/；canonical 专属外置构建开关在该工作树不启用，不运行 clean。
-
-### 验证矩阵、批次与 gate
+### 验证矩阵
 
 | 行为／风险 | 实施时的判据 |
 |---|---|
@@ -162,11 +138,25 @@ try (task) {
 | 失败与资源 | 协调线程启动失败无打开源；首个／后续 worker 启动失败经任务终态暴露、已打开源仍完整清理；try-with-resources 中 await 与 close 同时 cleanup 失败不发生 self-suppression；soft provider failure 不取消其它源；并行硬失败、close failure、受控分配失败，验证优先级和无 partial report；source 阻塞违约不报告假终态。 |
 | Java／Android API | 既有固定 staging 坐标的 isolated Java 与 API31 Android consumer 增加最小异步＋进度＋取消＋多来源案例；标准构建、受影响 unit／resource 门；不重复无关发布／设备全量验证。 |
 
-实施批次拟按同一目标纵向递进：A1 共用任务生命周期＋异步／快照（暂串行，不能声明自动并行验收）；A2 有界来源并行及确定入账／资源交接；A3 适用 consumer、文档与兼容性验证。每批过适用门再下一批；任何阶段都不能把中间能力写成整项完成。性能仅以真实测量为证，不以存在线程池宣称提速。没有新增真实镜像或实体设备支持声明。
+A1 验证任务生命周期，A2 验证调度与归并，A3 验证独立调用者与兼容性。以下为该实现批次的结果。
 
-作者自检：同步旧调用、异步 UI 快照／后台 await、取消后输入释放均沿同一 owner 到 terminal；source SPI 的非并发假设、borrow／decoder 线程亲和、进度非事实、cleanup 优先和标准线程能力已在原设计直接修正。设计轮当时未运行产品门；实现后的实际测试与 consumer 状态由下方 R-ASYNC 批次沿革维护，不以设计审查替代验证。独立 design-critic 与 caller 首轮均已完成只读审查；取消协调线程、P=1 线程身份、启动失败边界三个问题已按意见修改，异常自抑制建议一并纳入。ASYNC-C2／CALLER-ASYNC-02 按指定条件由 Lead 机械核对关闭；CALLER-ASYNC-01 的线程登记／清理及两项事件验证已补齐，按指定条件由 Lead 关闭。ASYNC-C1／C3 经同一非作者 critic 定点复审关闭，结论“可进入对应设计批准 gate；阻断 0”。caller 两项阻断按原条件已关闭，非阻断的异常自抑制建议已纳入。设计已完成作者自检与独立审查；用户随后批准最终设计并授权实现，取代“只继续设计”的范围限制。不继承历史其它批次的审查豁免。
+| 验证 | 通过 | 失败 | 错误 | 跳过 |
+|---|---:|---:|---:|---:|
+| 核心库测试 | 808 | 0 | 0 | 48 |
+| Android 本地单元测试 | 22 | 0 | 0 | 3 |
+| Java 17 独立调用 | 1 | 0 | 0 | 0 |
+| API 31 模拟器，release 与 R8 | 1 | 0 | 0 | 0 |
 
-### 实施沿革与实际验证
+### 设计审批与实现沿革
+
+R-ASYNC-CONFLICT-01：原 AGENTS §4 禁止异步与进度读取，提出冲突后暂停实现。用户批准保留同步入口并修订限制，先在独立工作树设计。
+新增的返回后资源生命周期和并行内存压力由终态清理、单任务并行上限和对应测试约束。
+
+作者沿同步、异步、取消和资源释放路径自检。独立设计审查与调用者审查要求明确协调线程取消、单线程行为和启动失败边界，并建议避免异常自抑制。
+负责人按原条件核对 ASYNC-C2、CALLER-ASYNC-02，补齐线程登记、清理及两项事件验证后关闭 CALLER-ASYNC-01。
+原独立审查者复核 ASYNC-C1、C3 后确认无阻断。设计审查未运行产品测试。
+
+R-ASYNC-IMPLEMENT-01：用户随后批准最终设计与实现。`ExtractionExecution` 管理执行、进度和调度，`ExtractionTaskAccess` 负责跨包构造任务。
 
 R-ASYNC-PR-20261228：用户要求“提pr”，取代本批此前的 commit／push 限制；检查 origin/main 与本批基线均为 070ef2a，无需重做集成或产品验证。仅提交本工作树的 R-ASYNC 实现、测试与文档，canonical main 的其它未提交内容仍保留原处；PR 沿用下列实际测试结果，不作远端 CI 或发布通过声明。
 
@@ -207,6 +197,15 @@ R-ASYNC-COMPLETE：A1／A2／A3 已完成。作者沿同步、异步、UI 只读
 R-ASYNC-DOC-01：用户要求按 main 的文档规范更新 PR #10。沿用[文档规范](../development/documentation-standards.md)中 SQLAlchemy 的统一导航和 Diátaxis 的任务分工。
 文档首页和 API 索引链接到同一份双语指南，指南演示进度和取消，版本说明记录升级影响，模块边界保留执行关系。
 复用首次查询的输入和快照适配器，不增加示例工程或依赖。验证双语链接、Java 17 示例和差异格式，产品合同与上述测试结论不变。
+
+R-ASYNC-DOC-02（M）：用户批准按调用者路径修订文档并更新 PR #10。原指南把并行度配置放在首例，百分比可能提前显示 100%，且未演示界面退出。
+沿用 DOC-01 的参考和分工，按同步迁移、进度与取消、示例、Javadoc、兼容性和验证整理。复用现有 Java 与 Android 示例资源，发布版教程仍用 1.0.0。
+验证示例、边界状态、导航和生成文档，核对 Java 变更仅含注释。不改公开合同、实现或构建依赖。
+
+DOC-02 验证（2026-12-28）：`:engine:javadoc :android:javaDocReleaseJar`、`:engine:test --tests '*ExtractionTaskTest'` 均退出 0，任务测试 9 通过、0 失败、0 错误、0 跳过。
+仅在本地仓库生成 `1.1.0-async-docs.1`，签名跳过。按指南运行 Java 17 独立测试，1 通过、0 失败、0 错误、0 跳过。
+Java 17 编译运行指南片段，双来源输出 `0x1020` 和 `8`。8 组快照显示检查通过，覆盖未知总数、运行中、200/201、取消请求和四种终态。
+Android Activity 片段按 Java 17、SDK 37 编译通过，界面交互未实测。9 个 Java 文件去除 Javadoc 后与 `fe3a117` 相同。双语链接和差异格式检查通过。
 
 ## 待设计需求：CLI 双入口与源码辅助规则生成
 
