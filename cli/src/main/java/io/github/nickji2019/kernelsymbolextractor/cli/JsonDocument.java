@@ -126,9 +126,11 @@ final class JsonDocument {
         else if (value instanceof Integer v) g.writeNumber(v);
         else if (value instanceof Map<?, ?> map) {
             g.writeStartObject();
-            for (var field : map.entrySet()) {
-                g.writeFieldName((String) field.getKey());
-                write(g, field.getValue());
+            // Object key order is not semantic. Immutable maps may randomize iteration
+            // between JVM processes; keep serialized request/report bytes reproducible.
+            for (String key : map.keySet().stream().map(String.class::cast).sorted().toList()) {
+                g.writeFieldName(key);
+                write(g, map.get(key));
             }
             g.writeEndObject();
         } else if (value instanceof List<?> list) {

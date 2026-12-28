@@ -14,6 +14,47 @@ import org.junit.jupiter.api.Test
 
 /** Checks that Kotlin DSL rules produce the expected AST and enforce builder closure rules. */
 class CodeRuleDslTest {
+    @Test
+    fun explicitEventValidationRejectsAmbiguousRootsAndDuplicateArguments() {
+        val scope = CodePatterns.scope("f")
+        val d = CodePatterns.offset("member")
+        assertThrows(ModelConstructionException::class.java) {
+            CodePatterns.store(scope, CodePatterns.rootValue(CodePatterns.argument(0)), CodePatterns.load32(d))
+        }
+        assertThrows(ModelConstructionException::class.java) {
+            CodePatterns.callArguments(scope, "callee", CodePatterns.callInput(1, CodePatterns.u32(1)),
+                CodePatterns.callInput(1, CodePatterns.u32(2)))
+        }
+        val leaf = CodePatterns.returnsAll(scope, CodePatterns.argument(0), CodePatterns.u32(0))
+        assertThrows(ModelConstructionException::class.java) {
+            CodePatterns.guarded(CodePatterns.argument(0), RulePattern.Guard.ROOT_NONZERO,
+                CodePatterns.allOf(leaf, leaf))
+        }
+    }
+
+    @Test
+    fun explicitMultiRootStoreMatchesJavaAndRejectsEscapedConditions() {
+        lateinit var condition: ScopedCondition
+        val actual = codeRules {
+            val d = offset("member")
+            val relation = inFunction("f") {
+                val v = read32(addressOf(systemRegister(SP_EL0) + d))
+                condition = compare(CodeCondition.Operator.SIGNED_LESS, v, u32(100))
+                store(rootValue(argument(0)), select(condition, v, u32(100)))
+            }
+            memberOffset("object", "member", d, relation)
+        }
+        val d = CodePatterns.offset("member")
+        val v = CodePatterns.read32(CodePatterns.addressOf(SP_EL0, d))
+        val expected = CodeRules.memberOffset("object", "member", d,
+            CodePatterns.store(CodePatterns.scope("f"), CodePatterns.rootValue(CodePatterns.argument(0)),
+                CodePatterns.select(CodePatterns.compare(CodeCondition.Operator.SIGNED_LESS, v, CodePatterns.u32(100)), v, CodePatterns.u32(100))))
+        assertEquals(CodeRuleSet(listOf(expected)), actual)
+        assertThrows(ModelConstructionException::class.java) {
+            codeRules { inFunction("g") { compareAt(condition) } }
+        }
+    }
+
     /** Verifies the predicate DSL freezes the same event and constant AST as the Java API. */
     @Test
     fun predicateDslFreezesSameEventAndConstantAstAsJava() {

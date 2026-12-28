@@ -10,14 +10,114 @@ import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import java.util.*;
 
 /** Bounded immutable bit-vector patterns. Each Load uses its enclosing relation's object root. */
-public sealed interface CodeExpression
-        permits CodeExpression.Load,
-                CodeExpression.Constant,
-                CodeExpression.Subtract,
-                CodeExpression.ZeroExtend,
-                CodeExpression.SignExtend,
-                CodeExpression.ShiftLeft,
-                CodeExpression.BitOr {
+public sealed interface CodeExpression permits CodeExpression.Load, CodeExpression.Constant,
+        CodeExpression.Subtract, CodeExpression.ZeroExtend, CodeExpression.SignExtend,
+        CodeExpression.ShiftLeft, CodeExpression.BitOr, CodeExpression.RootValue,
+        CodeExpression.OffsetValue, CodeExpression.Add, CodeExpression.Read, CodeExpression.Select,
+        CodeExpression.BitAnd, CodeExpression.CapturedValue {
+    /** References a prior actual-value capture; lexical binding is checked by the complete rule. */
+    record CapturedValue(CodeCapture capture) implements CodeExpression {
+        public CapturedValue { ModelSupport.require(capture, "capture"); }
+        public ScalarWidth width() { return capture.width(); }
+    }
+
+    /**
+     * Bitwise intersection of two equal-width values.
+     * @param left left operand
+     * @param right right operand
+     */
+    record BitAnd(CodeExpression left, CodeExpression right) implements CodeExpression {
+        /** Validates operand widths and complexity. */
+        public BitAnd {
+            binary(left, right);
+        }
+        public ScalarWidth width() {
+            return left.width();
+        }
+    }
+
+    /**
+     * Explicit object/address root; independent of a legacy relation's implicit root.
+     * @param root object root
+     */
+    record RootValue(CodeRoot root) implements CodeExpression {
+        /** Validates and freezes this node. */
+        public RootValue {
+            ModelSupport.require(root, "root");
+        }
+        public ScalarWidth width() {
+            return ScalarWidth.U64;
+        }
+    }
+
+    /**
+     * Nonnegative byte offset bound from an observed constant or address displacement.
+     * @param offset unknown byte displacement
+     */
+    record OffsetValue(OffsetVariable offset) implements CodeExpression {
+        /** Validates and freezes this node. */
+        public OffsetValue {
+            ModelSupport.require(offset, "offset");
+        }
+        public ScalarWidth width() {
+            return ScalarWidth.U64;
+        }
+    }
+
+    /**
+     * Width-preserving modular addition.
+     * @param left left operand
+     * @param right right operand
+     */
+    record Add(CodeExpression left, CodeExpression right) implements CodeExpression {
+        /** Validates and freezes this node. */
+        public Add {
+            binary(left, right);
+        }
+        public ScalarWidth width() {
+            return left.width();
+        }
+    }
+
+    /**
+     * Memory read at an explicit address, allowing nested unknown object chains.
+     * @param width loaded scalar width
+     * @param address 64-bit address expression
+     */
+    record Read(ScalarWidth width, CodeExpression address) implements CodeExpression {
+        /** Validates and freezes this node. */
+        public Read {
+            checkWidth(width);
+            ModelSupport.require(address, "address");
+            if (address.width() != ScalarWidth.U64)
+                invalid();
+            variables(address);
+        }
+    }
+
+    /**
+     * Conditional value; both arms have the same width.
+     * @param condition comparison condition
+     * @param whenTrue value selected when true
+     * @param whenFalse value selected when false
+     */
+    record Select(CodeCondition condition, CodeExpression whenTrue, CodeExpression whenFalse)
+            implements CodeExpression {
+        /** Validates and freezes this node. */
+        public Select {
+            ModelSupport.require(condition, "condition");
+            binary(whenTrue, whenFalse);
+            int[] count = {1, 0};
+            Set<OffsetVariable> vars = new LinkedHashSet<>();
+            for (CodeExpression child :
+                    List.of(condition.left(), condition.right(), whenTrue, whenFalse))
+                inspect(child, 1, count, vars);
+        }
+        public ScalarWidth width() {
+            return whenTrue.width();
+        }
+    }
+
     /**
      * Returns the scalar width of the value produced by an expression.
      *
@@ -163,6 +263,67 @@ public sealed interface CodeExpression
         return Collections.unmodifiableSet(result);
     }
 
+    /**
+     * Rejects legacy implicit-root loads where an event has no enclosing root.
+     * @param expression expression required to carry explicit roots
+     */
+    static void requireExplicit(CodeExpression expression) {
+        variables(expression);
+        if (expression instanceof Load)
+            invalid();
+        for (CodeExpression child : children(expression)) requireExplicit(child);
+    }
+
+    /**
+     * Explicit roots referenced anywhere in an expression, for symbol dependency collection.
+     * @param expression value expression
+     * @return immutable set of referenced roots
+     */
+    static Set<CodeRoot> roots(CodeExpression expression) {
+        variables(expression);
+        Set<CodeRoot> result = new LinkedHashSet<>();
+        collectRoots(expression, result);
+        return Collections.unmodifiableSet(result);
+    }
+
+    /** Capture references appearing in an expression; binding validity belongs to its complete rule. */
+    static Set<CodeCapture> captures(CodeExpression expression) {
+        variables(expression);
+        Set<CodeCapture> result = new LinkedHashSet<>();
+        if (expression instanceof CapturedValue value) result.add(value.capture());
+        for (CodeExpression child : children(expression)) result.addAll(captures(child));
+        return Collections.unmodifiableSet(result);
+    }
+
+    private static void collectRoots(CodeExpression e, Set<CodeRoot> roots) {
+        if (e instanceof RootValue r)
+            roots.add(r.root());
+        for (CodeExpression child : children(e)) collectRoots(child, roots);
+    }
+
+    static List<CodeExpression> children(CodeExpression e) {
+        if (e instanceof Add a)
+            return List.of(a.left(), a.right());
+        if (e instanceof Subtract a)
+            return List.of(a.left(), a.right());
+        if (e instanceof BitAnd a)
+            return List.of(a.left(), a.right());
+        if (e instanceof BitOr a)
+            return List.of(a.left(), a.right());
+        if (e instanceof Read r)
+            return List.of(r.address());
+        if (e instanceof ZeroExtend a)
+            return List.of(a.input());
+        if (e instanceof SignExtend a)
+            return List.of(a.input());
+        if (e instanceof ShiftLeft a)
+            return List.of(a.input());
+        if (e instanceof Select a)
+            return List.of(
+                    a.condition().left(), a.condition().right(), a.whenTrue(), a.whenFalse());
+        return List.of();
+    }
+
     /** Checks that both binary-expression operands are non-null and have equal widths. */
     private static void binary(CodeExpression left, CodeExpression right) {
         ModelSupport.require(left, "left");
@@ -192,6 +353,26 @@ public sealed interface CodeExpression
         if (e instanceof Load load) {
             if (++counts[1] > 8) invalid();
             vars.add(load.offset());
+        }
+        if (e instanceof OffsetValue offset)
+            vars.add(offset.offset());
+        if (e instanceof Add add) {
+            inspect(add.left(), depth + 1, counts, vars);
+            inspect(add.right(), depth + 1, counts, vars);
+        }
+        if (e instanceof Read read) {
+            if (++counts[1] > 8)
+                invalid();
+            inspect(read.address(), depth + 1, counts, vars);
+        }
+        if (e instanceof Select select) {
+            for (CodeExpression child : List.of(select.condition().left(),
+                         select.condition().right(), select.whenTrue(), select.whenFalse()))
+                inspect(child, depth + 1, counts, vars);
+        }
+        if (e instanceof BitAnd and) {
+            inspect(and.left(), depth + 1, counts, vars);
+            inspect(and.right(), depth + 1, counts, vars);
         }
         if (e instanceof Subtract sub) {
             inspect(sub.left(), depth + 1, counts, vars);

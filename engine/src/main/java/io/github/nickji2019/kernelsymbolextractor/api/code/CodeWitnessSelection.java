@@ -9,7 +9,9 @@ import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import java.util.List;
 
 /**
- * References all witnesses for one candidate value in its complete observation.
+ * References a nonempty group of witnesses for one candidate value in its complete observation.
+ * Distinct groups may be represented by separate evidence items; physical overlap still prevents
+ * them from counting as independent support.
  *
  * @param witnessIndexes indexes of selected witnesses
  */

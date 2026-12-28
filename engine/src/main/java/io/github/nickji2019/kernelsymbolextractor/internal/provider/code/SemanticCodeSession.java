@@ -20,9 +20,11 @@ import java.util.*;
  * One collect owns all semantic bytes, translations, budgets and resource-specific native contexts.
  */
 final class SemanticCodeSession {
+    /** Process-start diagnostic opt-in; production analysis does not stop at work quotas. */
+    static final boolean DEBUG_LIMITS = Boolean.getBoolean("kse.debug.semanticLimits");
     static final int WORD_LIMIT = 4096,
             LIFT_LIMIT = 1024,
-            STATE_LIMIT = 4096,
+            STATE_LIMIT = 8192,
             EXPRESSION_LIMIT = 8192;
     private final PreparedResourcesAccess.CallBorrow borrow;
     private final OperationCheckpoint checkpoint = new OperationCheckpoint();
@@ -78,15 +80,16 @@ final class SemanticCodeSession {
         checkpoint.check();
     }
 
-    /** Checks the operation and charges one semantic state against the session budget. */
+    /** Counts one state; only explicit debug mode enforces a work quota. */
     void stateChange() {
         checkpoint();
-        if (++states > STATE_LIMIT) budget();
+        if (++states > STATE_LIMIT && DEBUG_LIMITS) budget();
     }
 
-    /** Charges one expression evaluation against the session budget. */
+    /** Counts expression work and checks cancellation, with an optional debug quota. */
     void expression() {
-        if (++expressions > EXPRESSION_LIMIT) budget();
+        checkpoint();
+        if (++expressions > EXPRESSION_LIMIT && DEBUG_LIMITS) budget();
     }
 
     /** Stops evaluation when a session work budget is exceeded. */
@@ -96,7 +99,7 @@ final class SemanticCodeSession {
 
     /**
      * Reads and lifts the instruction window at the requested code and image coordinates, reusing
-     * cached data and enforcing session limits.
+     * cached data and enforcing optional debug session limits.
      */
     Site site(
             KernelResource resource, Aarch64Decoder.Factory factory, long pc, long at, long endPc) {
@@ -118,13 +121,13 @@ final class SemanticCodeSession {
         Coordinate key = new Coordinate(pc, at);
         Site cached = state.sites.get(key);
         if (cached != null) return cached;
-        if (lifts >= LIFT_LIMIT) budget();
+        if (DEBUG_LIMITS && lifts >= LIFT_LIMIT) budget();
         List<Integer> window = new ArrayList<>(4);
         for (int i = 0; i < 4; i++) {
             long address = at + i * 4L;
             Integer word = state.words.get(address);
             if (word == null) {
-                if (words >= WORD_LIMIT) budget();
+                if (DEBUG_LIMITS && words >= WORD_LIMIT) budget();
                 word =
                         state.reader
                                 .readFully(address, 4)

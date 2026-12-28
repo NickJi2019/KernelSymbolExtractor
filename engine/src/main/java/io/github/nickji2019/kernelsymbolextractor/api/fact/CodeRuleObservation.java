@@ -151,7 +151,7 @@ public record CodeRuleObservation(
         } else {
             invalid("codeTarget");
         }
-        if (!selection.witnessIndexes().equals(selected)) invalid("codeSelection");
+        if (!selected.containsAll(selection.witnessIndexes())) invalid("codeSelection");
     }
 
     /** Throws an invalid-model exception naming the offending field. */

@@ -1,5 +1,10 @@
 # Caller-owned code rules
 
+The unreleased [address and event examples](address-relations.md) show the same
+Java/Kotlin AST for `comm`, `normal_prio`, and `tasks`, including explicit addresses,
+conditional values, stores, and several arguments of one call. Actual Sony input
+results and remaining limitations are linked from that page.
+
 [Java rules](java/example/TaskRules.java) define the existing PRIO and PID/TGID
 relations with the public AST builders. They are examples, not part of the KSE
 library or its default behavior. They target Android 5.10 ARM64 only and have not been broadly validated.

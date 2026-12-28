@@ -132,14 +132,12 @@ class CodePredicateEvidenceTest {
                 List.of());
     }
 
-    /** Verifies that selection includes every witness of the boolean and matches the query. */
+    /** Verifies that a selected support group agrees with the boolean and query. */
     @Test
-    void selectionIncludesEveryWitnessOfTheBooleanAndMatchesTheQuery() {
+    void selectionMayGroupWitnessesOfTheBooleanAndMatchesTheQuery() {
         var obs = observation(true);
         assertDoesNotThrow(() -> new FactEntry<>(Q, result(obs, true, List.of(0, 1), true)));
-        assertThrows(
-                ModelConstructionException.class,
-                () -> new FactEntry<>(Q, result(obs, true, List.of(0), true)));
+        assertDoesNotThrow(() -> new FactEntry<>(Q, result(obs, true, List.of(0), true)));
         assertThrows(
                 ModelConstructionException.class,
                 () -> new FactEntry<>(Q, result(obs, false, List.of(0, 1), true)));

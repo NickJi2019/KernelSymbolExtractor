@@ -1,5 +1,73 @@
 # KSE 当前计划
 
+## Code AST/解析能力分支接入
+
+用户裁定：停止性能优化，将既有AST/解析能力改进拆到独立分支。本批仅迁移已实现能力及其依赖，不增加公共语义或新优化；不新增独立审查，不发布。
+
+- 分支：`codex/code-ast-parsing`，基于已提交main `070ef2a`；主工作树未提交工作不纳入。
+- 来源：`codex/sony-5.10-rules-research` 工作树的既有改动；原研究树完整保留，作为历史证据归档，不再推进性能优化。
+- 范围：通用AST与Java/Kotlin DSL、CLI请求/报告模型解析、SLEIGH中立语义及解释执行、必要证据投影、相关测试与samples、指南及未发布变更说明。
+- 公共节点包含捕获、条件、私有内存域、内存分离、原子结果与首事件匹配；不用Sony字段专用节点。具体语义以 `docs/guides/code-rules.md` 及中文指南为准。
+- 必要执行闭包保留现有共享状态、条件求解、局部目标定位和充分支持完成逻辑及PCollections依赖/license；没有为拆分而重写执行器。故这不是“移除全部历史优化”的纯API补丁。
+- 排除：Sony规则研究目录、真实镜像/报告/profiler证据、Princess/KSMT PoC、研究工程规范增补。历史能力证据仍在原研究树 `docs/analysis/kernel-5.10-rules/`，不复制为新分支验证结论。
+- 本批验证仅针对AST/DSL、CLI codec和SLEIGH能力；不重测性能、BTF或Android。状态：`git diff --check`通过；定向Gradle验证在任务执行前因本机缺少要求的JDK 17失败，测试未运行（NOT_RUN），不引用研究树旧PASS代替本分支验证。未修改Gradle工具链配置。
+- Git：用户已授权本批本地commit，未授权push或发布；原研究树和main的既有改动不恢复、不清理。
+
+迁移文件清单：
+
+- `NOTICE`
+- `cli/src/main/java/io/github/nickji2019/kernelsymbolextractor/cli/JsonDocument.java`
+- `cli/src/main/java/io/github/nickji2019/kernelsymbolextractor/cli/ModelNodes.java`
+- `cli/src/test/java/io/github/nickji2019/kernelsymbolextractor/cli/CodecTest.java`
+- `docs/guides/code-rules.md`
+- `docs/guides/code-rules_ZH.md`
+- `docs/release-notes/unreleased.md`
+- `docs/release-notes/unreleased_ZH.md`
+- `engine/build.gradle.kts`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeExpression.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodePatterns.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeWitnessSelection.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/RulePattern.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/fact/CodeRuleObservation.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/fact/FactResult.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/internal/OutputSelector.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/decoder/InstructionSemantics.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/decoder/sleigh/RawSleighRuntime.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/decoder/sleigh/SleighDecoderFactory.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/CodeRuleCoordinator.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/SemanticCodeSession.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/SemanticPatternRuntime.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/reconcile/FactTargetProjection.java`
+- `engine/src/main/kotlin/io/github/nickji2019/kernelsymbolextractor/api/code/dsl/CodeRuleDsl.kt`
+- `engine/src/sleighTest/java/io/github/nickji2019/kernelsymbolextractor/internal/decoder/sleigh/SleighAdapterTest.java`
+- `engine/src/sleighTest/java/io/github/nickji2019/kernelsymbolextractor/internal/decoder/sleigh/SleighRulesIntegrationTest.java`
+- `engine/src/sleighTest/kotlin/io/github/nickji2019/kernelsymbolextractor/internal/decoder/sleigh/SleighDslIntegrationTest.kt`
+- `engine/src/test/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeEvidenceTest.java`
+- `engine/src/test/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodePredicateEvidenceTest.java`
+- `engine/src/test/kotlin/io/github/nickji2019/kernelsymbolextractor/api/code/dsl/CodeRuleDslTest.kt`
+- `samples/code-rules/README.md`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeCapture.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeCondition.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeMemoryAccess.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodeMemorySpan.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/code/CodePrivateRegion.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/api/internal/LocalCodeEvidence.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/AlternativeGraph.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/ExecutionDependencies.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/GuardedHistory.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/LocalTargetSearch.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/SemanticLiveness.java`
+- `engine/src/main/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/SharedState.java`
+- `engine/src/main/resources/META-INF/licenses/pcollections-LICENSE.txt`
+- `engine/src/sleighTest/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/ExecutionDependenciesTest.java`
+- `engine/src/sleighTest/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/SemanticConditionSolverTest.java`
+- `engine/src/sleighTest/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/SemanticLivenessTest.java`
+- `engine/src/sleighTest/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/SharedExecutionTest.java`
+- `engine/src/sleighTest/java/io/github/nickji2019/kernelsymbolextractor/internal/provider/code/VisitKeyTest.java`
+- `samples/code-rules/address-relations.md`
+- `samples/code-rules/java/example/AddressTaskRules.java`
+
+
 ## 当前状态与整理批次
 
 当前工作位于 canonical checkout 的 `main`。用户已授权提交／推送；AOT-01 试验完成后按用户要求移除其构建、CI 与预发行产物，不授权重新上传 Maven 或替换正式版本。历史批次的限制与状态仅记录当时事实，当前提交身份以 Git 历史为准。

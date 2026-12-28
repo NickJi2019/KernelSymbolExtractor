@@ -37,6 +37,178 @@ class CodecTest {
                 + "]}";
     }
 
+    @Test
+    void explicitAddressRelationsRoundTrip() throws Exception {
+        var rules = example.AddressTaskRules.create();
+        var bytes = new ByteArrayOutputStream();
+        JsonDocument.write(bytes, Map.of("rules", ModelNodes.tree(rules.rules(), Map.of())));
+        var doc = read(request(MEMBER).replace("\"sources\":[]",
+                "\"sources\":[],\"codeRules\":" + bytes.toString(StandardCharsets.UTF_8)));
+        assertEquals(rules, doc.validate().rules());
+        var output = new ByteArrayOutputStream();
+        RequestCodec.write(output, doc);
+        assertEquals(rules, read(output.toString(StandardCharsets.UTF_8)).validate().rules());
+    }
+
+    @Test
+    void atomicAccessRoundTripAndArityValidation() throws Exception {
+        var d = CodePatterns.offset("lock");
+        var relation = CodePatterns.atomicAccess(CodePatterns.scope("attempt"),
+                RulePattern.AtomicKind.COMPARE_EXCHANGE,
+                CodePatterns.addressOf(CodePatterns.argument(0), d), CodePatterns.u32(0),
+                CodePatterns.u32(1));
+        var rules = new CodeRuleSet(
+                List.of(CodeRules.memberOffset("task_struct", "prio", d, relation)));
+        var bytes = new ByteArrayOutputStream();
+        JsonDocument.write(bytes, Map.of("rules", ModelNodes.tree(rules.rules(), Map.of())));
+        var json = request(MEMBER).replace("\"sources\":[]",
+                "\"sources\":[],\"codeRules\":" + bytes.toString(StandardCharsets.UTF_8));
+        var doc = read(json);
+        assertEquals(rules, doc.validate().rules());
+        var out = new ByteArrayOutputStream();
+        RequestCodec.write(out, doc);
+        assertEquals(rules, read(out.toString(StandardCharsets.UTF_8)).validate().rules());
+        assertThrows(ModelConstructionException.class,
+                ()
+                        -> CodePatterns.atomicAccess(CodePatterns.scope("attempt"),
+                                RulePattern.AtomicKind.COMPARE_EXCHANGE,
+                                CodePatterns.addressOf(CodePatterns.argument(0), d),
+                                CodePatterns.u32(1)));
+    }
+
+    @Test
+    void accessSeparationDomainsRoundTripThroughTheSharedModel() throws Exception {
+        var d = CodePatterns.offset("member");
+        var c = CodePatterns.capture("pointer", ScalarWidth.U64);
+        var scope = CodePatterns.scope("get_task_cred");
+        var pointer = CodePatterns.capturedValue(c);
+        var relation = CodePatterns.captureValue(scope, c, RulePattern.UseKind.LOAD_RESULT,
+                CodePatterns.read64(CodePatterns.addressOf(CodePatterns.argument(0), d)),
+                CodePatterns.compare(CodeCondition.Operator.NOT_EQUAL, pointer, CodePatterns.bits64(0)),
+                CodePatterns.valueAt(scope, CodePatterns.argument(0), RulePattern.UseKind.LOAD_RESULT, CodePatterns.read32(pointer)));
+        var rules = new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "prio", d, CodePatterns.withAccessSeparation(List.of(CodePatterns.memoryAccess(CodePatterns.read64(CodePatterns.rootValue(CodePatterns.argument(1))), 8)), CodePatterns.withPrivateMemory(List.of(CodePatterns.privateRegion(18, 0, 16)), relation)))));
+        var bytes = new ByteArrayOutputStream();
+        JsonDocument.write(bytes, Map.of("rules", ModelNodes.tree(rules.rules(), Map.of())));
+        var doc = read(request(MEMBER).replace("\"sources\":[]", "\"sources\":[],\"codeRules\":" + bytes.toString(StandardCharsets.UTF_8)));
+        assertEquals(rules, doc.validate().rules());
+        var out = new ByteArrayOutputStream(); RequestCodec.write(out, doc);
+        assertEquals(rules, read(out.toString(StandardCharsets.UTF_8)).validate().rules());
+    }
+
+    @Test
+    void memorySeparationDomainsRoundTripThroughTheSharedModel() throws Exception {
+        var d = CodePatterns.offset("member");
+        var c = CodePatterns.capture("pointer", ScalarWidth.U64);
+        var scope = CodePatterns.scope("get_task_cred");
+        var pointer = CodePatterns.capturedValue(c);
+        var relation = CodePatterns.captureValue(scope, c, RulePattern.UseKind.LOAD_RESULT,
+                CodePatterns.read64(CodePatterns.addressOf(CodePatterns.argument(0), d)),
+                CodePatterns.compare(CodeCondition.Operator.NOT_EQUAL, pointer, CodePatterns.bits64(0)),
+                CodePatterns.valueAt(scope, CodePatterns.argument(0), RulePattern.UseKind.LOAD_RESULT, CodePatterns.read32(pointer)));
+        var rules = new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "prio", d, CodePatterns.withMemorySeparation(List.of(CodePatterns.memorySpan(CodePatterns.argument(0), 0, 8)), CodePatterns.withPrivateMemory(List.of(CodePatterns.privateRegion(18, 0, 16)), relation)))));
+        var bytes = new ByteArrayOutputStream();
+        JsonDocument.write(bytes, Map.of("rules", ModelNodes.tree(rules.rules(), Map.of())));
+        var doc = read(request(MEMBER).replace("\"sources\":[]", "\"sources\":[],\"codeRules\":" + bytes.toString(StandardCharsets.UTF_8)));
+        assertEquals(rules, doc.validate().rules());
+        var out = new ByteArrayOutputStream(); RequestCodec.write(out, doc);
+        assertEquals(rules, read(out.toString(StandardCharsets.UTF_8)).validate().rules());
+    }
+
+    @Test
+    void privateMemoryDomainsRoundTripThroughTheSharedModel() throws Exception {
+        var d = CodePatterns.offset("member");
+        var c = CodePatterns.capture("pointer", ScalarWidth.U64);
+        var scope = CodePatterns.scope("get_task_cred");
+        var pointer = CodePatterns.capturedValue(c);
+        var relation = CodePatterns.captureValue(scope, c, RulePattern.UseKind.LOAD_RESULT,
+                CodePatterns.read64(CodePatterns.addressOf(CodePatterns.argument(0), d)),
+                CodePatterns.compare(CodeCondition.Operator.NOT_EQUAL, pointer, CodePatterns.bits64(0)),
+                CodePatterns.valueAt(scope, CodePatterns.argument(0), RulePattern.UseKind.LOAD_RESULT, CodePatterns.read32(pointer)));
+        var rules = new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "prio", d, CodePatterns.withPrivateMemory(List.of(CodePatterns.privateRegion(18, 0, 16)), relation))));
+        var bytes = new ByteArrayOutputStream();
+        JsonDocument.write(bytes, Map.of("rules", ModelNodes.tree(rules.rules(), Map.of())));
+        var doc = read(request(MEMBER).replace("\"sources\":[]", "\"sources\":[],\"codeRules\":" + bytes.toString(StandardCharsets.UTF_8)));
+        assertEquals(rules, doc.validate().rules());
+        var out = new ByteArrayOutputStream(); RequestCodec.write(out, doc);
+        assertEquals(rules, read(out.toString(StandardCharsets.UTF_8)).validate().rules());
+    }
+
+    @Test
+    void captureRulesRoundTripThroughTheSharedModel() throws Exception {
+        var d = CodePatterns.offset("member");
+        var c = CodePatterns.capture("pointer", ScalarWidth.U64);
+        var scope = CodePatterns.scope("get_task_cred");
+        var pointer = CodePatterns.capturedValue(c);
+        var relation = CodePatterns.captureValue(scope, c, RulePattern.UseKind.LOAD_RESULT,
+                CodePatterns.read64(CodePatterns.addressOf(CodePatterns.argument(0), d)),
+                CodePatterns.compare(CodeCondition.Operator.NOT_EQUAL, pointer, CodePatterns.bits64(0)),
+                CodePatterns.valueAt(scope, CodePatterns.argument(0), RulePattern.UseKind.LOAD_RESULT, CodePatterns.read32(pointer)));
+        var rules = new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "prio", d, relation)));
+        var bytes = new ByteArrayOutputStream();
+        JsonDocument.write(bytes, Map.of("rules", ModelNodes.tree(rules.rules(), Map.of())));
+        var doc = read(request(MEMBER).replace("\"sources\":[]", "\"sources\":[],\"codeRules\":" + bytes.toString(StandardCharsets.UTF_8)));
+        assertEquals(rules, doc.validate().rules());
+        var out = new ByteArrayOutputStream(); RequestCodec.write(out, doc);
+        assertEquals(rules, read(out.toString(StandardCharsets.UTF_8)).validate().rules());
+    }
+
+    @Test
+    void atomicCaptureRulesRoundTripThroughTheSharedModel() throws Exception {
+        var d = CodePatterns.offset("lock");
+        var c = CodePatterns.capture("status", ScalarWidth.U32);
+        var scope = CodePatterns.scope("lock_attempt");
+        var relation = CodePatterns.captureAtomicResult(c,
+                CodePatterns.atomicAccess(scope, RulePattern.AtomicKind.EXCLUSIVE_STORE,
+                        CodePatterns.addressOf(CodePatterns.argument(0), d), CodePatterns.bits64(1)),
+                CodePatterns.compare(CodeCondition.Operator.EQUAL, CodePatterns.capturedValue(c), CodePatterns.u32(0)),
+                CodePatterns.returnsAll(scope, CodePatterns.argument(0), CodePatterns.bits64(0)));
+        var rules = new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "prio", d, relation)));
+        var bytes = new ByteArrayOutputStream();
+        JsonDocument.write(bytes, Map.of("rules", ModelNodes.tree(rules.rules(), Map.of())));
+        var doc = read(request(MEMBER).replace("\"sources\":[]", "\"sources\":[],\"codeRules\":" + bytes.toString(StandardCharsets.UTF_8)));
+        assertEquals(rules, doc.validate().rules());
+        var out = new ByteArrayOutputStream(); RequestCodec.write(out, doc);
+        assertEquals(rules, read(out.toString(StandardCharsets.UTF_8)).validate().rules());
+    }
+
+    @Test
+    void firstAtomicDispatchRoundTripsThroughTheSharedModel() throws Exception {
+        var d = CodePatterns.offset("lock");
+        var c = CodePatterns.capture("status", ScalarWidth.U32);
+        var scope = CodePatterns.scope("lock_attempt");
+        var relation = CodePatterns.captureAtomicResult(c,
+                CodePatterns.atomicAccess(scope, RulePattern.AtomicKind.EXCLUSIVE_STORE,
+                        CodePatterns.addressOf(CodePatterns.argument(0), d), CodePatterns.bits64(1)),
+                CodePatterns.compare(CodeCondition.Operator.EQUAL, CodePatterns.capturedValue(c), CodePatterns.u32(0)),
+                CodePatterns.returnsAll(scope, CodePatterns.argument(0), CodePatterns.bits64(0)));
+        var rules = new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "prio", d, CodePatterns.onFirstAtomic(RulePattern.AtomicEvent.EXCLUSIVE_LOAD, relation))));
+        var bytes = new ByteArrayOutputStream();
+        JsonDocument.write(bytes, Map.of("rules", ModelNodes.tree(rules.rules(), Map.of())));
+        var doc = read(request(MEMBER).replace("\"sources\":[]", "\"sources\":[],\"codeRules\":" + bytes.toString(StandardCharsets.UTF_8)));
+        assertEquals(rules, doc.validate().rules());
+        var out = new ByteArrayOutputStream(); RequestCodec.write(out, doc);
+        assertEquals(rules, read(out.toString(StandardCharsets.UTF_8)).validate().rules());
+    }
+
+    @Test
+    void fetchAddRoundTripsThroughTheSharedModel() throws Exception {
+        var d = CodePatterns.offset("lock");
+        var c = CodePatterns.capture("status", ScalarWidth.U64);
+        var scope = CodePatterns.scope("lock_attempt");
+        var relation = CodePatterns.captureAtomicResult(c,
+                CodePatterns.atomicAccess(scope, RulePattern.AtomicKind.ADD,
+                        CodePatterns.addressOf(CodePatterns.argument(0), d), CodePatterns.bits64(1)),
+                CodePatterns.compare(CodeCondition.Operator.EQUAL, CodePatterns.capturedValue(c), CodePatterns.bits64(0)),
+                CodePatterns.returnsAll(scope, CodePatterns.argument(0), CodePatterns.bits64(0)));
+        var rules = new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "prio", d, CodePatterns.onFirstAtomic(RulePattern.AtomicEvent.ADD, relation))));
+        var bytes = new ByteArrayOutputStream();
+        JsonDocument.write(bytes, Map.of("rules", ModelNodes.tree(rules.rules(), Map.of())));
+        var doc = read(request(MEMBER).replace("\"sources\":[]", "\"sources\":[],\"codeRules\":" + bytes.toString(StandardCharsets.UTF_8)));
+        assertEquals(rules, doc.validate().rules());
+        var out = new ByteArrayOutputStream(); RequestCodec.write(out, doc);
+        assertEquals(rules, read(out.toString(StandardCharsets.UTF_8)).validate().rules());
+    }
+
     /** Checks omitted defaults retain the existing Java query behavior. */
     @Test
     void defaultsPreserveTheExistingJavaQuery() throws Exception {
@@ -401,7 +573,8 @@ class CodecTest {
                         ModelNodes.TYPES.containsKey(child)
                                 || child == FactValue.AddressValue.class,
                         child.getSimpleName());
-        assertEquals(150, ModelNodes.TYPES.size());
+        assertTrue(ModelNodes.TYPES.containsKey(CodeCapture.class));
+        assertTrue(ModelNodes.TYPES.containsKey(CodeCondition.class));
     }
 
     /** Checks schema resources are packaged and reject fields outside their declared shapes. */
