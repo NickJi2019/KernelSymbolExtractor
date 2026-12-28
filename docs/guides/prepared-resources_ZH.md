@@ -18,6 +18,8 @@
 | 列出设备树、选择基础树或应用叠加层             | [选择并扫描设备树](device-trees_ZH.md)                |
 | 使用已知映射读取初始化数据                    | [映射 Image](initialized-data_ZH.md)                  |
 
+使用当前源码的异步提取时，库仍管理准备过程。请把输入保留到[任务结束](async-extraction_ZH.md#何时释放输入资源)。
+
 ## 资源由谁关闭？
 
 1. 将[不可变来源](../tutorials/first-symbol_ZH.md#不复制文件读取大文件)

@@ -8,6 +8,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleSet;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
 import java.util.List;
+import io.github.nickji2019.kernelsymbolextractor.api.execution.*;
 
 /** Immutable explicit rule configuration. Each extraction owns and closes its own resources. */
 public final class KernelExtractor {
@@ -30,7 +31,8 @@ public final class KernelExtractor {
     }
 
     /**
-     * Extracts requested facts across the supplied kernel sources.
+     * Applies the configured rules and waits for the combined report. Independent sources
+     * may run concurrently under {@link ExtractionOptions#defaults()}.
      *
      * @param sources kernel sources
      * @param queries fact queries
@@ -39,6 +41,53 @@ public final class KernelExtractor {
     public CombinedFactReport extract(
             List<? extends KernelSource> sources, FactQuery<?>... queries) {
         return KernelExtractors.extractConfigured(rules, sources, queries);
+    }
+
+    /** Blocks until cleanup with the supplied concurrency limit.
+     * Set the limit to one to keep source access on the calling thread.
+     * @param sources selected sources
+     * @param options concurrency options
+     * @param queries requested facts
+     * @return terminal report, after cleanup
+     */
+    public CombinedFactReport extract(List<? extends KernelSource> sources,
+            ExtractionOptions options, FactQuery<?>... queries) {
+        return KernelExtractors.extractConfigured(rules, sources, options, queries);
+    }
+
+    /** Starts background extraction without waiting for input I/O.
+     * Keep the source available until the task ends.
+     * @see #extractAsync(List, ExtractionOptions, FactQuery...)
+     * @param source selected source
+     * @param queries requested facts
+     * @return automatically cleaned-up task
+     */
+    public ExtractionTask extractAsync(KernelSource source, FactQuery<?>... queries) {
+        return extractAsync(java.util.Collections.singletonList(source), queries);
+    }
+
+    /** Processes independent sources in the background using {@link ExtractionOptions#defaults()}.
+     * @see #extractAsync(List, ExtractionOptions, FactQuery...)
+     * @param sources source references copied before return, with bytes read in the background
+     * @param queries requested facts
+     * @return automatically cleaned-up task
+     */
+    public ExtractionTask extractAsync(List<? extends KernelSource> sources, FactQuery<?>... queries) {
+        return extractAsync(sources, ExtractionOptions.defaults(), queries);
+    }
+
+    /** Starts an extraction using this extractor's rules and the supplied concurrency limit.
+     * See {@link KernelExtractors#extractAsync(List, ExtractionOptions, FactQuery...)}
+     * for input lifetime, startup failures and result handling.
+     *
+     * @param sources selected sources
+     * @param options concurrency limit
+     * @param queries requested facts
+     * @return task with progress, cancellation and blocking result access
+     */
+    public ExtractionTask extractAsync(List<? extends KernelSource> sources,
+            ExtractionOptions options, FactQuery<?>... queries) {
+        return KernelExtractors.extractAsyncConfigured(rules, sources, options, queries);
     }
 
     /**

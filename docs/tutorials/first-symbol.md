@@ -146,6 +146,8 @@ If the file cannot be read, `Files.readAllBytes` throws `IOException` before
 KSE receives any input. The [file-backed adapter](#read-a-large-file-without-copying-it)
 opens the file inside KSE and can instead produce `resource.open_failed`.
 
+With the current source, keep the same input and query to [run in the background and read progress](../guides/async-extraction.md).
+
 ## Why the adapter?
 
 KSE asks for byte ranges. Each call to `openRead()` must return a fresh lease

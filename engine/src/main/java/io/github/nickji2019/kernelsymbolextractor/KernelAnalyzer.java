@@ -27,6 +27,7 @@ import io.github.nickji2019.kernelsymbolextractor.internal.session.ObservationBa
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint;
 
 import java.util.*;
+import io.github.nickji2019.kernelsymbolextractor.internal.session.ExtractionExecution;
 import java.util.stream.Collectors;
 
 import static io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree.PreparedDeviceTreeProvider.*;
@@ -461,6 +462,19 @@ public final class KernelAnalyzer {
             Map<DeviceTreeChild, FdtBlob> deviceTreeBindings,
             List<? extends ProviderCall<?>> externalCalls,
             List<ResourceAttempt> emptyRootAttempts) {
+        return analyzePrepared(request, resources, textImageOffsets, deviceTreeBindings,
+                externalCalls, emptyRootAttempts, null);
+    }
+
+    /** High-level task coordination; explicit prepared callers retain their serial contract. */
+    ExtractionOutcome<CombinedFactReport> analyzePrepared(
+            AnalysisRequest request,
+            List<? extends KernelResource> resources,
+            Map<Arm64Image, UInt64> textImageOffsets,
+            Map<DeviceTreeChild, FdtBlob> deviceTreeBindings,
+            List<? extends ProviderCall<?>> externalCalls,
+            List<ResourceAttempt> emptyRootAttempts,
+            ExtractionExecution execution) {
         if (request == null
                 || resources == null
                 || textImageOffsets == null
@@ -585,60 +599,26 @@ public final class KernelAnalyzer {
                     }
                 }
                 ArrayList<ObservationBatch> observations = new ArrayList<>();
-                for (PreparedStep step : steps) {
-                    if (Thread.currentThread().isInterrupted())
-                        return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
-                    ExtractionOutcome<ProviderReport> raw =
-                            step.kind == ProviderKind.SYMBOL
-                                    ? KernelExtractors.extractPreparedSymbolsBorrowed(
-                                            step.request, step.resource, borrow)
-                                    : KernelExtractors.extractPreparedBtfBorrowed(
-                                            step.request, step.resource, borrow);
-                    KernelEvidenceProvider<?> provider =
-                            step.kind == ProviderKind.SYMBOL
-                                    ? KernelExtractors.symbols()
-                                    : KernelExtractors.btf();
-                    Object input = step.resource;
-                    if (raw instanceof ExtractionOutcome.Completed<ProviderReport> completed) {
-                        ExtractionOutcome<ObservationBatch> projected =
-                                KernelExtractors.projectAnalyzerObservations(
-                                        step.request,
-                                        new ExtractionOutcome.Completed<>(completed.report()),
-                                        null,
-                                        input);
-                        if (projected instanceof ExtractionOutcome.Completed<ObservationBatch> done)
-                            observations.add(done.report());
-                        else if (projected instanceof ExtractionOutcome.Cancelled<ObservationBatch>)
-                            return new ExtractionOutcome.Cancelled<>(
-                                    CancellationReason.CALLER_REQUEST);
-                        else return preparedReportInvalid();
-                    } else if (raw instanceof ExtractionOutcome.Cancelled<ProviderReport>) {
-                        return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
-                    } else if (raw instanceof ExtractionOutcome.Rejected<ProviderReport> rejected) {
-                        observations.add(
-                                stoppedReport(
-                                        step.request,
-                                        provider,
-                                        input,
-                                        rejected.failure().detailCode()));
-                    } else if (raw instanceof ExtractionOutcome.Failed<ProviderReport> failed) {
-                        String detail = failed.failure().detailCode().value();
-                        if (detail.equals("input.source_contract"))
-                            return failed(FailureStage.COORDINATION, "input.source_contract");
-                        if (detail.equals("resource.scratch_failed"))
-                            return failed(FailureStage.RESOURCE, "resource.scratch_failed");
-                        if (detail.equals("resource.allocation_failed"))
-                            return failed(FailureStage.RESOURCE, "resource.allocation_failed");
-                        if (failed.stage() == FailureStage.CLEANUP
-                                || failed.stage() == FailureStage.INTERNAL_INVARIANT)
-                            return new ExtractionOutcome.Failed<>(failed.stage(), failed.failure());
-                        observations.add(
-                                stoppedReport(
-                                        step.request,
-                                        provider,
-                                        input,
-                                        failed.failure().detailCode()));
-                    }
+                if (execution == null) {
+                    for (PreparedStep step : steps) observations.addAll(analyzeStep(step, borrow));
+                } else {
+                    List<Integer> stepSources = new ArrayList<>();
+                    for (PreparedStep step : steps) stepSources.add(execution.sourceIndex(step.resource));
+                    if (hasCode) stepSources.add(-1);
+                    execution.plan(stepSources);
+                    List<List<ObservationBatch>> batches = execution.map(steps,
+                            step -> step.resource.origin().root(), step -> {
+                                int sourceIndex = execution.sourceIndex(step.resource);
+                                execution.stepStarted(sourceIndex);
+                                List<ObservationBatch> batch;
+                                try (PreparedResourcesAccess.CallBorrow workerBorrow =
+                                        PreparedResourcesAccess.borrow(List.of(step.resource))) {
+                                    batch = analyzeStep(step, workerBorrow);
+                                }
+                                execution.stepFinished(sourceIndex);
+                                return batch;
+                            });
+                    for (List<ObservationBatch> batch : batches) observations.addAll(batch);
                 }
 
                 if (!typedBlobs.isEmpty()) {
@@ -785,14 +765,17 @@ public final class KernelAnalyzer {
                     }
                 }
                 if (hasCode) {
+                    if (execution != null) execution.stepStarted(-1);
                     CombinedFactReport dependencies = graph.mergePlanned();
                     for (ObservationBatch observation :
                             CodeRuleCoordinator.collect(
                                     request, codeRules, selected, dependencies, borrow))
                         graph.record(observation);
+                    if (execution != null) execution.stepFinished(-1);
                 }
                 if (Thread.currentThread().isInterrupted())
                     return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
+                if (execution != null) execution.reconciling();
                 try {
                     return new ExtractionOutcome.Completed<>(graph.merge());
                 } catch (RuntimeException invalid) {
@@ -821,6 +804,10 @@ public final class KernelAnalyzer {
             if (Thread.currentThread().isInterrupted())
                 return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
             return failed(FailureStage.RESOURCE, "resource.allocation_failed");
+        } catch (io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionCancelledException cancelled) {
+            return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
+        } catch (io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionException failed) {
+            throw failed;
         } catch (RuntimeException invalid) {
             if (Thread.currentThread().isInterrupted())
                 return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
@@ -830,6 +817,66 @@ public final class KernelAnalyzer {
                 return failed(FailureStage.RESOURCE, "resource.scratch_failed");
             return failed(FailureStage.COORDINATION, "analysis.failed");
         }
+    }
+
+    /** Shared per-step classification, used by serial and worker-owned borrows. */
+    private static List<ObservationBatch> analyzeStep(PreparedStep step,
+            PreparedResourcesAccess.CallBorrow borrow) {
+        ArrayList<ObservationBatch> observations = new ArrayList<>();
+        if (Thread.currentThread().isInterrupted())
+            throw new AnalyzerOutcomeException(new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST));
+        ExtractionOutcome<ProviderReport> raw =
+                step.kind == ProviderKind.SYMBOL
+                        ? KernelExtractors.extractPreparedSymbolsBorrowed(
+                                step.request, step.resource, borrow)
+                        : KernelExtractors.extractPreparedBtfBorrowed(
+                                step.request, step.resource, borrow);
+        KernelEvidenceProvider<?> provider =
+                step.kind == ProviderKind.SYMBOL
+                        ? KernelExtractors.symbols()
+                        : KernelExtractors.btf();
+        Object input = step.resource;
+        if (raw instanceof ExtractionOutcome.Completed<ProviderReport> completed) {
+            ExtractionOutcome<ObservationBatch> projected =
+                    KernelExtractors.projectAnalyzerObservations(
+                            step.request,
+                            new ExtractionOutcome.Completed<>(completed.report()),
+                            null,
+                            input);
+            if (projected instanceof ExtractionOutcome.Completed<ObservationBatch> done)
+                observations.add(done.report());
+            else if (projected instanceof ExtractionOutcome.Cancelled<ObservationBatch>)
+                throw new AnalyzerOutcomeException(new ExtractionOutcome.Cancelled<>(
+                        CancellationReason.CALLER_REQUEST));
+            else throw new AnalyzerOutcomeException(preparedReportInvalid());
+        } else if (raw instanceof ExtractionOutcome.Cancelled<ProviderReport>) {
+            throw new AnalyzerOutcomeException(new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST));
+        } else if (raw instanceof ExtractionOutcome.Rejected<ProviderReport> rejected) {
+            observations.add(
+                    stoppedReport(
+                            step.request,
+                            provider,
+                            input,
+                            rejected.failure().detailCode()));
+        } else if (raw instanceof ExtractionOutcome.Failed<ProviderReport> failed) {
+            String detail = failed.failure().detailCode().value();
+            if (detail.equals("input.source_contract"))
+                throw new AnalyzerOutcomeException(failed(FailureStage.COORDINATION, "input.source_contract"));
+            if (detail.equals("resource.scratch_failed"))
+                throw new AnalyzerOutcomeException(failed(FailureStage.RESOURCE, "resource.scratch_failed"));
+            if (detail.equals("resource.allocation_failed"))
+                throw new AnalyzerOutcomeException(failed(FailureStage.RESOURCE, "resource.allocation_failed"));
+            if (failed.stage() == FailureStage.CLEANUP
+                    || failed.stage() == FailureStage.INTERNAL_INVARIANT)
+                throw new AnalyzerOutcomeException(new ExtractionOutcome.Failed<>(failed.stage(), failed.failure()));
+            observations.add(
+                    stoppedReport(
+                            step.request,
+                            provider,
+                            input,
+                            failed.failure().detailCode()));
+        }
+        return observations;
     }
 
     /** Runs externally supplied provider calls and gathers their reports. */

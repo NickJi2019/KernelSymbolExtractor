@@ -68,6 +68,41 @@ result through the screen's lifecycle-aware state holder so a finished
 request cannot update an obsolete view. For large images, use a stable
 random-access source instead of this in-memory adapter.
 
+## Show progress in the UI
+
+This section uses the [unreleased async API](../guides/async-extraction.md).
+The 1.0.0 app above still uses blocking extraction.
+
+Add [LookupUi.java](../../samples/first-symbol/async/android/example/LookupUi.java) to your app's
+`example` package. Import `example.LookupUi` and declare `private LookupUi lookup;` in your activity.
+Supply a horizontal progress bar `bar`, a text view `label`, a button `cancel` and an
+application-managed background executor `worker`.
+
+Bind the views once on the main thread. Pass the `FirstSymbol.snapshot(...)` prepared
+in the background above as `map`.
+
+```java
+lookup = new LookupUi(bar, label, cancel, worker);
+lookup.start(map);
+```
+
+For another lookup, call `lookup.start(nextMap)` on the same instance with an independent snapshot.
+Call `lookup.stop()` on the main thread when leaving the screen. If you do this in `onDestroy()`
+and binding might not have happened yet, check `lookup != null` first.
+
+### How the screen updates
+
+- The bar starts in indeterminate mode. The example reads a snapshot every 100 ms and
+  updates the views only when `revision()` changes. Adjust the interval to suit your UI.
+- The cancel button acts on the current task. Starting over or leaving the screen removes
+  the refresh callback, requests cancellation and discards late results.
+- Once the task ends, the screen stops refreshing and sends `await()` and report processing
+  to `worker`. The app keeps no thread waiting during extraction. Only the current task's
+  result can update the label.
+
+For small files you may see `0x1020` immediately. For open files,
+[keep inputs available until the task ends](../guides/async-extraction.md#when-to-release-inputs).
+
 ## Which API should I call?
 
 The shared lookup calls `KernelExtractors.extract` from the engine. The

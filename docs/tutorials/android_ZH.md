@@ -58,6 +58,32 @@ void showSymbol(java.util.concurrent.Executor worker, android.widget.TextView vi
 
 视图应显示 `0x1020`。在带有导航功能的应用中，建议通过能感知界面生命周期的状态对象传递结果，以免请求结束时更新已销毁的视图。对于大型镜像，请使用稳定的随机访问来源，而不是这个内存适配器。
 
+## 在界面中显示进度
+
+本节使用[尚未发布的异步接口](../guides/async-extraction_ZH.md)。上面的 1.0.0 应用仍使用同步查询。
+
+将 [LookupUi.java](../../samples/first-symbol/async/android/example/LookupUi.java) 放在应用的 `example` 包中。
+在 Activity 中导入 `example.LookupUi`，声明字段 `private LookupUi lookup;`。
+准备一个水平进度条 `bar`、结果文本 `label`、取消按钮 `cancel` 和应用管理的后台执行器 `worker`。
+
+在主线程绑定一次视图。将上文在后台创建的 `FirstSymbol.snapshot(...)` 作为 `map` 传入。
+
+```java
+lookup = new LookupUi(bar, label, cancel, worker);
+lookup.start(map);
+```
+
+再次查询时调用同一实例的 `lookup.start(nextMap)`，每次使用独立快照。
+离开页面时在主线程调用 `lookup.stop()`。若在 `onDestroy()` 中清理且视图可能尚未绑定，请先检查 `lookup != null`。
+
+### 界面如何更新
+
+- 准备时显示不确定进度。示例每 100 毫秒读取一次快照，只有 `revision()` 改变才更新视图。可按应用的刷新节奏调整间隔。
+- 取消按钮只操作当前任务。开始下一次查询或离开页面会移除刷新回调、请求取消并忽略迟到的结果。
+- 发现任务结束后停止刷新，再交给 `worker` 调用 `await()` 并读取报告。提取期间不占用应用的线程等待。只有当前任务的结果才能更新标签。
+
+小文件可能直接显示 `0x1020`。若改用打开的文件，请[保留输入直到任务结束](../guides/async-extraction_ZH.md#何时释放输入资源)。
+
 ## 应该调用哪个 API？
 
 共用的查询功能会调用核心库中的 `KernelExtractors.extract`。Android 封装提供 `AndroidKernelExtractors.analyzer()` 和 `AndroidKernelExtractors.scanDeviceTree(...)`，用于分析已准备的资源和设备树扫描。这里没有 `AndroidKernelExtractors.extract` 重载。

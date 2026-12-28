@@ -15,19 +15,27 @@ flowchart TD
     JVM[Java or Kotlin/JVM application] --> Engine
     Shell[Android shell distribution] --> CLI[CLI JSON and file owner]
     CLI --> Engine
-    Engine --> Prepare[Prepare source views]
+    Engine --> Run[ExtractionExecution]
+    Run --> Prepare[Bounded independent source preparation]
+    Run --> Progress[Read-only progress snapshots]
     Prepare --> Providers[Metadata and Code providers]
-    Providers --> Report[Typed report]
+    Providers --> Ledger[Coordinator-only evidence ledger]
+    Ledger --> Cleanup[Join workers and release resources]
+    Cleanup --> Report[Terminal typed report]
     Report --> Select[Optional output selection]
     Report --> CLI
     Select --> CLI
 ```
+
+同步和异步提取共用 `ExtractionExecution`。它限制同时处理的来源组数，并提供[只读进度快照](../guides/async-extraction_ZH.md)。
+各工作线程分别借用和归还视图。只有协调线程写入证据，待工作线程退出、资源清理完成后再公布任务结果。
 
 | 职责 | 入口或模块 |
 |-----------------------------------------|----------------------------------------------------|
 | 选择来源并获取有界视图 | `api.resource`, `KernelResources`（`:engine`） |
 | 描述问题并检查答案 | `api.fact`, `FactQuery`, `FactReport`（`:engine`） |
 | 执行或组合请求 | `KernelExtractors`（`:engine`） |
+| 读取进度、请求取消和等待结果 | `api.execution.ExtractionTask`（`:engine`） |
 | 增量读取选定输入 | `KernelScan`（`:engine`） |
 | 实现提供者 | `api.provider`（`:engine`） |
 | 向 Android 调用方公开 API | `:android` |

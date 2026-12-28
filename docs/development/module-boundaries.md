@@ -15,19 +15,29 @@ flowchart TD
     JVM[Java or Kotlin/JVM application] --> Engine
     Shell[Android shell distribution] --> CLI[CLI JSON and file owner]
     CLI --> Engine
-    Engine --> Prepare[Prepare source views]
+    Engine --> Run[ExtractionExecution]
+    Run --> Prepare[Bounded independent source preparation]
+    Run --> Progress[Read-only progress snapshots]
     Prepare --> Providers[Metadata and Code providers]
-    Providers --> Report[Typed report]
+    Providers --> Ledger[Coordinator-only evidence ledger]
+    Ledger --> Cleanup[Join workers and release resources]
+    Cleanup --> Report[Terminal typed report]
     Report --> Select[Optional output selection]
     Report --> CLI
     Select --> CLI
 ```
+
+Synchronous and asynchronous extraction share `ExtractionExecution`. It limits concurrent
+source groups and provides [read-only progress snapshots](../guides/async-extraction.md).
+Each worker borrows and returns its own views. Only the coordinator records evidence.
+It publishes the outcome after all workers exit and cleanup finishes.
 
 | Responsibility                          | Entry point or module                              |
 |-----------------------------------------|----------------------------------------------------|
 | Select sources and obtain bounded views | `api.resource`, `KernelResources` in `:engine`     |
 | Describe a question and inspect answers | `api.fact`, `FactQuery`, `FactReport` in `:engine` |
 | Run or combine requests                 | `KernelExtractors` in `:engine`                    |
+| Read progress, cancel and wait for results | `api.execution.ExtractionTask` in `:engine` |
 | Read selected input incrementally       | `KernelScan` in `:engine`                          |
 | Supply a provider                       | `api.provider` in `:engine`                        |
 | Expose the API to Android callers       | `:android`                                         |

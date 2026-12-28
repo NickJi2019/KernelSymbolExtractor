@@ -9,6 +9,7 @@ plugins {
 android {
     namespace = "io.github.nickji2019.kernelsymbolextractor.android"
     compileSdk = 37
+    sourceSets["androidTest"].java.srcDir("../samples/first-symbol/async/android")
     defaultConfig {
         minSdk = 31
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

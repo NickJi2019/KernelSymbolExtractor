@@ -2,14 +2,16 @@
 
 ## 当前状态与整理批次
 
-当前工作位于 canonical checkout 的 `main`。用户已授权提交／推送；AOT-01 试验完成后按用户要求移除其构建、CI 与预发行产物，不授权重新上传 Maven 或替换正式版本。历史批次的限制与状态仅记录当时事实，当前提交身份以 Git 历史为准。
+R-ASYNC-01 基于 `070ef2a`，分支为 `codex/async-progress-design`。
+用户已批准修订同步限制、设计与实现。A1 至 A3 已完成，见 [PR #10](https://github.com/NickJi2019/KernelSymbolExtractor/pull/10)。
+本批不包含原工作树中其他批次的未提交变更，不涉及合并、打标签或发布。
 
 | 工作 | 当前状态与权威入口 |
 |---|---|
 | Java SLEIGH、统一AST／DSL、predicate | 已实现并完成适用本地门；见下方J2、P1记录及[规则指南](../guides/code-rules_ZH.md) |
 | 请求／报告JSON、CLI、自动输出选择 | 已完成；见C1／C2及[CLI指南](../guides/cli_ZH.md) |
 | 1.0.0发布收尾 | 两库已发布；T14 已按原 d463c44 补齐 GitHub Release 和四附件，未重复 Maven 上传。 |
-| 当前实施 | LS 适配插件设计补齐，未实现；AOT 试验已结束并移除，见 P-PLUGIN-01／AOT-01。builtin 仍为空。 |
+| 当前实现 | R-ASYNC-01：A1／A2／A3 完成；engine、Java17 与 API31 release consumer 实际结果见本节沿革。其他历史批次不在本工作树推进。 |
 
 整理沿革 T1-20261226-01：用户要求“先代码和文档整理”。按M级文档结构整理、S级机械代码排版实施：范围为CLI生产Java、输出投影与独立性分组Java、双语CONTRIBUTING／模块边界／发布及规则指南、工程规范和本计划。动机是新增代码密集语句不易阅读，旧两模块／无SDK／0.1.0本地consumer说明与实现不符，历史R1暂停容易误读。沿既有文档规范的读者路径分工：CONTRIBUTING拥有构建和验证导航，模块边界拥有结构图，规则／CLI指南拥有使用合同，计划拥有状态与实际证据；只复用既有机制，不新增库或抽象。代码仅格式化，不优化imports或重写算法；验证Java token一致、diff与内部链接，语义token有差异即先定位。发布、签名修复、CI改动、新规则和独立审查不在本批；不自动commit或push。
 
@@ -18,6 +20,201 @@
 整理纠正 T1-GRADLE-01：用户指出新增Gradle存在大量不必要验证并要求删除，立即暂停排版，取代T1“构建任务不变”的范围限制。删除code-consumer-verification.gradle.kts的手写publication staging／manifest重复哈希／GPG再验签／嵌套Gradle空缓存包装，删除android-consumer-runtime.gradle.kts的自建AVD流程，删除CLI固定依赖重复扫描、普通打包前runtime反射／jdeps扫描及sample重复manifest检查。标准maven-publish拥有本地Consumer仓库输出，Gradle signing拥有签名，consumer直接用标准test／assembleRelease／connectedReleaseAndroidTest；不增加第二层包装，不改变坐标、版本、签名身份和实际测试。沿既有Gradle插件机制收敛owner，保留固定SLEIGH输入、适配锚点、许可、运行时边界和外置clean保护。旧verifySignedReleaseArtifacts失败记录保留为历史，不再作为已删除工具的发布阻断；实际签名及远端发布仍须成功，不能由删除检查得出PASS。同步workflow与双语维护者入口；只验证受影响配置、任务图和标准本地产物／consumer路径，不重复设备全量测试，不发布。
 
 整理纠正 T2-VENDOR-01：用户删除SLEIGH相关和engine／android／cli构建脚本，要求先思考直接引入源码，取代T1继续构建／文档收尾入口。保留已暂存删除和其它改动，停止后续consumer任务；删除前T1组合构建已退出0，不代表删除后的工作树可构建。当前仅评估固定Java runtime源码纳入KSE内部源目录、源码层消除宿主依赖、标准Java17编译及固定SLA资源；尚未批准或实施导入。官方独立库[提议3652](https://github.com/NationalSecurityAgency/ghidra/issues/3652)仍为Future，[SoftwareModeling构建](https://github.com/NationalSecurityAgency/ghidra/blob/master/Ghidra/Framework/SoftwareModeling/build.gradle)带Project／Graph依赖。已有固定源码清单186文件、37614行，是调查起点而非独立编译闭包。缓存官方AARCH64.sla为495266 bytes／SHA256 `7d48076e27f5cd81d24be3dbbf21ea2e5cc3b84f9559e03e6446908d19f804c5`，不同于旧已验证资源495279 bytes／`4413de530fd253a480416a1e10a7b503dcc868fbfdff6a7a6f42035d306486df`；不得静默互换或移用旧语义PASS。
+
+## R-ASYNC-01 · 异步调用、进度读取与多来源自动并行
+
+### 现状与基线
+
+在 `070ef2a`，`KernelExtractors.extractConfigured` 逐个准备来源，调用 `KernelAnalyzer.analyzePrepared`，最后由 `ExtractionResourceScope` 清理资源。
+`PreparedResources` 按线程登记借用，`OperationCheckpoint` 检查当前线程中断。解码器和 `SemanticCodeSession` 不能跨线程共享。
+同一 `ArtifactSource` 的多次读取未必得到同一版本，它也不保证并发安全。Android 最低 API 为 31。
+
+### 目标与范围
+
+保留同步调用，为 `KernelExtractors` 和配置规则的 `KernelExtractor` 增加异步调用和只读进度。两者自动并行处理独立来源。
+继续使用 `KernelSource`、`FactQuery`、`CodeRuleSet` 和现有归并逻辑。显式准备分析、直接调用提供者、流式扫描、外部 `ProviderCall` 和纯归并沿用原串行路径。
+不扩展设备树绑定或 `textImageOffsets`，不引入新模块、依赖、规则、发布坐标、UI 框架或 CLI 进度协议。
+
+### 参考项目与设计选择
+
+| 概念／一手来源 | 可复用机制 | 本设计对照、差异与不直接复用原因 |
+|---|---|---|
+| [Java 17 Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html)：等待、取消、完成 | 阻塞等待与安全发布的语义；内部标准并发原语 | 不把 Future.cancel 后的 done 当资源清理完成。公开 task 的 terminal 必须等 join／清理；直接 Future 缺少阶段进度且取消完成语义不匹配，不实现 Future、不暴露可 complete 的 CompletableFuture。 |
+| [ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)：并发上限、队列与拒绝 | 直接使用 JDK executor、completion queue／condition、join；不造线程框架 | 每次任务独占有限 worker，协调器只提交当前可运行的有限工作；不使用 commonPool、无界提交或 CallerRunsPolicy，避免提交线程执行提取和 worker 等自己的子任务。 |
+| [Volatility 3 layer](https://volatility3.readthedocs.io/en/stable/volatility3.framework.interfaces.layers.html) 与 [plugin](https://volatility3.readthedocs.io/en/stable/volatility3.framework.interfaces.plugins.html)：依赖、销毁、扫描线程安全与进度 | 依赖决定可运行顺序、能力不等于线程安全、进度与分析结果分离 | 进度投影采用 immutable snapshot，不让 worker 执行用户 UI callback；不直接复用 Python context／plugin 或引入 Python runtime。现有 KSE resource owner、FactDependencyGraph 已覆盖相应职责；不增加 layer registry。 |
+| [Android ThreadPoolExecutor](https://developer.android.com/reference/java/util/concurrent/ThreadPoolExecutor)：平台能力 | 平台线程和标准并发库在 API 31 范围内可用 | JVM／ART 共用 engine 实现，不新增 Android 调度器、不依赖虚拟线程、协程或 WorkManager；文档可用性不当作设备验证。 |
+
+沿用既有资源作用域、按线程借用和查询依赖图。工作线程只暂存待归并的证据，协调器维护唯一账本。
+任务在所有使用者退出后公布结果，工作线程无需等待自己提交的子任务或执行界面回调。
+
+### 公共 API
+
+同步 `extract` 保留原签名、阻塞行为、返回类型和异常类别。异步重载返回 `ExtractionTask`。
+[API 索引](../reference/api_ZH.md)链接到方法签名和 Javadoc，[调用指南](../guides/async-extraction_ZH.md)说明进度、取消和输入生命周期。
+
+| 操作 | 边界 |
+|---|---|
+| 提交 | 校验模型，复制来源列表和查询数组，按对象身份去重来源。此时不打开输入。后台 `openRead()` 固定本次读取的字节。 |
+| 启动失败 | 无效参数同步抛 `ModelConstructionException`。提交线程已中断时保留中断标记，抛准备阶段取消异常。协调线程启动失败同步报告 `resource.execution_start_failed`，此时还未读源。 |
+| 启动成功 | 即使任务已结束也返回句柄。工作线程启动失败通过任务报告，之前已开始的读取须先收束。 |
+| 等待 | 可多次或并发等待同一份报告。等待被中断时清除等待线程的中断标记，任务继续执行。禁止任务线程等待自己。 |
+| 关闭 | 任务自动清理。显式关闭会请求取消并等待清理，恢复等待期间的中断标记，只重新抛出清理失败。 |
+
+### 执行过程与资源生命周期
+
+```mermaid
+flowchart TD
+    Sync[同步 extract] --> Run[单次任务协调器]
+    Async[异步 extractAsync] --> Task[任务句柄]
+    Task --> Run
+    Run --> Prepare[有界独立来源准备]
+    Prepare --> Plan[封存步骤和依赖]
+    Plan --> Base[按来源分组的基础 provider]
+    Base --> Ledger[协调器唯一观测账本]
+    Ledger --> Derived[DeviceTree 后 PhysicalLayout / StaticData 后 Code]
+    Derived --> Ledger
+    Ledger --> Merge[唯一终态报告投影]
+    Merge --> Cleanup[停止调度、等待线程退出并清理资源]
+    Cleanup --> Terminal[原子发布终态及结果]
+    Run --> Progress[只读进度快照]
+    Progress --> UI[调用者界面]
+    Task --> Cancel[取消标记及中断]
+    Cancel --> Cleanup
+```
+
+#### 调度与资源交接
+
+1. 同步调用由调用线程协调，异步调用有专用协调线程。并行上限 P 取配置值和独立来源组数的较小值。P 为 1 时协调线程直接执行，其他情况用有界线程池，最多 P 个在途工作。相同 `ArtifactSource` 的描述符串行访问。
+2. 准备成功后，工作线程先把资源持有者放入预分配的位置，再通知协调器。取消或失败不能丢失已准备的资源。未能交接时由准备线程关闭。
+3. 来源内的基础分析串行，独立来源的 BTF 和符号分析可并行。每个线程自行借用和归还视图，在同一线程创建、使用和关闭解码器。协调器按输入、提供者和资源顺序调用 `FactDependencyGraph.record/merge`。
+4. 收齐依赖证据再执行设备树、物理布局、初始化数据和 Code 分析。沿用原预算，不拆分单条规则、解码器或叠加层。
+5. 停止调度后等待所有工作线程退出，再按输入逆序关闭已交接资源，最后发布终态。等待依靠完成事件和条件变量。解析和解压限制按来源计算，已准备的资源可能全部保留到归并结束。并行上限不能替代总内存预算。
+
+#### 取消与失败
+
+执行登记、取消和终态发布共用状态锁。取消中断所有正在执行的线程，包括正在准备或执行派生分析的协调线程。
+进入清理时撤销执行登记，暂存并清除中断标记，清理后恢复。清理期间的新取消只登记请求。同步调用被中断时仍须等待退出并恢复中断标记。
+若输入违反有界读取合同而永久阻塞，任务仍为 `RUNNING`，不能提前公布取消完成。
+
+提供者可恢复的失败进入报告。遇到不可恢复的失败时停止派发并中断其余工作，按输入和步骤顺序选择已观察到的失败，未执行的步骤不生成诊断。
+优先级依次为致命 `Error`、清理失败、提取失败、调用者取消、成功。清理时保留逆序遇到的首个失败，其余作为受抑制异常。
+异常终态没有部分报告。每次等待或关闭都为普通异常生成独立实例，避免自抑制。致命错误保留原类别，关闭不再重复抛出。
+
+### 进度计算
+
+`ExtractionProgress` 在状态变化时发布不可变快照。界面可能跳过中间版本，读取不推动执行。阶段与结果独立，清理期间仍为 `RUNNING`。
+每个去重来源准备完成计一步。准备结束后总步数固定为来源数、分析步数、一次归并和一次清理之和。没有适用分析的来源直接标记为 `FINISHED`。
+来源进度保留首次输入索引，只计算其分析步骤。跨来源共享步骤只计入整体进度。快照不保存路径、输入字节、异常文本或报告。
+
+按依赖判定跳过的步骤计为已处理。失败或取消未执行的步骤不补计数，准备失败时总步数可能始终未知。
+只有生成报告并成功清理才能完成全部计数。长步骤内部没有连续百分比，进度不能用来估算耗时。
+
+### 兼容性与改动清单
+
+同步调用默认可在工作线程读取来源。需要调用线程亲和性时将同步并行度设为 1。异步调用的等待沿用原提取异常。
+输入和查询稳定时，报告顺序与完成先后无关。提前终止可能使并行与串行观察到的错误集合不同。
+
+| 文件／位置（均相对仓库） | 设计／实现职责 |
+|---|---|
+| `AGENTS.md`、本节 | 本轮修订约束与唯一活动设计、沿革、批准状态和本图。 |
+| `engine/src/main/java/.../KernelExtractors.java`、`KernelExtractor.java` | 新入口／options 重载，原 validation 与 exception 映射提取共用；同步复用任务协调逻辑。 |
+| `engine/src/main/java/.../api/execution/` | 新增 ExtractionTask、ExtractionOptions、ExtractionProgress、SourceProgress 和三个状态／阶段 enum；不可变数据与 Javadoc。 |
+| `engine/src/main/java/.../internal/session/` | 单次执行 owner／调度实现；复用 ExtractionResourceScope、FactDependencyGraph，不增加第二投影器。 |
+| `engine/src/main/java/.../KernelAnalyzer.java` | 提取既有 prepared 步骤与依赖阶段供内部调度，公开 prepared 入口继续原串行调用，原失败分类不复制。 |
+| `engine/src/main/kotlin/.../internal/session/SourceReader.kt` | 仅核对／调整 cancellation checkpoint 接线与过时 caller-thread 注释；不重写 reader。 |
+| `engine/src/main/java/.../api/resource/ArtifactSource.java`、`KernelInput.java` | 说明高层 source 线程／提交快照边界，去除将所有输入限定为阻塞调用的过时表述；不增加 source SPI 方法。 |
+| `engine/src/test/`、`samples/java-consumer`、`samples/android-consumer` | 在既有测试／consumer 内验证新合同；不新建验证模块／脚本。 |
+| `docs/reference/`、`docs/guides/`、`docs/development/module-boundaries.md`／`module-boundaries_ZH.md`、后续 release notes | 提供调用指南、运行时结构图和兼容性说明。 |
+
+### 验证矩阵
+
+| 行为／风险 | 实施时的判据 |
+|---|---|
+| 同步兼容及异步入参快照 | 原调用／异常测试；列表／数组提交后修改不影响任务；重复 root 只 open 一次、重复 query 保持原去重；无输入 I/O 阻塞启动。 |
+| 自动并行与容量 | 用 latch 控制的两个独立来源证明同时进入 preparation／基础 provider；超过 P 的输入不超过 P 在途；多个独立来源且 P=1 时顺序与 source 调用线程身份保持原同步 caller（异步为协调线程）；同 ArtifactSource 多 descriptor 不并发。使用事件断言，不用耗时阈值自证。 |
+| 依赖与确定性 | 人为颠倒完成顺序，BTF／Symbol／StaticData／Code 的已知候选、证据顺序及冲突与串行一致；单来源 decoder 与 borrow 不跨线程；缺失依赖不提前计算。 |
+| 进度 | 准备未知分母、封存分母、0 个适用分析步骤、多个来源、跳过、硬失败、取消；revision／完成数单调、快照字段一致；读取无 I/O，失败／取消不补 100%，终态与结果可见性一致。 |
+| 取消／join／清理 | 派发前、prepare 中、Ready 交接、分析、归并、清理及终态竞争；单来源长 source 步骤及多来源后的协调器 Code 阶段分别用事件控制验证 interrupt 到达下一 checkpoint；close 重复、多 waiter、等待中断不取消任务；所有成功 lease 恰关一次，失败槽不遗失，无 worker 在终态后读资源。 |
+| 失败与资源 | 协调线程启动失败无打开源；首个／后续 worker 启动失败经任务终态暴露、已打开源仍完整清理；try-with-resources 中 await 与 close 同时 cleanup 失败不发生 self-suppression；soft provider failure 不取消其它源；并行硬失败、close failure、受控分配失败，验证优先级和无 partial report；source 阻塞违约不报告假终态。 |
+| Java／Android API | 既有固定 staging 坐标的 isolated Java 与 API31 Android consumer 增加最小异步＋进度＋取消＋多来源案例；标准构建、受影响 unit／resource 门；不重复无关发布／设备全量验证。 |
+
+A1 验证任务生命周期，A2 验证调度与归并，A3 验证独立调用者与兼容性。以下为该实现批次的结果。
+
+| 验证 | 通过 | 失败 | 错误 | 跳过 |
+|---|---:|---:|---:|---:|
+| 核心库测试 | 808 | 0 | 0 | 48 |
+| Android 本地单元测试 | 22 | 0 | 0 | 3 |
+| Java 17 独立调用 | 1 | 0 | 0 | 0 |
+| API 31 模拟器，release 与 R8 | 1 | 0 | 0 | 0 |
+
+### 设计审批与实现沿革
+
+R-ASYNC-CONFLICT-01：原 AGENTS §4 禁止异步与进度读取，提出冲突后暂停实现。用户批准保留同步入口并修订限制，先在独立工作树设计。
+新增的返回后资源生命周期和并行内存压力由终态清理、单任务并行上限和对应测试约束。
+
+作者沿同步、异步、取消和资源释放路径自检。独立设计审查与调用者审查要求明确协调线程取消、单线程行为和启动失败边界，并建议避免异常自抑制。
+负责人按原条件核对 ASYNC-C2、CALLER-ASYNC-02，补齐线程登记、清理及两项事件验证后关闭 CALLER-ASYNC-01。
+原独立审查者复核 ASYNC-C1、C3 后确认无阻断。设计审查未运行产品测试。
+
+R-ASYNC-IMPLEMENT-01：用户随后批准最终设计与实现。`ExtractionExecution` 管理执行、进度和调度，`ExtractionTaskAccess` 负责跨包构造任务。
+
+R-ASYNC-PR-20261228：用户要求“提pr”，取代本批此前的 commit／push 限制；检查 origin/main 与本批基线均为 070ef2a，无需重做集成或产品验证。仅提交本工作树的 R-ASYNC 实现、测试与文档，canonical main 的其它未提交内容仍保留原处；PR 沿用下列实际测试结果，不作远端 CI 或发布通过声明。
+
+R-ASYNC-A1-TEST-01：首轮定向测试在 test compile 停止，新增测试误用缺少 AddressSpace 的 symbol 工厂；未运行行为测试。已改用现有 STATIC_VIRTUAL 合同，不改产品 API。
+
+R-ASYNC-A1-ROOT-01：连续两次定向 gate 未通过后停批定位：第二次实际 18 tests／17 pass／1 failure／0 error／0 skip，根因为新增测试把可写 ByteBuffer 传给要求只读窗口的 ByteChunk.copyOf，触发正确的 input.source_contract；已修 fixture，不放宽源合同。两次均为测试调用未对齐既有 API，核对 AddressSpace 与只读输入后恢复 A1 验证，未进入 A2。
+
+R-ASYNC-A1-PASS：修正 fixture 后同一定向命令 exit0，18 pass／0 failure／0 error／0 skip；覆盖原 direct API 15 项及新生命周期 3 项。A1 仅串行纵向路径通过，进入 A2 来源调度与真实步骤进度，不宣称完整功能已验收。
+
+R-ASYNC-A2-TEST-01：首轮定向 143 tests／133 pass／1 failure／0 error／9 skip。唯一失败为旧顺序测试要求第一源完成准备后再出现第二源故障，默认并行不保证该时序；该基线显式 P=1 保持原判据，新增事件控制的并行准备／分析／取消／late owner 测试通过。补保留并行已观测其它硬失败为 suppressed，不以取消遮蔽硬失败。
+
+R-ASYNC-A2-PASS：修正后原定向 143 tests／134 pass／0 failure／0 error／9 skip，exit0。补充协调器 Code 取消与线程创建故障注入后再完成 A2 最终门；skip 保持原测试平台假设，不改成 PASS。
+
+R-ASYNC-A2-FINAL：加入协调器 Code 取消和 coordinator／后续worker启动失败后定向命令 exit0，146 tests／137 pass／0 failure／0 error／9 skip。进入 A3；现有 System.map、synthetic Code fixture 判据不外推真实 kernel 支持。
+
+R-ASYNC-CALLER-IMPL-01：非作者实际调用阅读发现 reconciling 的取消异常会被 merge 的 RuntimeException 分类误吞；将取消检查移出仅包 graph.merge 的 try，保留实际报告无效分类。按原机械条件关闭，未扩大合同。
+
+R-ASYNC-A3-IDENTITY：独立 consumer 仅使用本工作树 root build/consumer-repository 的新固定本地验证版本 `1.1.0-async-local.1`（CLI -PVERSION_NAME），不修改正式 VERSION_NAME，不覆盖已发布 1.0.0、不上传远端。正式下一版本仍由发布批次决定。
+
+R-ASYNC-A3-ENGINE：`./gradlew :engine:test --console=plain` exit0，6m14s；77 suites，856 tests／808 pass／0 failure／0 error／48 skip。运行时为本机 JDK25，编译 target17；后续 Java17／ART consumer 分别给证据，不由本次 engine 门替代。JDK17 验证工具链使用官方 Temurin 17.0.21.1+2 macOS aarch64 tar，SHA256 `2a88ccb044a8fb00957be93245da6357c11b55717511509d147cbcc5d93b2109` 已核对，只解包到本工作树 root build/toolchains，不加入源码或发布物。
+
+R-ASYNC-A3-ANDROID-01：首次 API31 connected consumer 在 instrumentation 初始化失败（ArtifactSource 原名不存在），尚未执行新行为。根因是新增测试直接引用受测 APK 中已被 R8 重命名的库类型；沿既有 CodeBackendSmoke 机制移动验证到 main 的 verifyAsync，仅 keep 该 consumer 入口，instrumentation 只调用入口，不保留整库或放宽 shrink。计划闭包包括既有 consumer proguard-rules.pro 的单方法增量。
+
+R-ASYNC-A3-ANDROID-ROOT：同一 consumer gate 第二次在 compileReleaseJavaWithJavac 停止，未执行设备测试；停批核对移动后的 import／依赖闭包，根因为 main 原文件未导入 AddressSpace 和 KernelExtractionCancelledException。补齐这两个显式 import；无 junit 进入 main、无公共库修改，继续原定 consumer 门。
+
+R-ASYNC-A3-R8-01：修正 consumer 跨 APK 入口后，API31 实际运行 1 test／0 pass／1 failure／0 error／0 skip，取消构造路径触发 VerifyError。mapping 将 rd 定位到 ModelSupport$$ExternalSyntheticCheckNotZero0，将 lc 定位到 KernelExtractionCancelledException；其 enum 参数被 R8 改为 int，但合成方法中的 ModelConstructionException.Reason 引用未一致改写。官方 [EnumUnboxingTreeFixer](https://r8.googlesource.com/r8/+/866a41b9785e10c2009b9d21c5d89275cd740c9b/src/main/java/com/android/tools/r8/ir/optimize/enums/EnumUnboxingTreeFixer.java)说明由 checkNotNull 克隆 int checkNotZero 的机制，与 mapping 对应；不是 source/算法错误。拟在现有 engine 资源 `META-INF/proguard/kse-sleigh.pro` 加只限定 ModelSupport.require(Object,String) 的禁优化保留规则，随 engine JAR 和既有 Android consumerProguardFiles 分发；允许重命名、不 keep 整库、不关闭 R8、不改 AGP/Kotlin/依赖。属已授权 API31 release 验收所必需的打包修复，加入本批文件闭包，公共合同／owner／坐标／许可／验收判据不变。作者核对 Java 不受规则影响，Android 从库产物读取，sample 不私藏该规则；定点 critic 后再实施验证。
+
+R-ASYNC-A3-R8-APPROVAL：非作者 critic 定点核对 mapping、设备 XML、ModelSupport 和官方转换机制后，结论“可实施该定点打包修复；设计阻断 0”。只增加 require(Object,String) 的 -keepclassmembers,allowobfuscation，不加 allowoptimization；按已授权的原 API31 consumer 门验证。失败 APK SHA256 `3832584054ac87a1e6bcf94ac083f106ad56de0b867737dbe09e2008a6b48826`，R8 9.3.16，mapping hash `852d70c36706d17006276450b74c19b236bb457a5c427e63ad3513ed9f82e07e`；dexdump 显示 sget-object Reason.NULL_FIELD 后传入 int 参数。修复后的本地验证版本升为 `1.1.0-async-local.2`，保留 .1 不覆盖。
+
+R-ASYNC-A3-PASS：最终 `1.1.0-async-local.2` 两库标准 Consumer repository 发布任务 exit0（仅本地 staging，sign tasks SKIPPED，不作发布签名声明）；Java17 isolated `AsyncExtractionTest` 1 pass／0 failure／0 error／0 skip，Android API31 arm64 emulator 的 release/R8 `AsyncExtractionInstrumentedTest` 1 pass／0 failure／0 error／0 skip。Android testDebugUnitTest 在同一生产代码上 25 tests／22 pass／0 failure／0 error／3 skip。API31 用 ANDROID_SERIAL 和 android.injected.device.serial 均指定 emulator-5554，仅选择新增 async instrumented class，未运行其它实体设备。R8 最终 configuration.txt 确认 ModelSupport.require 规则从库产物合入；正常多来源／进度与取消路径通过，R8 元数据 warning 仍由既有工具链产生，不当作失败或新工具链兼容承诺。
+
+验证命令：Gradle 使用本机 JDK21，Android 设置现有 ANDROID_HOME；本地 staging 为 `:engine:publishAllPublicationsToConsumerRepository :android:publishAllPublicationsToConsumerRepository -PVERSION_NAME=1.1.0-async-local.2`；Java consumer 为 `-p samples/java-consumer -PkseVersion=1.1.0-async-local.2 -PstagedRepository=<本工作树>/build/consumer-repository -Porg.gradle.java.installations.paths=<本工作树>/build/toolchains/jdk-17.0.21.1+2/Contents/Home test --tests '*AsyncExtractionTest'`；Android consumer 同一 kseVersion／stagedRepository，执行 `connectedReleaseAndroidTest -Pandroid.injected.device.serial=emulator-5554 -Pandroid.testInstrumentationRunnerArguments.class=io.github.nickji2019.kernelsymbolextractor.sample.android.AsyncExtractionInstrumentedTest`。这些路径为本次可再生验证输出，不是 production 配置。
+
+最终本地 JAR SHA256 `28a72efec66c36fced2a58e9fe06ad42a1077996c0604754a85e245363b515e6`；AAR SHA256 `3511f1212973d891438e1f96f78fb4ad3417873c210847b6484651bc14bafd0d`。最后仅增加 consumer shrink 规则及 consumer 入口修正，未改变已跑完整 engine 回归的 Java/Kotlin 生产逻辑，故未重复 6m14s 的全 engine 门。最终 diff whitespace、文档本地链接检查通过。
+
+R-ASYNC-COMPLETE：A1／A2／A3 已完成。作者沿同步、异步、UI 只读快照、取消／后台 await／close、源生命周期核对最终交付；非作者 caller 发现的归并前取消误分类按指定条件关闭，R8 定点设计审查无阻断且实际门通过。实现已提交至 PR #10，尚未发布，正式版本仍未分配。步骤级进度不宣称单步骤连续百分比或性能加速；真实 kernel 镜像／实体设备支持没有本批新增证据。
+
+R-ASYNC-DOC-01：用户要求按 main 的文档规范更新 PR #10。沿用[文档规范](../development/documentation-standards.md)中 SQLAlchemy 的统一导航和 Diátaxis 的任务分工。
+文档首页和 API 索引链接到同一份双语指南，指南演示进度和取消，版本说明记录升级影响，模块边界保留执行关系。
+复用首次查询的输入和快照适配器，不增加示例工程或依赖。验证双语链接、Java 17 示例和差异格式，产品合同与上述测试结论不变。
+
+R-ASYNC-DOC-02（M）：用户批准按调用者路径修订文档并更新 PR #10。原指南把并行度配置放在首例，百分比可能提前显示 100%，且未演示界面退出。
+沿用 DOC-01 的参考和分工，按同步迁移、进度与取消、示例、Javadoc、兼容性和验证整理。复用现有 Java 与 Android 示例资源，发布版教程仍用 1.0.0。
+验证示例、边界状态、导航和生成文档，核对 Java 变更仅含注释。不改公开合同、实现或构建依赖。
+
+DOC-02 验证（2026-12-28）：`:engine:javadoc :android:javaDocReleaseJar`、`:engine:test --tests '*ExtractionTaskTest'` 均退出 0，任务测试 9 通过、0 失败、0 错误、0 跳过。
+仅在本地仓库生成 `1.1.0-async-docs.1`，签名跳过。按指南运行 Java 17 独立测试，1 通过、0 失败、0 错误、0 跳过。
+Java 17 编译运行指南片段，双来源输出 `0x1020` 和 `8`。8 组快照显示检查通过，覆盖未知总数、运行中、200/201、取消请求和四种终态。
+Android Activity 片段按 Java 17、SDK 37 编译通过，界面交互未实测。9 个 Java 文件去除 Javadoc 后与 `fe3a117` 相同。双语链接和差异格式检查通过。
+
+R-ASYNC-DOC-03（M）：用户要求修正复审发现的示例问题。取代 DOC-02 用独立调用测试演示双来源查询的做法，保留原测试作为构建验证。
+沿用首次查询教程的命令与源码对应方式，在 `samples/first-symbol/async` 复用输入和快照方法。`:engine` 通过独立示例源集和 JavaExec 运行，逐项输出查询结果。
+沿用 Android View 的主线程更新、Handler 移除回调和现有 AndroidX 仪器测试，示例仅编入 `:android` 的 androidTest。取消按钮读当前任务，界面按版本刷新，后台取得结果后统一显示。
+界面刷新与库内调度分离，不引入新依赖或改动发布源集。双语指南链接源码，维护者入口保留本地验证。核对构建任务图、正常与部分缺失输出、取消、切换任务和页面退出。
+
+DOC-03 验证（2026-12-28）：JDK 21 下 `./gradlew -q :engine:runAsyncExample` 及两组缺失名称参数均退出 0。默认输出 `0x1020`、`8`，缺失符号时保留类型大小，缺失类型时保留符号地址。
+`:android:connectedDebugAndroidTest` 仅选 `example.LookupUiTest`，API 31 模拟器上 6 通过、0 失败、0 错误、0 跳过。主线程创建真实控件，测试按钮取消、退出取消、迟到结果、快速切换和准备失败。200/201 使用构造的清理阶段快照，未测试完整 Activity 导航。
+核对示例任务图及 `:engine:javadoc :engine:jar :android:assembleRelease`，构建退出 0。JAR 和 AAR 的 classes.jar 均不含示例类。未改正式版本或发布产物。
 
 ## 待设计需求：CLI 双入口与源码辅助规则生成
 

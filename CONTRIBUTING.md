@@ -51,6 +51,14 @@ First Symbol examples continue to use a published version, separately from the c
 ./gradlew -p samples/first-symbol/android assembleDebug
 ```
 
+The [async example](docs/guides/async-extraction.md#process-several-sources-together) uses the current
+checkout without local publication. To verify [Android progress](docs/tutorials/android.md#show-progress-in-the-ui),
+run the following on your selected API 31 or newer test device.
+
+```sh
+./gradlew :android:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=example.LookupUiTest
+```
+
 - [Java tutorial](docs/tutorials/first-symbol.md) and [Android tutorial](docs/tutorials/android.md).
 - [Rule authoring](docs/guides/code-rules.md), [CLI and output selection](docs/guides/cli.md), and [resource ownership](docs/guides/prepared-resources.md).
 - [Module boundaries](docs/development/module-boundaries.md) and [publishing](docs/development/publishing.md).

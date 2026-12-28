@@ -18,6 +18,8 @@ a decoded image across calls.
 | List trees, select a base or apply overlays          | [Select and scan a device tree](device-trees.md) |
 | Read initialized data using a known mapping          | [Map an Image](initialized-data.md)              |
 
+With [asynchronous extraction](async-extraction.md#when-to-release-inputs) in the current source, the library still manages preparation. Keep inputs available until the task ends.
+
 ## Who closes what?
 
 1. Supply an [immutable source](../tutorials/first-symbol.md#read-a-large-file-without-copying-it)
