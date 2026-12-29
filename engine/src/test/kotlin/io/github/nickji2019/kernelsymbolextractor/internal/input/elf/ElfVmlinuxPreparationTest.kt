@@ -8,6 +8,11 @@ import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
 import io.github.nickji2019.kernelsymbolextractor.TestSources
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
 
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace.STATIC_VIRTUAL
+import io.github.nickji2019.kernelsymbolextractor.api.fact.*
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleSet
+import io.github.nickji2019.kernelsymbolextractor.internal.bridge.PreparedSelection
 import io.github.nickji2019.kernelsymbolextractor.KernelResources
 import io.github.nickji2019.kernelsymbolextractor.api.FailureStage
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*
@@ -24,6 +29,150 @@ import org.junit.jupiter.api.Test
 
 /** Checks ELF vmlinux resource preparation and retained section metadata. */
 internal class ElfVmlinuxPreparationTest {
+    private val size = FactQuery.typeSize("foo")
+    private val symbol = FactQuery.symbol("foo", STATIC_VIRTUAL)
+
+    @Test
+    fun selectedTablesShareDirectoryAndSkipUnrelatedPayloads() {
+        val bytes = tinyElf()
+        val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        fun offset(index: Int) = header.getLong(64 + index * 64 + 24)
+        fun run(vararg queries: FactQuery<*>) {
+            val calls = mutableListOf<Pair<Long, Int>>()
+            val closes = AtomicInteger()
+            val root = TestSources.elfVmlinux(source(bytes, AtomicInteger(), closes) { at, n ->
+                calls += at to n
+            })
+            val report = KernelExtractors.extract(root, *queries)
+            assertEquals(1, closes.get())
+            assertEquals(queries.size, report.attempts().size)
+            for (i in 0 until 7) assertEquals(1, calls.count { it == (64L + i * 64 to 64) })
+            fun touches(index: Int) = calls.any { (at, n) ->
+                at < offset(index + 1) && at + n > offset(index)
+            }
+            assertEquals(size in queries, touches(2))
+            assertEquals(symbol in queries, touches(3))
+            assertEquals(symbol in queries, touches(4))
+            assertTrue(calls.none { (at, n) -> at + n > offset(5) })
+        }
+        run(size)
+        run(symbol)
+        run(size, symbol)
+    }
+
+    @Test
+    fun partialFailureBelongsOnlyToItsSelectedQueries() {
+        fun check(edit: (ByteBuffer) -> Unit, query: FactQuery<*>, reason: String) {
+            val bytes = tinyElf()
+            edit(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN))
+            val root = TestSources.elfVmlinux(source(bytes, AtomicInteger(), AtomicInteger()))
+            val report = KernelExtractors.extract(root, size, symbol)
+            assertEquals(2, report.attempts().size)
+            assertEquals(2, report.sources().size)
+            assertEquals(1, report.sources().count { it.reason().value() == reason })
+            for (q in listOf(size, symbol)) {
+                val attempts = report.result(q).attempts().filterIsInstance<FactAttempt.NoInput>()
+                assertEquals(if (q == query) listOf(reason) else emptyList(),
+                    attempts.map { it.reason().value() }.filter { it == reason })
+            }
+        }
+        val btf = 64 + 2 * 64
+        val sym = 64 + 3 * 64
+        val data = 64 + 6 * 64
+        check({ it.putInt(btf, 0) }, size, "btf.no_table")
+        check({ it.putInt(sym + 4, 1) }, symbol, "symbol.no_table")
+        check({ it.putInt(sym + 40, 99) }, symbol, "symbol.elf_corrupt")
+        check({ it.put(it.getLong(btf + 24).toInt(), 0) }, size, "btf.malformed")
+        check({ it.putInt(data, it.getInt(btf)) }, size, "btf.ambiguous")
+        check({ it.putInt(data + 4, 2) }, symbol, "symbol.ambiguous")
+    }
+
+    @Test
+    fun brokenBtfDoesNotSuppressRealSymbolAndDuplicateSectionsKeepBothDetails() {
+        val original = tinyElf()
+        val bytes = original.copyOf(original.size + 48 + 5)
+        val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val btf = 64 + 2 * 64
+        val sym = 64 + 3 * 64
+        val strings = 64 + 4 * 64
+        val data = 64 + 6 * 64
+        val at = original.size
+        header.putLong(sym + 24, at.toLong()).putLong(sym + 32, 48)
+        header.putLong(strings + 24, at + 48L).putLong(strings + 32, 5)
+        header.putInt(at + 24, 1).put(at + 28, 2).putShort(at + 30, 5).putLong(at + 32, 0x1000)
+        "foo".toByteArray().copyInto(bytes, at + 49)
+        header.put(header.getLong(btf + 24).toInt(), 0)
+        fun root() = TestSources.elfVmlinux(source(bytes, AtomicInteger(), AtomicInteger()))
+        val recovered = KernelExtractors.extract(root(), size, symbol)
+        assertTrue(recovered.result(symbol).usable())
+        assertEquals(1, recovered.result(symbol).candidates().single().evidence().size)
+        assertEquals("btf.malformed", recovered.result(size).attempts().single().reason().value())
+
+        header.putInt(data, header.getInt(btf))
+        val input = root()
+        val selection = PreparedSelection.plan(
+            listOf(input), AnalysisRequest.of(size, symbol), CodeRuleSet(emptyList()))
+        (EngineBridge.prepareSelected(selection, 0, input) as PreparationOutcome.Ready).resources().use { owner ->
+            assertTrue(owner.resources().single() is ElfSymbolTable)
+            assertEquals(listOf(2, 6), owner.attempts().filter {
+                it.state() == SourceState.BTF_AMBIGUOUS
+            }.map { it.childIndex() })
+        }
+        val ambiguous = KernelExtractors.extract(root(), size, symbol)
+        assertTrue(ambiguous.result(symbol).usable())
+        assertEquals("btf.ambiguous", ambiguous.result(size).attempts().single().reason().value())
+        assertEquals(1, ambiguous.sources().count { it.state() == SourceState.BTF_AMBIGUOUS })
+    }
+
+    @Test
+    fun sharedFailureAndTwoMissingFamiliesNeverCountReadySummary() {
+        fun extract(bytes: ByteArray) = KernelExtractors.extract(
+            TestSources.elfVmlinux(source(bytes, AtomicInteger(), AtomicInteger())), size, symbol)
+        val invalid = extract(byteArrayOf(1, 2, 3, 4))
+        assertEquals(2, invalid.sources().size)
+        assertEquals(setOf(ProviderKind.BTF, ProviderKind.SYMBOL),
+            invalid.attempts().map { it.kind() }.toSet())
+        assertTrue(invalid.sources().all { it.reason().value() == "input.format_unsupported" })
+
+        val bytes = tinyElf()
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            .putLong(40, 0).putShort(60, 0).putShort(62, 0)
+        val missing = extract(bytes)
+        assertEquals(listOf("btf.no_table", "symbol.no_table"),
+            missing.sources().map { it.reason().value() })
+        assertEquals(listOf("btf.no_table"), missing.result(size).attempts().map { it.reason().value() })
+        assertEquals(listOf("symbol.no_table"), missing.result(symbol).attempts().map { it.reason().value() })
+    }
+
+    @Test
+    fun selectedCompanionIoFailureIsTerminalAndUnselectedCompanionIsNeverRead() {
+        val bytes = tinyElf()
+        val strtab = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getLong(64 + 4 * 64 + 24)
+        val closes = AtomicInteger()
+        val root = TestSources.elfVmlinux(source(bytes, AtomicInteger(), closes, failOffset = strtab))
+        fun prepare(vararg queries: FactQuery<*>) = PreparedSelection.plan(
+            listOf(root), AnalysisRequest.of(*queries), CodeRuleSet(emptyList())).let { EngineBridge.prepareSelected(it, 0, root) }
+        (prepare(size) as PreparationOutcome.Ready).resources().use { owner ->
+            assertTrue(owner.resources().single() is BtfTable)
+        }
+        assertEquals(1, closes.get())
+        val failed = prepare(size, symbol) as PreparationOutcome.Failed
+        assertEquals(FailureStage.RESOURCE, failed.stage())
+        assertEquals("resource.read_failed", failed.failure().code().value())
+        assertEquals(2, closes.get())
+    }
+
+    @Test
+    fun symbolOnlyExcludesSymtabNamedBtfEvenWithoutTypeDemand() {
+        val bytes = tinyElf()
+        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(64 + 3 * 64, b.getInt(64 + 2 * 64))
+        val root = TestSources.elfVmlinux(source(bytes, AtomicInteger(), AtomicInteger(),
+            failOffset = b.getLong(64 + 3 * 64 + 24)))
+        val report = KernelExtractors.extract(root, symbol)
+        assertEquals("symbol.no_table", report.sources().single().reason().value())
+    }
+
     /** Verifies open, read, and close faults follow ELF resource and cleanup contracts. */
     @Test
     fun openReadAndCloseFaultsUseElfResourceAndCleanupContracts() {

@@ -15,3 +15,10 @@ Our goal is to let you supply a `boot.img` and a field name like `task_struct.pr
 
 - [ ] Select files, edit queries and compare the sources of conflicting results.
 - [ ] Save queries as JSON to rerun them in [CLI scripts](guides/cli.md).
+
+## Optional indexing and interactive queries
+
+KSE currently focuses on extracting the information needed for each request and its dependencies. Future work includes the following options.
+
+- [ ] Build a reusable index for an input before you know every question you want to ask. Look up any indexed symbol, type, member or other entry later.
+- [ ] Stream matches as they become available so callers can process large query results incrementally.

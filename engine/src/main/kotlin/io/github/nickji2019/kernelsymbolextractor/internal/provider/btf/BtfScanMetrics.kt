@@ -9,6 +9,16 @@ import io.github.nickji2019.kernelsymbolextractor.api.fact.LayoutType
 
 /** Internal deterministic capacity evidence for parser tests; never exposed to callers. */
 internal class BtfScanMetrics {
+    var nameLookupPasses = 0L
+        private set
+    var nameLookupReuses = 0L
+        private set
+    var maxRetainedNameIds = 0L
+        private set
+    fun nameLookupStarted() { nameLookupPasses = plus(nameLookupPasses, 1) }
+    fun nameLookupReused() { nameLookupReuses = plus(nameLookupReuses, 1) }
+    fun nameLookupRetained(count: Long) { maxRetainedNameIds = maxOf(maxRetainedNameIds, count) }
+
     var layoutNodesCompiled = 0L
         private set
     var layoutReplayHits = 0L

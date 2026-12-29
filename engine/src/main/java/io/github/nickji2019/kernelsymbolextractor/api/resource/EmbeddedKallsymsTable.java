@@ -22,7 +22,7 @@ public final class EmbeddedKallsymsTable implements KernelResource {
     private final long symbolCount;
     private final Encoding encoding;
     private final List<EvidenceLocation.ArtifactByteRange> regions;
-    private final Object parserMetadata;
+    private final int ordinal;
 
     /** Creates an embedded table descriptor from symbol count, encoding and byte regions. */
     EmbeddedKallsymsTable(
@@ -38,7 +38,8 @@ public final class EmbeddedKallsymsTable implements KernelResource {
         this.symbolCount = symbolCount;
         this.encoding = ModelSupport.require(encoding, "encoding");
         this.regions = ModelSupport.copyList(regions, "regions");
-        this.parserMetadata = ModelSupport.require(parserMetadata, "parserMetadata");
+        this.ordinal = image.owner().symbolOrdinal(
+                image, ModelSupport.require(parserMetadata, "parserMetadata"));
         for (var range : this.regions) {
             long start = range.offset().toBits(), count = range.length().toBits();
             if (start < 0 || count < 1 || start > image.size() || count > image.size() - start)
@@ -113,9 +114,9 @@ public final class EmbeddedKallsymsTable implements KernelResource {
         return image.readFully(offset, length);
     }
 
-    /** Returns parser metadata retained for interpreting this embedded table. */
-    Object parserMetadata() {
-        return parserMetadata;
+    /** Physical position in the parent index, or -1 for a standalone legacy bridge entry. */
+    int ordinal() {
+        return ordinal;
     }
 
     /** Names supported encodings for embedded kallsyms symbol names. */

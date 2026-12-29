@@ -159,7 +159,9 @@ A missing symbol does not establish that inlining or optimization caused it. Sin
 
 ## Files, failures and limits
 
-Inputs are caller-supplied regular files copied into private stable snapshots through EOF. Snapshot capture has no per-source or per-invocation byte quota; disk and I/O failures remain explicit, and cancellation and cleanup semantics are unchanged. Requests are limited to 8 MiB UTF-8, depth 64, 64 KiB per string, 64 sources and 1024 queries. Unknown fields/revisions, duplicate keys and invalid references are rejected.
+Bind every declared ID, including unused ones. The CLI selects inputs from the queries and their dependencies before opening any input files. An unused path may be missing. A missing selected file still fails the call. The normalized request keeps all IDs, while `preparation` lists only actual attempts. With no selected inputs, the CLI creates no snapshot directory.
+
+Each selected ID requires a regular file and gets its own private snapshot through EOF, even when two IDs refer to the same path. Snapshot capture has no per-source or per-invocation byte quota; disk and I/O failures remain explicit, and cancellation and cleanup semantics are unchanged. Requests are limited to 8 MiB UTF-8, depth 64, 64 KiB per string, 64 sources and 1024 queries. Unknown fields/revisions, duplicate keys and invalid references are rejected.
 
 The output target is opened directly with `CREATE_NEW`: existing files, symbolic links and concurrently created targets are never overwritten. Report writing starts after execution and input cleanup complete. No temporary report or hard link is created. The target is visible while writing; failure, cancellation or process termination may leave a partial file, which CLI does not delete automatically. `--output -` writes directly to caller-owned stdout, flushes it and leaves it open; diagnostics go to stderr. Output errors do not reopen the target, overwrite written bytes or append a second failure JSON document.
 

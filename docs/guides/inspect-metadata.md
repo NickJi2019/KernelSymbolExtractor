@@ -6,6 +6,8 @@
 
 To extract values immediately, use the [runnable examples](../tutorials/extraction.md).
 
+This example retains [`KernelResources.prepare`](prepared-resources.md), deprecated in 1.1.0. These examples read bytes from a selected view. Keep the owner open through the last read.
+
 Choose the section for your input. The examples take a `ByteBuffer`
 and inspect a bounded view. They show the ready path. Handle other
 [preparation outcomes](prepared-resources.md#who-closes-what) in your caller.

@@ -13,6 +13,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolCategory
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolFilter
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolNeighborDirection
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolSelection
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ImageSymbolIndex
 import io.github.nickji2019.kernelsymbolextractor.internal.input.PreparedKernelImage
 import io.github.nickji2019.kernelsymbolextractor.internal.input.image.DecodedKernelImage
 import io.github.nickji2019.kernelsymbolextractor.internal.input.image.OwnedImageReader
@@ -34,23 +35,27 @@ internal data class EmbeddedImage(
  * Describes one located kallsyms table, including its symbol count, encoding, and evidence ranges.
  */
 internal data class LocatedKallsyms(
+    override val ordinal: Int,
     val metadata: Any,
     val symbolCount: Long,
     val encoding: EmbeddedKallsymsTable.Encoding,
     val regions: List<EvidenceLocation.ArtifactByteRange>
-)
+) : ImageSymbolIndex.Location
 
 /** Pairs a scan result with the located kallsyms tables retained for later emission. */
 internal data class PreparedKallsymsIndex(
     val data: SymbolSourceData,
-    val locations: List<LocatedKallsyms>
-) {
+    override val locations: List<LocatedKallsyms>
+) : ImageSymbolIndex {
     val located: LocatedKallsyms?
         get() = locations.singleOrNull()
 }
 
 /** Recovers only structurally unique kallsyms tables from a prepared ARM64 Image. */
 internal object EmbeddedKallsymsParser {
+    private const val ABSOLUTE = 1
+    private const val TEXT_ANCHOR = 2
+    private const val END_ANCHOR = 4
     private const val ALIGN = 8
     private const val MAX_SYMBOLS = 1_000_000
     private const val MAX_TOKEN = 256
@@ -107,16 +112,11 @@ internal object EmbeddedKallsymsParser {
 
     /** Stores validation facts collected while walking a candidate name sequence. */
     private data class NameFacts(
-        val hasText: Boolean,
-        val hasEnd: Boolean,
-        val extensionCount: Long,
-        val flags: ByteArray? = null,
+        val hasHighLengthBit: Boolean,
+        val flags: ByteArray,
         val tokenReferences: IntArray? = null,
         val expandedBytes: IntArray? = null
-    ) {
-        val extension: Boolean
-            get() = extensionCount != 0L
-    }
+    )
 
     /** Describes a possible kallsyms table layout and the validated facts associated with it. */
     private data class Candidate(
@@ -124,8 +124,7 @@ internal object EmbeddedKallsymsParser {
         val mode: String,
         val tableAt: Long,
         val end: Long,
-        val textAnchor: Long,
-        val facts: NameFacts
+        val textAnchor: Long
     )
 
     /** Searches a prepared kernel image for selected embedded kallsyms symbols. */
@@ -202,6 +201,7 @@ internal object EmbeddedKallsymsParser {
                     onLocated = { candidate ->
                         located +=
                             LocatedKallsyms(
+                                located.size,
                                 candidate,
                                 candidate.names.count,
                                 EmbeddedKallsymsTable.Encoding.valueOf(
@@ -211,7 +211,7 @@ internal object EmbeddedKallsymsParser {
             } catch (problem: SymbolProblem) {
                 data(problem.state, problem.reason, image, kind)
             }
-        return PreparedKallsymsIndex(data, located.toList())
+        return PreparedKallsymsIndex(data, java.util.List.copyOf(located))
     }
 
     /**
@@ -225,13 +225,14 @@ internal object EmbeddedKallsymsParser {
         checkpoint: OperationCheckpoint,
         accept: (SymbolEntry) -> Unit,
         selection: SymbolSelection? = null,
-        onValidatedTextAnchor: ((Long) -> Unit)? = null
+        onValidatedTextAnchor: ((Long) -> Unit)? = null,
+        exactNames: Set<String>? = null
     ): SymbolSourceData {
         val index =
-            PreparedResourcesAccess.embeddedKallsymsIndex(parent) as? PreparedKallsymsIndex
+            parent.symbolIndex()
                 ?: return walkTokenStreaming(
                     image, kind, checkpoint, accept, selection, onValidatedTextAnchor)
-        return walkIndex(index, image, kind, checkpoint, accept, selection, onValidatedTextAnchor)
+        return walkIndex(index, image, kind, checkpoint, accept, selection, onValidatedTextAnchor, exactNames)
     }
 
     /** Emits symbols from the metadata of a previously located kallsyms table. */
@@ -242,11 +243,12 @@ internal object EmbeddedKallsymsParser {
         checkpoint: OperationCheckpoint,
         accept: (SymbolEntry) -> Unit,
         selection: SymbolSelection? = null,
-        onValidatedTextAnchor: ((Long) -> Unit)? = null
+        onValidatedTextAnchor: ((Long) -> Unit)? = null,
+        exactNames: Set<String>? = null
     ): SymbolSourceData {
-        val located = PreparedResourcesAccess.embeddedKallsymsMetadata(table) as LocatedKallsyms
+        val located = table.symbolLocation()
         return emitLocated(
-            located, image, kind, checkpoint, accept, selection, onValidatedTextAnchor)
+            located, image, kind, checkpoint, accept, selection, onValidatedTextAnchor, exactNames)
     }
 
     /** Walks each located table in the prepared index and stops if a table cannot be emitted. */
@@ -257,13 +259,14 @@ internal object EmbeddedKallsymsParser {
         checkpoint: OperationCheckpoint,
         accept: (SymbolEntry) -> Unit,
         selection: SymbolSelection?,
-        onValidatedTextAnchor: ((Long) -> Unit)?
+        onValidatedTextAnchor: ((Long) -> Unit)?,
+        exactNames: Set<String>?
     ): SymbolSourceData {
         if (index.locations.isEmpty()) return data(index.data.state, index.data.reason, image, kind)
         for (located in index.locations) {
             val parsed =
                 emitLocated(
-                    located, image, kind, checkpoint, accept, selection, onValidatedTextAnchor)
+                    located, image, kind, checkpoint, accept, selection, onValidatedTextAnchor, exactNames)
             if (parsed.state != SourceState.READY) return parsed
         }
         return data(SourceState.READY, "symbol.ready", image, kind)
@@ -277,7 +280,8 @@ internal object EmbeddedKallsymsParser {
         checkpoint: OperationCheckpoint,
         accept: (SymbolEntry) -> Unit,
         selection: SymbolSelection?,
-        onValidatedTextAnchor: ((Long) -> Unit)?
+        onValidatedTextAnchor: ((Long) -> Unit)?,
+        exactNames: Set<String>?
     ): SymbolSourceData {
         val candidate = located.metadata as Candidate
         onValidatedTextAnchor?.invoke(candidate.textAnchor)
@@ -287,7 +291,7 @@ internal object EmbeddedKallsymsParser {
                 image.size,
                 image,
                 candidate,
-                null,
+                exactNames,
                 Work(checkpoint, null),
                 accept,
                 selection)
@@ -330,7 +334,8 @@ internal object EmbeddedKallsymsParser {
                     readMarkers(
                         bytes, size, markerAt, token.start, order, streamingTokens, checkpoint)
                 if (markerPrefix != null &&
-                    possibleSuffix(markerAt, token.start, markerPrefix.count)) {
+                    possibleSuffix(markerAt, token.start, markerPrefix.count) &&
+                    !hasDuplicateSequencePrefix(bytes, markerPrefix, token.start)) {
                     val markers = markerPrefix
                     var lowestApproximate = markerAt
                     var prefix = 1L
@@ -361,12 +366,16 @@ internal object EmbeddedKallsymsParser {
                             if (count in 1L..0x1000000L &&
                                 zero(bytes, size, checkedAdd(countAt, 4), countEnd)) {
                                 val requiredMarkers = (count + 255L) / 256L
+                                if (requiredMarkers > markers.count) {
+                                    countAt -= ALIGN
+                                    continue
+                                }
                                 val candidateMarkerAt =
                                     checkedAdd(
                                         markerAt, Math.multiplyExact(requiredMarkers - 1L, 4L))
                                 val markerOffset = u32(bytes, size, candidateMarkerAt, order)
                                 val approximate =
-                                    if (markerOffset >= 0 && requiredMarkers <= markers.count)
+                                    if (markerOffset >= 0)
                                         markerAt - markerOffset
                                     else -1L
                                 val inNameRange =
@@ -401,8 +410,13 @@ internal object EmbeddedKallsymsParser {
                                     countAt -= ALIGN
                                     continue
                                 }
-                                var ordinaryNamesSeen = false
+                                var ordinaryNamesValid = false
+                                var sameLengthEncoding = false
                                 for (uleb in listOf(false, true)) {
+                                    // Without a high length bit both encodings consume identical rows.
+                                    // Keep the compact path's original work accounting.
+                                    if (uleb && streamingTokens && sameLengthEncoding)
+                                        break
                                     val facts =
                                         parseNames(
                                             bytes,
@@ -415,8 +429,11 @@ internal object EmbeddedKallsymsParser {
                                             uleb,
                                             work,
                                             streamingTokens) ?: continue
-                                    if (uleb && !facts.extension && ordinaryNamesSeen) continue
-                                    if (!uleb) ordinaryNamesSeen = true
+                                    if (uleb && !facts.hasHighLengthBit && ordinaryNamesValid) continue
+                                    if (!uleb) {
+                                        ordinaryNamesValid = true
+                                        sameLengthEncoding = !facts.hasHighLengthBit
+                                    }
                                     var hadAddressLayout = false
                                     val block =
                                         Names(
@@ -661,6 +678,7 @@ internal object EmbeddedKallsymsParser {
             } catch (_: OutOfMemoryError) {
                 throw SymbolAllocationFailure()
             }
+        var rejectedIndexAt = -1L
         var segmentStart = 0L
         var at = 0L
         while (at < size) {
@@ -675,38 +693,49 @@ internal object EmbeddedKallsymsParser {
             part.start = segmentStart
             part.length = at - segmentStart
             parts.addLast(part)
-            val afterNul = checkedAdd(at, 1)
-            val indexAt = align(afterNul)
-            if (indexAt <= size - 512) {
-                checkedTokens(bytes, size, order, indexAt, afterNul, parts, checkpoint)?.let {
-                    yield(it)
-                }
+            at = checkedAdd(at, 1)
+            segmentStart = at
+            val indexAt = align(at)
+            if (parts.size < 256 || indexAt > size - 512) continue
+
+            // Only the index prefix is independent of the current token boundaries.
+            // A later NUL at the same alignment has a suffix of the already checked padding.
+            if (indexAt == rejectedIndexAt) {
+                checkpoint.check()
+                continue
             }
-            segmentStart = at + 1
-            at++
+            if (!zero(bytes, size, at, indexAt)) continue
+            checkpoint.check()
+            // The aligned index has 512 bytes in range. Both u16 offsets share one page.
+            val prefix = u32(bytes, size, indexAt, order).toInt()
+            val littleEndian = order == Endianness.LITTLE
+            val firstOffset = if (littleEndian) prefix and 0xffff else prefix ushr 16
+            val secondOffset = if (littleEndian) prefix ushr 16 else prefix and 0xffff
+            if (firstOffset != 0 || secondOffset == 0) {
+                // Keep the normal read path if the index starts on the next page.
+                if (bytes.isOnCurrentPage(at - 1)) rejectedIndexAt = indexAt
+                continue
+            }
+            checkedTokens(bytes, size, order, indexAt, secondOffset, parts, checkpoint)?.let {
+                yield(it)
+            }
         }
     }
 
-    /** Validates token offsets and reconstructs token spans around an index table. */
+    /** Validates the remaining offsets and reconstructs spans for this token boundary. */
     private fun checkedTokens(
         bytes: IndexedImageBytes,
         size: Long,
         order: Endianness,
         indexAt: Long,
-        afterNul: Long,
+        secondOffset: Int,
         parts: ArrayDeque<TokenPart>,
         checkpoint: OperationCheckpoint
     ): Tokens? {
-        if (parts.size < 256 ||
-            indexAt > size - 512 ||
-            indexAt - afterNul !in 0L..7L ||
-            !zero(bytes, size, afterNul, indexAt))
-            return null
-        var previousIndex = -1
-        for (index in 0 until 256) {
-            if (index and 0xff == 0) checkpoint.check()
-            val value = u16(bytes, size, indexAt + index * 2L, order) ?: return null
-            if (index == 0 && value != 0 || value <= previousIndex) return null
+        var previousIndex = secondOffset
+        for (index in 2 until 256) {
+            val value = u16(bytes, size, indexAt + index * 2L, order)
+            if (value <= previousIndex) return null
             previousIndex = value
         }
         val candidateParts =
@@ -716,7 +745,8 @@ internal object EmbeddedKallsymsParser {
                 throw SymbolAllocationFailure()
             }
         val finalTokenStart = candidateParts[255].start
-        val lastIndex = u16(bytes, size, indexAt + 510, order) ?: return null
+        val lastIndex = u16(bytes, size, indexAt + 510, order)
+        if (lastIndex < 0) return null
         val start = finalTokenStart - lastIndex
         val first = candidateParts[0]
         // Token zero may begin after non-printable bytes belonging to the previous region.
@@ -734,8 +764,9 @@ internal object EmbeddedKallsymsParser {
             val part = candidateParts[index]
             val tokenStart = if (index == 0) start else part.start
             val tokenLength = checkedAdd(part.start, part.length) - tokenStart
-            val expected = u16(bytes, size, indexAt + index * 2L, order) ?: return null
-            if (tokenLength < 0 ||
+            val expected = u16(bytes, size, indexAt + index * 2L, order)
+            if (expected < 0 ||
+                tokenLength < 0 ||
                 tokenStart - start != expected.toLong() ||
                 checkedAdd(tokenStart, tokenLength) != part.start + part.length)
                 return null
@@ -820,6 +851,24 @@ internal object EmbeddedKallsymsParser {
             markerCount++
         }
         return false
+    }
+
+    /** Rejects only an unavoidable duplicate. Surviving sequences still need full validation. */
+    private fun hasDuplicateSequencePrefix(
+        bytes: IndexedImageBytes,
+        markers: Markers,
+        tokenStart: Long
+    ): Boolean {
+        if (markers.count != 1L) return false
+        // One aligned marker occupies 8 bytes. The next 8 can hold a single padded
+        // entry, so neither a legacy table nor a one-entry sequence is ruled out early.
+        if (tokenStart - markers.start <= 2L * ALIGN) return false
+        val start = markers.start + ALIGN
+        if (!bytes.isOnCurrentPage(start) || !bytes.isOnCurrentPage(start + 5)) return false
+        // BE24 equality is bytewise, independent of the image's byte order.
+        return bytes[start] == bytes[start + 3] &&
+            bytes[start + 1] == bytes[start + 4] &&
+            bytes[start + 2] == bytes[start + 5]
     }
 
     /**
@@ -912,22 +961,17 @@ internal object EmbeddedKallsymsParser {
     ): NameFacts? {
         var hasText = false
         var hasEnd = false
-        var extensionCount = 0L
-        val flags: ByteArray?
+        var hasHighLengthBit = false
+        // The count comes from an untrusted candidate. Grow only as rows pass validation.
+        var flags = ByteArray(0)
         val references: IntArray?
         val expanded: IntArray?
-        if (streamingTokens) {
-            flags = null
-            references = null
-            expanded = null
-        } else
-            try {
-                flags = ByteArray(count.toInt())
-                references = IntArray(count.toInt())
-                expanded = IntArray(count.toInt())
-            } catch (_: OutOfMemoryError) {
-                throw SymbolAllocationFailure()
-            }
+        try {
+            references = if (streamingTokens) null else IntArray(count.toInt())
+            expanded = if (streamingTokens) null else IntArray(count.toInt())
+        } catch (_: OutOfMemoryError) {
+            throw SymbolAllocationFailure()
+        }
         val valid =
             visitNames(
                 bytes,
@@ -945,28 +989,32 @@ internal object EmbeddedKallsymsParser {
                     isText,
                     isEnd,
                     _,
-                    extended,
+                    highLengthBit,
                     tokenCount,
                     expandedCount,
                     _ ->
-                    if (extended) extensionCount++
+                    if (highLengthBit) hasHighLengthBit = true
                     if (isText) hasText = true
                     if (isEnd) hasEnd = true
-                    if (flags != null && references != null && expanded != null) {
-                        val row = index.toInt()
-                        flags[row] =
-                            ((if (type == 'A') 1 else 0) or
-                                    (if (type == 'a') 2 else 0) or
-                                    (if (isText) 4 else 0) or
-                                    (if (isEnd) 8 else 0))
-                                .toByte()
-                        references[row] = tokenCount
-                        expanded[row] = expandedCount
+                    val row = index.toInt()
+                    if (row == flags.size) {
+                        val capacity = minOf(count.toInt(), maxOf(256, row * 2))
+                        try {
+                            flags = flags.copyOf(capacity)
+                        } catch (_: OutOfMemoryError) {
+                            throw SymbolAllocationFailure()
+                        }
                     }
+                    var bits = if (type == 'A' || type == 'a') ABSOLUTE else 0
+                    if (isText) bits = bits or TEXT_ANCHOR
+                    if (isEnd) bits = bits or END_ANCHOR
+                    flags[row] = bits.toByte()
+                    references?.set(row, tokenCount)
+                    expanded?.set(row, expandedCount)
                     type in types
                 }
         if (!valid || !hasText || !hasEnd) return null
-        return NameFacts(hasText, hasEnd, extensionCount, flags, references, expanded)
+        return NameFacts(hasHighLengthBit, flags, references, expanded)
     }
 
     /** Visits encoded names, optionally filtering them through a symbol selection. */
@@ -982,6 +1030,7 @@ internal object EmbeddedKallsymsParser {
         work: Work,
         streamingTokens: Boolean,
         selection: SymbolSelection? = null,
+        nameHashes: IntArray? = null,
         accept: (Long, Char, Boolean, Boolean, Boolean, Boolean, Int, Int, () -> String) -> Boolean
     ): Boolean {
         if (count < 1 || count > (markerAt - start) / 2L || markers.count != (count + 255L) / 256L)
@@ -997,18 +1046,18 @@ internal object EmbeddedKallsymsParser {
             if (cursor >= markerAt) return false
             var length = bytes[cursor].toInt() and 0xff
             cursor = checkedAdd(cursor, 1)
-            var extended = false
-            if (uleb && length and 0x80 != 0) {
+            val highLengthBit = length and 0x80 != 0
+            if (uleb && highLengthBit) {
                 if (cursor >= markerAt || bytes[cursor].toInt() and 0x80 != 0) return false
                 length = (length and 0x7f) or ((bytes[cursor].toInt() and 0xff) shl 7)
                 cursor = checkedAdd(cursor, 1)
-                extended = true
             }
             if (length == 0 || length > 0x3fff || cursor > markerAt - length) return false
             var used = 0
             var references = 0
             var expandedAt = 0
             var type: Char? = null
+            var nameHash = 0
             var textMatch = true
             var endMatch = true
             val textName = "_text"
@@ -1029,6 +1078,8 @@ internal object EmbeddedKallsymsParser {
                         type = decodedType
                     } else {
                         if (value !in 0x21..0x7e) return false
+                        // ASCII bytes after the type letter have the same hash as the decoded String.
+                        if (nameHashes != null) nameHash = 31 * nameHash + value
                         val nameAt = expandedAt - 1
                         if (nameAt >= textName.length || value != textName[nameAt].code)
                             textMatch = false
@@ -1065,17 +1116,18 @@ internal object EmbeddedKallsymsParser {
                     throw SymbolAllocationFailure()
                 }
             }
-            val matchesSelection =
-                selection == null ||
-                    selection is SymbolSelection.Neighbor ||
-                    selectionNameMatches(bytes, cursor, length, tokens, selection, work)
+            val matchesSelection = when {
+                nameHashes != null -> nameHashes.binarySearch(nameHash) >= 0
+                selection == null || selection is SymbolSelection.Neighbor -> true
+                else -> selectionNameMatches(bytes, cursor, length, tokens, selection, work)
+            }
             if (!accept(
                 index,
                 type!!,
                 used == textName.length + 1 && textMatch,
                 used == endName.length + 1 && endMatch,
                 matchesSelection,
-                extended,
+                highLengthBit,
                 references,
                 used,
                 nameFactory))
@@ -1322,61 +1374,30 @@ internal object EmbeddedKallsymsParser {
         var end: Long? = null
         var lastOrdinary: Long? = null
         var firstOrdinary: Long? = null
-        /**
-         * Checks a decoded entry's address ordering and any required text or end marker
-         * constraints.
-         */
-        fun verify(index: Long, type: Char, isText: Boolean, isEnd: Boolean): Boolean {
-            val decoded =
-                entryAddress(bytes, size, order, index, mode, addressLayout) ?: return false
-            val (address, absolutePerCpu) = decoded
-            val ordinary = type != 'A' && type != 'a' && !absolutePerCpu
-            if (ordinary && address != 0L) {
-                if (lastOrdinary != null &&
-                    java.lang.Long.compareUnsigned(address, lastOrdinary!!) < 0)
-                    return false
-                if (firstOrdinary == null) firstOrdinary = address
-                lastOrdinary = address
+        // Every layout still validates its own addresses, using the same verified name rows.
+        for (row in facts.flags.indices) {
+            work.tick()
+            if (facts.tokenReferences != null && facts.expandedBytes != null) {
+                repeat(facts.tokenReferences[row]) { work.tick() }
+                work.tick(facts.expandedBytes[row].toLong())
             }
-            if (ordinary && isText && address != 0L) {
-                if (text != null && text != address) return false
+            val (address, absolutePerCpu) =
+                entryAddress(bytes, size, order, row.toLong(), mode, addressLayout) ?: return null
+            val flags = facts.flags[row].toInt()
+            if (absolutePerCpu || flags and ABSOLUTE != 0 || address == 0L) continue
+            if (lastOrdinary != null && java.lang.Long.compareUnsigned(address, lastOrdinary) < 0)
+                return null
+            if (firstOrdinary == null) firstOrdinary = address
+            lastOrdinary = address
+            if (flags and TEXT_ANCHOR != 0) {
+                if (text != null && text != address) return null
                 text = address
             }
-            if (ordinary && isEnd && address != 0L) {
-                if (end != null && end != address) return false
+            if (flags and END_ANCHOR != 0) {
+                if (end != null && end != address) return null
                 end = address
             }
-            return true
         }
-
-        val valid =
-            if (facts.flags != null && facts.tokenReferences != null && facts.expandedBytes != null)
-                visitNameFacts(facts, work) { index, flags ->
-                    verify(
-                        index.toLong(),
-                        when {
-                            flags and 1 != 0 -> 'A'
-                            flags and 2 != 0 -> 'a'
-                            else -> 'x'
-                        },
-                        flags and 4 != 0,
-                        flags and 8 != 0)
-                }
-            else
-                visitNames(
-                    bytes,
-                    size,
-                    names.first,
-                    names.count,
-                    names.markerAt,
-                    names.markers,
-                    names.tokens,
-                    names.uleb,
-                    work,
-                    true) { index, type, isText, isEnd, _, _, _, _, _ ->
-                        verify(index, type, isText, isEnd)
-                    }
-        if (!valid) return null
         val startText = text ?: return null
         val stopText = end ?: return null
         if (java.lang.Long.compareUnsigned(stopText, startText) <= 0 ||
@@ -1385,25 +1406,7 @@ internal object EmbeddedKallsymsParser {
             firstOrdinary != null && java.lang.Long.compareUnsigned(firstOrdinary, startText) < 0 ||
             lastOrdinary != null && java.lang.Long.compareUnsigned(lastOrdinary, stopText) > 0)
             return null
-        return Candidate(names, mode, addressLayout.tableAt, addressLayout.end, startText, facts)
-    }
-
-    /** Visits cached name facts and applies the supplied validation to each symbol. */
-    private fun visitNameFacts(
-        facts: NameFacts,
-        work: Work,
-        accept: (Int, Int) -> Boolean
-    ): Boolean {
-        val flags = facts.flags ?: return false
-        val references = facts.tokenReferences ?: return false
-        val expanded = facts.expandedBytes ?: return false
-        for (index in flags.indices) {
-            work.tick()
-            repeat(references[index]) { work.tick() }
-            work.tick(expanded[index].toLong())
-            if (!accept(index, flags[index].toInt() and 0xff)) return false
-        }
-        return true
+        return Candidate(names, mode, addressLayout.tableAt, addressLayout.end, startText)
     }
 
     /** Decodes and emits selected symbol entries from a validated candidate table. */
@@ -1563,6 +1566,16 @@ internal object EmbeddedKallsymsParser {
                     true
                 }
         }
+        // This filter only rejects impossible matches. The full name is checked before emission.
+        val nameHashes = wanted?.let {
+            val hashes = IntArray(it.size + 2)
+            hashes[0] = "_text".hashCode()
+            hashes[1] = "_end".hashCode()
+            var index = 2
+            for (name in it) hashes[index++] = name.hashCode()
+            hashes.sort()
+            hashes
+        }
         return visitNames(
             bytes,
             size,
@@ -1574,7 +1587,8 @@ internal object EmbeddedKallsymsParser {
             names.uleb,
             work,
             true,
-            selection) { index, type, _, _, matchesSelection, _, _, _, nameFactory ->
+            selection,
+            nameHashes) { index, type, _, _, matchesSelection, _, _, _, nameFactory ->
                 val (address, absolutePerCpu) = readAddress(index) ?: return@visitNames false
                 val category = if (absolutePerCpu) SymbolCategory.PERCPU else textCategory(type)
                 if (selection != null &&
@@ -1712,14 +1726,21 @@ internal object EmbeddedKallsymsParser {
             pattern.indices.all { bytes[at + it.toLong()] == pattern[it] }
 
     /** Checks that every byte in the requested image interval is zero. */
-    private fun zero(bytes: IndexedImageBytes, size: Long, from: Long, to: Long): Boolean =
-        from >= 0 && to >= from && to <= size && (from until to).all { bytes[it] == 0.toByte() }
+    private fun zero(bytes: IndexedImageBytes, size: Long, from: Long, to: Long): Boolean {
+        if (from < 0 || to < from || to > size) return false
+        var cursor = from
+        while (cursor < to) {
+            if (bytes[cursor] != 0.toByte()) return false
+            cursor++
+        }
+        return true
+    }
 
     /**
-     * Reads an unsigned 16-bit value in the supplied byte order, or returns null when out of range.
+     * Reads 0..65535 in the supplied byte order, or -1 when out of range.
      */
-    private fun u16(bytes: IndexedImageBytes, size: Long, at: Long, order: Endianness): Int? {
-        if (at < 0 || at > size - 2) return null
+    private fun u16(bytes: IndexedImageBytes, size: Long, at: Long, order: Endianness): Int {
+        if (at < 0 || at > size - 2) return -1
         val a = bytes[at].toInt() and 0xff
         val b = bytes[at + 1L].toInt() and 0xff
         return if (order == Endianness.LITTLE) a or (b shl 8) else (a shl 8) or b

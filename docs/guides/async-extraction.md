@@ -123,8 +123,8 @@ pass `api.execution.ExtractionOptions` with a limit from 1 to 32. Each task has 
 | Process inputs sequentially on the calling thread | `KernelExtractors.extract(sources, new ExtractionOptions(1), query)` |
 | Process inputs sequentially in the background | `KernelExtractors.extractAsync(sources, new ExtractionOptions(1), query)` |
 
-The library prepares each distinct `KernelSource` object once. Each reader has its own cursor;
-source declarations are not merged by equal paths or equal bytes. Keep shared contents stable
+The library prepares each distinct `KernelSource` object at most once. A source unused by the queries and their dependencies stays unopened. Its progress entry retains its first input index and goes directly to `FINISHED` with zero analysis steps. Each reader has its own cursor.
+Source declarations are not merged by equal paths or equal bytes. Keep shared contents stable
 and coordinate access yourself when sharing inputs across tasks.
 
 ## When to release inputs

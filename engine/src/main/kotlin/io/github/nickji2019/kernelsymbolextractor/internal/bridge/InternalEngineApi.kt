@@ -5,7 +5,7 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.bridge
 
-/** JVM visibility is required only for the same-version Android facade. */
+/** JVM visibility is required for same-version platform and CLI bridges. */
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION)
 @Retention(AnnotationRetention.BINARY)
 annotation class InternalEngineApi

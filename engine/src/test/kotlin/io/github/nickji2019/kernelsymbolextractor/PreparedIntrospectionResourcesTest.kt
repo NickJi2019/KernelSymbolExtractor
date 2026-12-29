@@ -4,12 +4,20 @@
 
 package io.github.nickji2019.kernelsymbolextractor
 
+import io.github.nickji2019.kernelsymbolextractor.internal.TestFixtures
+import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge
+import io.github.nickji2019.kernelsymbolextractor.internal.input.DirectResourceFaults
+import io.github.nickji2019.kernelsymbolextractor.internal.input.image.ScratchImageFaults
+import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.symbolIndex
+import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.discoverImageSymbols
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
 import io.github.nickji2019.kernelsymbolextractor.TestSources
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
 
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64
+import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*
@@ -26,6 +34,154 @@ import org.junit.jupiter.api.Test
 
 /** Checks prepared resource reuse, resource semantics, and locator failure reporting. */
 class PreparedIntrospectionResourcesTest {
+    @Test
+    fun baseImageDoesNotReadSymbolPayloadAndLegacyBridgeStillRoundTrips() {
+        val bytes = imageWithKallsymsAndBtf()
+        val closes = AtomicInteger()
+        val root = ArtifactSource {
+            object : ArtifactSource.ReadLease {
+                override fun size() = bytes.size.toLong()
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
+                    require(offset == 0L && length == 64) { "unexpected payload read" }
+                    return ByteBuffer.wrap(bytes.copyOf(64)).asReadOnlyBuffer()
+                }
+                override fun close() { closes.incrementAndGet() }
+            }
+        }
+        val input = TestSources.arm64Image(root)
+        val base = EngineBridge.prepareResources(
+            input, ScratchImageFaults.NONE, DirectResourceFaults.NONE, discoverImage = null)
+        assertTrue(base is PreparationOutcome.Ready, base.toString())
+        (base as PreparationOutcome.Ready).resources().use { owner ->
+            val image = owner.resources().single() as Arm64Image
+            assertNull(PreparedResourcesAccess.embeddedKallsymsIndex(image))
+            val legacy = Any()
+            PreparedResourcesAccess.setEmbeddedKallsymsIndex(image, legacy)
+            assertSame(legacy, PreparedResourcesAccess.embeddedKallsymsIndex(image))
+            assertThrows(IllegalStateException::class.java) {
+                PreparedResourcesAccess.setEmbeddedKallsymsIndex(image, Any())
+            }
+            val invalid = EvidenceLocation.ArtifactByteRange(UInt64.fromBits(image.size()), UInt64.fromBits(1))
+            val error = assertThrows(ModelConstructionException::class.java) {
+                PreparedResourcesAccess.addEmbeddedKallsymsTable(
+                    owner, image, 1, EmbeddedKallsymsTable.Encoding.OLD_ABSOLUTE, listOf(invalid), null)
+            }
+            assertEquals("parserMetadata", error.fieldName())
+            val metadata = Any()
+            val table = PreparedResourcesAccess.addEmbeddedKallsymsTable(
+                owner, image, 1, EmbeddedKallsymsTable.Encoding.OLD_ABSOLUTE, emptyList(), metadata)
+            assertSame(metadata, PreparedResourcesAccess.embeddedKallsymsMetadata(table))
+        }
+        assertEquals(1, closes.get())
+        assertInstanceOf(PreparationOutcome.Failed::class.java, KernelResources.prepare(input))
+        assertEquals(2, closes.get())
+    }
+
+    @Test
+    fun emptyDiscoveryIsReusedWithoutScanningAgain() {
+        val input = KernelSource.arm64Image(ByteBuffer.wrap(TestFixtures.image(null)))
+        val ready = KernelResources.prepare(input) as PreparationOutcome.Ready
+        ready.resources().use { owner ->
+            val image = owner.resources().single() as Arm64Image
+            val index = checkNotNull(image.symbolIndex())
+            assertTrue(index.locations.isEmpty())
+            val unreadable = object : BoundedReader {
+                override val size = image.size()
+                override fun readFully(offset: Long, length: Int): ByteBuffer = error("rescan")
+            }
+            val embedded = EmbeddedImage(unreadable, image.size(), image.declaredImageSize().toBits(),
+                image.endianness(), image.origin().format(), image.origin().steps())
+            val result = EmbeddedKallsymsParser.walkPrepared(
+                image, embedded, SourceKind.ARM64_IMAGE, OperationCheckpoint(), { error("entry") })
+            assertEquals(index.data.state, result.state)
+            assertEquals(index.data.reason, result.reason)
+        }
+    }
+
+    @Test
+    fun compressedBootSharesOneScratchAcrossMixedReadsAndSkipsUnselectedRoot() {
+        val compressed = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(compressed).use { it.write(imageWithKallsymsAndBtf()) }
+        val opens = AtomicInteger()
+        val closes = AtomicInteger()
+        val root = TestSources.androidBoot(source(TestFixtures.boot(compressed.toByteArray()), opens, closes))
+        val size = FactQuery.typeSize("int", ProviderKind.BTF)
+        val symbol = FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL)
+        val unused = FactQuery.symbol("init_task", AddressSpace.RUNTIME_VIRTUAL, ProviderKind.SYMBOL)
+        assertTrue(KernelExtractors.extract(root, unused).sources().isEmpty())
+        assertEquals(0, opens.get())
+
+        fun checkMixed(report: CombinedFactReport) {
+            assertTrue(report.result(size).usable())
+            assertEquals(4L, report.result(size).candidates().single().value().value().toBits())
+            assertTrue(report.result(symbol).usable())
+            assertEquals(0x1800L, report.result(symbol).candidates().single().value().value().toBits())
+            assertEquals(1, report.result(symbol).candidates().single().evidence().size)
+        }
+        checkMixed(KernelExtractors.extract(root, size, symbol))
+        assertEquals(1, opens.get())
+        assertEquals(1, closes.get())
+
+        val events = mutableListOf<String>()
+        val faults = object : ScratchImageFaults {
+            override fun beforeCreate() { events += "create" }
+            override fun beforeDelete() { events += "delete-rootCloses=" + closes.get() }
+        }
+        val prepared = EngineBridge.prepareResources(root, faults, DirectResourceFaults.NONE) { owner, image, checkpoint ->
+            events += "discovery"
+            discoverImageSymbols(owner, image, checkpoint)
+        } as PreparationOutcome.Ready
+        prepared.resources().use { owner ->
+            val request = AnalysisRequest.of(size, symbol)
+            repeat(2) {
+                checkMixed(completed(KernelExtractors.analyzer().analyzePrepared(request, owner.resources())))
+                assertEquals(listOf("create", "discovery"), events)
+                assertEquals(1, closes.get())
+            }
+        }
+        assertEquals(listOf("create", "discovery", "delete-rootCloses=1"), events)
+        assertEquals(2, opens.get())
+        assertEquals(2, closes.get())
+    }
+
+    @Test
+    fun compressedImageTransfersOnceAndUnwindsScratchBeforeRootOnCancellation() {
+        val compressed = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(compressed).use { it.write(imageWithKallsymsAndBtf()) }
+        val boot = TestFixtures.boot(compressed.toByteArray())
+        for (cancel in listOf(false, true)) {
+            val opens = AtomicInteger()
+            val closes = AtomicInteger()
+            val events = mutableListOf<String>()
+            val faults = object : ScratchImageFaults {
+                override fun beforeCreate() { events += "create" }
+                override fun beforeDelete() { events += "delete-rootCloses=" + closes.get() }
+            }
+            val input = TestSources.androidBoot(source(boot, opens, closes))
+            val outcome = EngineBridge.prepareResources(input, faults, DirectResourceFaults.NONE,
+                if (!cancel) null else { _, image, checkpoint ->
+                    assertNull(PreparedResourcesAccess.embeddedKallsymsIndex(image))
+                    events += "discovery"
+                    Thread.currentThread().interrupt()
+                    try { checkpoint.check() } finally { Thread.interrupted() }
+                })
+            if (cancel) {
+                assertInstanceOf(PreparationOutcome.Cancelled::class.java, outcome)
+                assertEquals(listOf("create", "discovery", "delete-rootCloses=0"), events)
+            } else {
+                (outcome as PreparationOutcome.Ready).resources().use { owner ->
+                    val image = owner.resources().single() as Arm64Image
+                    assertNull(PreparedResourcesAccess.embeddedKallsymsIndex(image))
+                    assertEquals(3, image.readFully(64, 4).order(ByteOrder.LITTLE_ENDIAN).int)
+                    assertEquals(0, closes.get())
+                }
+                assertEquals(listOf("create", "delete-rootCloses=0"), events)
+            }
+            assertEquals(1, opens.get())
+            assertEquals(1, closes.get())
+        }
+    }
+
     /**
      * Verifies a prepared kallsyms child reuses its image occurrence and is excluded as BTF input.
      */
@@ -77,6 +233,25 @@ class PreparedIntrospectionResourcesTest {
             0x1800, retained!!.result(symbol).candidates().single().value().value().toBits())
     }
 
+    @Test
+    fun exactQueriesOnOneOwnerKeepAnchorsAndRejectNameHashCollisions() {
+        val bytes = imageWithKallsymsAndBtf()
+        val input = TestSources.arm64Image(source(bytes, AtomicInteger(), AtomicInteger()))
+        val hit = FactQuery.symbol("init_task", AddressSpace.TEXT_RELATIVE, ProviderKind.SYMBOL)
+        val collision = "jOit_task"
+        assertEquals("init_task".hashCode(), collision.hashCode())
+        val miss = FactQuery.symbol(collision, AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL)
+        val ready = KernelResources.prepare(input) as PreparationOutcome.Ready
+        ready.resources().use { owner ->
+            val analyzer = KernelExtractors.analyzer()
+            val missing = completed(analyzer.analyzePrepared(AnalysisRequest.of(miss), owner.resources()))
+            assertTrue(missing.result(miss).candidates().isEmpty())
+            val both = completed(analyzer.analyzePrepared(AnalysisRequest.of(hit, miss), owner.resources()))
+            assertEquals(0x800L, both.result(hit).candidates().single().value().value().toBits())
+            assertTrue(both.result(miss).candidates().isEmpty())
+        }
+    }
+
     /**
      * Verifies independent physical tables participate without multiplying parent and child
      * occurrences.
@@ -97,6 +272,25 @@ class PreparedIntrospectionResourcesTest {
                 val parent = owner.resources().filterIsInstance<Arm64Image>().single()
                 val tables = owner.resources().filterIsInstance<EmbeddedKallsymsTable>()
                 assertEquals(2, tables.size)
+                val index = checkNotNull(parent.symbolIndex())
+                assertSame(index, PreparedResourcesAccess.embeddedKallsymsIndex(parent))
+                val original = index.locations.toList()
+                assertThrows(UnsupportedOperationException::class.java) {
+                    java.util.Collections.swap(index.locations, 0, 1)
+                }
+                assertThrows(UnsupportedOperationException::class.java) {
+                    (index.locations as MutableList).removeAt(0)
+                }
+                val first = tables.first()
+                assertThrows(IllegalArgumentException::class.java) {
+                    PreparedResourcesAccess.addEmbeddedKallsymsTable(
+                        owner, parent, first.symbolCount(), first.encoding(), first.regions(),
+                        original.first().copy(ordinal = 1))
+                }
+                assertEquals(3, owner.resources().size)
+                tables.forEachIndexed { ordinal, table ->
+                    assertSame(original[ordinal], PreparedResourcesAccess.embeddedKallsymsMetadata(table))
+                }
                 val query =
                     FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL)
                 // Selecting the parent still includes its other occurrence when one child is also

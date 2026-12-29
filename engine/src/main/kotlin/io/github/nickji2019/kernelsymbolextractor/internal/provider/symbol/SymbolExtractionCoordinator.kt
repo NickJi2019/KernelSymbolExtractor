@@ -450,7 +450,8 @@ internal object SymbolExtractionCoordinator {
                                             kind,
                                             checkpoint,
                                             collector::accept,
-                                            onValidatedTextAnchor = collector::setTextAnchor)
+                                            onValidatedTextAnchor = collector::setTextAnchor,
+                                            exactNames = collector.exactNamesOnly)
 
                                     preparedImage != null ->
                                         EmbeddedKallsymsParser.walkPrepared(
@@ -459,7 +460,8 @@ internal object SymbolExtractionCoordinator {
                                             kind,
                                             checkpoint,
                                             collector::accept,
-                                            onValidatedTextAnchor = collector::setTextAnchor)
+                                            onValidatedTextAnchor = collector::setTextAnchor,
+                                            exactNames = collector.exactNamesOnly)
 
                                     else ->
                                         EmbeddedKallsymsParser.walkTokenStreaming(

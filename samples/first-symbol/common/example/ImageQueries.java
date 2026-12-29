@@ -25,7 +25,10 @@ public final class ImageQueries {
     /** Prevents instantiation of the image-query utility. */
     private ImageQueries() {}
 
-    /** Inspects and prints the requested type information from the artifact. */
+    /**
+     * Uses the deprecated preparation entry point to select one Image and reuse it across
+     * two requests. For a known batch of facts, pass all queries to KernelExtractors.extract.
+     */
     public static void inspectType(ByteBuffer source) throws IOException {
         var preparation = KernelResources.prepare(KernelSource.androidBoot(source));
         if (!(preparation instanceof PreparationOutcome.Ready ready)) {

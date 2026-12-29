@@ -12,6 +12,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleSet;
 import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfInput;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild;
@@ -5355,6 +5356,30 @@ final class KernelAnalyzerTest {
         }
     }
 
+    @Test
+    void preparedTreeReadFailuresKeepTheCallerOwnerAndSourceState() throws Exception {
+        for (var fault : List.of(PreparedResourcesAccess.ReadFaultKind.READ,
+                PreparedResourcesAccess.ReadFaultKind.DENIED)) {
+            var owner = faultyPrepared(fault, rawFdtFixture());
+            var blob = (FdtBlob) owner.resources().get(0);
+            var child = DeviceTreeChild.index(KernelInput.rawFdt(blob.origin().root()), 0);
+            var node = FactQuery.deviceTreeNode(DeviceTreeView.base(child), "/");
+            try (owner) {
+                var outcome = KernelExtractors.analyzer().analyzePrepared(
+                        AnalysisRequest.of(node), List.of(), Map.of(), Map.of(child, blob), List.of());
+                var completed = assertInstanceOf(ExtractionOutcome.Completed.class, outcome);
+                var result = ((CombinedFactReport) completed.report()).result(node);
+                assertFalse(result.usable());
+                var attempt = assertInstanceOf(FactAttempt.FromSource.class, result.attempts().get(0));
+                boolean denied = fault == PreparedResourcesAccess.ReadFaultKind.DENIED;
+                assertEquals(denied ? SourceState.DENIED : SourceState.READ_FAILED, attempt.source().state());
+                assertEquals(denied ? "input.denied" : "input.read_failed", attempt.source().reason().value());
+                assertThrows(java.io.IOException.class, () -> blob.readFully(0, 1));
+            }
+            assertThrows(IllegalStateException.class, () -> blob.readFully(0, 1));
+        }
+    }
+
     /** Checks that prepared binding conflict is rejected before typed reads. */
     @Test
     void preparedBindingConflictIsRejectedBeforeTypedReads() throws Exception {
@@ -5899,6 +5924,129 @@ final class KernelAnalyzerTest {
                 (FactValue.DeviceTreePropertyValue)
                         result.supportingFacts().get(0).result().candidates().get(0).value();
         assertEquals(6, ByteBuffer.wrap(finalPayload.bytes()).getInt());
+
+        // The same property in sibling views has different provenance and availability.
+        var exactInput = TestSources.inputRawFdt(byteSource(overlayFixture(
+                "/sw/uefi/uefiplat", "payload", new String(memoryMap, java.nio.charset.StandardCharsets.US_ASCII))));
+        var exactView = DeviceTreeView.overlay(DeviceTreeChild.index(base, 0),
+                List.of(DeviceTreeChild.index(exactInput, 0)));
+        var exact = FactQuery.physicalRegion(exactView, "Kernel");
+        var missing = FactQuery.physicalRegion(DeviceTreeView.base(DeviceTreeChild.index(base, 0)), "Kernel");
+        var together = PreparedAnalyzerTestSupport.analyze(
+                AnalysisRequest.of(exact, query, missing), base, overlay, exactInput);
+        var mixed = assertInstanceOf(CombinedFactReport.class,
+                assertInstanceOf(ExtractionOutcome.Completed.class, together).report());
+        assertEquals(FactState.VALUE, mixed.result(exact).state());
+        assertEquals(FactState.NO_CANDIDATE, mixed.result(missing).state());
+        assertEquals(FactState.UNSUPPORTED, mixed.result(query).state());
+        assertEquals("physical_layout.transformed_property_no_exact_line",
+                mixed.result(query).attempts().get(0).reason().value());
+    }
+
+    private static byte[] kernelRegionTree() {
+        return fdtImage(fdtNode("", Map.of(), fdtNode("sw", Map.of(),
+                fdtNode("uefi", Map.of(), fdtNode("uefiplat", Map.of("payload",
+                        "[MemoryMap]\n0x2000, 0x1000, \"Kernel\", A, B, C, D, E\n"
+                                .getBytes(java.nio.charset.StandardCharsets.US_ASCII)))))));
+    }
+
+    @Test
+    void derivedBindingsReplaceOnlyTheirOwnPhase() throws Exception {
+        var input = TestSources.inputRawFdt(byteSource(kernelRegionTree()));
+        var child = DeviceTreeChild.index(input, 0);
+        var view = DeviceTreeView.base(child);
+        var property = FactQuery.deviceTreeProperty(view, "/sw/uefi/uefiplat", "payload");
+        var region = FactQuery.physicalRegion(view, "Kernel");
+        var code = FactQuery.codePredicate("unconfigured");
+        var request = AnalysisRequest.of(property, region, code);
+        var defaults = KernelExtractors.preparedBindings();
+        try (var owner = assertInstanceOf(PreparationOutcome.Ready.class,
+                PreparedAnalyzerTestSupport.prepare(input)).resources()) {
+            var blob = assertInstanceOf(FdtBlob.class, owner.resources().get(0));
+            for (var replaced : List.of(ProviderKind.DEVICE_TREE, ProviderKind.PHYSICAL_LAYOUT,
+                    ProviderKind.ARM64_DISASSEMBLY)) {
+                var calls = new AtomicInteger();
+                AnalysisBindings.TreeRead tree = (planned, selected, borrow, checkpoint, properties, loader) -> {
+                    calls.incrementAndGet();
+                    assertSame(blob, selected.get(child));
+                    assertNotNull(borrow);
+                    assertTrue(properties.isEmpty());
+                    return List.of();
+                };
+                AnalysisBindings.PhysicalRead physical = (planned, properties, checkpoint, loader) -> {
+                    calls.incrementAndGet();
+                    assertEquals(1, properties.size());
+                    assertSame(property, properties.get(0).query());
+                    assertTrue(properties.get(0).exactSourceBytes());
+                    assertEquals(FactState.VALUE, properties.get(0).result().state());
+                    return List.of();
+                };
+                AnalysisBindings.CodeRead rules = (demands, resources, dependencies, borrow) -> {
+                    calls.incrementAndGet();
+                    assertEquals(1, demands.size());
+                    assertSame(code, demands.get(0).query());
+                    assertEquals(FactState.VALUE, dependencies.result(region).state());
+                    return List.of();
+                };
+                var bindings = new AnalysisBindings(defaults.operations(), defaults.staticData(),
+                        defaults.staticRead(),
+                        replaced == ProviderKind.DEVICE_TREE ? tree : defaults.treeRead(),
+                        replaced == ProviderKind.PHYSICAL_LAYOUT ? physical : defaults.physicalRead(),
+                        replaced == ProviderKind.ARM64_DISASSEMBLY ? rules : defaults.codeRead());
+                var analyzer = new KernelAnalyzer(new CodeRuleSet(List.of()), bindings);
+                var outcome = analyzer.analyzePrepared(request, List.of(), Map.of(),
+                        Map.of(child, blob), List.of());
+                var report = assertInstanceOf(CombinedFactReport.class,
+                        assertInstanceOf(ExtractionOutcome.Completed.class, outcome).report());
+                assertEquals(1, calls.get());
+                var kinds = report.attempts().stream().map(ProviderAttempt::kind).toList();
+                // Without a tree observation the physical phase runs but has nothing to emit.
+                if (replaced == ProviderKind.DEVICE_TREE)
+                    assertEquals(List.of(ProviderKind.ARM64_DISASSEMBLY), kinds);
+                else if (replaced == ProviderKind.PHYSICAL_LAYOUT)
+                    assertEquals(List.of(ProviderKind.DEVICE_TREE, ProviderKind.ARM64_DISASSEMBLY), kinds);
+                else assertEquals(List.of(ProviderKind.DEVICE_TREE, ProviderKind.PHYSICAL_LAYOUT), kinds);
+            }
+        }
+    }
+
+    @Test
+    void externalPayloadCannotSupplyAnUnboundPhysicalView() throws Exception {
+        byte[] tree = kernelRegionTree();
+        var externalInput = TestSources.inputRawFdt(byteSource(tree));
+        var externalView = DeviceTreeView.base(DeviceTreeChild.index(externalInput, 0));
+        var property = FactQuery.deviceTreeProperty(externalView, "/sw/uefi/uefiplat", "payload");
+        var previous = PreparedAnalyzerTestSupport.analyze(AnalysisRequest.of(property), externalInput);
+        var prior = assertInstanceOf(CombinedFactReport.class,
+                assertInstanceOf(ExtractionOutcome.Completed.class, previous).report());
+        var external = new KernelEvidenceProvider<String>() {
+            @Override public ProviderKind kind() { return ProviderKind.DEVICE_TREE; }
+            @Override public boolean supports(FactQuery<?> q, String input) { return q == property; }
+            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
+                return new ExtractionOutcome.Completed<>(new ProviderFactReport(
+                        request, prior.producer(), kind(), List.of(new FactEntry<>(property, prior.result(property))),
+                        prior.sources(), prior.attempts().get(0)));
+            }
+        };
+
+        var localInput = TestSources.inputRawFdt(byteSource(tree));
+        var localChild = DeviceTreeChild.index(localInput, 0);
+        var local = FactQuery.physicalRegion(DeviceTreeView.base(localChild), "Kernel");
+        var unbound = FactQuery.physicalRegion(externalView, "Kernel");
+        try (var owner = assertInstanceOf(PreparationOutcome.Ready.class,
+                PreparedAnalyzerTestSupport.prepare(localInput)).resources()) {
+            var blob = assertInstanceOf(FdtBlob.class, owner.resources().get(0));
+            var outcome = KernelExtractors.analyzer().analyzePrepared(
+                    AnalysisRequest.of(property, unbound, local), List.of(), Map.of(),
+                    Map.of(localChild, blob), List.of(new ProviderCall<>(external, "external")));
+            var report = assertInstanceOf(CombinedFactReport.class,
+                    assertInstanceOf(ExtractionOutcome.Completed.class, outcome).report());
+            assertEquals(FactState.VALUE, report.result(property).state());
+            assertEquals(FactState.VALUE, report.result(local).state());
+            assertTrue(report.result(unbound).candidates().isEmpty());
+            assertEquals(1, report.attempts().stream()
+                    .filter(it -> it.kind() == ProviderKind.PHYSICAL_LAYOUT).count());
+        }
     }
 
     /**
@@ -7004,7 +7152,7 @@ final class KernelAnalyzerTest {
                 BuildIdentityProvider.INSTANCE.current(KernelAnalyzerTest.class.getClassLoader());
         var pooled = typeSizeReport(producer, query, methods, level, satisfied);
         var evidence = pooled.result(query).candidates().get(0).evidence();
-        assertEquals(satisfied, KernelExtractors.policySatisfied(query, evidence));
+        assertEquals(satisfied, ProviderProjection.policySatisfied(query, evidence));
         assertEquals(
                 "entries",
                 assertThrows(
@@ -7084,7 +7232,7 @@ final class KernelAnalyzerTest {
     @Test
     void emptyEvidenceCannotProduceAValueCandidate() {
         var query = FactQuery.typeSize("foo");
-        assertFalse(KernelExtractors.policySatisfied(query, List.of()));
+        assertFalse(ProviderProjection.policySatisfied(query, List.of()));
         var value = new FactValue.OffsetValue(UInt64.fromBits(8), OffsetBase.TYPE_SIZE);
         assertEquals(
                 "evidence",

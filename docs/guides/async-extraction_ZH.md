@@ -110,7 +110,7 @@ var report = task.await();
 | 在原调用线程上依次处理 | `KernelExtractors.extract(sources, new ExtractionOptions(1), query)` |
 | 在后台依次处理 | `KernelExtractors.extractAsync(sources, new ExtractionOptions(1), query)` |
 
-同一个 `KernelSource` 对象只准备一次，每个 reader 使用独立游标；不按路径或字节内容相等合并来源声明。
+同一个 `KernelSource` 对象最多准备一次。查询及其依赖用不到的来源不会打开，进度中仍保留首次输入序号，直接进入 `FINISHED`，分析步骤为零。每个 reader 使用独立游标，路径或字节相同的不同声明仍分别处理。
 共享的输入内容必须稳定，跨任务共享输入时请自行协调访问。
 
 ## 何时释放输入资源

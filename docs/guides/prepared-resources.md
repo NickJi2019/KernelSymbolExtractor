@@ -7,8 +7,9 @@
 For one request over symbols or BTF, use
 [direct extraction](../tutorials/extraction.md#boot-image). It closes its own views.
 
-Prepare explicitly when you need to select a child, inspect bytes or reuse
-a decoded image across calls.
+In 1.1.0, only `KernelResources.prepare(KernelSource)` is deprecated. For supported fact queries, pass the source and queries to `KernelExtractors.extract`. Keep any configured rules and options.
+
+Use `prepare` when you need the full inventory, a specific child, a bounded read or a view shared across calls. These uses remain supported. No removal is planned. Close the owner returned by `Ready` after the last borrower finishes.
 
 | What do you need?                                    | Guide                                            |
 |------------------------------------------------------|--------------------------------------------------|

@@ -20,7 +20,6 @@ public final class Arm64Image implements KernelResource {
     private final UInt64 declaredImageSize;
     private final Endianness endianness;
     private final long sourceOffset;
-    private Object embeddedKallsymsIndex;
 
     /** Creates an image view with declared image metadata and source coordinates. */
     Arm64Image(
@@ -84,18 +83,6 @@ public final class Arm64Image implements KernelResource {
      */
     public ByteBuffer readFully(long offset, int length) throws IOException {
         return owner.readResource(sourceOffset, size, offset, length);
-    }
-
-    /** Returns cached metadata for the embedded kallsyms index, if one was computed. */
-    synchronized Object embeddedKallsymsIndex() {
-        return embeddedKallsymsIndex;
-    }
-
-    /** Stores metadata for the embedded kallsyms index associated with this image. */
-    synchronized void embeddedKallsymsIndex(Object index) {
-        if (embeddedKallsymsIndex != null)
-            throw new IllegalStateException("embedded index already set");
-        embeddedKallsymsIndex = ModelSupport.require(index, "index");
     }
 
     /** Returns the owner that manages this resource's reads and lifetime. */

@@ -18,6 +18,8 @@ import static io.github.nickji2019.kernelsymbolextractor.testing.CodeSources.byt
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelEvidenceProvider;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderCall;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
@@ -44,6 +46,53 @@ class CodeProviderContractTest {
         b.putInt(5).putInt((4 << 24) | 1).putInt(256).putInt(17).putInt(1).putInt(132 * 8);
         b.put(strings);
         return b.array();
+    }
+
+    @Test
+    void explicitWithoutImageOffersHiddenSymbolsAndKeepsActualRuleOrder() {
+        var offset = CodePatterns.offset("state");
+        var rules = new ArrayList<CodeRule>();
+        for (String function : List.of("read_state", "get_state")) {
+            var pattern = CodePatterns.returnsAll(CodePatterns.scope(function),
+                    CodePatterns.globalAddress("init_task"), CodePatterns.load32(offset));
+            rules.add(CodeRules.memberOffset("task_struct", "state", offset, pattern));
+        }
+        var query = FactQuery.memberOffset("task_struct", "state");
+        var seen = new LinkedHashSet<FactQuery<?>>();
+        var symbols = new KernelEvidenceProvider<String>() {
+            @Override public ProviderKind kind() { return ProviderKind.SYMBOL; }
+
+            @Override public boolean supports(FactQuery<?> candidate, String input) {
+                if (candidate instanceof FactQuery.SymbolLookup) seen.add(candidate);
+                return false;
+            }
+
+            @Override public ExtractionOutcome<ProviderFactReport> extract(
+                    AnalysisRequest request, String input) {
+                throw new AssertionError("No supported symbol");
+            }
+        };
+        var outcome = KernelExtractors.withCodeRules(new CodeRuleSet(rules)).analyzer()
+                .analyzePrepared(AnalysisRequest.of(query), List.of(),
+                        List.of(new ProviderCall<>(symbols, "external")));
+        assertEquals(List.of(
+                FactQuery.symbol("read_state", AddressSpace.TEXT_RELATIVE, ProviderKind.SYMBOL),
+                FactQuery.symbol("init_task", AddressSpace.TEXT_RELATIVE, ProviderKind.SYMBOL),
+                FactQuery.symbol("_text", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL),
+                FactQuery.symbol("get_state", AddressSpace.TEXT_RELATIVE, ProviderKind.SYMBOL)),
+                List.copyOf(seen));
+        var report = assertInstanceOf(CombinedFactReport.class,
+                assertInstanceOf(ExtractionOutcome.Completed.class, outcome).report());
+        assertEquals(List.of(query), report.request().queries());
+        var observations = report.result(query).attempts().stream()
+                .filter(FactAttempt.FromProvider.class::isInstance)
+                .map(FactAttempt.FromProvider.class::cast)
+                .flatMap(attempt -> attempt.codeRule().stream()).toList();
+        assertEquals(2, observations.size());
+        for (int i = 0; i < rules.size(); i++) {
+            assertSame(rules.get(i), observations.get(i).rule());
+            assertEquals(CodeRuleObservation.Terminal.NO_INPUT, observations.get(i).terminal());
+        }
     }
 
     /** Verifies configured code without an image leaves the BTF candidate incomplete. */

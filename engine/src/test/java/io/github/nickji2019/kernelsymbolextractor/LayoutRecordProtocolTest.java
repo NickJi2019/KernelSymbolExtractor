@@ -17,7 +17,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
-import io.github.nickji2019.kernelsymbolextractor.internal.provider.btf.LayoutTokenStore;
+import io.github.nickji2019.kernelsymbolextractor.internal.validation.LayoutTokenStore;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -105,6 +105,82 @@ final class LayoutRecordProtocolTest {
             return paths.map(path -> path.getFileName().toString())
                     .filter(name -> name.startsWith("kse-layout-"))
                     .collect(java.util.stream.Collectors.toSet());
+        }
+    }
+
+    private static final DamageObservation DAMAGE =
+            new DamageObservation(REASON, List.of(), List.of());
+
+    private static KernelRecord.RecoveryCandidate recovered(long ordinal, RecoveryStatus status) {
+        return new KernelRecord.RecoveryCandidate(
+                QUERY, METHOD, ref(ordinal),
+                new FactValue.StructLayoutValue(
+                        new LayoutType.StructType("foo", UInt64.fromBits(16), List.of())),
+                new EvidenceLocation.ArtifactByteRange(UInt64.fromBits(24), UInt64.fromBits(24)),
+                status, DAMAGE);
+    }
+
+    private static KernelRecord.SourceEnd damaged(SourceState state, DamageObservation damage) {
+        return new KernelRecord.SourceEnd(
+                SOURCE, DetectedFormat.RAW_BTF, state, UInt64.fromBits(64),
+                List.of(), REASON, List.of(damage));
+    }
+
+    private static void finishRecovery(RecordProtocolSink sink) throws Exception {
+        sink.accept(damaged(SourceState.PARTIAL, DAMAGE));
+        sink.accept(new KernelRecord.ProviderEnd(0, ProviderTerminalState.COMPLETED, REASON));
+    }
+
+    @Test
+    void recoveredLayoutRequiresMatchingDamageAndCannotAlsoBeATokenTree() throws Exception {
+        var unique = recovered(0, RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE);
+        var unrelated = new DamageObservation(new StableCode("other.damage"), List.of(), List.of());
+        for (KernelRecord invalid : List.of(
+                damaged(SourceState.READY, DAMAGE),
+                damaged(SourceState.BTF_CORRUPT, DAMAGE),
+                damaged(SourceState.PARTIAL, unrelated),
+                recovered(1, RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE))) {
+            try (var protocol = sink()) {
+                protocol.accept(unique);
+                assertThrows(IllegalStateException.class, () -> protocol.accept(invalid));
+            }
+        }
+        try (var protocol = sink()) {
+            protocol.accept(unique);
+            assertThrows(IllegalStateException.class, () -> begin(protocol, 1));
+        }
+        try (var protocol = sink()) {
+            tree(protocol, 0, 1);
+            assertThrows(IllegalStateException.class, () ->
+                    protocol.accept(recovered(1, RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE)));
+        }
+    }
+
+    @Test
+    void recoveredLayoutChecksWinnerPolicyConflictAndUnresolvedReferences() throws Exception {
+        var value = new KernelRecord.FactEnd.Value(
+                0, QUERY, ref(0), VerificationLevel.SINGLE_SOURCE, true);
+        var partial = new KernelRecord.FactEnd.Partial(0, QUERY, List.of(ref(0)), REASON);
+        for (RecoveryStatus status : RecoveryStatus.values()) {
+            boolean unique = status == RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE;
+            try (var protocol = sink()) {
+                protocol.accept(recovered(0, status));
+                finishRecovery(protocol);
+                protocol.accept(unique ? value : partial);
+            }
+            for (var invalid : List.of(
+                    unique ? partial : value,
+                    new KernelRecord.FactEnd.Partial(0, QUERY, List.of(), REASON),
+                    new KernelRecord.FactEnd.Partial(0, QUERY, List.of(ref(1)), REASON),
+                    new KernelRecord.FactEnd.Conflict(0, QUERY),
+                    new KernelRecord.FactEnd.Value(0, QUERY, ref(1), VerificationLevel.SINGLE_SOURCE, true),
+                    new KernelRecord.FactEnd.Value(0, QUERY, ref(0), VerificationLevel.SINGLE_SOURCE, false))) {
+                try (var protocol = sink()) {
+                    protocol.accept(recovered(0, status));
+                    finishRecovery(protocol);
+                    assertThrows(IllegalStateException.class, () -> protocol.accept(invalid));
+                }
+            }
         }
     }
 

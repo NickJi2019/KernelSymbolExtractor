@@ -12,6 +12,8 @@ import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.EvidenceLocation;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ImageSymbolIndex;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
@@ -34,6 +36,9 @@ public final class PreparedResources implements AutoCloseable {
     private final Object lock = new Object();
     private final Map<Thread, Integer> borrowers = new IdentityHashMap<>();
     private final Map<ElfSymbolTable, Object> elfCompanions = new IdentityHashMap<>();
+    private Map<Arm64Image, ImageSymbolIndex> imageSymbols;
+    // Only legacy bridge callers can supply arbitrary index or table metadata.
+    private Map<KernelResource, Object> legacySymbolMetadata;
     private boolean closing, closed;
     private Thread closingThread;
     private int active;
@@ -124,6 +129,56 @@ public final class PreparedResources implements AutoCloseable {
         return resource;
     }
 
+    /** A missing entry means discovery was not requested. Empty discoveries retain their index. */
+    Object embeddedKallsymsIndex(Arm64Image image) {
+        synchronized (lock) {
+            ImageSymbolIndex index = imageSymbols == null ? null : imageSymbols.get(image);
+            if (index != null) return index;
+            return legacySymbolMetadata == null ? null : legacySymbolMetadata.get(image);
+        }
+    }
+
+    void setEmbeddedKallsymsIndex(Arm64Image image, Object index) {
+        synchronized (lock) {
+            if (embeddedKallsymsIndex(image) != null)
+                throw new IllegalStateException("embedded index already set");
+            if (index instanceof ImageSymbolIndex symbols) {
+                if (imageSymbols == null) imageSymbols = new IdentityHashMap<>();
+                imageSymbols.put(image, symbols);
+            } else {
+                retainLegacySymbolMetadata(image, ModelSupport.require(index, "index"));
+            }
+        }
+    }
+
+    private void retainLegacySymbolMetadata(KernelResource view, Object value) {
+        if (legacySymbolMetadata == null) legacySymbolMetadata = new IdentityHashMap<>();
+        legacySymbolMetadata.put(view, value);
+    }
+
+    /** Resolve bridge values outside the owner lock. Only a matching physical position is valid. */
+    int symbolOrdinal(Arm64Image image, Object metadata) {
+        if (!(metadata instanceof ImageSymbolIndex.Location location)) return -1;
+        ImageSymbolIndex index;
+        synchronized (lock) {
+            index = imageSymbols == null ? null : imageSymbols.get(image);
+        }
+        int ordinal = location.getOrdinal();
+        if (index == null || ordinal < 0 || ordinal >= index.getLocations().size()
+                || index.getLocations().get(ordinal) != location)
+            throw new IllegalArgumentException("foreign symbol location");
+        return ordinal;
+    }
+
+    Object embeddedKallsymsMetadata(EmbeddedKallsymsTable table) {
+        ImageSymbolIndex index;
+        synchronized (lock) {
+            if (table.ordinal() < 0) return legacySymbolMetadata.get(table);
+            index = imageSymbols.get(table.image());
+        }
+        return index.getLocations().get(table.ordinal());
+    }
+
     /** Adds an embedded kallsyms descriptor associated with the supplied image. */
     EmbeddedKallsymsTable addEmbeddedKallsymsTable(
             Arm64Image image,
@@ -134,7 +189,10 @@ public final class PreparedResources implements AutoCloseable {
         if (image.owner() != this) throw new IllegalArgumentException("foreign parent Image");
         EmbeddedKallsymsTable table =
                 new EmbeddedKallsymsTable(image, count, encoding, regions, metadata);
-        addResource(table);
+        synchronized (lock) {
+            addResource(table);
+            if (table.ordinal() < 0) retainLegacySymbolMetadata(table, metadata);
+        }
         return table;
     }
 

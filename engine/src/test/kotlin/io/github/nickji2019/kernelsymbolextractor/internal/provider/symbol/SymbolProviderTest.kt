@@ -275,6 +275,28 @@ internal class SymbolProviderTest {
         return bytes
     }
 
+    @Test
+    fun emptyLastTokenStillMatchesAfterAnEarlierNulAtTheSameIndex() {
+        // The penultimate and empty final token end in the same aligned block.
+        val image = embeddedTokenDiscoveryFixture(false, true, finalTokenLength = 0)
+        val entries = ArrayList<SymbolEntry>()
+        val result =
+            EmbeddedKallsymsParser.walkTokenStreaming(
+                EmbeddedImage(
+                    ByteArrayReader(image),
+                    image.size.toLong(),
+                    0x1000,
+                    Endianness.LITTLE,
+                    DetectedFormat.ARM64_IMAGE,
+                    emptyList()),
+                SourceKind.ARM64_IMAGE,
+                OperationCheckpoint(),
+                entries::add)
+        assertEquals(SourceState.READY, result.state)
+        assertEquals(256, entries.size)
+        assertEquals("_end", entries[2].name)
+    }
+
     /** Verifies that embedded sequence index is validated but does not reorder records. */
     @Test
     fun embeddedSequenceIndexIsValidatedButDoesNotReorderRecords() {
@@ -299,6 +321,7 @@ internal class SymbolProviderTest {
 
         val malformedTables =
             listOf(
+                embedded(true, "relative", sequence = intArrayOf(0, 0, 2, 3)),
                 embedded(true, "relative", sequence = intArrayOf(0, 1, 1, 3)),
                 embedded(true, "relative", sequence = intArrayOf(0, 1, 2, 4)),
                 embedded(true, "relative", sequence = intArrayOf(0, 1, 2, 3)).also {

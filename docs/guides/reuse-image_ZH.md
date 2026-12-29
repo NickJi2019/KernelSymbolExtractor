@@ -6,6 +6,8 @@
 
 对于单次调用，请使用[直接查询启动镜像的示例](../tutorials/extraction_ZH.md#启动镜像)。
 
+这里保留自 1.1.0 起弃用的 [`KernelResources.prepare`](prepared-resources_ZH.md)。两次请求借用同一个选定的 Image。第二次请求完成或提前退出时关闭资源。
+
 如果要根据第一次查询的结果决定下一步查什么，可以复用同一份 Image。
 对于已知的批量查询，请使用[一次直接查询](reading-results_ZH.md#查询多个事实)。
 

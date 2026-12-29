@@ -18,7 +18,7 @@ index to find the class responsible for each step.
 | Ask typed questions and inspect candidates | `FactQuery`, `FactReport` | [Reading results](../guides/reading-results.md) |
 | Trace rule attempts and candidate evidence | `CodeRuleObservation`, `CodeSemanticProof`, `CodeWitnessSelection` | [Read the report](../guides/code-provider.md#read) |
 | Inspect results or opt into output selection | `FactReport.result`, `FactReport.output`, `FactOutput` | [Output selection and CLI](../guides/cli.md) |
-| Prepare resources and own their lifetime explicitly | `KernelResources` | [Preparation](../guides/prepared-resources.md) |
+| Enumerate resources or reuse a selected view | `KernelResources.prepare` (deprecated since 1.1.0, still supported) | [Preparation](../guides/prepared-resources.md) |
 | Scan symbols, BTF observations or a selected tree | `KernelExtractors.scanSymbols`, `scan`, `scanDeviceTree` | [Streaming examples](../tutorials/extraction.md#streaming-scans) |
 | Analyze prepared inputs or scan trees on Android | `AndroidKernelExtractors.analyzer`, `scanDeviceTree` | [Android tutorial](../tutorials/android.md#which-api-should-i-call) |
 | Implement a provider | `KernelEvidenceProvider` | [Module responsibilities](../development/module-boundaries.md) |

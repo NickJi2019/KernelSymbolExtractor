@@ -55,6 +55,8 @@ class EmbeddedScalarReadTest {
         }
         val image = IndexedImageBytes(source, source.size)
         assertThrows(IOException::class.java) { image.unsignedInt(65_534L, littleEndian = true) }
+        assertTrue(image.isOnCurrentPage(65_534))
+        assertFalse(image.isOnCurrentPage(65_536))
         assertEquals(0xfe.toByte(), image[65_534])
         fail = false
         assertEquals(0x0100fffeL, image.unsignedInt(65_534L, littleEndian = true))

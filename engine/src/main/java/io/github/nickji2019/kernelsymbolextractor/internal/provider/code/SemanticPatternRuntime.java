@@ -2147,6 +2147,23 @@ final class SemanticPatternRuntime {
         return false;
     }
 
+    /** Opposite non-strict zero bounds with matching factors force equality.
+     * Odd factors preserve the low bit, so disjoint parity domains refute that equality. */
+    private static boolean scaledParityConflict(Order a, Order b, Map<Value, List<Domain>> slices) {
+        if (a.strict || b.strict || a.bound.signum() != 0 || b.bound.signum() != 0
+                || !a.leftScale.equals(b.rightScale) || !a.rightScale.equals(b.leftScale)
+                || !a.leftScale.testBit(0) || !a.rightScale.testBit(0)) return false;
+
+        for (Domain left : slices.getOrDefault(a.left, List.of())) {
+            if (left.lowBit != 0 || left.bits != 1) continue;
+            for (Domain right : slices.getOrDefault(a.right, List.of())) {
+                if (right.lowBit == 0 && right.bits == 1 && intersect(left.spans, right.spans).isEmpty())
+                    return true;
+            }
+        }
+        return false;
+    }
+
     /** Difference constraints over integers: a negative diagonal refutes the partition. */
     private boolean consistentOrders(List<Order> orders, List<Value> variables, Span[] chosen,
             Map<Value, List<Domain>> slices) {
@@ -2166,6 +2183,7 @@ final class SemanticPatternRuntime {
                 BigInteger bBound = b.strict ? b.bound.subtract(BigInteger.ONE) : b.bound;
                 if (aBound.multiply(b.leftScale).add(bBound.multiply(a.rightScale)).signum() < 0)
                     return false;
+                if (scaledParityConflict(a, b, slices)) return false;
             }
         }
         int n = variables.size() + 1;
@@ -2867,7 +2885,8 @@ final class SemanticPatternRuntime {
         }
 
         private void process(State state) {
-            if (localTargets != null && state.frames.size() == 1 && !localTargets.hasTarget(state.pc)) {
+            if (localTargets != null && state.frames.size() == 1
+                    && !localTargets.hasTarget(state.pc, state.registers.get(30).form == Form.CONSTANT)) {
                 unknown("code.search_not_exhausted");
                 closed = false;
                 return;
@@ -3249,10 +3268,12 @@ final class SemanticPatternRuntime {
                                     monitor, localEvent);
                         }
                     } else if (target.form == Form.CONSTANT && target.bits >= 0
-                            && target.bits < end && (target.bits & 3) == 0)
+                            && target.bits < end && (target.bits & 3) == 0) {
+                        if (localTargets != null && state.frames.size() == 1)
+                            localTargets.include(target.bits);
                         enqueue(pending, target.bits, regs, conditions, stack,
                                 state.frames, path, monitor, localEvent);
-                    else {
+                    } else {
                         unknown("code.return_continuation_unproven");
                         closed = false;
                     }

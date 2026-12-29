@@ -12,7 +12,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
-import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
 import io.github.nickji2019.kernelsymbolextractor.internal.input.fdt.FdtParser;
 import io.github.nickji2019.kernelsymbolextractor.internal.input.fdt.FdtSpan;
@@ -40,24 +39,19 @@ public final class PreparedDeviceTreeProvider {
             Map<DeviceTreeChild, FdtBlob> bindings,
             PreparedResourcesAccess.CallBorrow borrow,
             OperationCheckpoint checkpoint,
-            IdentityHashMap<DeviceTreeView.Overlay, OverlayComposer.Result> compositions,
+            List<TreePropertyObservation> selectedProperties,
             ClassLoader identityLoader) {
         ArrayList<ObservationBatch> reports = new ArrayList<>();
         ArrayList<PreparedBaseGroup> bases = new ArrayList<>();
         ArrayList<PreparedOverlayGroup> overlays = new ArrayList<>();
+        var dependencies = new java.util.HashSet<FactQuery.DeviceTreeProperty>();
         for (FactQuery<?> query : planned.queries()) {
-            DeviceTreeView view = deviceTreeViewOrNull(query);
-            if (view == null
-                    || !query.providers()
-                            .allows(
-                                    query instanceof FactQuery.PhysicalRegion
-                                                    || query instanceof FactQuery.KernelPhysicalLoad
-                                                    || query
-                                                            instanceof
-                                                            FactQuery.KernelPhysicalOffset
-                                            ? ProviderKind.PHYSICAL_LAYOUT
-                                            : ProviderKind.DEVICE_TREE)) continue;
-            List<DeviceTreeChild> children = selectedChildren(view);
+            var dependency = TreePropertyObservation.physicalDependency(query);
+            if (dependency != null && query.providers().allows(ProviderKind.PHYSICAL_LAYOUT))
+                dependencies.add(dependency);
+            DeviceTreeView view = DeviceTreeSelection.selectedView(query);
+            if (view == null) continue;
+            List<DeviceTreeChild> children = DeviceTreeSelection.selectedChildren(view);
             if (children.stream().anyMatch(child -> !bindings.containsKey(child))) continue;
             if (view instanceof DeviceTreeView.Base base) {
                 PreparedBaseGroup group =
@@ -103,12 +97,8 @@ public final class PreparedDeviceTreeProvider {
                 else properties.addAll(selectedPropertiesFor(query));
             }
             try {
-                tree =
-                        new FdtParser(
-                                        (BoundedReader)
-                                                EngineBridge.preparedFdtReader(blob, borrow),
-                                        checkpoint)
-                                .parse(all ? null : properties);
+                var reader = SourceReader.Companion.fromPrepared(borrow, blob, checkpoint);
+                tree = new FdtParser(reader, checkpoint).parse(all ? null : properties);
             } catch (FdtParser.Malformed malformed) {
                 failure = malformed.getMessage();
                 state = SourceState.SOURCE_CORRUPT;
@@ -142,11 +132,19 @@ public final class PreparedDeviceTreeProvider {
             ViewProvenance.SingleSourcePath path = preparedSourcePath(root, source, blob, failure);
             List<SourceAttempt> sources = root == source ? List.of(source) : List.of(root, source);
             ArrayList<FactEntry<?>> entries = new ArrayList<>(planned.queries().size());
-            for (FactQuery<?> query : planned.queries())
-                entries.add(
-                        group.queries.contains(query)
-                                ? deviceTreeEntry(query, tree, failure, source, span, path)
-                                : unsupportedEntry(query));
+            for (FactQuery<?> query : planned.queries()) {
+                if (!group.queries.contains(query)) {
+                    entries.add(unsupportedEntry(query));
+                    continue;
+                }
+                var entry = deviceTreeEntry(query, tree, failure, source, span, path);
+                entries.add(entry);
+                if (query instanceof FactQuery.DeviceTreeProperty property
+                        && dependencies.contains(property)) {
+                    selectedProperties.add(new TreePropertyObservation(
+                            property, entry.result(), entry.result().state() == FactState.VALUE));
+                }
+            }
             reports.add(
                     new ObservationBatch(
                             planned,
@@ -159,7 +157,7 @@ public final class PreparedDeviceTreeProvider {
         for (PreparedOverlayGroup group : overlays) {
             checkpoint.check();
             ArrayList<PreparedOverlayChild> preparedMaterials = new ArrayList<>();
-            for (DeviceTreeChild child : selectedChildren(group.view)) {
+            for (DeviceTreeChild child : DeviceTreeSelection.selectedChildren(group.view)) {
                 FdtBlob blob = bindings.get(child);
                 preparedMaterials.add(
                         new PreparedOverlayChild(
@@ -196,7 +194,6 @@ public final class PreparedDeviceTreeProvider {
                                     materials.subList(1, materials.size()).stream()
                                             .map(PreparedDeviceTreeProvider::composerInput)
                                             .collect(Collectors.toList()));
-                    compositions.put(group.view, composed);
                 } catch (OverlayComposer.Failure invalid) {
                     failure = invalid.getCode();
                     unsupported = invalid.getUnsupported();
@@ -265,20 +262,22 @@ public final class PreparedDeviceTreeProvider {
                     new ViewProvenance.CompositeView(
                             new StableCode("device_tree.overlay.apply"), contributions, terminal);
             ArrayList<FactEntry<?>> entries = new ArrayList<>(planned.queries().size());
-            for (FactQuery<?> query : planned.queries())
-                entries.add(
-                        group.queries.contains(query)
-                                ? overlayFactEntry(
-                                        query,
-                                        composed,
-                                        provenance,
-                                        materials,
-                                        childSources,
-                                        childPaths,
-                                        failure,
-                                        unsupported,
-                                        failureChild)
-                                : unsupportedEntry(query));
+            for (FactQuery<?> query : planned.queries()) {
+                if (!group.queries.contains(query)) {
+                    entries.add(unsupportedEntry(query));
+                    continue;
+                }
+                var entry = overlayFactEntry(query, composed, provenance, materials, childSources,
+                        childPaths, failure, unsupported, failureChild);
+                entries.add(entry);
+                if (query instanceof FactQuery.DeviceTreeProperty property
+                        && dependencies.contains(property)) {
+                    var origin = composed == null ? null : composed.getOrigins().get(
+                            new OverlayComposer.PropertyKey(property.path(), property.propertyName()));
+                    boolean exact = origin != null && origin.getExactSourceBytes();
+                    selectedProperties.add(new TreePropertyObservation(property, entry.result(), exact));
+                }
+            }
             reports.add(
                     new ObservationBatch(
                             planned,
@@ -310,11 +309,8 @@ public final class PreparedDeviceTreeProvider {
         SourceState state = SourceState.READY;
         try {
             checkpoint.check();
-            tree =
-                    new FdtParser(
-                                    (BoundedReader) EngineBridge.preparedFdtReader(blob, borrow),
-                                    checkpoint)
-                            .parse(null);
+            var reader = SourceReader.Companion.fromPrepared(borrow, blob, checkpoint);
+            tree = new FdtParser(reader, checkpoint).parse(null);
         } catch (FdtParser.Malformed malformed) {
             failure = malformed.getMessage();
             state = SourceState.SOURCE_CORRUPT;
@@ -689,26 +685,6 @@ public final class PreparedDeviceTreeProvider {
                         List.of()));
     }
 
-    /** Returns the device-tree children selected by the view, in overlay application order. */
-    public static List<DeviceTreeChild> selectedChildren(DeviceTreeView view) {
-        if (view instanceof DeviceTreeView.Base) return List.of(view.baseChild());
-        DeviceTreeView.Overlay overlay = (DeviceTreeView.Overlay) view;
-        ArrayList<DeviceTreeChild> selected = new ArrayList<>(overlay.overlays().size() + 1);
-        selected.add(overlay.baseChild());
-        selected.addAll(overlay.overlays());
-        return selected;
-    }
-
-    /** Extracts the device-tree view carried by a supported query. */
-    private static DeviceTreeView deviceTreeView(FactQuery<?> query) {
-        if (query instanceof FactQuery.DeviceTreeNode node) return node.view();
-        if (query instanceof FactQuery.DeviceTreeProperty property) return property.view();
-        if (query instanceof FactQuery.DeviceTreeCompatible compatible) return compatible.view();
-        if (query instanceof FactQuery.DeviceTreeMemory memory) return memory.view();
-        if (query instanceof FactQuery.DeviceTreeReservedMemory reserved) return reserved.view();
-        throw new IllegalArgumentException("not a device-tree query");
-    }
-
     /**
      * Builds an overlay memory fact entry from the composed tree and evidence of its contributing
      * children.
@@ -861,23 +837,6 @@ public final class PreparedDeviceTreeProvider {
                                         new StableCode("none"),
                                         java.util.Optional.of(provenance))),
                         List.of()));
-    }
-
-    /**
-     * Returns the device-tree view for a supported query, or null when the query is unrelated to
-     * device trees.
-     */
-    public static DeviceTreeView deviceTreeViewOrNull(FactQuery<?> query) {
-        return isDeviceTreeQuery(query) ? deviceTreeView(query) : null;
-    }
-
-    /** Returns whether a query is handled by the device-tree provider. */
-    private static boolean isDeviceTreeQuery(FactQuery<?> query) {
-        return query instanceof FactQuery.DeviceTreeNode
-                || query instanceof FactQuery.DeviceTreeProperty
-                || query instanceof FactQuery.DeviceTreeCompatible
-                || query instanceof FactQuery.DeviceTreeMemory
-                || query instanceof FactQuery.DeviceTreeReservedMemory;
     }
 
     /** Returns whether the query requires the complete selected set of device-tree properties. */

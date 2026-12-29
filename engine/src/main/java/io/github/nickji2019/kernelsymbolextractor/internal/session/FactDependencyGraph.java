@@ -5,13 +5,11 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.session;
 
-import io.github.nickji2019.kernelsymbolextractor.KernelAnalyzer;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractorBuildIdentity;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.ResourceAttempt;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
 
@@ -29,7 +27,14 @@ public final class FactDependencyGraph {
     private final List<FactReport> externalReports = new ArrayList<>();
     private final LinkedHashMap<FactQuery<?>, FactResult<? extends FactValue>> completedNodes =
             new LinkedHashMap<>();
-    private final List<ResourceAttempt> preparationAttempts = new ArrayList<>();
+
+    /** Explicit enumeration covers the full request. Selected roots cover only assigned facts. */
+    private record EmptyPreparation(
+            ResourceAttempt attempt,
+            Map<ProviderKind, Set<FactScope>> scopes,
+            Set<FactQuery<?>> covered) {}
+
+    private final List<EmptyPreparation> preparationAttempts = new ArrayList<>();
     private ExtractorBuildIdentity producer;
 
     /**
@@ -56,21 +61,6 @@ public final class FactDependencyGraph {
             if (!callerRequest.queries().contains(edge.key().owner())
                     || !plannedRequest.queries().contains(edge.nodeKey().query()))
                 throw new IllegalArgumentException("dependency edge outside plan");
-    }
-
-    /** Checks whether a source/provider pair can prepare the requested input. */
-    private static boolean preparationProvider(SourceKind source, ProviderKind provider) {
-        return switch (source) {
-            case IOMEM -> provider == ProviderKind.PHYSICAL_LAYOUT;
-            case RAW_BTF, SYSFS_BTF_VMLINUX -> provider == ProviderKind.BTF;
-            case SYSTEM_MAP, KALLSYMS_TEXT, PROC_KALLSYMS -> provider == ProviderKind.SYMBOL;
-            case RAW_FDT, VENDOR_BOOT, DTBO, ELF_DEVICE_TREES ->
-                    provider == ProviderKind.DEVICE_TREE;
-            case ANDROID_BOOT, ARM64_IMAGE, ELF_VMLINUX ->
-                    provider == ProviderKind.BTF
-                            || provider == ProviderKind.SYMBOL
-                            || provider == ProviderKind.STATIC_DATA;
-        };
     }
 
     /**
@@ -173,8 +163,31 @@ public final class FactDependencyGraph {
     }
 
     /** Preparation diagnostics for roots that produced no provider-consumable views. */
-    public void recordPreparationAttempts(List<ResourceAttempt> attempts) {
-        preparationAttempts.addAll(List.copyOf(attempts));
+    public void recordPreparationAttempt(ResourceAttempt attempt, List<ProviderKind> providers) {
+        var scopes = new LinkedHashMap<ProviderKind, Set<FactScope>>();
+        for (var kind : providers) {
+            var selected = new LinkedHashSet<FactScope>();
+            for (var query : callerQueries)
+                if (query.providers().allows(kind)) selected.add(query.scope());
+            scopes.put(kind, selected);
+        }
+        preparationAttempts.add(new EmptyPreparation(attempt, scopes, null));
+    }
+
+    /** High-level preparations have exact assignments, including hidden queries. */
+    public void recordSelectedPreparation(
+            ResourceAttempt attempt, Map<ProviderKind, ? extends List<? extends FactQuery<?>>> bindings) {
+        var scopes = new LinkedHashMap<ProviderKind, Set<FactScope>>();
+        var covered = new HashSet<FactQuery<?>>();
+        bindings.forEach((kind, queries) -> {
+            var selected = new LinkedHashSet<FactScope>();
+            for (var query : queries) {
+                selected.add(query.scope());
+                covered.add(query);
+            }
+            scopes.put(kind, selected);
+        });
+        preparationAttempts.add(new EmptyPreparation(attempt, scopes, covered));
     }
 
     /** Returns the original request made by the caller. */
@@ -237,21 +250,28 @@ public final class FactDependencyGraph {
 
     /** Merges all recorded observations and returns caller-visible results. */
     public CombinedFactReport merge() {
-        return project(true);
+        return merge(FactDependencyGraph.class.getClassLoader());
+    }
+
+    /** Uses the entry point's loader only when no recorded producer supplies the identity. */
+    public CombinedFactReport merge(ClassLoader identityLoader) {
+        return project(true, identityLoader);
     }
 
     /** Merges observations while retaining the planned dependency-expanded query set. */
     public CombinedFactReport mergePlanned() {
-        return project(false);
+        return mergePlanned(FactDependencyGraph.class.getClassLoader());
+    }
+
+    /** Uses the entry point's loader only when no recorded producer supplies the identity. */
+    public CombinedFactReport mergePlanned(ClassLoader identityLoader) {
+        return project(false, identityLoader);
     }
 
     /** Projects merged results either to caller queries or the full planned request. */
-    private CombinedFactReport project(boolean callerOnly) {
+    private CombinedFactReport project(boolean callerOnly, ClassLoader identityLoader) {
         ExtractorBuildIdentity selectedProducer =
-                producer == null
-                        ? BuildIdentityProvider.INSTANCE.current(
-                                KernelAnalyzer.class.getClassLoader())
-                        : producer;
+                producer == null ? BuildIdentityProvider.INSTANCE.current(identityLoader) : producer;
         ArrayList<ProviderAttempt> attempts = new ArrayList<>();
         ArrayList<SourceAttempt> sources = new ArrayList<>();
         for (ObservationBatch batch : observations) {
@@ -263,12 +283,9 @@ public final class FactDependencyGraph {
             sources.addAll(report.sources());
         }
 
-        for (ResourceAttempt preparation : preparationAttempts) {
-            java.util.LinkedHashSet<ProviderKind> kinds = new java.util.LinkedHashSet<>();
-            for (FactQuery<?> query : callerQueries)
-                for (ProviderKind kind : query.providers().kinds())
-                    if (preparationProvider(preparation.sourceKind(), kind)) kinds.add(kind);
-            for (ProviderKind kind : kinds) {
+        for (EmptyPreparation empty : preparationAttempts) {
+            ResourceAttempt preparation = empty.attempt();
+            for (ProviderKind kind : empty.scopes().keySet()) {
                 ProviderAttempt skipped =
                         new ProviderAttempt(
                                 kind,
@@ -277,10 +294,7 @@ public final class FactDependencyGraph {
                                 selectedProducer,
                                 List.of());
                 attempts.add(skipped);
-                java.util.LinkedHashSet<FactScope> scopes = new java.util.LinkedHashSet<>();
-                for (FactQuery<?> query : callerQueries)
-                    if (query.providers().allows(kind)) scopes.add(query.scope());
-                for (FactScope scope : scopes)
+                for (FactScope scope : empty.scopes().get(kind))
                     sources.add(
                             new SourceAttempt(
                                     scope,
@@ -330,8 +344,9 @@ public final class FactDependencyGraph {
         ArrayList<FactResult<?>> participating = new ArrayList<>();
         ArrayList<RecoveredCandidate<?>> recovered = new ArrayList<>();
         boolean complete = true;
-        for (ResourceAttempt preparation : preparationAttempts)
-            attempts.add(new FactAttempt.NoInput(query, preparation.code()));
+        for (EmptyPreparation empty : preparationAttempts)
+            if (empty.covered() == null || empty.covered().contains(query))
+                attempts.add(new FactAttempt.NoInput(query, empty.attempt().code()));
         for (FactResult<?> input : inputs) {
             // Non-applicable coverage can still explain an attempted derivation with real facts.
             for (SupportingFact<?> support : input.supportingFacts())

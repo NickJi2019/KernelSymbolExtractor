@@ -5,6 +5,7 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.btf
 
+import io.github.nickji2019.kernelsymbolextractor.internal.validation.LayoutTokenStore
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
 import io.github.nickji2019.kernelsymbolextractor.TestSources
@@ -417,7 +418,10 @@ internal class BtfScanTest {
                         TestSources.androidBoot(fileSource(path, 0, Files.size(path)))))
                 .resources()
         try {
-            val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single())
+            val image = owner.resources().filterIsInstance<Arm64Image>().single()
+            val table = owner.resources().filterIsInstance<EmbeddedKallsymsTable>().single()
+            assertEquals(listOf(image, table), owner.resources())
+            assertSame(image, table.image())
             val query = FactQuery.memberOffset("task_struct", "mm", policy)
             val request = AnalysisRequest(listOf(query))
             val extracted =
@@ -2114,18 +2118,11 @@ internal class BtfScanTest {
     /** Verifies that layout read failure after begin aborts incomplete tree. */
     @Test
     fun layoutReadFailureAfterBeginAbortsIncompleteTree() {
-        val small = TestFixtures.btf()
-        val types = ByteBuffer.wrap(small).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
-        val strings = 3 * 1024 * 1024
-        val bytes = small.copyOf(24 + types + strings)
-        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
-            putInt(20, strings)
-            putInt(24 + 16, 1024 * 1024 - 5)
-            putInt(24 + 16 + 12, strings - 5)
-        }
-        "foo\u0000".toByteArray().copyInto(bytes, 24 + types + 1024 * 1024 - 5)
-        "bar\u0000".toByteArray().copyInto(bytes, 24 + types + strings - 5)
+        // The member's type is outside the retained head/tail windows when layout begins.
+        // Cached names alone must not prevent this fixture from reaching a late source read.
+        val bytes = layoutWithDistantMemberType(typeCount = 200_000, targetTypeId = 80_000)
         val fail = AtomicBoolean()
+        val failedReads = AtomicInteger()
         val source = ArtifactSource {
             object : ArtifactSource.ReadLease {
                 /** Returns the fixture source size in bytes. */
@@ -2135,7 +2132,10 @@ internal class BtfScanTest {
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
                 override fun readFully(offset: Long, length: Int): ByteBuffer {
-                    if (fail.get()) throw IOException("late layout read")
+                    if (fail.get()) {
+                        failedReads.incrementAndGet()
+                        throw IOException("late layout read")
+                    }
                     return ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
                 }
@@ -2156,6 +2156,9 @@ internal class BtfScanTest {
                     if (record is KernelRecord.LayoutCandidateBegin) fail.set(true)
                 }
         assertInstanceOf(ExtractionOutcome.Completed::class.java, result)
+        assertTrue(failedReads.get() > 0, "The fixture must inject a source read failure after begin")
+        assertEquals(1, records.filterIsInstance<KernelRecord.LayoutCandidateBegin>().size)
+        assertEquals(0, records.filterIsInstance<KernelRecord.LayoutCandidateEnd>().size)
         assertEquals(1, records.filterIsInstance<KernelRecord.LayoutCandidateAbort>().size)
         assertEquals(
             SourceState.READ_FAILED,

@@ -105,6 +105,61 @@ final class RequestDocument {
         return validated;
     }
 
+    /** Check identities captured by declaration planning before using any rebound resources. */
+    Map<DeviceTreeView, DeviceTreeView> rebindings(Bound bound) {
+        if (bound.rules() != validated.rules() || !validated.queryIds().equals(bound.queryIds())
+                || !validated.views().keySet().equals(bound.views().keySet())
+                || !validated.sources().keySet().equals(bound.sources().keySet()))
+            throw JsonDocument.bad("request.binding_mismatch", "$");
+        for (var entry : validated.sources().entrySet()) {
+            var expected = entry.getValue();
+            var actual = bound.sources().get(entry.getKey());
+            if (actual == expected || actual.kind() != expected.kind()
+                    || !actual.btfTarget().equals(expected.btfTarget())
+                    || !actual.addressSpace().equals(expected.addressSpace()))
+                throw JsonDocument.bad("request.binding_mismatch", "$.sources");
+        }
+        var views = new IdentityHashMap<DeviceTreeView, DeviceTreeView>();
+        if (!validated.views().isEmpty()) {
+            var ids = validated.sourceIds();
+            for (var entry : validated.views().entrySet()) {
+                var before = entry.getValue();
+                var after = bound.views().get(entry.getKey());
+                checkChild(before.baseChild(), after.baseChild(), ids, bound);
+                if (before instanceof DeviceTreeView.Overlay overlay) {
+                    if (!(after instanceof DeviceTreeView.Overlay actual)
+                            || overlay.overlays().size() != actual.overlays().size())
+                        throw JsonDocument.bad("request.binding_mismatch", "$.views");
+                    for (int i = 0; i < overlay.overlays().size(); i++)
+                        checkChild(overlay.overlays().get(i), actual.overlays().get(i), ids, bound);
+                } else if (!(after instanceof DeviceTreeView.Base))
+                    throw JsonDocument.bad("request.binding_mismatch", "$.views");
+                views.put(before, after);
+            }
+        }
+        var nodes = JsonDocument.array(syntax.get("queries"), "$.queries");
+        for (int i = 0; i < validated.queryIds().size(); i++) {
+            var before = validated.request().queries().get(i);
+            var after = bound.request().queries().get(i);
+            if (before == after && !((Map<?, ?>) nodes.get(i)).containsKey("view")) continue;
+            var expected = ModelNodes.fields(before);
+            var actual = ModelNodes.fields(after);
+            var view = views.get(expected.remove("view"));
+            if (view == null || view != actual.remove("view") || !expected.equals(actual))
+                throw JsonDocument.bad("request.binding_mismatch", "$.queries[" + i + "]");
+        }
+        return views;
+    }
+
+    private static void checkChild(DeviceTreeChild before, DeviceTreeChild after,
+            Map<KernelSource, String> ids, Bound bound) {
+        if (bound.sources().get(ids.get(before.input().source())) != after.input().source()
+                || !Objects.equals(before.childIndex(), after.childIndex())
+                || !Objects.equals(before.elfOffset(), after.elfOffset())
+                || !Objects.equals(before.elfTotalSize(), after.elfTotalSize()))
+            throw JsonDocument.bad("request.binding_mismatch", "$.views");
+    }
+
     /** Resolves this document's source declarations against the supplied artifacts. */
     Bound bind(Map<String, Path> artifacts) {
         if (!artifacts

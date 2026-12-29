@@ -6,6 +6,8 @@
 
 若要立即提取值，请使用[可运行示例](../tutorials/extraction_ZH.md)。
 
+这里保留自 1.1.0 起弃用的 [`KernelResources.prepare`](prepared-resources_ZH.md)。示例需要从选定视图中读取字节。请在最后一次读取后关闭资源。
+
 根据输入选择相应章节。示例接收一个 `ByteBuffer`
 并检查一个有界视图。示例展示了资源准备成功后的处理方式。请在调用方处理其他
 [准备结果](prepared-resources_ZH.md#资源由谁关闭)。

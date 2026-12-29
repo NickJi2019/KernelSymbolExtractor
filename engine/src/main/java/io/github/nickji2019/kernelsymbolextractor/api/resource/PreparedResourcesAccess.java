@@ -316,7 +316,7 @@ public final class PreparedResourcesAccess {
      */
     @InternalEngineApi
     public static Object embeddedKallsymsIndex(Arm64Image image) {
-        return image.embeddedKallsymsIndex();
+        return image.owner().embeddedKallsymsIndex(image);
     }
 
     /**
@@ -327,7 +327,7 @@ public final class PreparedResourcesAccess {
      */
     @InternalEngineApi
     public static void setEmbeddedKallsymsIndex(Arm64Image image, Object index) {
-        image.embeddedKallsymsIndex(index);
+        image.owner().setEmbeddedKallsymsIndex(image, index);
     }
 
     /**
@@ -338,7 +338,7 @@ public final class PreparedResourcesAccess {
      */
     @InternalEngineApi
     public static Object embeddedKallsymsMetadata(EmbeddedKallsymsTable table) {
-        return table.parserMetadata();
+        return table.image().owner().embeddedKallsymsMetadata(table);
     }
 
     /**

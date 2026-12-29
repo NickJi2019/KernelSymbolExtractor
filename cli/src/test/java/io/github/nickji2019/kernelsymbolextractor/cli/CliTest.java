@@ -264,6 +264,9 @@ class CliTest {
         var done =
                 CliExecution.execute(
                         CodecTest.read(json), Map.of("base", base, "overlay", overlay));
+        assertEquals(List.of(1), done.preparation().stream()
+                .filter(a -> a.root() == done.bound().sources().get("base") && a.childIndex() != null)
+                .map(ResourceAttempt::childIndex).toList());
         for (int i = 0; i < 2; i++) {
             var result = done.report().result(done.bound().request().queries().get(i));
             assertTrue(result.usable());
@@ -273,6 +276,209 @@ class CliTest {
                             .bytes());
         }
         assertFalse(done.report().result(done.bound().request().queries().get(2)).usable());
+    }
+
+    @Test
+    void nonzeroRawChildRemainsUnbound() throws Exception {
+        var doc = CodecTest.read("""
+                {"format":"kse.request","revision":1,"sources":[{"id":"base","kind":"raw_fdt"}],
+                 "views":[{"id":"v","kind":"base","baseChild":{"source":"base","childIndex":1}}],
+                 "queries":[{"id":"model","kind":"device_tree_property","view":"v","path":"/","propertyName":"model"}]}
+                """);
+        var done = CliExecution.execute(doc, Map.of("base", write("raw", fdt(node("", Map.of())))));
+        var query = done.bound().request().queries().get(0);
+        assertEquals("analysis.no_input", done.report().result(query).attempts().get(0).reason().value());
+        assertTrue(done.preparation().isEmpty());
+        var missing = CliExecution.execute(doc, Map.of("base", dir.resolve("absent")));
+        assertTrue(missing.preparation().isEmpty());
+        assertEquals("analysis.no_input", missing.report().result(
+                missing.bound().request().queries().get(0)).attempts().get(0).reason().value());
+        assertThrows(DocumentException.class, () -> CliExecution.execute(doc, Map.of()));
+    }
+
+    @Test
+    void validAndCorruptSiblingsKeepSeparatePreparationAndBindingOutcomes() throws Exception {
+        byte[] valid = fdt(node("", Map.of("model", ascii("ok\0"))));
+        byte[] broken = valid.clone();
+        ByteBuffer.wrap(broken).putInt(8, -1);
+        var vendor = ByteBuffer.allocate(8192 + valid.length + broken.length).order(ByteOrder.LITTLE_ENDIAN);
+        vendor.put(ascii("VNDRBOOT")).putInt(8, 3).putInt(12, 4096).putInt(24, 1).putInt(2096, 2112)
+                .putInt(2100, valid.length + broken.length).position(8192).put(broken).put(valid);
+        var doc = CodecTest.read("""
+                {"format":"kse.request","revision":1,"sources":[{"id":"base","kind":"vendor_boot"}],
+                 "views":[{"id":"bad","kind":"base","baseChild":{"source":"base","childIndex":0}},
+                          {"id":"ok","kind":"base","baseChild":{"source":"base","childIndex":1}}],
+                 "queries":[{"id":"a","kind":"device_tree_property","view":"bad","path":"/","propertyName":"model"},
+                            {"id":"b","kind":"device_tree_property","view":"ok","path":"/","propertyName":"model"}]}
+                """);
+        var done = CliExecution.execute(doc, Map.of("base", write("siblings", vendor.array())));
+        assertEquals(List.of("resource.ready", "fdt.header", "resource.ready"),
+                done.preparation().stream().map(a -> a.code().value()).toList());
+        var queries = done.bound().request().queries();
+        assertFalse(done.report().result(queries.get(0)).usable());
+        assertTrue(done.report().result(queries.get(1)).usable());
+    }
+
+    @Test
+    void reversedOverlayChainUsesDeclaredOrderAndOnlyRequestedChildren() throws Exception {
+        byte[] base = fdt(node("", Map.of("model", ascii("base\0"))));
+        var vendor = ByteBuffer.allocate(16384).order(ByteOrder.LITTLE_ENDIAN);
+        vendor.put(ascii("VNDRBOOT")).putInt(8, 3).putInt(12, 4096).putInt(24, 1).putInt(2096, 2112);
+        vendor.position(8192);
+        for (String name : List.of("first", "unused", "last")) {
+            vendor.put(fdt(node("", Map.of(), node("fragment@0", Map.of("target-path", ascii("/\0")),
+                    node("__overlay__", Map.of("model", ascii(name + "\0")))))));
+        }
+        vendor.putInt(2100, vendor.position() - 8192);
+        var document = CodecTest.read("""
+                {"format":"kse.request","revision":1,
+                 "sources":[{"id":"base","kind":"raw_fdt"},{"id":"patches","kind":"vendor_boot"}],
+                 "views":[{"id":"v","kind":"overlay","baseChild":{"source":"base","childIndex":0},
+                           "overlays":[{"source":"patches","childIndex":2},{"source":"patches","childIndex":0}]}],
+                 "queries":[{"id":"model","kind":"device_tree_property","view":"v","path":"/","propertyName":"model"}]}
+                """);
+        var done = CliExecution.execute(document, Map.of(
+                "base", write("base", base), "patches", write("patches", vendor.array())));
+        assertEquals(List.of(0, 2), done.preparation().stream()
+                .filter(a -> a.root() == done.bound().sources().get("patches") && a.childIndex() != null)
+                .map(ResourceAttempt::childIndex).toList());
+        var result = done.report().result(done.bound().request().queries().get(0));
+        assertTrue(result.usable());
+        assertArrayEquals(ascii("first\0"),
+                ((FactValue.DeviceTreePropertyValue) result.candidates().get(0).value()).bytes());
+    }
+
+    @Test
+    void unusedMissingPathKeepsItsIdAndSelectedAliasesKeepIndependentAttempts() throws Exception {
+        var document = CodecTest.read("""
+                {"format":"kse.request","revision":1,"sources":[
+                 {"id":"first","kind":"raw_btf","target":"aarch64_le"},
+                 {"id":"unused","kind":"system_map"},
+                 {"id":"last","kind":"raw_btf","target":"aarch64_le"}],
+                 "queries":[{"id":"size","kind":"type_size","typeName":"foo"}]}
+                """);
+        var table = write("one", btf());
+        var paths = new LinkedHashMap<String, Path>();
+        paths.put("last", table);
+        paths.put("unused", dir.resolve("unreadable"));
+        paths.put("first", table);
+        var done = CliExecution.execute(document, paths);
+        var ids = done.bound().sourceIds();
+        assertEquals(3, ids.size());
+        assertNotSame(done.bound().sources().get("first"), done.bound().sources().get("last"));
+        assertEquals(List.of("first", "last"), done.preparation().stream()
+                .map(a -> ids.get(a.root())).distinct().toList());
+        assertTrue(done.report().result(done.bound().request().queries().get(0)).usable());
+        var out = new ByteArrayOutputStream();
+        new ReportWriter(ids).write(out, document, done.bound(), done.report(), done.preparation());
+        var normalized = JsonDocument.object(parsed(out.toByteArray()).get("request"), "$");
+        assertEquals(document.syntax().get("sources"), normalized.get("sources"));
+        paths.remove("unused");
+        assertThrows(DocumentException.class, () -> CliExecution.execute(document, paths));
+    }
+
+    @Test
+    void elfPreparationKeepsOnlySelectedAttemptsAndReportsPartialAbsence() throws Exception {
+        byte[] names = ascii("\0.BTF\0");
+        byte[] table = btf();
+        int namesAt = 64 + 3 * 64;
+        int tableAt = namesAt + names.length;
+        var elf = ByteBuffer.allocate(tableAt + table.length).order(ByteOrder.LITTLE_ENDIAN);
+        elf.putInt(0x464c457f).put((byte) 2).put((byte) 1).put((byte) 1);
+        elf.putShort(16, (short) 2).putShort(18, (short) 183).putInt(20, 1).putLong(40, 64);
+        elf.putShort(52, (short) 64).putShort(58, (short) 64)
+                .putShort(60, (short) 3).putShort(62, (short) 1);
+        elf.putInt(128 + 4, 3).putLong(128 + 24, namesAt).putLong(128 + 32, names.length);
+        elf.putInt(192, 1).putInt(192 + 4, 1).putLong(192 + 24, tableAt).putLong(192 + 32, table.length);
+        elf.position(namesAt).put(names).put(table);
+        var paths = Map.of("kernel", write("vmlinux", elf.array()));
+        String size = """
+                {"id":"size","kind":"type_size","typeName":"foo"}""";
+        String symbol = """
+                {"id":"name","kind":"symbol_lookup","symbolName":"foo","addressSpace":"static_virtual"}""";
+        for (String queries : List.of(size, symbol, size + "," + symbol)) {
+            var document = CodecTest.read("""
+                    {"format":"kse.request","revision":1,"sources":[{"id":"kernel","kind":"elf_vmlinux"}],
+                     "queries":[%s]}
+                    """.formatted(queries));
+            var done = CliExecution.execute(document, paths);
+            var expected = new ArrayList<>(List.of("resource.ready"));
+            if (queries.contains(symbol)) expected.add("symbol.no_table");
+            if (queries.contains(size)) expected.add("resource.ready");
+            assertEquals(expected, done.preparation().stream().map(a -> a.code().value()).toList());
+            var request = done.bound().request();
+            assertEquals(request.queries().size(), done.report().attempts().size());
+            assertEquals(request.queries().size(), done.report().sources().size());
+            if (queries.contains(size)) assertTrue(done.report().result(request.queries().get(0)).usable());
+            if (queries.contains(symbol)) {
+                var q = request.queries().get(request.queries().size() - 1);
+                assertTrue(done.report().result(q).attempts().stream().anyMatch(a ->
+                        a instanceof FactAttempt.NoInput missing && missing.reason().value().equals("symbol.no_table")));
+            }
+            var out = new ByteArrayOutputStream();
+            new ReportWriter(done.bound().sourceIds()).write(out, document, done.bound(),
+                    done.report(), done.preparation());
+            assertEquals(queries.contains(symbol), out.toString(StandardCharsets.UTF_8).contains("symbol.no_table"));
+        }
+    }
+
+    @Test
+    void emptyRawRootStaysInSeparatePreparationOnly() throws Exception {
+        var document = CodecTest.read("""
+                {"format":"kse.request","revision":1,"sources":[
+                 {"id":"table","kind":"raw_btf","target":"aarch64_le"}],
+                 "queries":[{"id":"size","kind":"type_size","typeName":"foo"}]}
+                """);
+        var done = CliExecution.execute(document, Map.of("table", write("empty", new byte[0])));
+        assertEquals(List.of("input.empty"), done.preparation().stream().map(a -> a.code().value()).toList());
+        assertTrue(done.report().attempts().isEmpty());
+        assertTrue(done.report().sources().isEmpty());
+    }
+
+    @Test
+    void zeroSelectionPreservesNoInputAndCancellation() throws Exception {
+        var document = CodecTest.read("""
+                {"format":"kse.request","revision":1,"sources":[{"id":"unused","kind":"system_map"}],
+                 "queries":[{"id":"size","kind":"type_size","typeName":"foo"}]}
+                """);
+        var paths = Map.of("unused", dir.resolve("missing"));
+        var done = CliExecution.execute(document, paths);
+        assertTrue(done.preparation().isEmpty());
+        assertTrue(done.report().attempts().isEmpty());
+        assertFalse(done.report().result(done.bound().request().queries().get(0)).usable());
+        Thread.currentThread().interrupt();
+        try {
+            assertThrows(InterruptedIOException.class, () -> CliExecution.execute(document, paths));
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally { Thread.interrupted(); }
+    }
+
+    @Test
+    void treeSelectionRebindsTheRequestedViewAndRejectsStaleIdentity() throws Exception {
+        var document = CodecTest.read("""
+                {"format":"kse.request","revision":1,
+                 "sources":[{"id":"wanted","kind":"raw_fdt"},{"id":"other","kind":"raw_fdt"}],
+                 "views":[{"id":"a","kind":"base","baseChild":{"source":"wanted","childIndex":0}},
+                          {"id":"b","kind":"base","baseChild":{"source":"other","childIndex":0}}],
+                 "queries":[{"id":"model","kind":"device_tree_property","view":"a","path":"/","propertyName":"model"}]}
+                """);
+        var file = write("tree", fdt(node("", Map.of("model", ascii("sample\0")))));
+        var paths = Map.of("other", dir.resolve("missing"), "wanted", file);
+        var done = CliExecution.execute(document, paths);
+        var bound = done.bound();
+        assertTrue(done.report().result(bound.request().queries().get(0)).usable());
+        assertTrue(done.preparation().stream().allMatch(a -> a.root() == bound.sources().get("wanted")));
+        assertSame(bound.views().get("a"), ((FactQuery.DeviceTreeProperty)
+                done.report().request().queries().get(0)).view());
+        var stale = new RequestDocument.Bound(document.validate().request(), bound.rules(),
+                bound.queryIds(), bound.sources(), bound.views());
+        assertThrows(DocumentException.class, () -> document.rebindings(stale));
+        var swapped = new RequestDocument.Bound(bound.request(), bound.rules(), bound.queryIds(),
+                Map.of("wanted", bound.sources().get("other"), "other", bound.sources().get("wanted")),
+                bound.views());
+        assertThrows(DocumentException.class, () -> document.rebindings(swapped));
+        assertThrows(IOException.class, () -> CliExecution.execute(document,
+                Map.of("wanted", dir.resolve("missing"), "other", file)));
     }
 
     /** Checks that input snapshots remain stable during execution and their leases close. */

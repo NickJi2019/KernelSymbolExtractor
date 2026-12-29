@@ -302,7 +302,8 @@ internal object ExtractionCoordinator {
         submitted: List<KernelResource>?,
         borrow: PreparedResourcesAccess.CallBorrow?,
         limits: ExtractionLimits,
-        producer: () -> ExtractorBuildIdentity = { BuildIdentityProvider.current() }
+        producer: () -> ExtractorBuildIdentity = { BuildIdentityProvider.current() },
+        discovery: ArtifactResolver.PreparedImageDiscovery? = null
     ): ExtractionOutcome<ProviderReport> {
         if (request == null || submitted == null || borrow == null) return rejected("object.null")
         val checkpoint = OperationCheckpoint()
@@ -326,7 +327,7 @@ internal object ExtractionCoordinator {
                 try {
                     materials +=
                         ArtifactResolver.convertPreparedOccurrences(
-                            resource, reader, rootSize, checkpoint)
+                            resource, reader, rootSize, checkpoint, discovery)
                 } catch (_: OptionalReadFailed) {
                     materials +=
                         ResolvedBtfOccurrence(

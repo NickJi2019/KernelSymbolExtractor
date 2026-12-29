@@ -12,19 +12,34 @@ final class LocalTargetSearch {
     private final Map<Long, Integer> distance = new HashMap<>();
     private final Map<Long, Integer> preferredDistance = new HashMap<>();
     private final Runnable checkpoint;
+    private final long end;
+    private final int width, readDepth;
+    private final LongFunction<List<Operation>> decode;
+    private final Set<Long> leads = new LinkedHashSet<>(), linkReturns = new LinkedHashSet<>();
+    private final Map<Long, Integer> linkReturnDistance = new HashMap<>();
     private final Set<Long> remaining = new LinkedHashSet<>(), preferredRemaining = new LinkedHashSet<>();
     private final Map<Long, Integer> remainingDistance = new HashMap<>();
 
     LocalTargetSearch(long entry, long end, int width, int readDepth,
                       LongFunction<List<Operation>> decode, Runnable checkpoint) {
         this.checkpoint = checkpoint;
+        this.end = end;
+        this.width = width;
+        this.readDepth = readDepth;
+        this.decode = decode;
+        include(entry);
+    }
+
+    /** A resolved dynamic edge can enter code outside the original static graph. */
+    void include(long entry) {
+        if (code.containsKey(entry)) return;
         ArrayDeque<Long> pending = new ArrayDeque<>();
-        Set<Long> seen = new HashSet<>();
+        Set<Long> seen = new LinkedHashSet<>();
         pending.add(entry);
         while (!pending.isEmpty()) {
             checkpoint.run();
             long pc = pending.removeFirst();
-            if (pc < 0 || pc > end - 16 || (pc & 3) != 0 || !seen.add(pc)) continue;
+            if (pc < 0 || pc > end - 16 || (pc & 3) != 0 || code.containsKey(pc) || !seen.add(pc)) continue;
             List<Operation> operations = decode.apply(pc);
             if (operations == null) continue;
             code.put(pc, operations);
@@ -41,27 +56,56 @@ final class LocalTargetSearch {
             }
         }
         Set<Long> targets = new LinkedHashSet<>(), preferred = new LinkedHashSet<>();
-        for (var item : code.entrySet()) {
-            List<Operation> operations = item.getValue();
+        for (long pc : seen) {
+            List<Operation> operations = code.get(pc);
+            if (operations == null) continue;
             for (int i = 0; i < operations.size(); i++) {
                 Operation op = operations.get(i);
                 if (width == 0) {
-                    if (op.kind() == Kind.RETURN) { targets.add(item.getKey()); preferred.add(item.getKey()); }
+                    if (op.kind() == Kind.RETURN) { targets.add(pc); preferred.add(pc); }
                     continue;
                 }
+                // A register dispatch and a write to LR are leads, never load witnesses.
+                if (op.kind() == Kind.RETURN) {
+                    if (returnsViaLink(operations, i)) linkReturns.add(pc);
+                    else targets.add(pc);
+                }
+                if (writesLink(op)) targets.add(pc);
                 // An explicitly interpreted call may contain the local event. It is a lead,
                 // never evidence or a promise that the call returns.
-                if (op.kind() == Kind.CALL || op.kind() == Kind.INDIRECT_CALL) targets.add(item.getKey());
+                if (op.kind() == Kind.CALL || op.kind() == Kind.INDIRECT_CALL) targets.add(pc);
                 if (op.kind() != Kind.LOAD || op.output().size() != width) continue;
-                targets.add(item.getKey());
-                if (1 + depth(item.getKey(), i, op.inputs().get(0), new HashSet<>()) >= readDepth)
-                    preferred.add(item.getKey());
+                targets.add(pc);
+                if (1 + depth(pc, i, op.inputs().get(0), new HashSet<>()) >= readDepth)
+                    preferred.add(pc);
             }
         }
-        distances(targets, distance);
+        leads.addAll(targets);
+        distance.clear();
+        distances(leads, distance);
+        linkReturnDistance.clear();
+        remainingDistance.clear();
+        preferredDistance.clear();
         remaining.addAll(targets); preferredRemaining.addAll(preferred);
         distances(remaining, remainingDistance);
         distances(preferredRemaining, preferredDistance);
+    }
+
+    private static boolean writesLink(Operation op) {
+        Node out = op.output();
+        return out != null && out.space() == Space.REGISTER && out.id() == 30;
+    }
+
+    /** SLEIGH may copy the return register into the PC before emitting RETURN. */
+    private static boolean returnsViaLink(List<Operation> operations, int index) {
+        Node source = operations.get(index).inputs().get(0);
+        for (int i = index - 1; i >= 0; i--) {
+            Operation op = operations.get(i);
+            if (!source.equals(op.output())) continue;
+            if (op.kind() != Kind.COPY) return false;
+            source = op.inputs().get(0);
+        }
+        return source.space() == Space.REGISTER && source.id() == 30;
     }
 
     private record Definition(long pc, int before, Space space, long id) {}
@@ -115,5 +159,10 @@ final class LocalTargetSearch {
         distances(remaining, remainingDistance);
     }
 
-    boolean hasTarget(long pc) { return distance.containsKey(pc); }
+    boolean hasTarget(long pc, boolean constantLink) {
+        if (distance.containsKey(pc)) return true;
+        if (!constantLink || linkReturns.isEmpty()) return false;
+        if (linkReturnDistance.isEmpty()) distances(linkReturns, linkReturnDistance);
+        return linkReturnDistance.containsKey(pc);
+    }
 }

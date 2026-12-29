@@ -4,6 +4,7 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.btf
 
+import io.github.nickji2019.kernelsymbolextractor.internal.validation.LayoutTokenStore
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
 
 import java.nio.ByteBuffer
@@ -21,6 +22,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.resource.*
 import io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactResolver
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfEnvelope
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchResourceFailed
 import io.github.nickji2019.kernelsymbolextractor.internal.input.image.ScratchImageFaults
 import io.github.nickji2019.kernelsymbolextractor.internal.session.*
@@ -55,6 +57,15 @@ internal object BtfScanCoordinator {
             } else if (first != value && second == null) second = value
             if (winner == null || compare(ref, winner!!) < 0) winner = ref
             nextOrdinal = Math.addExact(nextOrdinal, 1)
+        }
+
+        /** A complete occurrence takes precedence over tentative recovery values in either order. */
+        fun beginAuthoritative() {
+            if (authoritative) return
+            first = null
+            second = null
+            winner = null
+            authoritative = true
         }
 
         /** Tracks structure-layout candidates and whether distinct layouts conflict. */
@@ -398,6 +409,19 @@ internal object BtfScanCoordinator {
                                         return Pair(state, problem.code)
                                     }
                                 if (endSource && index.hasDamage) {
+                                    index.prepareRepeatedNames(sequence {
+                                        for (query in request.queries()) {
+                                            val name = when (query) {
+                                                is FactQuery.MemberOffset -> query.typeName()
+                                                is FactQuery.TypeSize -> query.typeName()
+                                                is FactQuery.EnumValue -> query.typeName()
+                                                is FactQuery.StructLayout -> query.typeName()
+                                                else -> throw IllegalStateException("Validated BTF query changed")
+                                            }
+                                            yield(name)
+                                            if (query is FactQuery.StructLayout) yield(name)
+                                        }
+                                    }, checkpoint)
                                     val damage = index.damageObservation()
                                     for ((ordinal, query) in request.queries().withIndex()) {
                                         checkpoint.check()
@@ -576,11 +600,10 @@ internal object BtfScanCoordinator {
                                                     else RecoveryStatus.UNIQUENESS_UNRESOLVED,
                                                     damage))
                                             local.accept(value, candidate)
-                                            if (unique) {
+                                            // A later damaged occurrence can make earlier recoveries unresolved.
+                                            states[ordinal].unresolvedRecovery += candidate
+                                            if (unique && !states[ordinal].authoritative)
                                                 states[ordinal].accept(value, candidate)
-                                                if (states[ordinal].partial)
-                                                    states[ordinal].unresolvedRecovery += candidate
-                                            } else states[ordinal].unresolvedRecovery += candidate
                                         }
                                     }
                                     if (endSource)
@@ -631,8 +654,8 @@ internal object BtfScanCoordinator {
                                                     UInt64.fromBits(found.recordOffset),
                                                     UInt64.fromBits(found.recordLength.toLong()))))
                                         local.accept(value, candidate)
+                                        states[ordinal].beginAuthoritative()
                                         states[ordinal].accept(value, candidate)
-                                        states[ordinal].authoritative = true
                                     },
                                     { ordinal, found, traverse ->
                                         val query =
@@ -674,8 +697,8 @@ internal object BtfScanCoordinator {
                                             emit(KernelRecord.LayoutCandidateEnd(candidate))
                                             val same = layouts.end()
                                             local.acceptLayout(candidate, same)
+                                            states[ordinal].beginAuthoritative()
                                             states[ordinal].acceptLayout(candidate, same)
-                                            states[ordinal].authoritative = true
                                         } catch (problem: BtfProblem) {
                                             layouts.abort()
                                             emit(
@@ -793,7 +816,7 @@ internal object BtfScanCoordinator {
                                              * Converts artifact resolver byte spans into damage
                                              * ranges with artifact-byte locations.
                                              */
-                                            fun ranges(spans: List<ArtifactResolver.ByteSpan>) =
+                                            fun ranges(spans: List<BtfEnvelope.ByteSpan>) =
                                                 spans.map { span ->
                                                     val start =
                                                         Math.addExact(imageOffset, span.offset)
@@ -812,9 +835,6 @@ internal object BtfScanCoordinator {
                                                     reason, ranges(checked), ranges(unknown))
                                             for (queryOrdinal in request.queries().indices) {
                                                 states[queryOrdinal].partial = true
-                                                states[queryOrdinal].winner?.let {
-                                                    states[queryOrdinal].unresolvedRecovery += it
-                                                }
                                                 probeState(
                                                     sourceRef,
                                                     queryOrdinal,

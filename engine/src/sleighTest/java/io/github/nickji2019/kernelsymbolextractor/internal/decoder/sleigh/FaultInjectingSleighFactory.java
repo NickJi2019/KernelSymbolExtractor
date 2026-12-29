@@ -27,6 +27,7 @@ public final class FaultInjectingSleighFactory implements Aarch64Decoder.Factory
     }
 
     static Fault fault = Fault.NONE;
+    static java.util.function.LongConsumer observeLift;
     static long failAtPc = Long.MIN_VALUE;
     static long interruptAtPc = Long.MIN_VALUE;
     static final InternalError HANDOFF_ERROR = new InternalError("test decorator owner handoff");
@@ -88,6 +89,7 @@ public final class FaultInjectingSleighFactory implements Aarch64Decoder.Factory
             if (closed) return new LiftResult.Failed(Failure.CLOSED);
             if (poisoned != null) return new LiftResult.Failed(poisoned);
             lifts.incrementAndGet();
+            if (observeLift != null) observeLift.accept(pc);
             if (fault == Fault.TRANSLATE || pc == failAtPc) {
                 poisoned = Failure.TRANSLATE_FAILED;
                 return new LiftResult.Failed(poisoned);

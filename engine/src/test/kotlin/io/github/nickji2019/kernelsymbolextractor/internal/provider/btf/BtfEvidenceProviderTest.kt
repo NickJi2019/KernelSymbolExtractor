@@ -49,6 +49,228 @@ import org.junit.jupiter.api.Test
  * inputs.
  */
 internal class BtfEvidenceProviderTest {
+    /** Repeated partial names reuse exact-offset outcomes without poisoning valid suffixes. */
+    @Test
+    fun repeatedPartialNamesReuseSuccessfulAndMalformedDecodes() {
+        val longName = "x".repeat(4096).toByteArray()
+        val cases = listOf(
+            Triple(byteArrayOf(0) + longName + byteArrayOf(0, 0xff.toByte(), 0), 1, false),
+            Triple(byteArrayOf(0) + longName + byteArrayOf(0xff.toByte(), 0), 1, true),
+            Triple(byteArrayOf(0, 0xff.toByte()) + longName + byteArrayOf(0), 2, false))
+        for ((strings, offset, malformed) in cases) {
+            val metrics = BtfScanMetrics()
+            val index = parseNameReferences(strings, List(64) { offset }, 0,
+                Endianness.LITTLE, true, metrics)
+            assertEquals(1L, metrics.nameDecodes)
+            assertEquals(63L, metrics.nameCacheHits)
+            assertEquals(1, metrics.maxCachedNameEntries)
+            assertEquals(if (malformed) 0L else 8192L, metrics.maxCachedNameBytes)
+            assertEquals(if (malformed) 64 else 0, index.recordFaults.size)
+            assertEquals(1, index.stringFaults.size)
+            if (malformed) assertTrue(index.recordFaults.values.all { it.name == null })
+        }
+        val strings = byteArrayOf(0, 0xff.toByte()) + longName + byteArrayOf(0)
+        val mixed = parseNameReferences(strings, List(64) { if (it % 2 == 0) 1 else 2 },
+            999, Endianness.LITTLE, true)
+        assertTrue(mixed.recordFaults.values.filter { it.recordId % 2 == 1 }.all { it.name == null })
+        assertTrue(mixed.recordFaults.values.filter { it.recordId % 2 == 0 }.all { it.name == "x".repeat(4096) })
+    }
+
+    /** The entry limit uses access order and evicted offsets are decoded again. */
+    @Test
+    fun decodedNameCacheEvictsLeastRecentlyUsedOffsetsAtItsEntryLimit() {
+        val text = StringBuilder("\u0000")
+        val offsets = List(4097) { ordinal -> text.length.also { text.append("n$ordinal\u0000") } }
+        val strings = text.toString().toByteArray() + byteArrayOf(0xff.toByte(), 0)
+        val sequence = offsets.take(4096) + offsets[0] + offsets.last() + offsets[0] + offsets[1]
+        val metrics = BtfScanMetrics()
+        val index = parseNameReferences(strings, sequence, 0, Endianness.LITTLE, true, metrics)
+        assertTrue(index.recordFaults.isEmpty())
+        assertEquals(4096, metrics.maxCachedNameEntries)
+        assertTrue(metrics.maxCachedNameBytes <= 1_048_576L)
+        assertEquals(4098L, metrics.nameDecodes)
+        assertEquals(2L, metrics.nameCacheHits)
+    }
+
+    /** Character payload has its own cap; an oversized name remains accepted without caching. */
+    @Test
+    fun decodedNameCacheBoundsPayloadAndDoesNotRejectOversizedNames() {
+        val name = "x".repeat(8192)
+        val strings = ("\u0000" + (name + "\u0000").repeat(65)).toByteArray() + byteArrayOf(0xff.toByte(), 0)
+        val metrics = BtfScanMetrics()
+        val index = parseNameReferences(strings, List(65) { 1 + it * 8193 } + 1,
+            0, Endianness.LITTLE, true, metrics)
+        assertTrue(index.recordFaults.isEmpty())
+        assertEquals(64, metrics.maxCachedNameEntries)
+        assertEquals(1_048_576L, metrics.maxCachedNameBytes)
+        assertEquals(66L, metrics.nameDecodes)
+
+        val oversized = ("\u0000" + "x".repeat(524289) + "\u0000").toByteArray() + byteArrayOf(0xff.toByte(), 0)
+        val oversizeMetrics = BtfScanMetrics()
+        val large = parseNameReferences(oversized, listOf(1, 1, 1), 0,
+            Endianness.LITTLE, true, oversizeMetrics)
+        assertTrue(large.recordFaults.isEmpty())
+        assertEquals(3L, oversizeMetrics.nameDecodes)
+        assertEquals(0, oversizeMetrics.maxCachedNameEntries)
+        assertEquals(0L, oversizeMetrics.maxCachedNameBytes)
+    }
+
+    /** Cached diagnostic strings cannot cross index ownership, and clean records need no cache. */
+    @Test
+    fun nameReuseStaysWithinItsIndexAndCleanValidationDoesNotCreateEntries() {
+        for (name in listOf("first", "other")) {
+            val strings = ("\u0000$name\u0000").toByteArray()
+            val metrics = BtfScanMetrics()
+            val faulty = parseNameReferences(strings, List(64) { 1 }, 999,
+                Endianness.LITTLE, false, metrics)
+            assertTrue(faulty.recordFaults.values.all { it.name == name })
+            assertEquals(1L, metrics.nameDecodes)
+            assertEquals(63L, metrics.nameCacheHits)
+            val cleanMetrics = BtfScanMetrics()
+            val clean = parseNameReferences(strings, List(64) { 1 }, 0,
+                Endianness.LITTLE, false, cleanMetrics)
+            assertFalse(clean.hasDamage)
+            assertEquals(0L, cleanMetrics.nameDecodes)
+            assertEquals(0, cleanMetrics.maxCachedNameEntries)
+        }
+    }
+
+    /** Preserves code-point suffixes, empty names, and the first failed record field. */
+    @Test
+    fun cleanStringProofPreservesNameBoundariesAndDiagnosticNames() {
+        val strings = "\u0000a¢中😀ok\u0000".toByteArray(Charsets.UTF_8)
+        val valid = listOf(0, 1, 2, 4, 7, 11, 12, 13)
+        val invalid = listOf(3, 5, 6, 8, 9, 10, strings.size, -1)
+        for (endian in Endianness.values()) {
+            for (partial in listOf(false, true)) {
+                val clean = parseNameReferences(strings, valid, 0, endian, partial)
+                assertFalse(clean.hasDamage)
+                val faulty = parseNameReferences(strings, valid + invalid, 999, endian, partial)
+                assertTrue(faulty.stringFaults.isEmpty())
+                assertEquals(valid.size + invalid.size, faulty.recordFaults.size)
+                for ((ordinal, offset) in (valid + invalid).withIndex()) {
+                    val validName = ordinal < valid.size
+                    val expectedName =
+                        if (validName) {
+                            val end = (offset until strings.size).first { strings[it] == 0.toByte() }
+                            String(strings, offset, end - offset, Charsets.UTF_8)
+                        }
+                        else null
+                    assertEquals(
+                        BtfIndex.RecordFault(
+                            ordinal + 1, 8, expectedName,
+                            24L + ordinal * 12 + if (validName) 8 else 0,
+                            4, "btf.malformed"),
+                        faulty.recordFaults[ordinal + 1],
+                        "endian=$endian partial=$partial nameOffset=$offset")
+                }
+            }
+        }
+    }
+
+    /** Keeps strict rejection and partial name failure for every malformed encoding class. */
+    @Test
+    fun damagedStringsKeepEncodingFailuresAndRecoverableSuffixes() {
+        val malformed = listOf(
+            byteArrayOf(0xc0.toByte(), 0xaf.toByte()),
+            byteArrayOf(0xe0.toByte(), 0x80.toByte(), 0xaf.toByte()),
+            byteArrayOf(0xed.toByte(), 0xa0.toByte(), 0x80.toByte()),
+            byteArrayOf(0xf4.toByte(), 0x90.toByte(), 0x80.toByte(), 0x80.toByte()),
+            byteArrayOf(0xef.toByte(), 0xbf.toByte(), 0xbd.toByte()),
+            byteArrayOf(0xe4.toByte(), 0xb8.toByte()),
+            byteArrayOf(0xff.toByte()))
+        for (endian in Endianness.values()) {
+            for (bad in malformed) {
+                val strings = byteArrayOf(0) + bad + byteArrayOf(0)
+                assertEquals("btf.malformed", assertThrows(BtfProblem::class.java) {
+                    parseNameReferences(strings, listOf(1), 999, endian, false)
+                }.code)
+                val partial = parseNameReferences(strings, listOf(1), 999, endian, true)
+                assertEquals(1, partial.stringFaults.size)
+                assertEquals(BtfIndex.RecordFault(1, 8, null, 24, 4, "btf.malformed"),
+                    partial.recordFaults[1])
+            }
+            val strings = byteArrayOf(0, 0xff.toByte(), 'o'.code.toByte(), 'k'.code.toByte(), 0)
+            val suffix = parseNameReferences(strings, listOf(1, 2), 999, endian, true)
+            assertEquals(BtfIndex.RecordFault(1, 8, null, 24, 4, "btf.malformed"), suffix.recordFaults[1])
+            assertEquals(BtfIndex.RecordFault(2, 8, "ok", 44, 4, "btf.malformed"), suffix.recordFaults[2])
+            val damage = suffix.stringFaults.single()
+            assertEquals(49L, damage.checkedOffset)
+            assertEquals(1L, damage.checkedLength)
+            assertEquals(50L, damage.unknownOffset)
+            assertEquals(2L, damage.unknownLength)
+            assertEquals(52L, damage.terminatorOffset)
+            val unterminated = byteArrayOf(0, 'o'.code.toByte(), 'k'.code.toByte())
+            assertThrows(BtfProblem::class.java) {
+                parseNameReferences(unterminated, listOf(1), 999, endian, false)
+            }
+            val partial = parseNameReferences(unterminated, listOf(1), 999, endian, true)
+            assertEquals(BtfIndex.RecordFault(1, 8, null, 24, 4, "btf.malformed"), partial.recordFaults[1])
+            assertNull(partial.stringFaults.single().terminatorOffset)
+        }
+    }
+
+    /** Lazy diagnostic decoding still works after source-window eviction and preserves cancel. */
+    @Test
+    fun diagnosticNameCrossesSourceWindowsAndStringValidationRemainsCancellable() {
+        val window = KernelResource.MAX_READ_BYTES / 2
+        val nameOffset = window - 1 - 36
+        val strings = ByteArray(window * 2 + 64)
+        "中ok".toByteArray(Charsets.UTF_8).copyInto(strings, nameOffset)
+        for (endian in Endianness.values()) {
+            val bytes = nameReferenceBtf(strings, listOf(nameOffset), 999, endian)
+            var cancel = false
+            var reads = 0
+            val reader = object : BoundedReader {
+                override val size = bytes.size.toLong()
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
+                    assertTrue(length in 1..window)
+                    reads++
+                    if (cancel && offset >= window) Thread.currentThread().interrupt()
+                    return ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer()
+                }
+            }
+            for (partial in listOf(false, true)) {
+                val index = BtfIndex.parse(BtfByteReader.Source(reader, endian), endian,
+                    StandardLimits.btf, OperationCheckpoint(), false, allowPartialPrefix = partial)
+                assertTrue(index.stringFaults.isEmpty())
+                assertEquals(BtfIndex.RecordFault(1, 8, "中ok", 32, 4, "btf.malformed"), index.recordFaults[1])
+            }
+            assertTrue(reads >= 6, "both parses cross three source windows")
+            cancel = true
+            try {
+                assertThrows(OperationStop::class.java) {
+                    BtfIndex.parse(BtfByteReader.Source(reader, endian), endian,
+                        StandardLimits.btf, OperationCheckpoint(), false)
+                }
+                assertTrue(Thread.currentThread().isInterrupted)
+            } finally {
+                Thread.interrupted()
+            }
+        }
+    }
+
+    /** Parses typedef name references without imposing query-specific traversal. */
+    private fun parseNameReferences(
+        strings: ByteArray, offsets: List<Int>, type: Int, endian: Endianness, partial: Boolean,
+        metrics: BtfScanMetrics? = null
+    ): BtfIndex = BtfIndex.parse(
+        BtfByteReader.Memory(ByteBuffer.wrap(nameReferenceBtf(strings, offsets, type, endian)), endian),
+        endian, StandardLimits.btf, OperationCheckpoint(), false, metrics, allowPartialPrefix = partial)
+
+    /** Builds a compact BTF table whose only varying fields are names and a type reference. */
+    private fun nameReferenceBtf(
+        strings: ByteArray, offsets: List<Int>, type: Int, endian: Endianness
+    ): ByteArray {
+        val typeBytes = offsets.size * 12
+        val buffer = ByteBuffer.allocate(24 + typeBytes + strings.size)
+            .order(if (endian == Endianness.LITTLE) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN)
+        buffer.putShort(0xeb9f.toShort()).put(1.toByte()).put(0.toByte()).putInt(24)
+            .putInt(0).putInt(typeBytes).putInt(typeBytes).putInt(strings.size)
+        for (offset in offsets) buffer.putInt(offset).putInt(8 shl 24).putInt(type)
+        return buffer.put(strings).array()
+    }
+
     /** Verifies that checkpoint pages round up partial type records without under allocation. */
     @Test
     fun checkpointPagesRoundUpPartialTypeRecordsWithoutUnderAllocation() {

@@ -5,6 +5,18 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.input.fdt
 
 import io.github.nickji2019.kernelsymbolextractor.TestSources
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors
+import io.github.nickji2019.kernelsymbolextractor.KernelResources
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleSet
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild
+import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery
+import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput
+import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind
+import io.github.nickji2019.kernelsymbolextractor.internal.bridge.PreparedSelection
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
 
 import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason
@@ -86,7 +98,8 @@ internal class DeviceTreeContainerParserTest {
         bytes: ByteArray,
         closes: java.util.concurrent.atomic.AtomicInteger,
         failClose: Boolean = false,
-        interruptOnClose: Boolean = false
+        interruptOnClose: Boolean = false,
+        failReadAt: Long = -1
     ) = ArtifactSource {
         object : ArtifactSource.ReadLease {
             /** Returns the artifact source size. */
@@ -94,6 +107,7 @@ internal class DeviceTreeContainerParserTest {
 
             /** Reads a requested artifact range. */
             override fun readFully(offset: Long, length: Int): ByteBuffer {
+                if (offset == failReadAt) throw java.io.IOException("injected child failure")
                 require(offset >= 0 && length > 0 && offset <= bytes.size - length)
                 return ModelSupport.copyBytes(
                     ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
@@ -781,6 +795,174 @@ internal class DeviceTreeContainerParserTest {
                     ElfFdtLocator(root, OperationCheckpoint()).locateForPreparation()
                 }
                 .reason)
+    }
+
+    private fun entry(id: Int) = EntrySpec(fdt(), id, 0, IntArray(4))
+
+    @Test
+    fun onlySelectedEnvelopesAreReadAfterSharedGeometry() {
+        fun classify(bytes: ByteArray, kind: SourceKind, index: Int): List<ReadRange> {
+            val reads = mutableListOf<ReadRange>()
+            val result = FdtResourceClassifier.classify(tracedReader(bytes, reads), kind,
+                OperationCheckpoint(), FdtSelection(setOf(index), emptySet()))
+            assertEquals(index, result.resources.single().childIndex)
+            assertEquals(listOf(null, index), result.attempts.map { it.childIndex })
+            return reads
+        }
+        val vendor = classify(vendorBoot(dtb = fdt() + fdt()), SourceKind.VENDOR_BOOT, 1)
+        assertEquals(listOf(ReadRange(8192, 4), ReadRange(8196, 4)),
+            vendor.filter { it.offset in 8192L until 8192L + fdt().size })
+        assertEquals(1, vendor.count { it == ReadRange(8192L + fdt().size, 40) })
+        val reverse = dtbo(listOf(entry(0), entry(1)), listOf(224, 96))
+        val table = classify(reverse, SourceKind.DTBO, 1)
+        assertEquals(listOf(ReadRange(96, 40)), table.filter { it.offset >= 96 })
+        assertEquals(2, table.count { it.length == 32 && it.offset in listOf(32L, 64L) })
+    }
+
+    @Test
+    fun selectedChildCannotHideMalformedSharedMetadataOrNestedElf() {
+        fun check(bytes: ByteArray, kind: SourceKind, selection: FdtSelection) {
+            val full = FdtResourceClassifier.classify(reader(bytes), kind, OperationCheckpoint())
+            val partial = FdtResourceClassifier.classify(reader(bytes), kind, OperationCheckpoint(), selection)
+            assertTrue(full.resources.isEmpty())
+            assertEquals(full, partial)
+        }
+        val first = FdtSelection(setOf(0), emptySet())
+        check(vendorBoot(dtb = fdt() + ByteArray(48)), SourceKind.VENDOR_BOOT, first)
+        check(dtbo(listOf(entry(0), entry(1)), listOf(96, 100)), SourceKind.DTBO, first)
+        val (outer, _) = fdtWithProperty(fdt())
+        check(elf64(listOf(256 to outer)), SourceKind.ELF_DEVICE_TREES,
+            FdtSelection(emptySet(), setOf(256L to outer.size.toLong())))
+    }
+
+    private fun query(child: DeviceTreeChild) =
+        FactQuery.deviceTreeProperty(DeviceTreeView.base(child), "/", "model")
+
+    private fun selected(root: KernelSource, vararg requests: FactQuery<*>) =
+        (PreparedSelection.plan(listOf(root), AnalysisRequest.of(*requests), CodeRuleSet(emptyList()))
+            .let { EngineBridge.prepareSelected(it, 0, root) } as PreparationOutcome.Ready).resources()
+
+    @Test
+    fun elfSelectionRequiresExactSpanAndExplicitPreparationKeepsAll() {
+        val bytes = elf64(listOf(256 to fdt(), 512 to fdt()))
+        val root = TestSources.elfWithDeviceTrees(ByteBuffer.wrap(bytes))
+        val input = KernelInput.elfWithDeviceTrees(root)
+        fun child(at: Long, size: Int) = query(DeviceTreeChild.elfOffset(
+            input, UInt64.fromBits(at), UInt64.fromBits(size.toLong())))
+        selected(root, child(512, fdt().size)).use {
+            assertEquals(UInt64.fromBits(512), it.resources().single().origin().sourceOffset())
+        }
+        selected(root, child(512, fdt().size + 1)).use {
+            assertTrue(it.resources().isEmpty())
+            assertEquals(1, it.attempts().size)
+        }
+        (KernelResources.prepare(root) as PreparationOutcome.Ready).resources().use {
+            assertEquals(2, it.resources().size)
+        }
+    }
+
+    @Test
+    fun hiddenPhysicalAndDirectRequestsShareOnlyTheirActualOverlayChildren() {
+        val root = TestSources.dtbo(ByteBuffer.wrap(dtbo(listOf(entry(0), entry(1), entry(2)))))
+        val input = KernelInput.dtbo(root)
+        val base = TestSources.rawFdt(ByteBuffer.wrap(fdt()))
+        val child = DeviceTreeChild.index(input, 2)
+        val other = DeviceTreeChild.index(input, 0)
+        val view = DeviceTreeView.overlay(DeviceTreeChild.index(KernelInput.rawFdt(base), 0),
+            listOf(child, other))
+        selected(root, FactQuery.kernelPhysicalLoad(view), query(child)).use { owner ->
+            assertEquals(listOf(0, 2), owner.resources().map { (it as FdtBlob).childIndex().asInt })
+            assertEquals(listOf(null, 0, 2), owner.attempts().map { it.childIndex() })
+        }
+        assertEquals(listOf(child, other), (view as DeviceTreeView.Overlay).overlays())
+    }
+
+    @Test
+    fun missingOrdinalDoesNotInheritAnotherChildFailureOrRootReady() {
+        val invalid = fdt().also { ByteBuffer.wrap(it).putInt(8, -1) }
+        val root = TestSources.vendorBoot(ByteBuffer.wrap(vendorBoot(dtb = invalid + fdt())))
+        val input = KernelInput.vendorBoot(root)
+        val bad = query(DeviceTreeChild.index(input, 0))
+        val absent = query(DeviceTreeChild.index(input, 3))
+        val report = KernelExtractors.extract(root, bad, absent)
+        assertEquals("fdt.header", report.result(bad).attempts().single().reason().value())
+        assertEquals("analysis.no_input", report.result(absent).attempts().single().reason().value())
+        assertEquals("fdt.header", report.sources().single().reason().value())
+    }
+
+    @Test
+    fun dtboSelectedFaultFailsAndUnselectedFaultDoesNotInterruptCleanup() {
+        val bytes = dtbo(listOf(entry(0), entry(1)))
+        val closes = java.util.concurrent.atomic.AtomicInteger()
+        val root = TestSources.dtbo(artifactSource(bytes, closes, failReadAt = 96))
+        val input = KernelInput.dtbo(root)
+        fun prepare(index: Int): PreparationOutcome {
+            val request = AnalysisRequest.of(query(DeviceTreeChild.index(input, index)))
+            return PreparedSelection.plan(listOf(root), request, CodeRuleSet(emptyList())).let { EngineBridge.prepareSelected(it, 0, root) }
+        }
+        (prepare(1) as PreparationOutcome.Ready).resources().use {
+            assertEquals(1, (it.resources().single() as FdtBlob).childIndex().asInt)
+        }
+        assertEquals(1, closes.get())
+        val failure = prepare(0) as PreparationOutcome.Failed
+        assertEquals(FailureStage.RESOURCE, failure.stage())
+        assertEquals("resource.read_failed", failure.failure().code().value())
+        assertEquals(2, closes.get())
+    }
+
+    @Test
+    fun sameOrdinalsInDistinctRootsDoNotTransferSelection() {
+        val bytes = dtbo(listOf(entry(0), entry(1)))
+        val first = TestSources.dtbo(ByteBuffer.wrap(bytes))
+        val second = TestSources.dtbo(ByteBuffer.wrap(bytes))
+        val view = DeviceTreeView.overlay(DeviceTreeChild.index(KernelInput.dtbo(first), 1),
+            listOf(DeviceTreeChild.index(KernelInput.dtbo(second), 0)))
+        val request = AnalysisRequest.of(FactQuery.deviceTreeProperty(view, "/", "model"))
+        val roots = listOf(first, second)
+        val selection = PreparedSelection.plan(roots, request, CodeRuleSet(emptyList()))
+        roots.forEachIndexed { i, root ->
+            (EngineBridge.prepareSelected(selection, i, root) as PreparationOutcome.Ready).resources().use { owner ->
+                val blob = owner.resources().single() as FdtBlob
+                assertSame(root, blob.origin().root())
+                assertEquals(1 - i, blob.childIndex().asInt)
+            }
+        }
+    }
+
+    @Test
+    fun rawNonzeroOrdinalHasNoBindingEvenWithReadableRoot() {
+        val root = TestSources.rawFdt(ByteBuffer.wrap(fdt()))
+        val absent = query(DeviceTreeChild.index(KernelInput.rawFdt(root), 1))
+        val report = KernelExtractors.extract(root, absent)
+        assertEquals("analysis.no_input", report.result(absent).attempts().single().reason().value())
+    }
+
+    @Test
+    fun rawNonzeroOrdinalDoesNotOpenRootOrSuppressValidZero() {
+        val unavailable = TestSources.rawFdt(ArtifactSource { error("unused raw root opened") })
+        val absent = query(DeviceTreeChild.index(KernelInput.rawFdt(unavailable), 1))
+        val report = KernelExtractors.extract(unavailable, absent)
+        assertTrue(report.sources().isEmpty())
+        assertEquals("analysis.no_input", report.result(absent).attempts().single().reason().value())
+
+        val root = TestSources.rawFdt(ByteBuffer.wrap(fdt()))
+        val input = KernelInput.rawFdt(root)
+        selected(root, query(DeviceTreeChild.index(input, 1)), query(DeviceTreeChild.index(input, 0))).use {
+            assertEquals(0, (it.resources().single() as FdtBlob).childIndex().asInt)
+        }
+    }
+
+    @Test
+    fun validSiblingDoesNotEraseSelectedFailureInHighLevelReport() {
+        val invalid = fdt().also { ByteBuffer.wrap(it).putInt(8, -1) }
+        val root = TestSources.vendorBoot(ByteBuffer.wrap(vendorBoot(dtb = invalid + fdt())))
+        val input = KernelInput.vendorBoot(root)
+        val bad = query(DeviceTreeChild.index(input, 0))
+        val good = query(DeviceTreeChild.index(input, 1))
+        val report = KernelExtractors.extract(root, bad, good)
+        assertEquals("fdt.header", report.result(bad).attempts().single().reason().value())
+        assertEquals("analysis.no_input", report.result(good).attempts().single().reason().value())
+        assertEquals("fdt.header", report.sources().single().reason().value())
     }
 
     /** Rounds a value up to the requested alignment. */

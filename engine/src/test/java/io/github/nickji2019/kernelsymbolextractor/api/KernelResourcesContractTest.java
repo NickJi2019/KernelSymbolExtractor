@@ -2194,8 +2194,12 @@ class KernelResourcesContractTest {
         PreparationOutcome outcome = KernelResources.prepare(TestSources.androidBoot(source));
         assertInstanceOf(PreparationOutcome.Ready.class, outcome);
         try (PreparedResources prepared = ((PreparationOutcome.Ready) outcome).resources()) {
-            assertEquals(1, prepared.resources().size());
+            assertEquals(2, prepared.resources().size());
             Arm64Image image = assertInstanceOf(Arm64Image.class, prepared.resources().get(0));
+            EmbeddedKallsymsTable table =
+                    assertInstanceOf(EmbeddedKallsymsTable.class, prepared.resources().get(1));
+            assertSame(image, table.image());
+            assertEquals(159_332L, table.symbolCount());
             assertRawBootView(image, kernelSize, payloadFormat);
         }
     }

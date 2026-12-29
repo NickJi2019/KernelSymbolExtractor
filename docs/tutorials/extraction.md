@@ -282,6 +282,8 @@ Use `KernelSource.arm64Image(input)` for a decoded Image or a
 
 ## Initialized data
 
+The following examples need an explicit image offset, a bound tree child or a streaming view. They retain [`KernelResources.prepare`](../guides/prepared-resources.md), deprecated in 1.1.0. Each try-with-resources block keeps its views open through the last read. For ordinary fact queries, follow the direct examples above.
+
 `Examples.initialized(boot, objects, "sample_default", "sample", UInt64.fromBits(0))`
 uses a [matching map](../../samples/first-symbol/shared/objects.map) to supply the
 position missing from the previous lookup. BTF supplies the layout. The

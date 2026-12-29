@@ -7,13 +7,15 @@
 Pass a JDK `Path` or `ByteBuffer` to a `KernelSource` format factory. Use
 `ByteBuffer.wrap(bytes)` for an existing array. Select the format from the contents.
 
+The Java entry points `extract` and `extractAsync` select sources from the queries and their dependencies. For example, a missing System.map file does not fail a BTF-only type query. A rule can still require symbols, and an object report can require a layout, even when you do not request those facts directly. To inspect all views of a specific source, you can still use [explicit preparation](../guides/prepared-resources.md). The method is deprecated since 1.1.0. Close the returned owner after use.
+
 ## Choose file or memory input
 
 | Input | Storage and reads | Caller responsibility |
 |---|---|---|
 | `Path` | The factory does no I/O. KSE opens and closes its own read channels during use; it does not copy the whole file at the entry point. | Keep the file available and its contents unchanged during use. Opening it does not freeze its contents. |
 | `ByteBuffer` | The factory captures the remaining window without copying bytes or changing the caller's cursor. Readers have independent cursors over shared storage. | Keep the backing storage valid and unchanged, including through other writable aliases. |
-| CLI input file | CLI creates a private disk snapshot for each declared input, then deletes it after analysis resources close. | Keep the source stable while capture is running. |
+| CLI input file | CLI creates a private disk snapshot for each selected input ID, then deletes it after analysis resources close. | Keep the source stable while capture is running. |
 
 Preparing a compressed image can create a decompressed temporary file. Input borrowing does not
 mean that every parser or returned result is free of copies.

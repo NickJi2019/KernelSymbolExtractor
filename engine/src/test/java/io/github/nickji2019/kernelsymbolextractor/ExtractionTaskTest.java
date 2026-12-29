@@ -3,6 +3,7 @@ package io.github.nickji2019.kernelsymbolextractor;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.execution.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -33,6 +34,79 @@ final class ExtractionTaskTest {
                 if (failClose) throw new IOException("test cleanup failure");
             }
         };
+    }
+
+    @Test void unselectedRootsFinishWithoutOpeningEvenWhenTheyShareTheSelectedInput() throws Exception {
+        AtomicInteger opens = new AtomicInteger(), closes = new AtomicInteger();
+        ArtifactSource shared = () -> {
+            opens.incrementAndGet();
+            return lease(closes, false);
+        };
+        var unused = TestSources.rawBtf(shared, BtfTarget.AARCH64_LE);
+        var map = TestSources.systemMap(shared);
+        var broken = TestSources.rawBtf(() -> {
+            throw new AssertionError("unrelated source opened");
+        }, BtfTarget.AARCH64_LE);
+        try (var task = KernelExtractors.extractAsync(List.of(unused, unused, map, broken), QUERY)) {
+            assertTrue(task.await().result(QUERY).usable());
+            var progress = task.progress();
+            assertEquals(List.of(0, 2, 3), progress.sources().stream().map(SourceProgress::inputIndex).toList());
+            assertEquals(List.of(0L, 1L, 0L), progress.sources().stream().map(SourceProgress::completedSteps).toList());
+            assertTrue(progress.sources().stream().allMatch(s -> s.state() == SourceExecutionState.FINISHED));
+            assertEquals(6, progress.completedUnits());
+            assertEquals(progress.totalUnits().orElseThrow(), progress.completedUnits());
+        }
+        assertEquals(1, opens.get());
+        assertEquals(1, closes.get());
+    }
+
+    @Test void allSkippedStillMergeAndCleanUpWithoutFabricatingAttempts() throws Exception {
+        var unused = TestSources.rawBtf(() -> {
+            throw new AssertionError("empty selection opened");
+        }, BtfTarget.AARCH64_LE);
+        try (var task = KernelExtractors.extractAsync(unused, QUERY)) {
+            var report = task.await();
+            assertTrue(report.sources().isEmpty());
+            assertTrue(report.attempts().isEmpty());
+            assertFalse(report.result(QUERY).usable());
+            var progress = task.progress();
+            assertEquals(3, progress.totalUnits().orElseThrow());
+            assertEquals(3, progress.completedUnits());
+            assertEquals(0, progress.sources().get(0).totalSteps().orElseThrow());
+        }
+    }
+
+    @Test void unavailableCodeDoesNotOpenSymbolRootOrLoseCallerResult() {
+        var onlyCode = FactQuery.memberOffset("task_struct", "prio", ProviderKind.ARM64_DISASSEMBLY);
+        var unused = TestSources.systemMap(() -> { throw new AssertionError("no consuming Image"); });
+        var report = KernelExtractors.withCodeRules(example.TaskRules.create()).extract(unused, onlyCode);
+        assertFalse(report.result(onlyCode).usable());
+        assertFalse(report.result(onlyCode).attempts().isEmpty());
+    }
+
+    @Test void selectedFailureStillStopsAfterSkippedSlotsAndClosesPreviousOwner() {
+        AtomicInteger opens = new AtomicInteger(), closes = new AtomicInteger();
+        var good = TestSources.systemMap(() -> lease(closes, false));
+        var unused = TestSources.rawBtf(() -> { throw new AssertionError("unselected"); }, BtfTarget.AARCH64_LE);
+        var broken = TestSources.systemMap(() -> {
+            opens.incrementAndGet();
+            throw new IOException("selected");
+        });
+        var failure = assertThrows(KernelExtractionException.class, () ->
+                KernelExtractors.extract(List.of(unused, good, unused, broken), new ExtractionOptions(1), QUERY));
+        assertEquals(KernelExtractionPhase.PREPARATION, failure.phase());
+        assertEquals("resource.open_failed", failure.detailCode());
+        assertEquals(1, opens.get());
+        assertEquals(1, closes.get());
+    }
+
+    @Test void emptySelectedRootDoesNotClaimUnrelatedFacts() {
+        var types = FactQuery.typeSize("int");
+        var empty = TestSources.rawBtf(ByteBuffer.allocate(0), BtfTarget.AARCH64_LE);
+        var report = KernelExtractors.extract(empty, types, QUERY);
+        assertEquals(List.of(ProviderKind.BTF), report.attempts().stream().map(a -> a.kind()).toList());
+        assertTrue(report.result(types).attempts().stream().anyMatch(a -> a.reason().value().equals("input.empty")));
+        assertFalse(report.result(QUERY).attempts().stream().anyMatch(a -> a.reason().value().equals("input.empty")));
     }
 
     @Test void taskReturnsBeforeIoAndSnapshotsArguments() throws Exception {

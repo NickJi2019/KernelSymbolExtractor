@@ -8,7 +8,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
 
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState
-import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactResolver
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfEnvelope
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import java.io.ByteArrayOutputStream
@@ -584,12 +584,12 @@ internal class ElfSectionDirectoryTest {
             .put(26, 0)
         val source = Bytes(bytes)
         assertTrue(
-            ArtifactResolver.inspectBtfCandidate(source, 0, bytes.size.toLong(), 0)
-                is ArtifactResolver.Candidate.Valid)
+            BtfEnvelope.inspect(source, 0, bytes.size.toLong(), 0)
+                is BtfEnvelope.Candidate.Valid)
         assertTrue(
-            ArtifactResolver.inspectBtfCandidate(
+            BtfEnvelope.inspect(
                 source, 0, bytes.size.toLong(), 0, requireAlignedTypeLength = true)
-                is ArtifactResolver.Candidate.Invalid)
+                is BtfEnvelope.Candidate.Invalid)
     }
 
     /**

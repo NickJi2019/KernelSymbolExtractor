@@ -6,7 +6,8 @@ package io.github.nickji2019.kernelsymbolextractor.internal.input.elf
 
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState
-import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactResolver
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfEnvelope
+import io.github.nickji2019.kernelsymbolextractor.internal.input.elf.ElfResourceSpec.Type
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 
@@ -20,6 +21,7 @@ internal data class ElfResourceAttemptSpec(
     val offset: Long,
     val length: Long,
     val child: Int?,
+    val type: Type? = null,
 )
 
 /** Describes a prepared resource backed by an ELF section and its relevant content sizes. */
@@ -89,48 +91,43 @@ internal object ElfVmlinuxResourceClassifier {
     fun classify(
         source: BoundedReader,
         checkpoint: OperationCheckpoint,
-        maxSectionNameChars: Int = Int.MAX_VALUE
+        maxSectionNameChars: Int = Int.MAX_VALUE,
+        requested: Set<Type> = Type.entries.toSet()
     ): ElfVmlinuxClassification {
         require(maxSectionNameChars >= 0)
         val dir = ElfSectionDirectory.read(source, checkpoint)
         val attempts = ArrayList<ElfResourceAttemptSpec>()
         val views = ArrayList<ElfResourceSpec>()
-        if (dir.sections.isEmpty()) {
-            attempts +=
-                ElfResourceAttemptSpec(SourceState.READY, "resource.ready", 0, dir.rootSize, null)
-            attempts +=
-                ElfResourceAttemptSpec(
-                    SourceState.BTF_ABSENT, "btf.no_table", 0, dir.rootSize, null)
-            attempts +=
-                ElfResourceAttemptSpec(
-                    SourceState.SYMBOL_ABSENT, "symbol.no_table", 0, dir.rootSize, null)
-            return ElfVmlinuxClassification(dir.endianness, dir.machine, attempts, views)
-        }
         attempts +=
             ElfResourceAttemptSpec(SourceState.READY, "resource.ready", 0, dir.rootSize, null)
-        val btfCandidates =
-            dir.sections.filter { it.index != 0 && dir.hasExactName(it, ".BTF", checkpoint) }
-        val symbolCandidates =
-            dir.sections.filter {
-                it.index != 0 && it.type == SHT_SYMTAB && !dir.hasExactName(it, ".BTF", checkpoint)
-            }
-        if (btfCandidates.isEmpty())
+
+        val btfCandidates = ArrayList<ElfSectionDirectory.Section>()
+        val symbolCandidates = ArrayList<ElfSectionDirectory.Section>()
+        for (section in dir.sections) {
+            if (section.index == 0) continue
+            val symbol = Type.SYMBOLS in requested && section.type == SHT_SYMTAB
+            if (!symbol && Type.BTF !in requested) continue
+            // A section named .BTF cannot also supply symbols, even in a symbols-only request.
+            if (dir.hasExactName(section, ".BTF", checkpoint)) {
+                if (Type.BTF in requested) btfCandidates += section
+            } else if (symbol) symbolCandidates += section
+        }
+        if (Type.BTF in requested && btfCandidates.isEmpty()) {
+            val missingNames = dir.sections.isNotEmpty() && dir.nameTableIndex == null
             attempts +=
                 ElfResourceAttemptSpec(
-                    if (dir.nameTableIndex == null) SourceState.FORMAT_UNSUPPORTED
-                    else SourceState.BTF_ABSENT,
-                    if (dir.nameTableIndex == null) "btf.section_unsupported" else "btf.no_table",
-                    0,
-                    dir.rootSize,
-                    null)
-        if (symbolCandidates.isEmpty())
+                    if (missingNames) SourceState.FORMAT_UNSUPPORTED else SourceState.BTF_ABSENT,
+                    if (missingNames) "btf.section_unsupported" else "btf.no_table",
+                    0, dir.rootSize, null, Type.BTF)
+        }
+        if (Type.SYMBOLS in requested && symbolCandidates.isEmpty())
             attempts +=
                 ElfResourceAttemptSpec(
-                    SourceState.SYMBOL_ABSENT, "symbol.no_table", 0, dir.rootSize, null)
+                    SourceState.SYMBOL_ABSENT, "symbol.no_table", 0, dir.rootSize, null, Type.SYMBOLS)
 
         if (btfCandidates.size > 1) {
             btfCandidates.forEach {
-                attempts += sectionAttempt(it, dir, SourceState.BTF_AMBIGUOUS, "btf.ambiguous")
+                attempts += Type.BTF.sectionAttempt(it, dir, SourceState.BTF_AMBIGUOUS, "btf.ambiguous")
             }
         } else if (btfCandidates.size == 1) {
             val s = btfCandidates.single()
@@ -143,15 +140,15 @@ internal object ElfVmlinuxResourceClassifier {
                     s.size == 0L -> Pair(SourceState.BTF_CORRUPT, "btf.malformed")
                     else -> null
                 }
-            if (bad != null) attempts += sectionAttempt(s, dir, bad.first, bad.second)
+            if (bad != null) attempts += Type.BTF.sectionAttempt(s, dir, bad.first, bad.second)
             else
                 when (val candidate =
-                    ArtifactResolver.inspectBtfCandidate(
+                    BtfEnvelope.inspect(
                         source, s.offset, s.size, 0, requireAlignedTypeLength = true)) {
-                    is ArtifactResolver.Candidate.Valid ->
+                    is BtfEnvelope.Candidate.Valid ->
                         if (candidate.span.endianness != dir.endianness) {
                             attempts +=
-                                sectionAttempt(s, dir, SourceState.BTF_CORRUPT, "btf.malformed")
+                                Type.BTF.sectionAttempt(s, dir, SourceState.BTF_CORRUPT, "btf.malformed")
                         } else {
                             views +=
                                 ElfResourceSpec(
@@ -160,16 +157,16 @@ internal object ElfVmlinuxResourceClassifier {
                                     dir.name(s, checkpoint),
                                     candidate.span.length,
                                     candidate.span.length)
-                            attempts += sectionAttempt(s, dir, SourceState.READY, "resource.ready")
+                            attempts += Type.BTF.sectionAttempt(s, dir, SourceState.READY, "resource.ready")
                         }
 
-                    is ArtifactResolver.Candidate.Invalid -> {
+                    is BtfEnvelope.Candidate.Invalid -> {
                         val reason = candidate.code.value()
                         val state =
                             if (reason == "btf.kind_unsupported") SourceState.FORMAT_UNSUPPORTED
                             else SourceState.BTF_CORRUPT
                         attempts +=
-                            sectionAttempt(
+                            Type.BTF.sectionAttempt(
                                 s,
                                 dir,
                                 state,
@@ -177,15 +174,15 @@ internal object ElfVmlinuxResourceClassifier {
                                 else "btf.malformed")
                     }
 
-                    ArtifactResolver.Candidate.Noise ->
-                        attempts += sectionAttempt(s, dir, SourceState.BTF_CORRUPT, "btf.malformed")
+                    BtfEnvelope.Candidate.Noise ->
+                        attempts += Type.BTF.sectionAttempt(s, dir, SourceState.BTF_CORRUPT, "btf.malformed")
                 }
         }
 
         if (symbolCandidates.size > 1) {
             symbolCandidates.forEach {
                 attempts +=
-                    sectionAttempt(it, dir, SourceState.SYMBOL_AMBIGUOUS, "symbol.ambiguous")
+                    Type.SYMBOLS.sectionAttempt(it, dir, SourceState.SYMBOL_AMBIGUOUS, "symbol.ambiguous")
             }
         } else if (symbolCandidates.size == 1) {
             val s = symbolCandidates.single()
@@ -212,7 +209,7 @@ internal object ElfVmlinuxResourceClassifier {
 
                     else -> null
                 }
-            if (status != null) attempts += sectionAttempt(s, dir, status.first, status.second)
+            if (status != null) attempts += Type.SYMBOLS.sectionAttempt(s, dir, status.first, status.second)
             else {
                 val linked = string ?: error("validated linked STRTAB missing")
                 checkpoint.check()
@@ -221,7 +218,7 @@ internal object ElfVmlinuxResourceClassifier {
                 if (stringStart.toInt() != 0 ||
                     (0 until 24).any { sentinel.get(it).toInt() != 0 }) {
                     attempts +=
-                        sectionAttempt(s, dir, SourceState.SOURCE_CORRUPT, "symbol.elf_corrupt")
+                        Type.SYMBOLS.sectionAttempt(s, dir, SourceState.SOURCE_CORRUPT, "symbol.elf_corrupt")
                 } else {
                     try {
                         val companions =
@@ -244,14 +241,38 @@ internal object ElfVmlinuxResourceClassifier {
                                 dir.name(s, checkpoint, maxSectionNameChars),
                                 s.size,
                                 support = companion)
-                        attempts += sectionAttempt(s, dir, SourceState.READY, "resource.ready")
+                        attempts += Type.SYMBOLS.sectionAttempt(s, dir, SourceState.READY, "resource.ready")
                     } catch (failure: ElfSectionDirectory.Invalid) {
-                        attempts += sectionAttempt(s, dir, failure.state, failure.reason)
+                        attempts += Type.SYMBOLS.sectionAttempt(s, dir, failure.state, failure.reason)
                     }
                 }
             }
         }
 
+        if (Type.DATA in requested)
+            enumerateData(dir, checkpoint, maxSectionNameChars, btfCandidates, symbolCandidates, views, attempts)
+
+        val sortedViews =
+            views.sortedWith(
+                compareBy<ElfResourceSpec> { it.section.offset }.thenBy { it.section.index })
+        val rootAndSummaries = attempts.takeWhile { it.child == null }
+        val children =
+            attempts
+                .filter { it.child != null }
+                .sortedWith(compareBy<ElfResourceAttemptSpec> { it.offset }.thenBy { it.child })
+        return ElfVmlinuxClassification(
+            dir.endianness, dir.machine, rootAndSummaries + children, sortedViews)
+    }
+
+    private fun enumerateData(
+        dir: ElfSectionDirectory,
+        checkpoint: OperationCheckpoint,
+        maxSectionNameChars: Int,
+        btfCandidates: List<ElfSectionDirectory.Section>,
+        symbolCandidates: List<ElfSectionDirectory.Section>,
+        views: MutableList<ElfResourceSpec>,
+        attempts: MutableList<ElfResourceAttemptSpec>
+    ) {
         val readySymbolCandidates = views.filter { it.type == ElfResourceSpec.Type.SYMBOLS }
         val ownedCompanionIndices =
             readySymbolCandidates.mapNotNull { it.support?.stringTable?.index }.toSet()
@@ -295,7 +316,7 @@ internal object ElfVmlinuxResourceClassifier {
                             }
                     }
                 if (failure != null)
-                    attempts += sectionAttempt(s, dir, failure.first, failure.second)
+                    attempts += Type.DATA.sectionAttempt(s, dir, failure.first, failure.second)
                 else if (!isCode) {
                     try {
                         views +=
@@ -304,31 +325,18 @@ internal object ElfVmlinuxResourceClassifier {
                                 s,
                                 dir.name(s, checkpoint, maxSectionNameChars),
                                 s.size)
-                        attempts += sectionAttempt(s, dir, SourceState.READY, "resource.ready")
+                        attempts += Type.DATA.sectionAttempt(s, dir, SourceState.READY, "resource.ready")
                     } catch (failure: ElfSectionDirectory.Invalid) {
-                        attempts += sectionAttempt(s, dir, failure.state, failure.reason)
+                        attempts += Type.DATA.sectionAttempt(s, dir, failure.state, failure.reason)
                     }
                 }
             } else if (!s.validRange) {
-                attempts += sectionAttempt(s, dir, SourceState.SOURCE_CORRUPT, "input.elf_corrupt")
+                attempts += Type.DATA.sectionAttempt(s, dir, SourceState.SOURCE_CORRUPT, "input.elf_corrupt")
             }
         }
-        val sortedViews =
-            views.sortedWith(
-                compareBy<ElfResourceSpec> { it.section.offset }.thenBy { it.section.index })
-        val rootAndSummaries = attempts.takeWhile { it.child == null }
-        val children =
-            attempts
-                .filter { it.child != null }
-                .sortedWith(compareBy<ElfResourceAttemptSpec> { it.offset }.thenBy { it.child })
-        return ElfVmlinuxClassification(
-            dir.endianness, dir.machine, rootAndSummaries + children, sortedViews)
     }
 
-    /**
-     * Creates an attempt record for an ELF section that cannot be used as the requested resource.
-     */
-    private fun sectionAttempt(
+    private fun Type.sectionAttempt(
         s: ElfSectionDirectory.Section,
         dir: ElfSectionDirectory,
         state: SourceState,
@@ -339,7 +347,7 @@ internal object ElfVmlinuxResourceClassifier {
             code,
             if (s.validRange) s.offset else dir.sectionOffset + s.index * 64L,
             if (s.validRange) s.size else 64L,
-            s.index)
+            s.index, this)
 
     /** Converts an ELF section header into a bounded symbol-span descriptor. */
     private fun ElfSectionDirectory.Section.toSymbolSpan(name: String?) =

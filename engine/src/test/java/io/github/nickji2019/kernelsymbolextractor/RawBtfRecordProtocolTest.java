@@ -70,6 +70,33 @@ final class RawBtfRecordProtocolTest {
                         REASON));
     }
 
+    @Test
+    void rejectsRecoveryWinnerWhenOrdinaryEvidenceExists() throws Exception {
+        var damage = new DamageObservation(REASON, List.of(), List.of());
+        try (var protocol = sink()) {
+            begin(protocol);
+            var first = value(0, 4);
+            protocol.accept(new KernelRecord.RecoveryCandidate(
+                    QUERY, METHOD, candidate(0), first.value(), first.location(),
+                    RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE, damage));
+            protocol.accept(new KernelRecord.SourceEnd(
+                    SOURCE, DetectedFormat.RAW_BTF, SourceState.PARTIAL, UInt64.fromBits(64),
+                    List.of(), REASON, List.of(damage)));
+            var ordinary = new KernelRecord.SourceRef(0, 1);
+            protocol.accept(new KernelRecord.SourceBegin(ordinary, SourceKind.RAW_BTF));
+            protocol.accept(new KernelRecord.ScalarCandidate(
+                    QUERY, METHOD, new KernelRecord.CandidateRef(ordinary, 0, 0, 0),
+                    first.value(), first.location()));
+            protocol.accept(new KernelRecord.SourceEnd(
+                    ordinary, DetectedFormat.RAW_BTF, SourceState.READY,
+                    UInt64.fromBits(64), List.of(), REASON));
+            protocol.accept(new KernelRecord.ProviderEnd(0, ProviderTerminalState.COMPLETED, REASON));
+            assertThrows(IllegalStateException.class, () -> protocol.accept(
+                    new KernelRecord.FactEnd.Value(
+                            0, QUERY, candidate(0), VerificationLevel.SINGLE_SOURCE, true)));
+        }
+    }
+
     /** Checks rejection of incorrect winner, level, policy, and terminal records. */
     @Test
     void rejectsWrongWinnerLevelPolicyAndTerminal() throws Exception {

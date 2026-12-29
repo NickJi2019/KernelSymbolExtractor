@@ -38,6 +38,7 @@ private constructor(
     internal val unknownSuffix: UnknownSuffix?,
     internal val recordFaults: Map<Int, RecordFault> = emptyMap(),
     internal var stringFaults: List<StringFault> = emptyList(),
+    private var validatedAsciiStrings: Boolean = false,
 ) {
     /** Describes a suffix of the BTF type area whose contents could not be established. */
     internal data class UnknownSuffix(val start: Long, val endExclusive: Long, val reason: String)
@@ -62,6 +63,12 @@ private constructor(
     )
 
     private val traversalFaultNames = HashSet<String>()
+    // Built once for this table's repeated lookups; never contains query or recovery conclusions.
+    private var repeatedNameHits: Map<String, List<Int>> = emptyMap()
+    // Null entries remember malformed names without retaining exceptions. Clean-table record
+    // validation never calls name(), so it does not allocate this cache.
+    private var nameCache: LinkedHashMap<Long, String?>? = null
+    private var nameCacheBytes = 0L
     internal val hasDamage: Boolean
         get() = unknownSuffix != null || recordFaults.isNotEmpty() || stringFaults.isNotEmpty()
 
@@ -177,6 +184,55 @@ private constructor(
         data object End : LayoutStep
     }
 
+    /** Prepares only names used more than once, including a layout's recovery-name check. */
+    internal fun prepareRepeatedNames(names: Sequence<String>, checkpoint: OperationCheckpoint) {
+        val seen = HashSet<String>()
+        val repeated = LinkedHashMap<String, ByteArray>()
+        for (name in names) {
+            checkpoint.check()
+            if (!seen.add(name) && !repeated.containsKey(name))
+                repeated[name] = name.toByteArray(Charsets.UTF_8)
+        }
+        // Publish only a completed lookup. An exception must not leave partial hits usable.
+        repeatedNameHits = if (repeated.isEmpty()) emptyMap() else findNamedIds(repeated, checkpoint)
+    }
+
+    /** Keeps all matching IDs, including faulty records needed by recovery uniqueness checks. */
+    private fun findNamedIds(
+        names: Map<String, ByteArray>,
+        checkpoint: OperationCheckpoint
+    ): Map<String, List<Int>> {
+        val hits = names.keys.associateWith { ArrayList<Int>() }
+        if (names.isEmpty()) return hits
+        val damaged = hasDamage
+        val namesByHash = if (damaged) emptyMap() else names.entries.groupBy { hashName(it.value) }
+        val hashCache = if (damaged) null else object : LinkedHashMap<Long, Long>(4096, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Long>?) = size > 4096
+        }
+        metrics?.nameLookupStarted()
+        var cursor = typeStart
+        var id = 1
+        while (id <= typeCount) {
+            withRecordHeader(cursor, typeEnd, reader) {
+                nameOffset, _, _, _, _, recordLength ->
+                if ((id and 1023) == 1) checkpoint.check()
+                // Damaged strings retain bounded nameEquals semantics: no whole-string hash failure.
+                val candidates = if (damaged) names.entries else {
+                    val hash = hashCache!!.getOrPut(nameOffset) { hashNameAt(nameOffset, checkpoint) }
+                    namesByHash[hash].orEmpty()
+                }
+                for ((ordinal, entry) in candidates.withIndex()) {
+                    if ((ordinal and 1023) == 0) checkpoint.check()
+                    if (nameEquals(nameOffset, entry.value)) hits.getValue(entry.key).add(id)
+                }
+                cursor += recordLength
+            }
+            id++
+        }
+        metrics?.nameLookupRetained(hits.values.sumOf { it.size.toLong() })
+        return hits
+    }
+
     /** Index only requested names in one table walk, then visit hits in request order. */
     fun scanQueries(
         queries: List<FactQuery<*>>,
@@ -195,27 +251,9 @@ private constructor(
                     is FactQuery.StructLayout -> query.typeName()
                     else -> throw BtfProblem("btf.stream_scalar_only")
                 }
-            names.putIfAbsent(name, name.toByteArray(Charsets.UTF_8))
+            if (!names.containsKey(name)) names[name] = name.toByteArray(Charsets.UTF_8)
         }
-        val hits = names.keys.associateWith { ArrayList<Int>() }
-        val namesByHash = names.entries.groupBy { hashName(it.value) }
-        val hashCache =
-            object : LinkedHashMap<Long, Long>(4096, 0.75f, true) {
-                /**
-                 * Evicts the least recently used type-name hash when the bounded cache exceeds its
-                 * capacity.
-                 */
-                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Long>?) =
-                    size > 4096
-            }
-        for (record in allRecords()) {
-            if ((record.id and 1023) == 1) checkpoint.check()
-            val hash =
-                hashCache.getOrPut(record.nameOffset) { hashNameAt(record.nameOffset, checkpoint) }
-            for ((name, bytes) in namesByHash[hash].orEmpty()) {
-                if (nameEquals(record.nameOffset, bytes)) hits.getValue(name).add(record.id)
-            }
-        }
+        val hits = findNamedIds(names, checkpoint)
         metrics?.typePass()
         for ((ordinal, query) in queries.withIndex()) {
             checkpoint.check()
@@ -555,11 +593,7 @@ private constructor(
     /** Finds a unique named structure and converts its type graph to the public layout model. */
     fun structLayout(typeName: String, checkpoint: OperationCheckpoint): LayoutFound? {
         checkpoint.check()
-        val target = typeName.toByteArray(Charsets.UTF_8)
-        val matches =
-            allRecords().filter {
-                it.id !in recordFaults && it.kind == 4 && nameEquals(it.nameOffset, target)
-            }
+        val matches = namedRecords(typeName, 1 shl 4, checkpoint).toList()
         if (matches.size > 1) throw BtfProblem("btf.ambiguous")
         val record = matches.singleOrNull() ?: return null
         val layout =
@@ -855,10 +889,7 @@ private constructor(
 
     /** Checks that a requested recovery type name is valid in the indexed BTF string table. */
     internal fun validateRecoveryTypeName(typeName: String, checkpoint: OperationCheckpoint) {
-        val matches =
-            allRecords().filter {
-                it.kind == 4 && nameEquals(it.nameOffset, typeName.toByteArray(Charsets.UTF_8))
-            }
+        val matches = namedRecords(typeName, 1 shl 4, checkpoint, includeFaults = true).toList()
         if (matches.size != 1)
             throw BtfProblem(if (matches.isEmpty()) "btf.malformed" else "btf.ambiguous")
         validateRecoveryClosure(matches.single().id, checkpoint)
@@ -920,7 +951,6 @@ private constructor(
         emit: (Found) -> Unit
     ) {
         checkpoint.check()
-        val target = typeName.toByteArray(Charsets.UTF_8)
         val members = path.map { it.toByteArray(Charsets.UTF_8) }
         var count = 0L
         val accept: (Found) -> Unit = {
@@ -928,16 +958,12 @@ private constructor(
             count++
             emit(it)
         }
-        for (record in allRecords()) {
-            if ((record.id and 1023) == 1) checkpoint.check()
-            if (record.id in recordFaults) continue
-            if ((record.kind == 4 || record.kind == 5) && nameEquals(record.nameOffset, target)) {
-                try {
-                    walkMemberIterative(record, members, checkpoint, accept)
-                } catch (problem: BtfProblem) {
-                    if (!tolerateRecordFaults || problem.code == "btf.limit_exceeded") throw problem
-                    recordName(record)?.let(traversalFaultNames::add)
-                }
+        for (record in namedRecords(typeName, STRUCT_OR_UNION_KIND_MASK, checkpoint)) {
+            try {
+                walkMemberIterative(record, members, checkpoint, accept)
+            } catch (problem: BtfProblem) {
+                if (!tolerateRecordFaults || problem.code == "btf.limit_exceeded") throw problem
+                recordName(record)?.let(traversalFaultNames::add)
             }
         }
     }
@@ -963,12 +989,8 @@ private constructor(
         emit: (Found) -> Unit
     ) {
         checkpoint.check()
-        val target = typeName.toByteArray(Charsets.UTF_8)
         var count = 0L
-        for (record in allRecords()) {
-            if ((record.id and 1023) == 1) checkpoint.check()
-            if (record.id in recordFaults) continue
-            if (!nameEquals(record.nameOffset, target)) continue
+        for (record in namedRecords(typeName, ALL_KIND_MASK, checkpoint)) {
             val size =
                 try {
                     sizeOfIterative(record.id, checkpoint)
@@ -1008,14 +1030,9 @@ private constructor(
         emit: (Found) -> Unit
     ) {
         checkpoint.check()
-        val target = typeName.toByteArray(Charsets.UTF_8)
         val memberTarget = memberName.toByteArray(Charsets.UTF_8)
         var count = 0L
-        for (record in allRecords()) {
-            if ((record.id and 1023) == 1) checkpoint.check()
-            if (record.id in recordFaults) continue
-            if ((record.kind != 6 && record.kind != 19) || !nameEquals(record.nameOffset, target))
-                continue
+        for (record in namedRecords(typeName, ENUM_KIND_MASK, checkpoint)) {
             try {
                 val stride = if (record.kind == 6) 8 else 12
                 for (index in 0 until record.vlen) {
@@ -1052,10 +1069,62 @@ private constructor(
         var cursor = page[base % 1024]
         var id = base * 128 + 1
         while (id < typeId) {
-            cursor += decode(cursor, id, typeEnd, reader).second
+            cursor += recordLengthAt(cursor, typeEnd, reader)
             id++
         }
         return decode(cursor, id, typeEnd, reader).first
+    }
+
+    /** Reads every header, but materializes only the records needed by a named lookup. */
+    private fun namedRecords(
+        typeName: String,
+        kindMask: Int,
+        checkpoint: OperationCheckpoint,
+        includeFaults: Boolean = false
+    ): Sequence<Record> = sequence {
+        val hits = repeatedNameHits[typeName]
+        if (hits != null) {
+            metrics?.nameLookupReused()
+            checkpoint.check()
+            for (id in hits) {
+                checkpoint.check()
+                if (!includeFaults && id in recordFaults) continue
+                val record = record(id)
+                if ((kindMask and (1 shl record.kind)) != 0) yield(record)
+            }
+            return@sequence
+        }
+        metrics?.nameLookupStarted()
+        val targetName = typeName.toByteArray(Charsets.UTF_8)
+        var cursor = typeStart
+        var id = 1
+        while (id <= typeCount) {
+            val match = withRecordHeader(cursor, typeEnd, reader) {
+                nameOffset, kind, flag, vlen, sizeOrType, recordLength ->
+                if ((id and 1023) == 1) checkpoint.check()
+                val matches =
+                    (includeFaults || id !in recordFaults) &&
+                        (kindMask and (1 shl kind)) != 0 &&
+                        nameEquals(nameOffset, targetName)
+                val record = if (matches) {
+                    Record(
+                        id = id,
+                        offset = cursor,
+                        nameOffset = nameOffset,
+                        kind = kind,
+                        flag = flag,
+                        vlen = vlen,
+                        sizeOrType = sizeOrType,
+                        extraOffset = cursor + 12,
+                        length = recordLength.toInt()
+                    )
+                } else null
+                cursor += recordLength
+                record
+            }
+            id++
+            if (match != null) yield(match)
+        }
     }
 
     /** Returns an iterator over decoded BTF type records. */
@@ -1077,9 +1146,47 @@ private constructor(
         }
     }
 
-    /** Reads a null-terminated UTF-8 name from the BTF string table. */
+    /** Reuses decoded names within this index, including deterministic malformed-name results. */
     private fun name(offset: Long): String {
         if (offset < 0 || offset >= stringLength) throw BtfProblem("btf.malformed")
+        val cache = nameCache
+        if (cache != null) {
+            val cached = cache[offset]
+            if (cached != null || cache.containsKey(offset)) {
+                metrics?.nameHit()
+                return cached ?: throw BtfProblem("btf.malformed")
+            }
+        }
+        metrics?.nameDecoded()
+        val decoded =
+            try {
+                decodeName(offset)
+            } catch (problem: BtfProblem) {
+                cacheName(offset, null)
+                throw problem
+            }
+        cacheName(offset, decoded)
+        return decoded
+    }
+
+    /** Bounds retained character payload separately from map-entry overhead. */
+    private fun cacheName(offset: Long, value: String?) {
+        val bytes = 2L * (value?.length ?: 0)
+        if (bytes > NAME_CACHE_BYTES) return
+        val cache = nameCache ?: LinkedHashMap<Long, String?>(16, 0.75f, true).also { nameCache = it }
+        val entries = cache.entries.iterator()
+        while (cache.size >= NAME_CACHE_ENTRIES || nameCacheBytes + bytes > NAME_CACHE_BYTES) {
+            metrics?.visit()
+            nameCacheBytes -= 2L * (entries.next().value?.length ?: 0)
+            entries.remove()
+        }
+        cache[offset] = value
+        nameCacheBytes += bytes
+        metrics?.nameCacheState(cache.size, nameCacheBytes)
+    }
+
+    /** Reads a null-terminated UTF-8 name after its offset has been checked. */
+    private fun decodeName(offset: Long): String {
         val bytes = java.io.ByteArrayOutputStream()
         var cursor = stringStart + offset
         val end = stringStart + stringLength
@@ -1087,6 +1194,7 @@ private constructor(
             val byte = reader.byte(cursor++)
             if (byte == 0.toByte()) {
                 val decoded = String(bytes.toByteArray(), Charsets.UTF_8)
+                metrics?.bytes(2L * bytes.size() + 2L * decoded.length)
                 if ('\uFFFD' in decoded) throw BtfProblem("btf.malformed")
                 return decoded
             }
@@ -1108,7 +1216,9 @@ private constructor(
         if (offset < 0 || offset >= stringLength || target.size.toLong() >= stringLength - offset)
             return false
         val at = stringStart + offset
-        for (i in target.indices) if (reader.byte(at + i) != target[i]) return false
+        // A query must match one complete BTF string, never bytes after its terminator.
+        for (i in target.indices)
+            if (target[i] == 0.toByte() || reader.byte(at + i) != target[i]) return false
         return reader.byte(at + target.size) == 0.toByte()
     }
 
@@ -1139,6 +1249,8 @@ private constructor(
     /** Validates that an offset addresses a usable BTF string-table name. */
     private fun validateName(offset: Long) {
         if (offset < 0 || offset >= stringLength) throw BtfProblem("btf.malformed")
+        // A completed ASCII scan proves every in-range offset is a code-point boundary.
+        if (validatedAsciiStrings) return
         val value = reader.byte(stringStart + offset).toInt() and 255
         if (value in 0x80..0xbf) throw BtfProblem("btf.malformed")
     }
@@ -1149,9 +1261,12 @@ private constructor(
         var at = stringStart
         val end = stringStart + stringLength
         var segment = at
+        var allAscii = true
         while (at < end) {
             if (((at - stringStart) and 4095L) == 0L) checkpoint.check()
-            if (reader.byte(at) == 0.toByte()) {
+            val value = reader.byte(at)
+            if (value < 0) allAscii = false
+            if (value == 0.toByte()) {
                 val malformed = malformedUtf8(segment, at, checkpoint)
                 if (malformed != null) {
                     val unknownStart = Math.addExact(malformed.first, malformed.second)
@@ -1168,6 +1283,7 @@ private constructor(
             } else at++
         }
         if (segment < end) faults += StringFault(null, 0, null, segment, end - segment)
+        validatedAsciiStrings = allAscii && faults.isEmpty()
         return faults
     }
 
@@ -1227,6 +1343,11 @@ private constructor(
     }
 
     companion object {
+        private const val STRUCT_OR_UNION_KIND_MASK = (1 shl 4) or (1 shl 5)
+        private const val ENUM_KIND_MASK = (1 shl 6) or (1 shl 19) // BTF_KIND_ENUM and BTF_KIND_ENUM64.
+        private const val ALL_KIND_MASK = -1
+        private const val NAME_CACHE_ENTRIES = 4096
+        private const val NAME_CACHE_BYTES = 1_048_576L
 
         /** Returns the number of checkpoint pages needed to scan a type of the supplied length. */
         internal fun checkpointPageCount(typeLength: Long): Int {
@@ -1387,6 +1508,7 @@ private constructor(
             }
 
             val faults = LinkedHashMap<Int, RecordFault>()
+            val cleanStrings = stringFaults.isEmpty()
             for (record in index.allRecords()) {
                 if ((record.id and 1023) == 1) checkpoint.check()
                 var fault: BtfProblem? = null
@@ -1397,11 +1519,14 @@ private constructor(
                         faultOffset = record.offset
                         if (record.nameOffset >= stringLength) throw BtfProblem("btf.malformed")
                         index.validateName(record.nameOffset)
-                        index.name(record.nameOffset)
+                        // A clean table already proves termination and encoding. The boundary
+                        // check above also permits valid suffixes without decoding them again.
+                        if (cleanStrings) null else index.name(record.nameOffset)
                     } catch (problem: BtfProblem) {
                         fault = problem
                         null
                     }
+                val validName = fault == null
                 if (fault == null)
                     try {
                         when (record.kind) {
@@ -1464,9 +1589,16 @@ private constructor(
                         fault = problem
                     }
                 fault?.let { problem ->
+                    val diagnosticName =
+                        if (cleanStrings && validName) index.name(record.nameOffset) else name
                     faults[record.id] =
                         RecordFault(
-                            record.id, record.kind, name, faultOffset, faultLength, problem.code)
+                            record.id,
+                            record.kind,
+                            diagnosticName,
+                            faultOffset,
+                            faultLength,
+                            problem.code)
                 }
             }
             metrics?.typePass()
@@ -1486,7 +1618,8 @@ private constructor(
                     metrics,
                     unknownSuffix,
                     faults,
-                    stringFaults)
+                    stringFaults,
+                    index.validatedAsciiStrings)
         }
 
         /** Decodes a BTF type record at the cursor and returns the next record offset. */

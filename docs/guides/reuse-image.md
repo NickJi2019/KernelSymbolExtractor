@@ -6,6 +6,8 @@
 
 For a single call, use [the direct boot image example](../tutorials/extraction.md#boot-image).
 
+This example retains [`KernelResources.prepare`](prepared-resources.md), deprecated in 1.1.0. Both requests borrow the same selected Image. Close the owner after the second request or an early exit.
+
 Use this when the second request is decided separately from the first.
 For a known batch, use [one direct request](reading-results.md#query-several-facts).
 

@@ -19,6 +19,9 @@ internal class IndexedImageBytes(private val reader: BoundedReader, val size: Lo
     private var hotBytes: ByteArray? = null
     private var spare: ByteArray? = null
 
+    /** Checks residency without fetching a page or changing its recency. */
+    fun isOnCurrentPage(index: Long): Boolean = index in 0 until size && index / pageSize == hotPage
+
     /** Returns the byte at an image offset, loading its page into the bounded cache as needed. */
     operator fun get(index: Long): Byte {
         require(index >= 0 && index < size)

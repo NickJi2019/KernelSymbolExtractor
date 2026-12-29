@@ -431,7 +431,11 @@ public final class Examples {
         return "0x" + Long.toUnsignedString(value.toBits(), 16);
     }
 
-    /** Prepares one source and returns the resulting resource owner. */
+    /**
+     * Only the examples that bind a specific view or scan records need this deprecated method.
+     * The caller closes the returned owner after the last read. For fact queries without an
+     * explicit binding, see the direct call in FirstSymbol.lookup.
+     */
     static PreparedResources prepare(KernelSource source) {
         var outcome = KernelResources.prepare(source);
         if (outcome instanceof PreparationOutcome.Ready ready) return ready.resources();

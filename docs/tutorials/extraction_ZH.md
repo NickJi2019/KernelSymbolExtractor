@@ -254,6 +254,8 @@ sizeof(sample) = 8
 
 ## 初始化数据
 
+从这里开始，示例需要显式指定镜像偏移、绑定树子项或取得流式扫描视图，因此保留自 1.1.0 起弃用的 [`KernelResources.prepare`](../guides/prepared-resources_ZH.md)。每个 try-with-resources 块都在最后一次读取后关闭资源。普通事实查询请沿用前面的直接调用示例。
+
 `Examples.initialized(boot, objects, "sample_default", "sample", UInt64.fromBits(0))` 使用[配套的符号表](../../samples/first-symbol/shared/objects.map)，提供上一次查询缺少的位置。布局由 BTF 提供。最后一个参数是调用方已知的 `_text` 在已解码 Image 中的位置。整个请求期间都要保持两个资源持有者处于打开状态。
 
 ```java
