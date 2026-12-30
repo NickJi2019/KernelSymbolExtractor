@@ -11,6 +11,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
 import io.github.nickji2019.kernelsymbolextractor.internal.decoder.*;
 import java.util.*;
+import java.util.stream.Collectors;
 import java.math.BigInteger;
 
 /** One path/value interpreter for every rule. Target names never select an algorithm. */
@@ -166,11 +167,11 @@ final class SemanticPatternRuntime {
         /** Builds the semantic proof witness for a tuple and optional predicate result. */
         CodeSemanticProof.Witness witness(Optional<Boolean> predicate) {
             Map<OffsetVariable, List<UInt64>> support = new LinkedHashMap<>();
-            sites.forEach((k, v) -> support.put(k, v.stream().sorted().toList()));
+            sites.forEach((k, v) -> support.put(k, v.stream().sorted().collect(Collectors.toList())));
             // These are evidence sets, not an execution trace. State snapshots may use
             // unordered immutable sets; never expose their per-JVM iteration order.
             return new CodeSemanticProof.Witness(
-                    values, physical.stream().sorted().toList(), support, predicate);
+                    values, physical.stream().sorted().collect(Collectors.toList()), support, predicate);
         }
     }
 
@@ -3754,9 +3755,9 @@ final class SemanticPatternRuntime {
             frames.add(new Frame(frame.function, frame.returnPc,
                     renameReads(frame.continuation, names, cache),
                     renameReads(frame.sp, names, cache), List.copyOf(saved),
-                    frame.borrowed.stream().map(range -> new StackRange(
+                    List.copyOf(frame.borrowed.stream().map(range -> new StackRange(
                             renameReads(range.low, names, cache),
-                            renameReads(range.high, names, cache))).toList()));
+                            renameReads(range.high, names, cache))).collect(Collectors.toList()))));
         }
         Value monitor = renameReads(state.exclusive, names, cache);
         var ordered = orderedConditions(state.conditions);

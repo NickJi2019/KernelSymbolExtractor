@@ -1,5 +1,9 @@
 # KSE 当前计划
 
+## 1.1.0 集成回归 · API 31 兼容（M）
+
+43264a5 共享输入定向 14 项全过，五门补测后 1291 通过、28 条件跳过。Java 及 Android 宿主 17 项和 D8、R8 冻结调用通过。追加 release APK 实测中异步通过，Code 抛出 NoSuchMethodError。R8 映射指向 SemanticPatternRuntime，main 同样含三处 Stream.toList。沿用本类已有 JDK Collectors.toList 收集顺序，不增加兼容层或改变消费者构建。Witness 仍由已有构造器冻结列表，Frame 用 List.copyOf 保留快照。仅修平台链接，不改推导或公共合同。先复核 API 31 两项，再核对最终回归、消费及真实报告。
+
 ## 1.1.0 集成回归 · 共享输入调度修正（M）
 
 首轮候选 75bc4fe 触发 ExtractionTaskTest.sharedSourceDescriptorsDoNotOverlapAndCloseInReverseInputOrder 的并发读取断言。OwnedExtraction 准备时按底层输入分组，AnalysisCoordinator 分析时却按不同描述符分组。仅调整后者的 map 键，沿用 KernelSourceAccess.identity 和现有 ExtractionExecution.map。保留各根的来源、进度、投票、失败、取消及逆序释放。不同输入仍可并行。
