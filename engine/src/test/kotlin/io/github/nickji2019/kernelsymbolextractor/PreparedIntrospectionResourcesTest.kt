@@ -4,28 +4,37 @@
 
 package io.github.nickji2019.kernelsymbolextractor
 
-import io.github.nickji2019.kernelsymbolextractor.internal.TestFixtures
-import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge
-import io.github.nickji2019.kernelsymbolextractor.internal.input.DirectResourceFaults
-import io.github.nickji2019.kernelsymbolextractor.internal.input.image.ScratchImageFaults
-import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.symbolIndex
-import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.discoverImageSymbols
-import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
 import io.github.nickji2019.kernelsymbolextractor.TestSources
-import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
-
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness
-import io.github.nickji2019.kernelsymbolextractor.api.UInt64
-import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
+import io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionCancelledException
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolNeighborDirection
+import io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionException
+import io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionPhase
+import io.github.nickji2019.kernelsymbolextractor.api.execution.ExtractionOptions
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome
+import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleSet
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*
+import io.github.nickji2019.kernelsymbolextractor.internal.TestFixtures
+import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge
+import io.github.nickji2019.kernelsymbolextractor.internal.bridge.PreparedSelection
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.internal.input.DirectResourceFaults
+import io.github.nickji2019.kernelsymbolextractor.internal.input.image.ScratchImageFaults
 import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.EmbeddedImage
 import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.EmbeddedKallsymsParser
 import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.SymbolProblem
+import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.discoverImageSymbols
+import io.github.nickji2019.kernelsymbolextractor.internal.input.symbol.symbolIndex
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
+import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationStop
+import io.github.nickji2019.kernelsymbolextractor.internal.session.SourceReader
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
@@ -234,6 +243,275 @@ class PreparedIntrospectionResourcesTest {
     }
 
     @Test
+    fun selectedPreparationLeavesDiscoveryToTheExecutingProvider() {
+        val input = TestSources.arm64Image(source(imageWithKallsymsAndBtf(), AtomicInteger(), AtomicInteger()))
+        val request = AnalysisRequest.of(FactQuery.symbol("jOit_task", AddressSpace.TEXT_RELATIVE))
+        val plan = PreparedSelection.plan(listOf(input), request, CodeRuleSet(emptyList()))
+        val selected = EngineBridge.prepareSelected(plan, 0, input) as PreparationOutcome.Ready
+        selected.resources().use { owner ->
+            val image = owner.resources().filterIsInstance<Arm64Image>().single()
+            assertNull(image.symbolIndex())
+            assertEquals(listOf(image), owner.resources())
+            val owned = completed(PreparedAnalysisAccess.analyze(
+                plan, CodeRuleSet(emptyList()), owner.resources(), emptyMap(), emptyMap()))
+            assertTrue(owned.result(request.queries().single()).candidates().isEmpty())
+            assertNull(image.symbolIndex())
+            assertEquals(listOf(image), owner.resources())
+            val missing = completed(KernelExtractors.analyzer().analyzePrepared(request, owner.resources()))
+            assertTrue(missing.result(request.queries().single()).candidates().isEmpty())
+            // A different request must walk the original table, not treat the subset as exhaustive.
+            val hit = FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL)
+            val report = completed(KernelExtractors.analyzer().analyzePrepared(AnalysisRequest.of(hit), owner.resources()))
+            assertEquals(0x1800L, report.result(hit).candidates().single().value().value().toBits())
+        }
+        val explicit = KernelResources.prepare(input) as PreparationOutcome.Ready
+        explicit.resources().use { owner ->
+            val image = owner.resources().filterIsInstance<Arm64Image>().single()
+            assertNull(image.symbolIndex()!!.locations.single().exactNames)
+        }
+    }
+
+    @Test
+    fun selectedRowsStillRequireAddressReadsAndHonorInterruption() {
+        val bytes = imageWithKallsymsAndBtf()
+        val input = TestSources.arm64Image(source(bytes, AtomicInteger(), AtomicInteger()))
+        val query = FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL)
+        val plan = PreparedSelection.plan(listOf(input), AnalysisRequest.of(query), CodeRuleSet(emptyList()))
+        val selected = EngineBridge.prepareSelected(plan, 0, input) as PreparationOutcome.Ready
+        selected.resources().use { owner ->
+            val parent = owner.resources().single() as Arm64Image
+            val index = PreparedResourcesAccess.borrow(listOf(parent)).use { borrow ->
+                val checkpoint = OperationCheckpoint()
+                val source = SourceReader.fromPrepared(borrow, parent, checkpoint)
+                EmbeddedKallsymsParser.locate(
+                    EmbeddedImage(source, parent.size(), parent.declaredImageSize().toBits(),
+                        parent.endianness(), parent.origin().format(), parent.origin().steps()),
+                    SourceKind.ARM64_IMAGE, checkpoint, setOf("init_task"))
+            }
+            assertEquals(setOf("init_task"), index.locations.single().exactNames)
+            assertNull(parent.symbolIndex())
+            var reads = 0
+            val reader = object : BoundedReader {
+                override val size = bytes.size.toLong()
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
+                    reads++
+                    throw IOException("address unavailable")
+                }
+            }
+            val image = EmbeddedImage(reader, reader.size, reader.size, Endianness.LITTLE,
+                DetectedFormat.ARM64_IMAGE, emptyList())
+            fun walk() = EmbeddedKallsymsParser.walkIndex(
+                index, image, SourceKind.ARM64_IMAGE, OperationCheckpoint(),
+                { error("unexpected symbol") }, null, null, setOf("init_task"))
+            assertThrows(IOException::class.java) { walk() }
+            assertEquals(1, reads)
+            try {
+                Thread.currentThread().interrupt()
+                assertThrows(OperationStop::class.java) { walk() }
+                assertEquals(1, reads)
+            } finally {
+                Thread.interrupted()
+            }
+        }
+    }
+
+    @Test
+    fun ownedNegativeDiscoveryReadsOnlyOncePerCall() {
+        val bytes = imageWithKallsymsAndBtf()
+        bytes.fill(1, 64)
+        var scans = 0
+        val input = TestSources.arm64Image(ArtifactSource {
+            object : ArtifactSource.ReadLease {
+                override fun size() = bytes.size.toLong()
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
+                    if (length == bytes.size) scans++
+                    return ByteBuffer.wrap(bytes, offset.toInt(), length).slice()
+                }
+                override fun close() = Unit
+            }
+        })
+        val query = FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL)
+        val other = FactQuery.symbol("missing", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL)
+        repeat(2) {
+            val report = KernelExtractors.extract(listOf(input, input), query, other)
+            assertTrue(report.result(query).candidates().isEmpty())
+            assertEquals(it + 1, scans)
+        }
+    }
+
+    @Test
+    fun ownedTablesShareOneProgressStepButKeepDistinctVotesAndNeighborQueries() {
+        val bytes = imageWithKallsymsAndBtf(8192)
+        imageWithKallsymsAndBtf(8192, 0x1810).copyInto(bytes, 4160, 64, 1500)
+        val query = FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL)
+        val near = FactQuery.symbolNeighbor(
+            UInt64.fromBits(0x1700), AddressSpace.STATIC_VIRTUAL, SymbolNeighborDirection.AFTER)
+        for (workers in listOf(1, 2)) {
+            val roots = List(2) { TestSources.arm64Image(source(bytes, AtomicInteger(), AtomicInteger())) }
+            val task = KernelExtractors.extractAsync(roots, ExtractionOptions(workers), query, near)
+            val report = task.await()
+            val result = report.result(query)
+            assertEquals(FactState.CONFLICT, result.state())
+            assertEquals(listOf(0x1800L, 0x1810L), result.candidates().map { it.value().value().toBits() })
+            assertTrue(result.candidates().all { it.evidence().size == 2 })
+            assertTrue(report.result(near).candidates().isNotEmpty())
+            val progress = task.progress()
+            assertEquals(listOf(1L, 1L), progress.sources().map { it.totalSteps().asLong })
+            assertEquals(progress.totalUnits().asLong, progress.completedUnits())
+        }
+    }
+
+    @Test
+    fun ownedInterruptedLocatorDoesNotPublishAbsenceAndCleanupStillWins() {
+        val bytes = imageWithKallsymsAndBtf()
+        val query = FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL)
+        for (failClose in listOf(false, true)) {
+            val closes = AtomicInteger()
+            val root = TestSources.arm64Image(ArtifactSource {
+                object : ArtifactSource.ReadLease {
+                    override fun size() = bytes.size.toLong()
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
+                        if (length == 64) return ByteBuffer.wrap(bytes, 0, length).slice()
+                        Thread.currentThread().interrupt()
+                        throw IOException("cancelled read")
+                    }
+                    override fun close() {
+                        closes.incrementAndGet()
+                        if (failClose) throw IOException("cleanup")
+                    }
+                }
+            })
+            val task = KernelExtractors.extractAsync(root, query)
+            if (failClose) {
+                val error = assertThrows(KernelExtractionException::class.java) { task.await() }
+                assertEquals(KernelExtractionPhase.CLEANUP, error.phase())
+            } else {
+                val error = assertThrows(KernelExtractionCancelledException::class.java) { task.await() }
+                assertEquals(KernelExtractionPhase.ANALYSIS, error.phase())
+            }
+            assertEquals(1, closes.get())
+        }
+    }
+
+    @Test
+    fun ownedDiscoveryFailureIsHardAndRunsOnlyAfterAllRootsAreReady() {
+        val bytes = imageWithKallsymsAndBtf()
+        val payloads = AtomicInteger()
+        val closes = AtomicInteger()
+        fun root(failHeader: Boolean) = TestSources.arm64Image(ArtifactSource {
+            object : ArtifactSource.ReadLease {
+                override fun size() = bytes.size.toLong()
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
+                    if (length != 64) {
+                        payloads.incrementAndGet()
+                        throw IOException("symbol payload")
+                    }
+                    if (failHeader) throw IOException("image header")
+                    return ByteBuffer.wrap(bytes, 0, length).slice()
+                }
+                override fun close() { closes.incrementAndGet() }
+            }
+        })
+        val symbol = FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL)
+        val first = root(false)
+        val failed = assertThrows(KernelExtractionException::class.java) { KernelExtractors.extract(first, symbol) }
+        assertEquals(KernelExtractionPhase.ANALYSIS, failed.phase())
+        assertEquals("resource.read_failed", failed.code())
+        assertEquals(failed.code(), failed.detailCode())
+        assertEquals(1, payloads.get())
+        assertEquals(1, closes.get())
+        for (workers in listOf(1, 2)) {
+            val task = KernelExtractors.extractAsync(listOf(first, root(true)), ExtractionOptions(workers), symbol)
+            val header = assertThrows(KernelExtractionException::class.java) { task.await() }
+            assertEquals(KernelExtractionPhase.PREPARATION, header.phase())
+            assertEquals(1, payloads.get())
+        }
+        assertEquals(5, closes.get())
+    }
+
+    @Test
+    fun compressedLengthFilterPreservesAnchorsCollisionsAndUnusedSpaces() {
+        val hit = FactQuery.symbol("init_task", AddressSpace.TEXT_RELATIVE, ProviderKind.SYMBOL)
+        val miss = FactQuery.symbol("x".repeat(73), AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL)
+        for (space in listOf(false, true)) {
+            val bytes = imageWithKallsymsAndBtf()
+            // Replace the fixture's unused space to exercise the strict single-page path.
+            if (!space) bytes[104 + 2 * 32] = 'x'.code.toByte()
+            fun root() = TestSources.arm64Image(source(bytes, AtomicInteger(), AtomicInteger()))
+            assertTrue(KernelExtractors.extract(root(), miss).result(miss).candidates().isEmpty())
+            val report = KernelExtractors.extract(root(), hit)
+            assertEquals(0x800L, report.result(hit).candidates().single().value().value().toBits())
+        }
+    }
+
+    @Test
+    fun compressedLengthMissStillRejectsBadTypeAndReferencedSpace() {
+        for (badType in listOf(true, false)) {
+            val bytes = imageWithKallsymsAndBtf()
+            // The middle row is not requested. Its type and body must still be legal.
+            if (badType) {
+                bytes[104 + 2 * 32] = 'x'.code.toByte()
+                bytes[80] = '!'.code.toByte()
+            } else {
+                bytes[81] = 32
+            }
+            val reader = object : BoundedReader {
+                override val size = bytes.size.toLong()
+                override fun readFully(offset: Long, length: Int) =
+                    ByteBuffer.wrap(bytes, offset.toInt(), length).slice()
+            }
+            val image = EmbeddedImage(reader, reader.size, reader.size, Endianness.LITTLE,
+                DetectedFormat.ARM64_IMAGE, emptyList())
+            fun locate(names: Set<String>?) = EmbeddedKallsymsParser.locate(
+                image, SourceKind.ARM64_IMAGE, OperationCheckpoint(), names)
+            val full = locate(null)
+            val filtered = locate(setOf("_text"))
+            assertTrue(full.locations.isEmpty())
+            assertTrue(filtered.locations.isEmpty())
+            assertEquals(full.data.state, filtered.data.state)
+            assertEquals(full.data.reason, filtered.data.reason)
+        }
+    }
+
+    @Test
+    fun tokenIndexAtOrAcrossPageBoundaryPreservesAllEndings() {
+        val size = 3 * 65536
+        val indexAt = 104 + 512
+        for (shift in listOf(-256, -8, 0, 8, 256)) {
+            val bytes = imageWithKallsymsAndBtf(size)
+            val original = bytes.copyOfRange(64, indexAt + 512 + 24)
+            bytes.fill(1, 64)
+            original.copyInto(bytes, 65536 + shift - indexAt + 64)
+            val root = TestSources.arm64Image(source(bytes, AtomicInteger(), AtomicInteger()))
+            val hit = FactQuery.symbol("init_task", AddressSpace.TEXT_RELATIVE, ProviderKind.SYMBOL)
+            val result = KernelExtractors.extract(root, hit).result(hit)
+            assertEquals(0x800L, result.candidates().single().value().value().toBits(), "shift=$shift")
+        }
+    }
+
+    @Test
+    fun ordinaryExactMatchesKeepIndependentEvidenceAndRejectHashCollisions() {
+        val hit = FactQuery.symbol("init_task", AddressSpace.TEXT_RELATIVE, ProviderKind.SYMBOL)
+        val miss = FactQuery.symbol("jOit_task", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL)
+        for (second in listOf(0x1800L, 0x1810L)) {
+            val bytes = imageWithKallsymsAndBtf(8192)
+            imageWithKallsymsAndBtf(8192, second).copyInto(bytes, 4160, 64, 1500)
+            val root = TestSources.arm64Image(source(bytes, AtomicInteger(), AtomicInteger()))
+            val report = KernelExtractors.extract(root, hit, miss)
+            assertTrue(report.result(miss).candidates().isEmpty())
+            val result = report.result(hit)
+            assertTrue(result.complete())
+            if (second == 0x1800L) {
+                assertEquals(2, result.candidates().single().evidence().size)
+                assertEquals(0x800L, result.candidates().single().value().value().toBits())
+            } else {
+                assertEquals(FactState.CONFLICT, result.state())
+                assertEquals(listOf(0x800L, 0x810L), result.candidates().map { it.value().value().toBits() })
+            }
+        }
+    }
+
+    @Test
     fun exactQueriesOnOneOwnerKeepAnchorsAndRejectNameHashCollisions() {
         val bytes = imageWithKallsymsAndBtf()
         val input = TestSources.arm64Image(source(bytes, AtomicInteger(), AtomicInteger()))
@@ -256,6 +534,23 @@ class PreparedIntrospectionResourcesTest {
      * Verifies independent physical tables participate without multiplying parent and child
      * occurrences.
      */
+    @Test
+    fun emptyDictionaryBetweenRealTablesDoesNotHideEitherOccurrence() {
+        val bytes = imageWithKallsymsAndBtf(8192)
+        imageWithKallsymsAndBtf(8192, 0x1810).copyInto(bytes, 4160, 64, 1500)
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(256) { buffer.putShort(3072 + it * 2, it.toShort()) }
+        val input = TestSources.arm64Image(source(bytes, AtomicInteger(), AtomicInteger()))
+        val ready = KernelResources.prepare(input) as PreparationOutcome.Ready
+        ready.resources().use { owner ->
+            assertEquals(2, owner.resources().filterIsInstance<EmbeddedKallsymsTable>().size)
+            val query = FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL)
+            val report = completed(KernelExtractors.analyzer().analyzePrepared(AnalysisRequest.of(query), owner.resources()))
+            assertEquals(listOf(0x1800L, 0x1810L), report.result(query).candidates().map { it.value().value().toBits() })
+            assertFalse(report.result(query).usable())
+        }
+    }
+
     @Test
     fun physicallyIndependentTablesParticipateWithoutParentChildAmplification() {
         for (secondAddress in listOf(0x1800L, 0x1810L)) {

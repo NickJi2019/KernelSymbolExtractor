@@ -44,7 +44,15 @@ object EngineBridge {
     @JvmName("prepareSelected")
     internal fun prepareSelected(
         selection: PreparedSelection, index: Int, source: KernelSource
-    ): PreparationOutcome = selection.prepare(index, source, ::discoverImageSymbols)
+    ): PreparationOutcome = selection.prepare(index, source)
+
+    @JvmStatic
+    fun extractOwnedSymbols(
+        request: ExtractionRequestSet,
+        image: Arm64Image,
+        borrow: PreparedResourcesAccess.CallBorrow,
+        emit: java.util.function.Consumer<ExtractionOutcome<ProviderReport>>
+    ) = SymbolExtractionCoordinator.extractOwnedImage(request, image, borrow, emit)
 
     /** Prepares resources from a kernel source using default fault hooks. */
     @JvmStatic

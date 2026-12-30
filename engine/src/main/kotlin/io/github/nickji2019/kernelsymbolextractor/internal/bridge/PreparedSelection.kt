@@ -1,9 +1,7 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.bridge
 
-import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image
 import io.github.nickji2019.kernelsymbolextractor.internal.input.DirectResourceFaults
 import io.github.nickji2019.kernelsymbolextractor.internal.input.image.ScratchImageFaults
-import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
 import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleSet
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView
@@ -39,11 +37,7 @@ internal class PreparedSelection private constructor(
 ) {
     private val elfDemands = arrayOfNulls<ElfDemand>(roots.size)
 
-    fun prepare(
-        index: Int,
-        source: KernelSource,
-        discoverImage: (PreparedResources, Arm64Image, OperationCheckpoint) -> Unit
-    ): PreparationOutcome {
+    fun prepare(index: Int, source: KernelSource): PreparationOutcome {
         val needs = roots[index].needs
         val symbols = needs.any { it.operation == NAMES.provider }
         if (source.kind() == SourceKind.ELF_VMLINUX) {
@@ -56,7 +50,7 @@ internal class PreparedSelection private constructor(
         val trees = if (needs.any { it.operation == TREES.provider }) treeSelection(source, needs) else null
         return ResourcePreparation.prepareResources(
             source, ScratchImageFaults.NONE, DirectResourceFaults.NONE,
-            if (symbols) discoverImage else null, elfDemands[index], trees)
+            null, elfDemands[index], trees)
     }
 
     private fun children(need: Need) = DeviceTreeSelection.selectedChildren(

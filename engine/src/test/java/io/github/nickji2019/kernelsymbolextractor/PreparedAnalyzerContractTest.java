@@ -2087,6 +2087,41 @@ final class PreparedAnalyzerContractTest {
     }
 
     @Test
+    void replacingOwnedSymbolReadSkipsDefaultImageDiscovery() {
+        var calls = new AtomicInteger();
+        var bytes = tinyImageWithKallsyms();
+        var ranges = new ArrayList<String>();
+        var source = TestSources.arm64Image(() -> new ArtifactSource.ReadLease() {
+            public long size() { return bytes.length; }
+            public ByteBuffer readFully(long offset, int length) {
+                ranges.add(offset + "+" + length);
+                return ByteBuffer.wrap(bytes, Math.toIntExact(offset), length).slice();
+            }
+            public void close() {}
+        });
+        var query = FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL);
+        var defaults = KernelExtractors.preparedBindings();
+        var operations = defaults.operations().stream().map(op ->
+                op.provider().kind() == ProviderKind.SYMBOL
+                        ? new AnalysisBindings.Operation(op.provider(), op.views(), true,
+                                (request, resource, borrow) -> {
+                                    calls.incrementAndGet();
+                                    assertInstanceOf(Arm64Image.class, resource);
+                                    return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
+                                }) : op).toList();
+        var bindings = new AnalysisBindings(operations, defaults.staticData(), defaults.staticRead(),
+                defaults.treeRead(), defaults.physicalRead(), defaults.codeRead());
+        var invocation = OwnedExtraction.snapshot(List.of(source), ExtractionOptions.defaults(), query);
+        assertThrows(KernelExtractionCancelledException.class, () ->
+                invocation.execution().runSync(() -> invocation.run(
+                        new CodeRuleSet(List.of()), bindings, getClass().getClassLoader(),
+                        EngineBridge::prepareSelected)));
+        assertEquals(1, calls.get());
+        // Root format and payload format each inspect the same header. No symbol payload read.
+        assertEquals(List.of("0+64", "0+64"), ranges);
+    }
+
+    @Test
     void sameKindBindingOwnsBorrowedReportAndStream() throws Exception {
         var reads = new AtomicInteger();
         var source = TestSources.rawBtf(bytes(tinyFooBtf(), reads, new ArrayList<>()), BtfTarget.AARCH64_LE);

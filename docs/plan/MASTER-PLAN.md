@@ -1,5 +1,119 @@
 # KSE 当前计划
 
+## R-SYMBOL-ON-DEMAND · 普通提取的 kallsyms 定位与按需查找（P0，最高优先级，定位下移与按需执行已验证）
+
+用户将本项提到 C1 后的首位，先移交定位职责，再按实际需求查找。C2 继续暂停，SLEIGH 专项、跨 provider 合扫和 R-INDEX-01 预索引另行安排。
+
+1. 普通提取仅准备必要输入及 Image 视图。移除该入口在 EngineBridge.prepareSelected 调用 discoverImageSymbols 的依赖。显式 prepare 及其已发布子表、后续查询和记录流保持兼容。
+2. 在 Symbol 执行时按根合并显式查询和实际生效的 Code、Static Data 等隐含需求。无可执行需求时，kallsyms 定位、专用读取与名称物化均为零。需要时在本次借用内按 Image 及需求复用完整的正负发现，失败和取消不得记成缺失。复用 T1–T3 的验证与筛选，只保留必要锚点和命中，保留邻近查询所需范围。
+3. 设计先核对原有子表枚举、来源身份和失败时点。不能只删回调或直接改走通用单表路径。保留多表独立证据、重复来源、冲突、损坏恢复、必要读取失败优先级、取消及借还。无索引时允许必要遍历，首个命中不能替代完整性检查。不扩大缓存，不建跨调用字典。
+
+验收分别覆盖无需求、仅隐含需求、重复精确查询、多表冲突、邻近与显式准备兼容。分阶段记录真实定位次数、名称遍历和物化、读取与取消，核对 Sony 完整输出和同机性能。单纯移动耗时归属不计性能收益。
+
+
+### N1 → I1 → I2（M，三批已实施并定向验证）
+
+仅 EmbeddedKallsymsParser、IndexedImageBytes 与相关测试。沿用 Linux kallsyms 的压缩引用和首字符类型语义、T4 的 ripgrep 分块与 memchr 必要条件预筛。离线解析仍需保留所有合法分割、失败、冲突及取消；使用既有 reader、环和验证器，不引入索引库。N1 仅普通精确需求且同页严格字符字典，锚点并入长度掩码，可能命中仍原样核对。I1 页内对齐索引优先，跨页维持读取顺序，保留 M1。I1 确有收益再做 I2，延迟填充原 257 个边界，避免额外取页；不扩大缓存、不改 C2。每批定向测试、两镜像的探针及报告、A301SO speed 配对；无收益回到上一批。
+
+```mermaid
+flowchart LR
+  P[现有页] --> I[索引必要条件与 M1]
+  I --> R[恢复原边界并核对字典]
+  R --> N[压缩长度及类型]
+  N --> H[可能命中才全名核对]
+  H --> V[各表原有布局验证与投票]
+```
+
+N1 同页严格字符字典及同页引用行走长度预筛，碰撞仍由原哈希和全名核对。I1 先筛同页索引首两项，保留跨页原读序，四对耗时 3.825 → 3.597 s 后进入 I2。I2 只丢弃本页下个探测块之前必被 257 个后续边界覆盖的记录，遇到可能的长 marker 停止跳过，探测块内保留所有结束解释。稀疏页继承原环。定向 15、38、39 项及补充 2 项，去重 47 项，无失败、错误、跳过。
+
+沿用 T4 同两镜像和 25 项请求。各批 5.10/5.15 填页 870/892，readMarkers 290/312。共 51 份完整报告逐字节一致。A301SO speed，基线 58ec09490536，N1 1c91884adaf2，I1 b67bca562f8b，I2 747bb819d671。N1 单批机器速度不同（同批 1.707 → 1.668 s），不跨批相减。最终交错四组 base/I1/I2，耗时 4.113/3.574/3.240 s，CPU 3.601/2.892/2.603 s，RSS 182.79/181.03/180.04 MiB。另四对 PSS 95.78 → 96.81 MiB，私有 91.85 → 92.91 MiB，ART 累计 105 → 101 MB，热缓存 rchar 155.04 MiB 不变。400 Hz Simpleperf 各一次，定位 682 → 340、token 374 → 121、名称 246 → 156 样本。C2 保持暂停。证据 art/t4m1/n1i。
+
+### Symbol 重复检查收口（M，已完成定向验证）
+
+范围为 internal/input/symbol 的 TextSymbolParser、ElfSymbolParser、EmbeddedKallsymsParser 和 internal/provider/symbol 的 SymbolScanCoordinator，定向测试。沿用 T1–T3 的 Linux kallsyms 布局、T4 的分块策略及现有 JDK UTF-8 解码和 ELF 记录合同。对照 Linux [kallsyms.c](https://github.com/torvalds/linux/blob/master/kernel/kallsyms.c) 的压缩引用、类型前缀与逐项展开，复用一次展开所得长度和字符，不照搬已绑定单表假设。文本扩容、ELF 追加已有界限，保留本库损坏、编码与取消语义，直接复用现有 JDK 和解析器，不引入新依赖。
+
+1. 文本去掉行终结时不可达的二次超限，ELF 去掉每块开始时重复的名称上限。验证边界、乱码、晚失败和清理。
+2. 内嵌表去掉已由计数公式、索引读取得出的重复判断，合并旧/新相对布局的填充检查。保留原读序、候选范围和每表投票。验证大小端、短表、跨页、畸形与冲突。
+3. 名称走查以引用长度和实际展开计数为准。精确名称随第一次字符遍历比较，片段沿用已验证长度；复用过滤逻辑。仅在已确认完整过滤的内嵌路径避免外层重复匹配。验证全名、空 token、片段、邻近、取消和失败，再对照 Sony 完整报告。
+
+保留：无索引 Image 遍历到末尾、非命中记录的结构及名称合法性、哈希命中后的全名判断、地址单调与锚点、重叠候选等价、多表独立性、邻近全局平票和非内嵌入口过滤。保留分块片段匹配的资源边界，不建逐词缓存，不改 C2、公开 API、执行阶段或生产额度。
+
+实测：三批 12、20、31 项，补充 5 项，去重 54 项，零失败、错误、跳过。外部计数探针原按 String 处理地址模式导致 VerifyError，已兼容 Encoding 并保留失败证据。Sony 5.10/5.15 JVM 25 项完整报告逐字节不变，Symbol 仍为 870/892 次填页。A301SO speed 同一请求，对照 T4+M1 ec0dae2f5542 和含地址简化的最终版 58ec09490536，预热各一次、四对交错，10 份报告一致。中位数耗时 4.193 → 4.127 s、CPU 3.653 → 3.539 s、RSS 182.42 → 181.96 MiB。无单独地址版设备对照，不能归因于单个修改，未复测分配和 PSS。证据在 art/t4m1 的 check*、final*。未改变查询主体对全部候选的结构验证。
+
+### Symbol 地址解码简化（M，定向验证完成）
+
+仅改 EmbeddedKallsymsParser.kt。沿用 T1–T3 对 Linux kallsyms 地址编码的核对，运行内核按构建配置选择解释，离线输入仍须逐一验证所有可能布局。复用 EmbeddedKallsymsTable.Encoding 的六种既有编码和顺序，删除字符串往返转换，在布局阶段确定 per-CPU 属性，逐行仅使用宽度、基址与标志。保留无符号溢出、地址顺序、锚点、多表及取消判据，不改 C2。定向核对六种布局、大小端、歧义、邻近、读取及中断和两份 Sony 完整报告。
+
+9 项通过，失败、错误、跳过均为 0。JVM entryAddress 字节码已无模式字符串比较。Sony 5.10（退出 1，原有 14 项无候选）和 5.15（退出 0）的 25 项 CLI 报告逐字节等于 M1。证据在 art/t4m1/address*。本批未复测 ART 性能。
+
+### T4 → M1 · 流式定位局部优化（M，已实施并定向验证）
+
+仅改 EmbeddedKallsymsParser.kt 和相关测试。沿用 [ripgrep](https://github.com/BurntSushi/ripgrep/blob/master/crates/searcher/src/searcher/mod.rs) 分块读取和 [memchr](https://github.com/BurntSushi/memchr#algorithms-used) 廉价必要条件预过滤思路。二者不提供本库的变长字典、BE24 布局与借用失败合同，复用现有 Kotlin 分页器和验证器，不引入 native 或预读。
+T4 用 257 个边界保存最近 256 段，验证成功前不复制集合，yield 前独立构造 spans。通过后 M1 在首遍对齐 NUL 上只看当前页，首个无法排除的长前缀即停，保留最多三个 marker 可达的完整 2320 字节近区。受限路径不跳计费。验证环绕、空段、跨页、多表冲突、短表、BE24、失败取消和 Sony 完整输出、页填充及 ART 对照。C2 暂停。
+
+```mermaid
+flowchart LR
+  S[页内 NUL] --> R[257 个边界] --> T[原 token 验证]
+  S --> P[保守排除前缀]
+  P --> M[仍可能的 marker 区间]
+  T --> M --> V[逐表完整验证]
+```
+
+验证：T4 11 项，M1 21 项及补测 10 项，去重 32 项，零失败、错误、跳过。计数探针首次缺少 ASM，修正 classpath 后核对。沿用 P0 两份镜像、1.1.0 和 revision 1 请求 05e5bbf74d8b，27 份完整报告逐字节一致。5.10 / 5.15 的 readMarkers 起点分别由 4,219,556 / 3,954,679 降至 290 / 312，填页 517 / 484 各降至 1；其余扫描和名称行数不变。长前缀或跨页无法确认时保留搜索范围，收益依赖布局。
+
+A301SO speed，原版 025072de4cfc → T4 f657c0090b8b → M1 ec0dae2f5542，四组交错中位耗时 4.725 → 4.370 → 4.195 s，CPU 4.071 → 3.749 → 3.505 s，RSS 180.85 → 179.57 → 182.54 MiB。另四对原版与最终版 PSS 100.75 → 103.01 MiB，私有峰值 96.29 → 98.56 MiB，ART 累计分配 100.5 → 105 MB，rchar 185.23 → 155.04 MiB，read_bytes 均零。内存波动仍在，不宣称降低。另一次 400 Hz Simpleperf token 栈 491 → 369，队列相关 161 → 0，readMarkers 73 → 0 样本。原始证据见 P0 同级 art/t4m1。
+
+### P0-1 · 入口核对与执行边界（用户已选 A，独立审查通过）
+
+沿革 P0-FAILURE-ORDER：依 AGENTS.md 第 1、3 节暂停改变可见失败合同。CliExecution 逐根准备，OwnedExtraction 先收束准备任务，之后才运行 AnalysisCoordinator。根 A 定位读失败、根 B 输入准备失败时，延迟 A 的实际读取会改变先报告的错误和阶段。用户确认接受准备优先及定位归 analysis，保留清理优先、取消与具体原因，B 仅作沿革。
+
+现状：EngineBridge.prepareSelected 通过 PreparedSelection.prepare 把发现回调传给 ResourcePreparation；ImageSymbolDiscovery 把描述和子表写入 owner。KernelExtractors.symbolViews 在请求筛选前枚举子表，AnalysisCoordinator 为每个子表单独投影。直接删除发现回调会让 walkPrepared 退回通用单表路径。子表 origin 与 Image 相同，保留独立投影次数和物理区域是必要条件。
+
+审查修订：SourceProgress 计计划步骤、ExtractionProgress 规划后分母固定，未承诺按物理表计数。普通每个 Image 一步，内部每表一份独立投影，不动态扩分母。定位抛 AnalyzerOutcomeException 封装原 FailureStage 与原 code/detail 一致的 Failed，绕过 stoppedReport 和通用 analysis.failed 包装，取消优先和 cleanup 优先不变。验证普通单根读取失败、后根准备失败竞争、串并行及进度、CLI 同路、显式资源兼容。
+
+采用 A（真正延迟）：普通 prepareSelected 只产资源视图，保留 ELF 及树的需求选择。Java 与 CLI 复用 ownedPlan 入口。在 AnalysisBindings 的默认 Symbol 操作绑定借用内的多报告执行，由 AnalysisCoordinator 在已有请求筛选、身份去重、借用之后执行。只对普通 Image 生效，替换实现不回调默认实现。SymbolExtractionCoordinator 按实际请求使用 SymbolQueryCollector.exactNamesOnly，调用一次 locate；按 locations 顺序复用 emitLocated，每表独立 collector、报告、投影及证据，空表仍投影定位终态。借用内消费完毕即释放，不把查询专用元数据写回 owner。来源仍用父 Image 坐标。定位硬失败需在进入普通可恢复读取捕获前映射到分析终态，禁止将失败当作缺失。显式 prepare、子表、记录流继续走旧路径。
+
+淘汰 B（保持旧顺序）：普通 prepareSelected 只建视图，Java 和 CLI 在每根成功后、下一根及资源快照前调用按需 Symbol 发现，沿用原 owner、子表、失败及清理规则。定位仍占每根准备时段，不能按候选 A 宣称执行延迟。
+
+```mermaid
+flowchart LR
+  A[普通输入] --> B[按需建立 Image 视图]
+  B --> D[分析时按实际 Symbol 子请求借用]
+  D --> F[定位并筛选]
+  F --> G[逐表独立投影]
+  H[显式 prepare] --> I[保持原子表和复用合同]
+```
+
+参照本计划 R-PROVIDER 的 Volatility 3 PluginInterface 与 drgn Program，复用声明与执行分离、有序查找机制。A 更接近按调用执行，B 保留旧失败时序；两者均不采用首命中停止及跨调用缓存。已有绑定、借用和投影足够，无需 Python/C 运行时或新依赖。验证补双根竞争、替换实现零默认调用、负发现不回退扫描、单/多 worker、显式准备原子表和原 selectedRows 地址读取故障向量。不能以替换旧断言来掩盖真实故障。
+
+### P0-2 至 P0-4 · 实际执行与验证
+
+普通 Java/CLI 只准备 Image 视图，实际 Symbol 步骤按已筛选子请求在原借用内定位。空发现消费原终态，多表逐张投影；不向普通 owner 写回查询索引。显式准备及记录流沿原路径。更新中英文异步及 CLI 指南。测试首次编译发现引用了其他测试的私有 reader，改用真实借用。替换测试原假设仅读一次头部，ResourcePreparation 的根格式与载荷格式检查各读一次，改断言完整范围 [0+64, 0+64]，无载荷读取。最终去重 30 通过、零失败/错误/跳过。CLI 在 IndexedImageBytes 第一次填页注入 OptionalReadFailed 后，纯 BTF 输出不变，符号查询退出 3，analysis / resource.read_failed。
+
+Sony 5.10/5.15 JVM 完整报告及遍历计数与 C1 一致。5.15 纯 BTF 无符号扫描；仅 Code 隐含依赖、单符号、八符号各一次名称遍历，物化 4、3、9 个名称。A301SO speed，C1 fb052cf7592f → 025072de4cfc，14 份完整报告一致。Simpleperf 旧版 940 个 locate 栈经准备，新版 928 个均经 Symbol 执行。四对中位数耗时 4.728 → 4.707 s，CPU 4.083 → 4.127 s（四对均略升），RSS 180.24 → 182.77 MiB，另四对分配 98.5 → 99 MB、峰值 PSS 101.22 → 100.17 MiB，读取均 185.23 MiB / 3736 次。没有证明加速。证据在 C1 同级 art/p0。单符号仍检查 3954679 个 marker 候选，算法缩减留待独立归因；C2 未动。
+
+## C1 · kallsyms 候选循环取消检查（M，已完成）
+
+沿用 T1 的 Linux kallsyms 格式参照，离线扫描仍需拒绝无效候选。沿用 JDK Thread.isInterrupted 的非清除语义和 SourceReader 的读取检查，不能用清除中断标记的 interrupted 或缓存中断状态替代。仅流式廉价循环按 64 次工作检查，保留页、深入验证、终态、异常和已有额度边界。先 token 后 marker/count，C2 不动。定向验证后以 A301SO speed 对照完整报告、检查次数、取消响应及资源成本。
+
+C1a 25 项、C1b 21 项，去重 39 项，零失败、错误或跳过。每批 Sony 5.10/5.15 报告逐字节一致。A301SO 5.15 同一 25 项请求，speed 547fae413a1a → fb052cf7592f，20 份报告一致。各四对中位数，耗时 5.480 → 4.724 s，CPU 4.833 → 4.063 s，最大 RSS 183.14 → 178.01 MiB，另测采样峰值 PSS 102.25 → 96.61 MiB，分配均为 105.5 MB，读取均为 185.23 MiB。内存有反向样本，不认定稳定下降。调用线程中断状态查询 12086515 → 3573196，Simpleperf token 和 marker/count 中断栈 291 → 10，保留 64 间隔，未扩大到 256。40 次取消均返回 130，无报告或残留。普通线程 marker 返回最大值 16.645 → 26.952 ms，独立探针首次观察中断中位数 6 → 11 µs，未证明尾延迟等价。原始证据见 T3 同级 art/c1。
+
+## T1–T3 · 普通精确符号提取（M，已完成）
+
+沿用 R-SYMBOL-SELECT 对 Linux kallsyms 的比较。内核按 token 引用展开名称，离线处理还需验证不可信表及独立候选，不能依赖运行内核的全局表或照搬首个命中即返回。复用现有扫描、名称哈希与地址校验。T1 仅在 token 本身验证完成后排除全空字典。T2 将普通入口本根实际精确需求送到已有发现回调。T3 校验时逐行匹配，只交接候选内稀疏命中，保留地址模式、独立性与终态判断，需求不覆盖则原路径。显式准备、邻近、记录流不消费查询专用结果。保持必要读取失败与取消，移除冗余读取不再触发专门针对该次读取的人工故障。每批定向测试和 Sony 两份完整报告对照，最终 A301SO speed 配对与独立诊断。不改缓存、额度或 C1/C2。
+
+T1 13 项，T2 8 项，T3 18 项，需求不覆盖、必要地址读取失败及取消、伪候选后续读取补测 3 项。跨批次共 42 次执行、35 个不同测试，均通过，0 失败、错误、跳过。T1 使 Sony 5.15 marker 起点 8165010→3954679。T2 计数不变。T3 仅在精确集合一致且无其他选择条件时使用命中行，地址仍在原提取阶段读取。5.10 / 5.15 定位检查 142760 / 159332 行，正式全表行数均归零，正式窗口 43→5 / 48→6。JVM 计数探针逐批完整报告相同，5.10 仍有 14 个内部事实缺候选，退出 1。
+
+外置 symbol-select-20261229/marker/token/queue/scalars/commit-855f91a/art/t123 保存 XML、base-id、new-id、visits.csv、timing.csv、memory.csv 与 cpu.csv。基线为 A+B1+B2。Sony A301SO speed 6 对中位耗时 7.257→5.529 秒，CPU 6.499→4.884 秒，峰值 RSS 178.67→182.75 MiB。独立 4 对诊断 ART 分配中位 122→105.5 MB、PSS 102.01→98.92 MiB、syscr 4415→3736、逻辑读取 227.67→185.23 MiB。RSS 上升原因未定。Simpleperf 单对定位 1725→1228 样本、正式 Symbol 253→2，调用次数另按 JVM 探针记录。22 份 ART 完整输出与原 5.15 桌面基准逐字节相同。没有放宽中断检查，也没有建立跨调用字典。
+
+## ART 顺序搜索（M，A、B1、B2 完成）
+
+Sony A301SO 5.15、855f91a、speed 的 Simpleperf 与 oatdump 显示双字节 NIO 分派和热页取模仍在内循环。沿用既有 Linux kallsyms 格式及 BTF envelope 判据，参考 JDK 堆缓冲的数组视图与现有有界页读取。只对自有 allocate 缓冲用底层数组，不假设调用者缓冲可取数组。A 在两个发现循环先筛首字节，原判据继续确认。B1 固定 64 KiB 页几何。B2 在页内找 NUL，回到候选检查后重取页面，不外借数组。保留检查点、读取次序、冲突、损坏与独立来源。各批只跑受影响测试，最终同机配对完整报告及性能。C1/C2、共享扫描与缓存扩容不在本批。
+
+A 定向 27 通过，GKI ELF 与 Pixel sysfs BTF 组合样本缺失跳过 1。B1 通过 11，B2 通过 25，联合补测通过 5。新增大端跨窗反例首次误将扫描终态写成转换终态。核对 onDamage 与 sourceEnd 后分别断言扫描 PARTIAL、btf.target_mismatch 和损坏证据，以及转换 TARGET_MISMATCH，单测通过。总计 69 通过、0 失败、0 错误、1 跳过，保留初次反例失败 XML。
+
+外置 symbol-select-20261229/marker/token/queue/scalars/commit-855f91a/art/abc-no-c 下 base-id、new-id 和上级 identity 绑定镜像、请求与产物。Sony 5.15 同机 speed 4 对中位耗时 9.311→7.254 s，CPU 8.606→6.505 s。独立 4 对诊断中位 ART 分配均 122 MB，PSS 100.97→101.53 MiB，新版一次短峰 126.82 MiB，逻辑读取均约 227.67 MiB。单对 400 Hz Simpleperf 中 BTF 发现 618→92 样本、token 搜索 876→623、中断查询 767→774。全部 18 份报告与原桌面报告逐字节一致。仅证实本机组合收益，没有消除重复遍历，不宣称内存下降。
+
 ## R-SYMBOL-SCALARS · 定位临时分配（M，已完成并收口）
 
 沿用 R-SYMBOL-PREFIX 的 Linux kallsyms 对照。离线解析仍由 KSE 检查输入范围和字节序，复用 IndexedImageBytes 和 u32 的负值哨兵约定。外部 queue 探针在 5.15 冷启动中观察到填充检查的范围与迭代器分配、剩余 u16 装箱。先用顺序 while 保留空区间、短路与异常顺序，再以原生 Int 的 -1 表示 u16 越界。逐批验证受影响调用及同批 Sony 输出，比较冷、热定位 CPU 和分配后收口。队列、marker 算法、地址及名称回调、执行阶段均不调整。
@@ -676,7 +790,7 @@ flowchart TB
   P --> D
   I --> D
   C --> F[公共查询和事实模型]
-  D --> F
+  D --> F[定位并筛选]
   P --> F
 ```
 

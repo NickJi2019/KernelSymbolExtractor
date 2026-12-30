@@ -159,6 +159,8 @@ A missing symbol does not establish that inlining or optimization caused it. Sin
 
 ## Files, failures and limits
 
+The CLI locates embedded kallsyms during analysis only when a query or dependency requires symbols. Input preparation failures take precedence. A read failure during discovery has phase `analysis`.
+
 Bind every declared ID, including unused ones. The CLI selects inputs from the queries and their dependencies before opening any input files. An unused path may be missing. A missing selected file still fails the call. The normalized request keeps all IDs, while `preparation` lists only actual attempts. With no selected inputs, the CLI creates no snapshot directory.
 
 Each selected ID requires a regular file and gets its own private snapshot through EOF, even when two IDs refer to the same path. Snapshot capture has no per-source or per-invocation byte quota; disk and I/O failures remain explicit, and cancellation and cleanup semantics are unchanged. Requests are limited to 8 MiB UTF-8, depth 64, 64 KiB per string, 64 sources and 1024 queries. Unknown fields/revisions, duplicate keys and invalid references are rejected.

@@ -56,6 +56,8 @@ static String status(ExtractionProgress p) {
 }
 ```
 
+Ordinary extraction locates embedded kallsyms during analysis only when needed. Input preparation failures take precedence. Read failures during discovery belong to analysis. Symbol analysis counts as one step per Image, with independent evidence from each table. Explicit `prepare` still discovers tables during preparation.
+
 - **During preparation**, show the stage and an indeterminate bar. Once known, the fixed total
   includes preparation, analysis, reconciliation and cleanup. Steps vary in duration, so the
   percentage cannot predict time remaining.

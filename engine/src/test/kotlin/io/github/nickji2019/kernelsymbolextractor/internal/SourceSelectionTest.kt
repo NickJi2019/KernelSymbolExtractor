@@ -2,20 +2,22 @@ package io.github.nickji2019.kernelsymbolextractor.internal
 
 import io.github.nickji2019.kernelsymbolextractor.TestSources
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace.*
+import io.github.nickji2019.kernelsymbolextractor.api.UInt64
 import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleSet
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*
 import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind.*
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*
+import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolNeighborDirection
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge
-import io.github.nickji2019.kernelsymbolextractor.internal.session.FactDependencyGraph
-import io.github.nickji2019.kernelsymbolextractor.internal.session.ObservationBatch
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.PreparedOperation
 import io.github.nickji2019.kernelsymbolextractor.internal.bridge.PreparedSelection
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
 import io.github.nickji2019.kernelsymbolextractor.internal.input.SourceCapabilities
 import io.github.nickji2019.kernelsymbolextractor.internal.session.DeviceTreeSelection
+import io.github.nickji2019.kernelsymbolextractor.internal.session.FactDependencyGraph
+import io.github.nickji2019.kernelsymbolextractor.internal.session.ObservationBatch
 import io.github.nickji2019.kernelsymbolextractor.internal.session.SourceSelection
 import io.github.nickji2019.kernelsymbolextractor.testing.CodeRuleFixtures
 import org.junit.jupiter.api.Assertions.*
@@ -96,6 +98,20 @@ class SourceSelectionTest {
         }
         val defaults = PreparedSelection.plan(listOf(image, map), AnalysisRequest.of(prio), disabled)
         assertEquals(listOf(setOf(BTF), emptySet()), defaults.operations())
+    }
+
+    @Test
+    fun exactImageDemandIncludesImplicitRulesButNeverRestrictsNeighbors() {
+        val pid = FactQuery.memberOffset("task_struct", "pid")
+        val exact = FactQuery.symbol("init_task", STATIC_VIRTUAL)
+        val plan = PreparedSelection.plan(listOf(image, raw), AnalysisRequest.of(pid, exact), rules)
+        val names = plan.roots[0].needs.map { it.query }.filterIsInstance<FactQuery.SymbolLookup>()
+        assertEquals(setOf("init_task", "bpf_get_current_pid_tgid"), names.map { it.symbolName() }.toSet())
+        assertFalse(plan.roots[1].needs.any { it.operation == SYMBOL })
+        val neighbor = FactQuery.symbolNeighbor(UInt64.fromBits(4096), STATIC_VIRTUAL, SymbolNeighborDirection.AFTER)
+        val mixed = PreparedSelection.plan(listOf(image), AnalysisRequest.of(exact, neighbor), disabled)
+        assertTrue(mixed.roots.single().needs.any { it.query == neighbor })
+        assertTrue(mixed.roots.single().needs.any { it.query == exact })
     }
 
     @Test

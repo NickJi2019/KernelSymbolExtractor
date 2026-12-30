@@ -245,7 +245,10 @@ public final class KernelExtractors {
         private static final AnalysisBindings BINDINGS = new AnalysisBindings(
                 List.of(
                         new AnalysisBindings.Operation(SYMBOL_PROVIDER, KernelExtractors::symbolViews, true,
-                                KernelExtractors::extractPreparedSymbolsBorrowed),
+                                KernelExtractors::extractPreparedSymbolsBorrowed,
+                                ignored -> KernelExtractors::extractPreparedSymbolsBorrowed,
+                                (request, image, borrow, emit) -> EngineBridge.extractOwnedSymbols(
+                                        AnalysisRequestAdapter.toLegacy(request), image, borrow, emit)),
                         new AnalysisBindings.Operation(BTF_PROVIDER, List::of, false,
                                 KernelExtractors::extractPreparedBtfBorrowed, KernelExtractors::repeatedBtfRead)),
                 staticData(), EngineBridge::extractPreparedStaticData,

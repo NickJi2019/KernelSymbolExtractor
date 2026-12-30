@@ -486,7 +486,7 @@ final class AnalysisCoordinator {
                     for (PreparedStep step : steps) {
                         var read = reads.get(step.operation).get(step.resource);
                         if (read == null) read = step.operation.extract();
-                        observations.addAll(analyzeStep(step, borrow, read));
+                        observations.addAll(analyzeStep(step, borrow, read, ownedPlan != null));
                     }
                 } else {
                     List<Integer> stepSources = new ArrayList<>();
@@ -500,7 +500,7 @@ final class AnalysisCoordinator {
                                 List<ObservationBatch> batch;
                                 try (PreparedResourcesAccess.CallBorrow workerBorrow =
                                         PreparedResourcesAccess.borrow(List.of(step.resource))) {
-                                    batch = analyzeStep(step, workerBorrow, step.operation.extract());
+                                    batch = analyzeStep(step, workerBorrow, step.operation.extract(), ownedPlan != null);
                                 }
                                 execution.stepFinished(sourceIndex);
                                 return batch;
@@ -661,12 +661,21 @@ final class AnalysisCoordinator {
 
     /** Shared per-step classification, used by serial and worker-owned borrows. */
     private List<ObservationBatch> analyzeStep(PreparedStep step,
-            PreparedResourcesAccess.CallBorrow borrow, AnalysisBindings.BorrowedRead read) {
+            PreparedResourcesAccess.CallBorrow borrow, AnalysisBindings.BorrowedRead read, boolean owned) {
         ArrayList<ObservationBatch> observations = new ArrayList<>();
         if (Thread.currentThread().isInterrupted())
             throw new AnalyzerOutcomeException(new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST));
-        ExtractionOutcome<ProviderReport> raw =
-                read.run(step.request, step.resource, borrow);
+        if (owned && step.resource instanceof Arm64Image image && step.operation.ownedImageRead() != null) {
+            step.operation.ownedImageRead().run(step.request, image, borrow,
+                    raw -> projectStep(step, raw, observations));
+        } else {
+            projectStep(step, read.run(step.request, step.resource, borrow), observations);
+        }
+        return observations;
+    }
+
+    private void projectStep(PreparedStep step, ExtractionOutcome<ProviderReport> raw,
+            List<ObservationBatch> observations) {
         KernelEvidenceProvider<?> provider = step.operation.provider();
         Object input = step.resource;
         if (raw instanceof ExtractionOutcome.Completed<ProviderReport> completed) {
@@ -709,7 +718,6 @@ final class AnalysisCoordinator {
                             input,
                             failed.failure().detailCode()));
         }
-        return observations;
     }
 
     /** Runs externally supplied provider calls and gathers their reports. */

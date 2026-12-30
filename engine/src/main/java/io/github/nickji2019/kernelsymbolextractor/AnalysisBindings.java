@@ -33,12 +33,28 @@ record AnalysisBindings(
             Function<KernelResource, List<? extends KernelResource>> views,
             boolean deduplicateViews,
             BorrowedRead extract,
-            Function<KernelResource, BorrowedRead> repeatedRead) {
+            Function<KernelResource, BorrowedRead> repeatedRead,
+            OwnedImageRead ownedImageRead) {
+        Operation(KernelEvidenceProvider<KernelResource> provider,
+                Function<KernelResource, List<? extends KernelResource>> views,
+                boolean deduplicateViews, BorrowedRead extract,
+                Function<KernelResource, BorrowedRead> repeatedRead) {
+            this(provider, views, deduplicateViews, extract, repeatedRead, null);
+        }
+
         Operation(KernelEvidenceProvider<KernelResource> provider,
                 Function<KernelResource, List<? extends KernelResource>> views,
                 boolean deduplicateViews, BorrowedRead extract) {
             this(provider, views, deduplicateViews, extract, ignored -> extract);
         }
+    }
+
+    /** An owned Image can yield independent reports without publishing child resources. */
+    @FunctionalInterface
+    interface OwnedImageRead {
+        void run(AnalysisRequest request, Arm64Image image,
+                PreparedResourcesAccess.CallBorrow borrow,
+                java.util.function.Consumer<ExtractionOutcome<ProviderReport>> emit);
     }
 
     @FunctionalInterface
