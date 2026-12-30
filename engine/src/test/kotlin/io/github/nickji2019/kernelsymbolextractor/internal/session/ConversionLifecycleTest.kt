@@ -5,11 +5,15 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.session
 
+import io.github.nickji2019.kernelsymbolextractor.TestSources
+
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason
 import io.github.nickji2019.kernelsymbolextractor.api.FailureStage
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfData
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*
 import io.github.nickji2019.kernelsymbolextractor.internal.StandardLimits
 import io.github.nickji2019.kernelsymbolextractor.internal.TestFixtures
@@ -26,7 +30,7 @@ internal class ConversionLifecycleTest {
 
     /** Runs RAW_BTF conversion for an AArch64 little-endian target under the shared test limits. */
     private fun convert(source: ArtifactSource?) =
-        ExtractionCoordinator.convert(source, SourceKind.RAW_BTF, BtfTarget.AARCH64_LE, limits)
+        ExtractionCoordinator.convert(TestSources.borrow(source), SourceKind.RAW_BTF, BtfTarget.AARCH64_LE, limits)
 
     /** Checks typed material results for source-open failure and empty input. */
     @Test
@@ -73,7 +77,7 @@ internal class ConversionLifecycleTest {
 
                 /** Reads the requested conversion input range. */
                 override fun readFully(offset: Long, length: Int) =
-                    ByteChunk.copyOf(
+                    ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes.copyOfRange(offset.toInt(), offset.toInt() + length))
                             .asReadOnlyBuffer())
 
@@ -100,9 +104,9 @@ internal class ConversionLifecycleTest {
                 override fun size() = bytes.size.toLong()
 
                 /** Reads a range or produces the configured read error. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (reads.incrementAndGet() > 2) throw IOException("read failed")
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes.copyOfRange(offset.toInt(), offset.toInt() + length))
                             .asReadOnlyBuffer())
                 }
@@ -131,7 +135,7 @@ internal class ConversionLifecycleTest {
                 override fun size() = 64L
 
                 /** Performs the configured read that triggers interruption. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     Thread.currentThread().interrupt()
                     throw IOException("interrupted")
                 }
@@ -163,9 +167,9 @@ internal class ConversionLifecycleTest {
                 override fun size() = bytes.size.toLong()
 
                 /** Returns bytes or triggers the configured boot read failure. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (reads.incrementAndGet() == 3) throw IOException("image scan failed")
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes.copyOfRange(offset.toInt(), offset.toInt() + length))
                             .asReadOnlyBuffer())
                 }
@@ -176,7 +180,7 @@ internal class ConversionLifecycleTest {
         }
         val material =
             (ExtractionCoordinator.convert(
-                    source, SourceKind.ANDROID_BOOT, BtfTarget.AARCH64_LE, limits)
+                    TestSources.borrow(source), SourceKind.ANDROID_BOOT, BtfTarget.AARCH64_LE, limits)
                     as BtfConversionOutcome.Completed)
                 .material()
         assertEquals(SourceState.READ_FAILED, material.state())
@@ -198,7 +202,7 @@ internal class ConversionLifecycleTest {
                 override fun size() = -1L
 
                 /** Performs a read that violates the source contract. */
-                override fun readFully(offset: Long, length: Int): ByteChunk = error("unreachable")
+                override fun readFully(offset: Long, length: Int): ByteBuffer = error("unreachable")
 
                 /** Closes the contract-violation source. */
                 override fun close() {}
@@ -215,7 +219,7 @@ internal class ConversionLifecycleTest {
                 override fun size() = limits.maxArtifactBytes().toBits() + 1
 
                 /** Rejects or serves the requested read according to the size-limit fixture. */
-                override fun readFully(offset: Long, length: Int): ByteChunk =
+                override fun readFully(offset: Long, length: Int): ByteBuffer =
                     error("must not read")
 
                 /** Closes the oversized source. */
@@ -236,7 +240,7 @@ internal class ConversionLifecycleTest {
      */
     @Test
     fun btfRangeOverMaxIsRejectedBeforeFullRead() {
-        val length = BtfData.MAX_BYTES.toLong() + 1
+        val length = Integer.MAX_VALUE.toLong() + 1
         val header =
             ByteBuffer.allocate(24)
                 .order(ByteOrder.LITTLE_ENDIAN)
@@ -256,14 +260,14 @@ internal class ConversionLifecycleTest {
                 override fun size() = length
 
                 /** Records the requested BTF range read and returns its chunk when allowed. */
-                override fun readFully(offset: Long, count: Int): ByteChunk {
+                override fun readFully(offset: Long, count: Int): ByteBuffer {
                     reads.incrementAndGet()
                     val bytes = ByteArray(count)
                     for (index in bytes.indices) {
                         val position = offset + index
                         if (position < header.size) bytes[index] = header[position.toInt()]
                     }
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                 }
 
                 /** Closes the BTF range fixture. */
@@ -272,7 +276,7 @@ internal class ConversionLifecycleTest {
         }
         val material =
             (ExtractionCoordinator.convert(
-                    source, SourceKind.RAW_BTF, BtfTarget.AARCH64_LE, StandardLimits.btf)
+                    TestSources.borrow(source), SourceKind.RAW_BTF, BtfTarget.AARCH64_LE, StandardLimits.btf)
                     as BtfConversionOutcome.Completed)
                 .material()
         assertEquals(SourceState.LIMIT_EXCEEDED, material.state())

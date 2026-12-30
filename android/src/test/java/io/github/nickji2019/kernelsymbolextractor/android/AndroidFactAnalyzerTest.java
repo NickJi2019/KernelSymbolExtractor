@@ -5,14 +5,18 @@
 
 package io.github.nickji2019.kernelsymbolextractor.android;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
+import java.nio.ByteBuffer;
+
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import org.junit.Test;
 
 import java.io.RandomAccessFile;
-import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -37,11 +41,11 @@ public final class AndroidFactAnalyzerTest {
 
                 /** Reads the requested file range. */
                 @Override
-                public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                public ByteBuffer readFully(long offset, int length) throws java.io.IOException {
                     byte[] bytes = new byte[length];
                     file.seek(offset);
                     file.readFully(bytes);
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
                 }
 
                 /** Closes the file-backed source. */
@@ -56,7 +60,7 @@ public final class AndroidFactAnalyzerTest {
     /** Analyzes a prepared boot source with the supplied request. */
     private static ExtractionOutcome<CombinedFactReport> analyzePreparedBoot(
             AnalysisRequest request, ArtifactSource source) {
-        PreparationOutcome preparation = KernelResources.prepare(KernelSource.androidBoot(source));
+        PreparationOutcome preparation = KernelResources.prepare(KernelSourceAccess.create(SourceKind.ANDROID_BOOT, source, null, null));
         if (!(preparation instanceof PreparationOutcome.Ready ready)) {
             if (preparation instanceof PreparationOutcome.Cancelled cancelled)
                 return new ExtractionOutcome.Cancelled<>(cancelled.reason());

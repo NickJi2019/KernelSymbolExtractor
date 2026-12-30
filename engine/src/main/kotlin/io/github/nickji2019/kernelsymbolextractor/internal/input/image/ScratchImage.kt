@@ -4,11 +4,14 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.input.image
 
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
 import io.github.nickji2019.kernelsymbolextractor.internal.session.*
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -87,21 +90,28 @@ private constructor(
     }
 
     /** Reads an exact in-bounds range from a finished scratch image. */
-    override fun readFully(offset: Long, length: Int): ByteChunk {
+    override fun readFully(offset: Long, length: Int): ByteBuffer {
+        if (length !in 1..KernelResource.MAX_READ_BYTES) throw InputFailed(StableCode("scratch.invalid_range"))
+        val output = ByteBuffer.allocate(length)
+        readInto(offset, output)
+        return output.flip().asReadOnlyBuffer()
+    }
+
+    override fun readInto(offset: Long, buffer: ByteBuffer) {
+        val length = buffer.remaining()
+        val initial = buffer.position()
         checkpoint.check()
         faults.beforeRead()
         if (writable ||
-            length !in 1..ByteChunk.MAX_BYTES ||
+            length !in 1..KernelResource.MAX_READ_BYTES ||
             offset < 0 ||
             offset > size ||
             length.toLong() > size - offset)
             throw InputFailed(StableCode("scratch.invalid_range"))
-        val bytes = ByteArray(length)
-        val buffer = ByteBuffer.wrap(bytes)
         try {
             while (buffer.hasRemaining()) {
                 checkpoint.check()
-                val read = channel.read(buffer, offset + buffer.position())
+                val read = channel.read(buffer, offset + buffer.position() - initial)
                 if (read <= 0) throw InputFailed(StableCode("scratch.read_failed"))
             }
         } catch (stopped: OperationStop) {
@@ -111,7 +121,7 @@ private constructor(
         } catch (_: Exception) {
             throw InputFailed(StableCode("scratch.read_failed"))
         }
-        return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+        checkpoint.check()
     }
 
     /**
@@ -177,11 +187,11 @@ private constructor(
             faults.beforeCreate()
             var directory: Path? = null
             try {
-                directory =
-                    Files.createTempDirectory(
-                        "kse-image-",
-                        PosixFilePermissions.asFileAttribute(
-                            PosixFilePermissions.fromString("rwx------")))
+                val attributes =
+                    if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix"))
+                        arrayOf(PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
+                    else emptyArray()
+                directory = Files.createTempDirectory("kse-image-", *attributes)
                 val file = directory.resolve("image")
                 val channel =
                     FileChannel.open(

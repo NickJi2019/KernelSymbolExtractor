@@ -1,3 +1,5 @@
+import java.nio.file.Files
+
 /* Builds the JVM library and packages the Java decoder with its language resources. */
 
 plugins {
@@ -40,6 +42,30 @@ tasks.register<JavaExec>("runAsyncExample") {
     workingDir(rootProject.file("samples/first-symbol/shared"))
 }
 
+// Explicit diagnostic run only: no profiler flags or classes enter production artifacts.
+tasks.register<JavaExec>("profileBtf") {
+    group = "verification"
+    description = "Profile the prepared BTF caller with JFR, stage memory snapshots and NMT."
+    dependsOn(tasks.testClasses, tasks.jar)
+    classpath = files(sourceSets.test.get().output, tasks.named<Jar>("jar").flatMap { it.archiveFile }) +
+        configurations.testRuntimeClasspath.get()
+    mainClass.set("io.github.nickji2019.kernelsymbolextractor.BtfProfileMain")
+    providers.gradleProperty("kse.btfProfileJava").orNull?.let { setExecutable(it) }
+    jvmArgs("-XX:NativeMemoryTracking=summary")
+    doFirst {
+        val input = providers.gradleProperty("kse.btfProfileInput").orNull
+            ?: error("Set -Pkse.btfProfileInput to the local image")
+        val output = providers.gradleProperty("kse.btfProfileOutput").orNull
+            ?: error("Set -Pkse.btfProfileOutput to a new persistent evidence directory")
+        val mode = providers.gradleProperty("kse.btfProfileMode").getOrElse("extract")
+        require(mode == "extract" || mode == "scan") { "Profile mode must be extract or scan" }
+        val scratch = file(output).resolve("scratch")
+        Files.createDirectories(scratch.toPath())
+        systemProperty("java.io.tmpdir", scratch.absolutePath)
+        args(mode, input, file(output).absolutePath)
+    }
+}
+
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(17)
     options.compilerArgs.add("-parameters")
@@ -58,14 +84,14 @@ tasks.withType<Jar>().configureEach {
     from(rootProject.files("LICENSE", "NOTICE")) { into("META-INF") }
 }
 
-// Only the test JVM injects allocation failures into ByteChunk.
-val allocationAgent = tasks.register<Jar>("byteChunkAllocationAgentJar") {
-    archiveFileName.set("byte-chunk-allocation-agent.jar")
+// Only the test JVM injects allocation failures into byte snapshots.
+val allocationAgent = tasks.register<Jar>("byteBufferAllocationAgentJar") {
+    archiveFileName.set("byte-buffer-allocation-agent.jar")
     destinationDirectory.set(layout.buildDirectory.dir("test-agent"))
     from(sourceSets.test.get().output) {
-        include("io/github/nickji2019/kernelsymbolextractor/ByteChunkAllocationAgent*.class")
+        include("io/github/nickji2019/kernelsymbolextractor/ByteBufferAllocationAgent*.class")
     }
-    manifest.attributes["Premain-Class"] = "io.github.nickji2019.kernelsymbolextractor.ByteChunkAllocationAgent"
+    manifest.attributes["Premain-Class"] = "io.github.nickji2019.kernelsymbolextractor.ByteBufferAllocationAgent"
 }
 
 tasks.test {

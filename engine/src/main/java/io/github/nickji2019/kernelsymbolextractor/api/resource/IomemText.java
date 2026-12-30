@@ -4,6 +4,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
+import java.nio.ByteBuffer;
+
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 
 import java.io.IOException;
@@ -47,7 +49,7 @@ public final class IomemText implements KernelResource {
      * @return requested bytes from the text resource
      * @throws IOException I/O failure while reading the text resource
      */
-    public ByteChunk readFully(long offset, int length) throws IOException {
+    public ByteBuffer readFully(long offset, int length) throws IOException {
         return owner.readResource(0, size, offset, length);
     }
 

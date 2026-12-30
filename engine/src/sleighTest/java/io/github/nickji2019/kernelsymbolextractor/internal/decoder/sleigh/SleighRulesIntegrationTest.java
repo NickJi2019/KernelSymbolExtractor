@@ -12,6 +12,8 @@ import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -396,10 +398,8 @@ class SleighRulesIntegrationTest {
 
     @Test
     void threadIdRegistersAreDistinctStateAndExplicitWritesChangeReads() {
-        var same = extract(image(512, 0xd538d081, 0xd538d082, 0xeb02003f, 0x54000041,
-                RET, 0xb9403008, RET), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(same.complete());
-        assertTrue(same.candidates().isEmpty());
+        checkBranchToMember(new int[]{0xd538d081, 0xd538d082, 0xeb02003f, 0x54000041,
+                RET, 0xb9403008, RET}, false, "same thread ID register");
         // EL1 and EL2 are separate software-managed values in the legal-access instruction view.
         value(extract(image(512, 0xd538d081, 0xd53cd042, 0xeb02003f, 0x54000041,
                 RET, 0xb9403008, RET), SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
@@ -543,9 +543,7 @@ class SleighRulesIntegrationTest {
                 RET, 0xb9403008, RET}
         };
         for (int[] program : programs) {
-            var result = extract(image(512, program), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-            assertTrue(result.complete(), Arrays.toString(program));
-            assertTrue(result.candidates().isEmpty(), Arrays.toString(program));
+            checkBranchToMember(program, false, Arrays.toString(program));
         }
     }
 
@@ -555,11 +553,8 @@ class SleighRulesIntegrationTest {
         value(extract(image(512, 0xeb02003f, 0x54000062, 0xeb02003f, 0x5400004a,
                 RET, 0xb9403008, RET), SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
         // A negative a and nonnegative b cannot satisfy a <u b.
-        var result = extract(image(512, 0xf100003f, 0x540000aa, 0xf100005f, 0x5400006b,
-                0xeb02003f, 0x54000043, RET, 0xb9403008, RET),
-                SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(result.complete());
-        assertTrue(result.candidates().isEmpty());
+        checkBranchToMember(new int[]{0xf100003f, 0x540000aa, 0xf100005f, 0x5400006b,
+                0xeb02003f, 0x54000043, RET, 0xb9403008, RET}, false, "signed and unsigned order");
     }
 
     @Test
@@ -639,11 +634,22 @@ class SleighRulesIntegrationTest {
         var rules = capturedPointerRule(CodeCondition.Operator.NOT_EQUAL);
         var stopped = extract(image(512, 0xd4210000, 0x9100c009, 0xc8dffd28, 0x88dffd09, RET),
                 SYMBOLS, rules, PRIO).result(PRIO);
-        assertFalse(stopped.complete()); assertTrue(stopped.candidates().isEmpty());
-        // Both paths meet before the usage load, but their captured offsets must remain distinct.
-        var result = extract(image(512, 0xb4000081, 0xf9401808, 0x14000003, NOP,
-                0xf9402008, 0x88dffd09, RET), SYMBOLS, rules, PRIO).result(PRIO);
+        assertFalse(stopped.complete());
+        assertFalse(stopped.usable());
+        assertTrue(stopped.candidates().isEmpty());
+        var blocked = observation(stopped).semanticProof().orElseThrow();
+        assertEquals(CodeSemanticProof.Status.UNKNOWN, blocked.status());
+        assertEquals("code.trap_resume_unproven", blocked.reason().value());
+
+        // Require both sites so the first capture cannot end the search before the join.
+        var report = extract(image(512, 0xb4000081, 0xf9401808, 0x14000003, NOP,
+                0xf9402008, 0x88dffd09, RET), SYMBOLS, rules, PRIO_TWO_SITES);
+        var result = report.result(PRIO_TWO_SITES);
         assertTrue(result.complete());
+        assertEquals(FactState.CONFLICT, result.state());
+        assertFalse(result.usable());
+        assertFalse(report.output(PRIO_TWO_SITES, true).outputUsable());
+        assertEquals(2, result.candidates().size());
         assertEquals(Set.of(48L, 64L), result.candidates().stream()
                 .map(c -> c.value().value().toBits()).collect(java.util.stream.Collectors.toSet()));
     }
@@ -693,37 +699,83 @@ class SleighRulesIntegrationTest {
                 valueAt(scope("task_prio"), argument(0), RulePattern.UseKind.LOAD_RESULT,
                         read32(read64(addressOf(argument(0), d)))));
         var rules = new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "prio", d, relation)));
-        // The argument is nonzero; the independently read pointer may still be null.
-        var result = extract(image(512, 0x9100c009, 0xc8dffd28, 0xb4000068,
-                0x88dffd09, RET, 0xd4210000), SYMBOLS, rules, PRIO).result(PRIO);
+        var bytes = image(512, 0x9100c009, 0xc8dffd28, 0xb4000068, 0x88dffd09, RET, 0xd4210000);
+        var report = extract(bytes, SYMBOLS, rules, PRIO);
+        var result = report.result(PRIO);
+        value(result, 48);
+        assertFalse(result.complete());
+        assertEquals(OutputSelection.Reason.ORIGINAL_USABLE, report.output(PRIO, true).selection().reason());
+        var match = observation(result);
+        assertEquals("code.evidence_sufficient", match.semanticProof().orElseThrow().reason().value());
+        assertTrue(match.instructions().stream().noneMatch(i -> i.textRelativePc().toBits() == 0x114));
+
+        // The same local load cannot supply two independent sites.
+        var strict = extract(bytes, SYMBOLS, rules, PRIO_TWO_SITES);
+        var one = strict.result(PRIO_TWO_SITES);
+        assertFalse(one.complete());
+        assertFalse(one.usable());
+        assertEquals(1, one.candidates().size());
+        assertEquals(48, one.candidates().get(0).value().value().toBits());
+        assertFalse(strict.output(PRIO_TWO_SITES, true).outputUsable());
+        assertEquals(OutputSelection.Reason.INSUFFICIENT_EVIDENCE,
+                strict.output(PRIO_TWO_SITES, true).selection().reason());
+    }
+
+    @Test
+    void nonzeroTaskGuardExcludesNullRootButNotNullLoadedPointerOnReturn() {
+        var d = offset("member");
+        var relation = guarded(argument(0), RulePattern.Guard.ROOT_NONZERO,
+                returnsAll(scope("task_prio"), argument(0), read32(read64(addressOf(argument(0), d)))));
+        var rules = new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "prio", d, relation)));
+        // Return the load in W0. CBZ X8 can still reach BRK through a null loaded pointer.
+        var bytes = image(512, 0x9100c009, 0xc8dffd28, 0xb4000068, 0x88dffd00, RET, 0xd4210000);
+        var report = extract(bytes, SYMBOLS, rules, PRIO);
+        var result = report.result(PRIO);
         assertFalse(result.complete());
         assertFalse(result.usable());
-        assertEquals(48, result.candidates().get(0).value().value().toBits());
+        assertTrue(result.candidates().isEmpty());
+        assertFalse(report.output(PRIO, true).outputUsable());
         assertEquals("code.trap_resume_unproven",
                 observation(result).semanticProof().orElseThrow().reason().value());
+        assertTrue(observation(result).instructions().stream().anyMatch(i -> i.textRelativePc().toBits() == 0x114));
+
+        put(bytes, 0x108, 0xb4000060); // CBZ X0 tests the guarded argument itself.
+        var root = extract(bytes, SYMBOLS, rules, PRIO).result(PRIO);
+        assertTrue(root.complete());
+        value(root, 48);
+        assertTrue(observation(root).instructions().stream().noneMatch(i -> i.textRelativePc().toBits() == 0x114));
     }
 
     @Test
     void reversedZeroComparisonKeepsEntryGuardCorrelation() {
-        var d = offset("member");
         for (var guard : List.of(RulePattern.Guard.ROOT_ZERO, RulePattern.Guard.ROOT_NONZERO)) {
-            var relation = guarded(argument(1), guard,
-                    valueAt(scope("task_prio"), argument(0), RulePattern.UseKind.LOAD_RESULT,
-                            read32(addressOf(argument(0), d))));
-            var rules = new CodeRuleSet(List.of(
-                    CodeRules.memberOffset("task_struct", "prio", d, relation)));
             // Sony PI shape: MOV X9,XZR; CMP X9,X1; B.EQ event.
             int[] words = {0xaa1f03e9, 0xeb01013f, 0x54000040, RET, 0xb9403008, RET};
-            var result = extract(image(512, words), SYMBOLS, rules, PRIO).result(PRIO);
-            assertTrue(result.complete());
-            if (guard == RulePattern.Guard.ROOT_ZERO) value(result, 48);
-            else assertTrue(result.candidates().isEmpty());
+            checkGuardedBranch(words, guard, guard == RulePattern.Guard.ROOT_ZERO);
             words[2] = 0x54000041;
-            result = extract(image(512, words), SYMBOLS, rules, PRIO).result(PRIO);
-            assertTrue(result.complete());
-            if (guard == RulePattern.Guard.ROOT_NONZERO) value(result, 48);
-            else assertTrue(result.candidates().isEmpty());
+            checkGuardedBranch(words, guard, guard == RulePattern.Guard.ROOT_NONZERO);
         }
+    }
+
+    private void checkGuardedBranch(int[] words, RulePattern.Guard guard, boolean expected) {
+        var d = offset("member");
+        var relation = guarded(argument(1), guard,
+                valueAt(scope("task_prio"), argument(0), RulePattern.UseKind.LOAD_RESULT,
+                        read32(addressOf(argument(0), d))));
+        var rules = new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "prio", d, relation)));
+        var result = extract(image(512, words), SYMBOLS, rules, PRIO).result(PRIO);
+        if (expected) {
+            value(result, 48);
+            return;
+        }
+        checkLocalMiss(result, guard.name());
+        int[] marker = words.clone();
+        assertEquals(0xb9403008, marker[marker.length - 2]);
+        marker[marker.length - 2] = 0xd5384108;
+        var event = guarded(argument(1), guard, read("remove_waiter"));
+        var reachable = extract(image(512, marker), PREDICATE_SYMBOLS, predicate(event), READ).result(READ);
+        assertTrue(reachable.complete());
+        flag(reachable, false);
     }
 
     @Test
@@ -809,12 +861,9 @@ class SleighRulesIntegrationTest {
                         words[21] = RET; words[22] = 0xb9403008; words[23] = RET;
                         long actual = a & mask;
                         if (!wide) actual &= 0xffffffffL;
-                        var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
                         String context = "mode=" + mode + " mask=" + mask + " a=" + a + " b=" + b
                                 + " reverse=" + reverse + " equal=" + equal;
-                        assertTrue(result.complete(), context + " " + observation(result).semanticProof());
-                        if ((actual == b) == equal) value(result, 48);
-                        else assertTrue(result.candidates().isEmpty(), context);
+                        checkBranchToMember(words, (actual == b) == equal, context);
                     }
         }
     }
@@ -838,6 +887,45 @@ class SleighRulesIntegrationTest {
             // These formerly unsupported correlations now admit acyclic scalar substitutions.
             value(result, 48);
         }
+    }
+
+    private void checkBranchToMember(int[] words, boolean expected, String context) {
+        checkBranchToMember(words, words.length - 2, expected, context);
+    }
+
+    /** Keep the original member query and independently check the reachability of a missed load. */
+    private void checkBranchToMember(int[] words, int target, boolean expected, String context) {
+        assertEquals(0xb9403008, words[target], context);
+        assertEquals(RET, words[target + 1], context);
+        int size = words.length > 64 ? 1024 : 512;
+        var result = extract(image(size, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
+        if (expected) {
+            value(result, 48);
+            var pc = UInt64.fromBits(0x100L + 4L * target);
+            var proof = observation(result).semanticProof().orElseThrow();
+            assertTrue(proof.witnesses().stream().anyMatch(w ->
+                    w.offsetBindingSites().values().stream().anyMatch(sites -> sites.contains(pc))), context);
+            return;
+        }
+
+        checkLocalMiss(result, context);
+        var marker = words.clone();
+        marker[target] = 0xd5384108; // MRS X8, SP_EL0 at the same PC, immediately before RET.
+        var reachability = extract(image(size, marker), PREDICATE_SYMBOLS,
+                predicate(read("remove_waiter")), READ).result(READ);
+        assertTrue(reachability.complete(), context);
+        flag(reachability, false);
+    }
+
+    private static void checkLocalMiss(FactResult<?> result, String context) {
+        assertFalse(result.complete(), context);
+        assertFalse(result.usable(), context);
+        assertTrue(result.candidates().isEmpty(), context);
+        var proof = observation(result).semanticProof().orElseThrow();
+        assertEquals(CodeSemanticProof.Status.UNKNOWN, proof.status(), context);
+        assertFalse(proof.coverageClosed(), context);
+        assertTrue(proof.witnesses().isEmpty(), context);
+        assertEquals("code.search_not_exhausted", proof.reason().value(), context);
     }
 
     @Test
@@ -876,10 +964,8 @@ class SleighRulesIntegrationTest {
                             case 10 -> signedOrder >= 0;
                             default -> signedOrder < 0;
                         };
-                        var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
                         String context = "wide=" + wide + " shift=" + shift + " case=" + index + " kind=" + kind;
-                        assertTrue(result.complete(), context + " " + observation(result).semanticProof());
-                        if (expected) value(result, 48); else assertTrue(result.candidates().isEmpty(), context);
+                        checkBranchToMember(words, expected, context);
                     }
     }
 
@@ -894,10 +980,8 @@ class SleighRulesIntegrationTest {
                 // Test X8 even after ROR W8 to retain its zero-extension boundary.
                 words[8] = nonzero ? 0xb4000048 : 0xb5000048;
                 words[9] = 0xb9403008; words[10] = RET;
-                var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-                assertTrue(result.complete(), observation(result).semanticProof().toString());
-                if ((wide ? input != 0 : (int) input != 0) == nonzero) value(result, 48);
-                else assertTrue(result.candidates().isEmpty());
+                checkBranchToMember(words, (wide ? input != 0 : (int) input != 0) == nonzero,
+                        "wide=" + wide + " input=" + input + " nonzero=" + nonzero);
             }
     }
 
@@ -964,23 +1048,18 @@ class SleighRulesIntegrationTest {
                         case 12 -> signedOrder > 0;
                         default -> signedOrder <= 0;
                     };
-                    var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
                     String context = "wide=" + wide + " guard=" + guard + " a=" + a + " b=" + b
                             + " other=" + other + " condition=" + kind;
-                    assertTrue(result.complete(), context + " " + observation(result).semanticProof());
-                    if (expected) value(result, 48); else assertTrue(result.candidates().isEmpty(), context);
+                    checkBranchToMember(words, expected, context);
                 }
     }
 
     @Test
     void selectComparisonsKeepSharedGuardsAndFreshReadsDistinct() {
         for (boolean fresh : new boolean[]{false, true}) {
-            var result = extract(image(512, 0xd28000e2, 0xd2800063, 0xf94000e1, 0xf100003f,
+            checkBranchToMember(new int[]{0xd28000e2, 0xd2800063, 0xf94000e1, 0xf100003f,
                     0x9a830048, fresh ? 0xf94000e1 : NOP, 0xf100003f, 0x9a820069,
-                    0xeb09011f, 0x54000040, RET, 0xb9403008, RET),
-                    SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-            assertTrue(result.complete(), observation(result).semanticProof().toString());
-            if (fresh) value(result, 48); else assertTrue(result.candidates().isEmpty());
+                    0xeb09011f, 0x54000040, RET, 0xb9403008, RET}, fresh, "select fresh=" + fresh);
         }
         for (int[] words : List.of(
                 new int[]{0x9a830048, 0xf100151f, 0x5400004b, RET, 0xb9403008, RET},
@@ -1020,10 +1099,8 @@ class SleighRulesIntegrationTest {
                             case 8, 12 -> left > right;
                             default -> left <= right;
                         };
-                        var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
                         String context = "wide=" + wide + " a=" + a + " b=" + b + " condition=" + kind;
-                        assertTrue(result.complete(), context + " " + observation(result).semanticProof());
-                        if (expected) value(result, 48); else assertTrue(result.candidates().isEmpty(), context);
+                        checkBranchToMember(words, expected, context);
                     }
     }
 
@@ -1045,9 +1122,7 @@ class SleighRulesIntegrationTest {
                     case 2, 10 -> bool >= bound;
                     default -> bool < bound;
                 };
-                var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-                assertTrue(result.complete(), observation(result).semanticProof().toString());
-                if (expected) value(result, 48); else assertTrue(result.candidates().isEmpty());
+                checkBranchToMember(words, expected, "input=" + input + " bound=" + bound + " kind=" + kind);
             }
     }
 
@@ -1057,9 +1132,7 @@ class SleighRulesIntegrationTest {
             int[] words = {0xb9400061, 0x7100003f, 0x1a9f17eb,
                     fresh ? 0xb9400061 : NOP, 0x7100003f, 0x1a9f07e8,
                     0x6b08017f, 0x54000040, RET, 0xb9403008, RET};
-            var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-            assertTrue(result.complete(), observation(result).semanticProof().toString());
-            if (fresh) value(result, 48); else assertTrue(result.candidates().isEmpty());
+            checkBranchToMember(words, fresh, "complementary fresh=" + fresh);
         }
     }
 
@@ -1139,9 +1212,7 @@ class SleighRulesIntegrationTest {
             words[83] = 0xb9403008;
             words[84] = RET;
             words[85] = RET;
-            var result = extract(image(1024, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-            assertTrue(result.complete(), "contradiction=" + contradiction);
-            if (contradiction) assertTrue(result.candidates().isEmpty()); else value(result, 48);
+            checkBranchToMember(words, 83, !contradiction, "contradiction=" + contradiction);
         }
     }
 
@@ -1167,9 +1238,7 @@ class SleighRulesIntegrationTest {
                             fresh ? (wide ? 0xf9400062 : 0xb9400062) : (wide ? 0xaa0103e2 : 0x2a0103e2),
                             arithmetic | 0x10021, arithmetic | 0x10042,
                             wide ? 0xeb02003f : 0x6b02003f, 0x54000041, RET, 0xb9403008, RET};
-                    var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-                    assertTrue(result.complete(), "wide=" + wide + " subtract=" + subtract + " fresh=" + fresh);
-                    if (fresh) value(result, 48); else assertTrue(result.candidates().isEmpty());
+                    checkBranchToMember(words, fresh, "wide=" + wide + " subtract=" + subtract + " fresh=" + fresh);
                 }
     }
 
@@ -1183,9 +1252,7 @@ class SleighRulesIntegrationTest {
                         wide ? 0xeb02003f : 0x6b02003f, 0x540000c1,
                         fresh ? (wide ? 0xf9400465 : 0xb9400865) : NOP,
                         wide ? 0xeb05009f : 0x6b05009f, 0x54000041, RET, 0xb9403008, RET};
-                var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-                assertTrue(result.complete());
-                if (fresh) value(result, 48); else assertTrue(result.candidates().isEmpty());
+                checkBranchToMember(words, fresh, "wide=" + wide + " fresh=" + fresh);
             }
             for (long[] pair : new long[][]{{-1, -1}, {-1, 0}, {Long.MAX_VALUE, Long.MIN_VALUE}, {0, -1}}) {
                 long a = wide ? pair[0] : pair[0] & 0xffffffffL;
@@ -1202,9 +1269,7 @@ class SleighRulesIntegrationTest {
                 words[16] = wide ? 0xeb02003f : 0x6b02003f;
                 words[17] = 0x54000040; words[18] = RET;
                 words[19] = 0xb9403008; words[20] = RET; words[22] = RET;
-                var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-                assertTrue(result.complete());
-                if (a == b) value(result, 48); else assertTrue(result.candidates().isEmpty());
+                checkBranchToMember(words, 19, a == b, "a=" + a + " b=" + b);
             }
         }
     }
@@ -1242,12 +1307,9 @@ class SleighRulesIntegrationTest {
                     words[16] = negative ? 0x5400008b : 0x5400008a;
                     words[17] = RET; words[18] = NOP; words[19] = NOP;
                     words[20] = 0xb9403008; words[21] = RET;
-                    var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-                    String context = "wide=" + wide + " a=" + a + " b=" + b + " negative=" + negative;
-                    assertTrue(result.complete(), context + " " + observation(result).semanticProof());
                     boolean actualNegative = wide ? a - b < 0 : (int) (a - b) < 0;
-                    if (actualNegative == negative) value(result, 48);
-                    else assertTrue(result.candidates().isEmpty(), context);
+                    String context = "wide=" + wide + " a=" + a + " b=" + b + " negative=" + negative;
+                    checkBranchToMember(words, actualNegative == negative, context);
                 }
     }
 
@@ -1261,9 +1323,7 @@ class SleighRulesIntegrationTest {
                     wide ? 0xcb020028 : 0x4b020028,
                     wide ? 0xf100011f : 0x7100011f,
                     0x5400004b, RET, 0xb9403008, RET};
-            var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-            assertTrue(result.complete(), observation(result).semanticProof().toString());
-            if (fresh) value(result, 48); else assertTrue(result.candidates().isEmpty());
+            checkBranchToMember(words, fresh, "wide=" + wide + " fresh=" + fresh);
         }
     }
 
@@ -1310,10 +1370,8 @@ class SleighRulesIntegrationTest {
                         words[11] = (wide ? 0xb4000042 : 0x34000042) | (nonzero ? 0x01000000 : 0);
                         words[12] = RET; words[13] = 0xb9403008; words[14] = RET;
                         boolean expected = (wide ? (input & mask) != 0 : (int) (input & mask) != 0) == nonzero;
-                        var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-                        assertTrue(result.complete(), "wide=" + wide + " mask=" + mask + " input=" + input
-                                + " nonzero=" + nonzero + " proof=" + observation(result).semanticProof());
-                        if (expected) value(result, 48); else assertTrue(result.candidates().isEmpty());
+                        checkBranchToMember(words, expected,
+                                "wide=" + wide + " mask=" + mask + " input=" + input + " nonzero=" + nonzero);
                     }
     }
 
@@ -1324,14 +1382,11 @@ class SleighRulesIntegrationTest {
                 0x52180022, 0x35000042, RET, 0xb9403008, RET),
                 SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
         // Reusing the first observation makes the later nonzero test impossible.
-        var same = extract(image(512, 0xb9400061, 0x7104003f, 0x540000c1, NOP,
-                0x52180022, 0x35000042, RET, 0xb9403008, RET),
-                SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(same.complete()); assertTrue(same.candidates().isEmpty());
+        checkBranchToMember(new int[]{0xb9400061, 0x7104003f, 0x540000c1, NOP,
+                0x52180022, 0x35000042, RET, 0xb9403008, RET}, false, "same XOR operand");
         // Previously an unsupported XOR relation; now prove this expression is always zero.
-        var impossible = extract(image(512, 0x92400022, 0xd2400042, 0x93400029, 0x8a020128,
-                0xb5000048, RET, 0xb9403008, RET), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(impossible.complete()); assertTrue(impossible.candidates().isEmpty());
+        checkBranchToMember(new int[]{0x92400022, 0xd2400042, 0x93400029, 0x8a020128,
+                0xb5000048, RET, 0xb9403008, RET}, false, "contradictory low bit");
         // A comparison on a two-variable XOR is not covered by constant preimage inversion.
         var unknown = extract(image(512, 0xca030022, 0xf100045f, 0x54000043,
                 RET, 0xb9403008, RET), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
@@ -1430,15 +1485,11 @@ class SleighRulesIntegrationTest {
                         words[16] = 0x54000041; // B.NE done
                         words[17] = 0xb9403008;
                         words[18] = RET;
-                        var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-                        assertTrue(result.complete(), "wide=" + wide + " input=" + input
-                                + " factor=" + factor + " mask=" + mask + " proof="
-                                + observation(result).semanticProof());
-                        value(result, 48);
+                        String context = "wide=" + wide + " input=" + input
+                                + " factor=" + factor + " mask=" + mask;
+                        checkBranchToMember(words, true, context);
                         words[16] = 0x54000040; // the opposite result must be impossible
-                        result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-                        assertTrue(result.complete());
-                        assertTrue(result.candidates().isEmpty());
+                        checkBranchToMember(words, false, context);
                     }
                 }
     }
@@ -1467,11 +1518,8 @@ class SleighRulesIntegrationTest {
         // The historical B.NE case has a feasible zero fallthrough. Its impossible taken arm
         // formerly exhausted the periodic budget before that valid witness could complete.
         for (boolean matchZero : new boolean[]{false, true}) {
-            var periodic = extract(image(512, 0x7100003f, 0x540000a1, 0x13000022,
-                    0x7100005f, matchZero ? 0x54000041 : 0x54000040, 0xb9403008, RET),
-                    SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-            assertTrue(periodic.complete());
-            if (matchZero) value(periodic, 48); else assertTrue(periodic.candidates().isEmpty());
+            checkBranchToMember(new int[]{0x7100003f, 0x540000a1, 0x13000022,
+                    0x7100005f, matchZero ? 0x54000041 : 0x54000040, 0xb9403008, RET}, matchZero, "matchZero=" + matchZero);
         }
     }
 
@@ -1521,20 +1569,37 @@ class SleighRulesIntegrationTest {
         int[] words = {0xb94000e1, 0xb94004e2, 0xd2800063, 0xd28000a4,
                 0x7200003f, 0x54000100, 0x7200005f, 0x540000c0,
                 0x9ba37c26, 0x9ba47c47, 0xeb0700df, 0x54000041, 0xb9403008, RET};
-        // Both inputs odd, 3*x = 5*y: least witness is (5,3).
-        value(extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
-        words[1] = 0xb94000e2; // Same address, distinct read identities still permit (5,3).
-        value(extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
-        words[1] = 0x2a0103e2; // Same captured value: 3*x = 5*x requires zero, excluded above.
-        var same = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(same.complete());
-        assertTrue(same.candidates().isEmpty());
+        checkBranchToMember(words, true, "odd x and y permit (5,3)");
         words[1] = 0xb94000e2;
-        words[7] = 0x540000c1; // Odd x and even y: bounded propagation must not invent a witness.
-        var impossible = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertFalse(impossible.complete());
-        assertTrue(impossible.candidates().isEmpty());
-        assertEquals("code.condition_budget", observation(impossible).semanticProof().orElseThrow().reason().value());
+        checkBranchToMember(words, true, "fresh reads at the same address permit (5,3)");
+        words[1] = 0x2a0103e2;
+        checkBranchToMember(words, false, "3*x = 5*x requires zero, excluded by odd x");
+        words[1] = 0xb94000e2;
+        words[7] = 0x540000c1;
+        checkBranchToMember(words, false, "3*odd cannot equal 5*even");
+
+        words[5] = 0x54000101;
+        checkBranchToMember(words, true, "even x and y permit (10,6)");
+        words[7] = 0x540000c0;
+        checkBranchToMember(words, false, "3*even cannot equal 5*odd");
+    }
+
+    @Test
+    void scaledParityRequiresOddFactorsEqualityAndBothLowBits() {
+        // Odd x, even y. Each control changes one premise of the parity contradiction.
+        int[] words = {0xb94000e1, 0xb94000e2, 0xd2800063, 0xd28000a4,
+                0x7200003f, 0x54000100, 0x7200005f, 0x540000c1,
+                0x9ba37c26, 0x9ba47c47, 0xeb0700df, 0x54000041, 0xb9403008, RET};
+        words[2] = 0xd2800043;
+        checkBranchToMember(words, true, "2*x = 5*y permits (5,2)");
+        words[2] = 0xd2800063;
+        words[7] = NOP;
+        checkBranchToMember(words, true, "unconstrained y permits (5,3)");
+        words[7] = 0x540000c1;
+        words[11] = 0x54000042; // B.HS skips the target.
+        checkBranchToMember(words, true, "3*x < 5*y permits (1,2)");
+        words[11] = 0x54000040; // B.EQ skips the target.
+        checkBranchToMember(words, true, "3*x != 5*y permits (1,2)");
     }
 
     @Test
@@ -1558,9 +1623,7 @@ class SleighRulesIntegrationTest {
                 0xd28000c3, 0xd2800144, 0xd503201f,
                 0x9ba37c26, 0x9ba47c47, 0xeb0600ff, 0x54000042, 0xb9403008, RET};
         // 3*x <= 5*y and 10*y < 6*x cannot both hold.
-        var impossible = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(impossible.complete());
-        assertTrue(impossible.candidates().isEmpty());
+        checkBranchToMember(words, false, "proportional scaled bounds");
         words[14] = 0x54000048; // Inclusive reverse bound permits equality.
         value(extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
         words[14] = 0x54000042;
@@ -1606,9 +1669,7 @@ class SleighRulesIntegrationTest {
                 0x6b04003f, 0x540000c8, 0xd503201f, 0x0a030045,
                 0x6b05003f, 0x54000049, 0xb9403008, RET};
         // x <= slice(y) followed by x > the same slice(y) is impossible.
-        var same = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(same.complete());
-        assertTrue(same.candidates().isEmpty());
+        checkBranchToMember(words, false, "same projection");
         words[6] = 0xb94004e2; // A fresh read from the same address permits different slices.
         value(extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
         words[6] = 0xd503201f;
@@ -1662,15 +1723,11 @@ class SleighRulesIntegrationTest {
                         words[16] = signed ? 0x5400004a : 0x54000042; // B.GE / B.HS done
                         words[17] = 0xb9403008;
                         words[18] = RET;
-                        var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO)
-                                .result(PRIO);
                         String context = "wide=" + wide + " signed=" + signed + " c=" + c + " input=" + input;
-                        assertTrue(result.complete(), context);
                         long difference = c - input;
                         boolean expected = wide ? (signed ? difference < 7 : Long.compareUnsigned(difference, 7) < 0)
                                 : (signed ? (int) difference < 7 : Integer.compareUnsigned((int) difference, 7) < 0);
-                        if (expected) value(result, 48);
-                        else assertTrue(result.candidates().isEmpty(), context);
+                        checkBranchToMember(words, expected, context);
                     }
     }
 
@@ -1711,19 +1768,15 @@ class SleighRulesIntegrationTest {
         value(extract(image(512, 0xb9401061, 0x7100043f, 0x54000048, RET, 0xb9403008, RET),
                       SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
         // A zero-extended 32-bit read cannot be greater than UINT32_MAX in an X comparison.
-        var result = extract(image(512, 0xb9401061, 0xb2407fe2, 0xeb02003f, 0x54000048,
-                                     RET, 0xb9403008, RET), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(result.complete());
-        assertTrue(result.candidates().isEmpty());
+        checkBranchToMember(new int[]{0xb9401061, 0xb2407fe2, 0xeb02003f, 0x54000048,
+                                     RET, 0xb9403008, RET}, false, "zero extended word");
     }
 
     @Test
     void signBitTestsStayCorrelatedWithEqualCapturedPriorities() {
         int[] words = {0xb9400029, 0xb940004a, 0x6b0a013f, 0x54000081,
                 0x36f80069, 0x37f8004a, 0xb9403008, RET};
-        var impossible = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(impossible.complete());
-        assertTrue(impossible.candidates().isEmpty());
+        checkBranchToMember(words, false, "sign of equal reads");
         words[5] = 0x36f8004a; // Equal captured values may both have bit31 set.
         value(extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
     }
@@ -1732,9 +1785,7 @@ class SleighRulesIntegrationTest {
     void halfwordExclusiveReadRetainsItsRangeThroughAWordReadAndMask() {
         int[] words = {0x485f7c29, 0x12003d29, 0x7140413f, 0x54000042,
                 RET, 0xb9403008, RET};
-        var impossible = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(impossible.complete());
-        assertTrue(impossible.candidates().isEmpty()); // Zero-extended halfword cannot reach 65536.
+        checkBranchToMember(words, false, "zero-extended halfword cannot reach 65536");
         words[2] = 0x7100053f; // It can be >= 1.
         value(extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
     }
@@ -1747,33 +1798,22 @@ class SleighRulesIntegrationTest {
 
     @Test
     void entryZeroGuardIsIntersectedWithLaterUnsignedRange() {
-        var d = offset("member");
-        var relation = guarded(argument(1), RulePattern.Guard.ROOT_ZERO,
-                valueAt(scope("task_prio"), argument(0), RulePattern.UseKind.LOAD_RESULT,
-                        read32(addressOf(argument(0), d))));
-        var rules = new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "prio", d, relation)));
-        var result = extract(image(512, 0xf100043f, 0x54000048, RET, 0xb9403008, RET),
-                SYMBOLS, rules, PRIO).result(PRIO);
-        assertTrue(result.complete());
-        assertTrue(result.candidates().isEmpty());
+        checkGuardedBranch(new int[]{0xf100043f, 0x54000048, RET, 0xb9403008, RET},
+                RulePattern.Guard.ROOT_ZERO, false);
     }
 
     @Test
     void lowMaskRemainsCorrelatedWithTheFullCapturedValue() {
         // x & 1 != 0 followed by x == 0 cannot be accepted by forgetting the first condition.
-        var result = extract(image(512, 0x92400022, 0xb4000062, 0xf100003f, 0x54000040,
-                                     RET, 0xb9403008, RET), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(result.complete());
-        assertTrue(result.candidates().isEmpty());
+        checkBranchToMember(new int[]{0x92400022, 0xb4000062, 0xf100003f, 0x54000040,
+                                     RET, 0xb9403008, RET}, false, "low mask versus full value");
     }
 
     @Test
     void sparseMaskRemainsCorrelatedWithItsFullSourceValue() {
         // x & 5 != 0 followed by x == 0 is impossible, even though the mask has a gap.
-        var result = extract(image(512, 0xd28000a3, 0x8a030022, 0xb4000062, 0xf100003f,
-                0x54000040, RET, 0xb9403008, RET), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(result.complete());
-        assertTrue(result.candidates().isEmpty());
+        checkBranchToMember(new int[]{0xd28000a3, 0x8a030022, 0xb4000062, 0xf100003f,
+                0x54000040, RET, 0xb9403008, RET}, false, "sparse mask versus full value");
     }
 
     @Test
@@ -1784,12 +1824,9 @@ class SleighRulesIntegrationTest {
                     java.util.stream.IntStream.of(127, 255, 256, 257, 511, 512, 1023, 4095)).toArray();
             for (int input : inputs) {
                 // Only the path whose captured load equals input reaches the mask test.
-                var result = extract(image(512, 0xb9400028, 0x7100011f | (input << 10),
-                        0x54000081, maskInstruction, 0x54000040, 0xb9403008, RET),
-                        SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-                assertTrue(result.complete(), "input=" + input + " mask=" + mask);
-                if ((input & mask) != 0) value(result, 48);
-                else assertTrue(result.candidates().isEmpty());
+                int[] words = {0xb9400028, 0x7100011f | (input << 10),
+                        0x54000081, maskInstruction, 0x54000040, 0xb9403008, RET};
+                checkBranchToMember(words, (input & mask) != 0, "input=" + input + " mask=" + mask);
             }
         }
     }
@@ -1798,10 +1835,8 @@ class SleighRulesIntegrationTest {
     void wordTruncationDoesNotConstrainUnobservedUpperBitsToZero() {
         value(extract(image(512, 0x7100003f, 0x54000081, 0xf100003f,
                 0x54000040, 0xb9403008, RET), SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
-        var impossible = extract(image(512, 0x7100003f, 0x54000080, 0xf100003f,
-                0x54000041, 0xb9403008, RET), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(impossible.complete());
-        assertTrue(impossible.candidates().isEmpty());
+        checkBranchToMember(new int[]{0x7100003f, 0x54000080, 0xf100003f,
+                0x54000041, 0xb9403008, RET}, false, "word versus full-width zero");
         // Low word == 1 and high word == 1 permit 2^32+1, which differs from full-width 1.
         value(extract(image(512, 0x7100043f, 0x540000e1, 0xd360fc29, 0xf100053f,
                 0x54000081, 0xf100043f, 0x54000040, 0xb9403008, RET),
@@ -1813,9 +1848,7 @@ class SleighRulesIntegrationTest {
         int[] words = {0xb9400028, 0x7103fd1f, 0x540000e8, 0x721c0d1f, 0x540000a1,
                 0x53041d09, 0x7100053f, 0x54000041, 0xb9403008, RET};
         // High nibble is zero but the same nibble, extracted with UBFX, must equal one.
-        var impossible = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(impossible.complete());
-        assertTrue(impossible.candidates().isEmpty());
+        checkBranchToMember(words, false, "overlapping slices");
         words[6] = 0x7100013f; // Extracted nibble == 0 is consistent.
         value(extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
         value(extract(image(512, 0xb9400028, 0x7108011f, 0x540000c1, 0x12181d0a,
@@ -1825,10 +1858,9 @@ class SleighRulesIntegrationTest {
 
     @Test
     void overlappingZeroSlicesCloseAfterOneWholePeriod() {
-        var result = extract(image(512, 0x372800c1, 0x373000a1, 0xf27b043f,
-                0x54000041, RET, 0xb9403008, RET), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(result.complete(), observation(result).semanticProof().toString());
-        assertTrue(result.candidates().isEmpty());
+        int[] words = {0x372800c1, 0x373000a1, 0xf27b043f,
+                0x54000041, RET, 0xb9403008, RET};
+        checkBranchToMember(words, false, "overlapping zero slices");
     }
 
     @Test
@@ -1848,10 +1880,8 @@ class SleighRulesIntegrationTest {
                     boolean expected = false;
                     for (int i = 0; i <= length; i++)
                         expected |= ((lower + i) & 3) == lowBits && ((lower + i) & 16) != 0;
-                    var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
                     String context = "lower=" + lower + " length=" + length + " lowBits=" + lowBits;
-                    assertTrue(result.complete(), context + " " + observation(result).semanticProof());
-                    if (expected) value(result, 48); else assertTrue(result.candidates().isEmpty(), context);
+                    checkBranchToMember(words, expected, context);
                 }
     }
 
@@ -1861,9 +1891,7 @@ class SleighRulesIntegrationTest {
                 0x54000108, 0x7200011f, 0x540000c0, 0x7200013f, 0x54000081,
                 0x6b09011f, 0x54000041, 0xb9403008, RET};
         // Two values in [0,15], one odd and one even, cannot be equal.
-        var impossible = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(impossible.complete());
-        assertTrue(impossible.candidates().isEmpty());
+        checkBranchToMember(words, false, "opposite parity");
         words[11] = 0x54000042; // Odd < even has a witness (1,2).
         value(extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
         words[11] = 0x54000041;
@@ -1876,10 +1904,7 @@ class SleighRulesIntegrationTest {
         int[] words = {0xb9400028, 0xb9400049, NOP, NOP, NOP, NOP,
                 0x7200011f, 0x540000c0, 0x7200013f, 0x54000081, 0x6b09011f,
                 0x54000041, 0xb9403008, RET};
-        var result = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        // Original full-word odd/even equality now closes through one shared period.
-        assertTrue(result.complete());
-        assertTrue(result.candidates().isEmpty());
+        checkBranchToMember(words, false, "equal words with opposite parity");
         words[9] = 0x54000080; // Both odd have a common witness.
         value(extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
         words[9] = 0x54000081;
@@ -1894,9 +1919,7 @@ class SleighRulesIntegrationTest {
         words[8] = 0xf240013f;
         words[10] = 0xeb09011f;
         words[11] = 0x54000041;
-        var wide = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(wide.complete());
-        assertTrue(wide.candidates().isEmpty());
+        checkBranchToMember(words, false, "equal doublewords with opposite parity");
         words[9] = 0x54000080;
         value(extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
     }
@@ -1908,9 +1931,7 @@ class SleighRulesIntegrationTest {
         // A negative odd word is signed-less than a nonnegative word.
         value(extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 48);
         words[9] = 0x54000042; // The same pair cannot be unsigned-less.
-        var impossible = extract(image(512, words), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertTrue(impossible.complete());
-        assertTrue(impossible.candidates().isEmpty());
+        checkBranchToMember(words, false, "signed and unsigned order");
     }
 
     @Test
@@ -1920,16 +1941,18 @@ class SleighRulesIntegrationTest {
                 valueAt(scope("task_prio"), argument(0), RulePattern.UseKind.LOAD_RESULT,
                         read32(addressOf(argument(0), d))))));
         // A value is never unsigned-higher than itself.
-        var high = extract(
-                image(512, 0xeb01003f, 0x54000068, RET, NOP, 0xb9405008, RET), SYMBOLS, rules, PRIO)
-                           .result(PRIO);
-        assertTrue(high.complete());
-        assertTrue(high.candidates().isEmpty());
-        var lowSame = extract(
-                image(512, 0xeb01003f, 0x54000069, 0xb9405008, RET, RET), SYMBOLS, rules, PRIO)
-                              .result(PRIO);
-        assertTrue(lowSame.complete());
-        assertTrue(lowSame.candidates().isEmpty());
+        for (var words : List.of(
+                new int[]{0xeb01003f, 0x54000068, RET, NOP, 0xb9405008, RET},
+                new int[]{0xeb01003f, 0x54000069, 0xb9405008, RET, RET})) {
+            var result = extract(image(512, words), SYMBOLS, rules, PRIO).result(PRIO);
+            checkLocalMiss(result, Arrays.toString(words));
+            int target = words.length == 6 ? 4 : 2;
+            assertEquals(0xb9405008, words[target]);
+            words[target] = 0xd5384108;
+            var reachable = predicate(words);
+            assertTrue(reachable.complete());
+            flag(reachable, false);
+        }
         // Distinct captured operands now have a relational proof, including NOT(AND).
         value(extract(image(512, 0xeb02003f, 0x54000069, 0xb9405008, RET, RET),
                 SYMBOLS, rules, PRIO).result(PRIO), 80);
@@ -1948,8 +1971,10 @@ class SleighRulesIntegrationTest {
         // ADD reads the old value before writing; MOVK retains the unmodified high half.
         for (int instruction : new int[]{0x91008108, 0xf2800608}) {
             program[4] = instruction;
-            var result = extract(image(512, program), SYMBOLS, rules, PRIO).result(PRIO);
+            var result = extract(image(512, program), SYMBOLS, rules, PRIO_TWO_SITES).result(PRIO_TWO_SITES);
             assertTrue(result.complete());
+            assertEquals(2, result.candidates().size());
+            assertFalse(result.usable());
             long low = instruction == 0x91008108 ? 32 : 48;
             assertEquals(Set.of(low, low + 65536), result.candidates().stream()
                     .map(candidate -> candidate.value().value().toBits())
@@ -1998,13 +2023,28 @@ class SleighRulesIntegrationTest {
         byte[] bytes = image(
                 768, 0x9100c008, 0x52800029, 0x885ffd0a, 0x880b7d09, 0x35ffffcb, 0xb940500c, RET);
         put(bytes, 0x200, 0xb9403000, RET);
-        var report = extract(bytes, SYMBOLS + "ffff000000000200 T pid_reader\n",
-                new CodeRuleSet(List.of(first, second)), PRIO, PID);
+        String symbols = SYMBOLS + "ffff000000000200 T pid_reader\n";
+        var rules = new CodeRuleSet(List.of(first, second));
+        var report = extract(bytes, symbols, rules, PRIO, PID);
         var result = report.result(PRIO);
         value(result, 80);
-        assertTrue(observation(result).semanticProof().orElseThrow().obligations().stream()
-                .anyMatch(obligation -> obligation.kind().equals("StateInvariant")));
         value(report.result(PID), 48);
+        var early = observation(result).semanticProof().orElseThrow();
+        assertFalse(result.complete());
+        assertEquals("code.evidence_sufficient", early.reason().value());
+        assertTrue(early.obligations().stream().noneMatch(o -> o.kind().equals("StateInvariant")));
+
+        // Revisit the same retry loop without stopping at the first successful load.
+        var checked = extract(bytes, symbols, rules, PRIO_TWO_SITES, PID);
+        value(checked.result(PID), 48);
+        var retry = checked.result(PRIO_TWO_SITES);
+        assertTrue(retry.complete());
+        assertFalse(retry.usable());
+        assertEquals(1, retry.candidates().size());
+        assertEquals(80, retry.candidates().get(0).value().value().toBits());
+        assertTrue(observation(retry).semanticProof().orElseThrow().obligations().stream()
+                .anyMatch(o -> o.kind().equals("StateInvariant") && o.domainClosed()
+                        && o.status() == CodeSemanticProof.Status.SATISFIED));
     }
 
     @Test
@@ -2087,10 +2127,75 @@ class SleighRulesIntegrationTest {
             value(report.result(PID), 0x618);
             value(report.result(TGID), 0x61c);
             var expensive = report.result(PRIO);
+            value(expensive, 48);
             assertFalse(expensive.complete());
-            assertFalse(expensive.candidates().isEmpty());
-            assertTrue(observation(expensive).semanticProof().orElseThrow().obligations().stream()
-                    .anyMatch(o -> o.reason().value().equals("code.budget_exhausted")));
+            var hit = observation(expensive);
+            assertEquals(List.of(0x100L, 0x104L),
+                    hit.instructions().stream().map(i -> i.textRelativePc().toBits()).toList());
+            assertEquals("code.evidence_sufficient", hit.semanticProof().orElseThrow().reason().value());
+            assertTrue(hit.semanticProof().orElseThrow().obligations().stream()
+                    .noneMatch(o -> o.kind().equals("EvaluationStop")));
+        }
+    }
+
+    /** A real witness and a finite alternate path longer than the diagnostic lift limit. */
+    private static byte[] longAlternative(int otherExit) {
+        var bytes = image(8192, 0xb40000a1, 0xb40000c2, 0xb9403000, 0x51019000, RET, otherExit, RET);
+        int[] path = new int[1050];
+        Arrays.fill(path, NOP);
+        path[path.length - 1] = RET;
+        put(bytes, 0x11c, path);
+        return bytes;
+    }
+
+    private static CodeRule subtractionWitness() {
+        var d = offset("member");
+        return CodeRules.memberOffset("task_struct", "prio", d,
+                valueAt(scope("task_prio"), argument(0), RulePattern.UseKind.SUBTRACT_RESULT,
+                        subtract(load32(d), u32(100))));
+    }
+
+    @Test
+    void longAlternativePreservesPidTgidAndTheEarlierWitnessInEitherOrder() {
+        var rules = new ArrayList<CodeRule>();
+        rules.add(subtractionWitness());
+        rules.addAll(TaskRules.create().rules().subList(1, 3));
+        var bytes = longAlternative(RET);
+        put(bytes, 0x1800, 0xd5384108, 0xb40000a8, 0xb9461d09, 0xb9861908,
+                0xaa098100, RET, 0x928002a0, RET);
+        String symbols = SYMBOLS + "ffff000000001800 T bpf_get_current_pid_tgid\n";
+        for (var order : List.of(new FactQuery<?>[]{PRIO_TWO_SITES, PID, TGID},
+                                 new FactQuery<?>[]{TGID, PID, PRIO_TWO_SITES})) {
+            var report = extract(bytes, symbols, new CodeRuleSet(rules), order);
+            value(report.result(PID), 0x618);
+            value(report.result(TGID), 0x61c);
+            var result = report.result(PRIO_TWO_SITES);
+            assertFalse(result.usable());
+            assertEquals(1, result.candidates().size());
+            assertEquals(48, result.candidates().get(0).value().value().toBits());
+            var proof = observation(result).semanticProof().orElseThrow();
+            assertEquals(CodeSemanticProof.Status.SATISFIED, proof.status());
+            assertEquals(1, proof.witnesses().size());
+            if (Boolean.getBoolean("kse.debug.semanticLimits")) {
+                assertFalse(result.complete());
+                assertEquals("code.budget_exhausted", proof.reason().value());
+            } else {
+                assertTrue(result.complete());
+                assertTrue(proof.coverageClosed());
+            }
+            checkLongAlternativeStop(proof);
+        }
+    }
+
+    private static void checkLongAlternativeStop(CodeSemanticProof proof) {
+        var stops = proof.obligations().stream().filter(o -> o.kind().equals("EvaluationStop")).toList();
+        if (Boolean.getBoolean("kse.debug.semanticLimits")) {
+            assertEquals(1, stops.size());
+            assertEquals("code.budget_exhausted", stops.get(0).reason().value());
+            assertEquals(CodeSemanticProof.Status.UNKNOWN, stops.get(0).status());
+            assertFalse(stops.get(0).domainClosed());
+        } else {
+            assertTrue(stops.isEmpty());
         }
     }
 
@@ -2122,7 +2227,7 @@ class SleighRulesIntegrationTest {
     }
 
     @Test
-    void cartesianJoinYieldsBeforeExhaustingSharedStateBudget() {
+    void cartesianJoinKeepsCompleteLocalTuplesAndLetsOtherQueriesFinish() {
         var d = offset("member");
         var leaf = valueAt(scope("task_prio"), argument(0), RulePattern.UseKind.LOAD_RESULT,
                 read32(addressOf(argument(0), d)));
@@ -2130,7 +2235,7 @@ class SleighRulesIntegrationTest {
         var fast = CodeRules.memberOffset("task_struct", "pid", d,
                 returnsAll(scope("fast"), argument(0), read32(addressOf(argument(0), d))));
         byte[] bytes = image(8192);
-        // Seventy feasible first-read outcomes; two relations produce 4900 join pairs.
+        // The two 70-way leaves need only one compatible pair for the default policy.
         List<Integer> choices = new ArrayList<>();
         memberChoiceTree(choices, 0, 70);
         put(bytes, 0x100, choices.stream().mapToInt(Integer::intValue).toArray());
@@ -2142,10 +2247,83 @@ class SleighRulesIntegrationTest {
         var report = extract(bytes, SYMBOLS + "ffff000000000800 T fast\n",
                 new CodeRuleSet(List.of(slow, fast)), PRIO, PID);
         value(report.result(PID), 48);
-        var proof = observation(report.result(PRIO)).semanticProof().orElseThrow();
+        var local = report.result(PRIO);
+        var proof = observation(local).semanticProof().orElseThrow();
         assertFalse(proof.coverageClosed());
-        assertTrue(proof.witnesses().isEmpty()); // A partial All join is not a proven tuple.
-        assertEquals("code.budget_exhausted", proof.reason().value());
+        assertEquals("code.evidence_sufficient", proof.reason().value());
+        assertEquals(1, proof.witnesses().size());
+        // Both identical leaves must bind the same tree load. Do not prescribe traversal order.
+        var witness = proof.witnesses().get(0);
+        var sites = witness.offsetBindingSites().get(d);
+        assertEquals(1, sites.size());
+        int index = Math.toIntExact((sites.get(0).toBits() - 0x100) / 4);
+        int load = choices.get(index);
+        assertEquals(0xb9400008, load & ~(0xfff << 10));
+        long expected = ((load >>> 10) & 0xfff) * 4L;
+        assertEquals(expected, witness.offsetBindings().get(d).toBits());
+        value(local, expected);
+    }
+
+    @Test
+    void cartesianJoinRequiresBothLeavesToFinishWithCompatibleOffsets() {
+        var d = offset("member");
+        var left = valueAt(scope("task_prio"), argument(0), RulePattern.UseKind.LOAD_RESULT,
+                read32(addressOf(argument(0), d)));
+        var right = returnsAll(scope("fast"), argument(0), read32(addressOf(argument(0), d)));
+        var rules = new CodeRuleSet(List.of(
+                CodeRules.memberOffset("task_struct", "prio", d, allOf(left, right)),
+                CodeRules.memberOffset("task_struct", "pid", d, right)));
+        String symbols = SYMBOLS + "ffff000000000800 T fast\n";
+        var bytes = image(8192);
+        List<Integer> choices = new ArrayList<>();
+        memberChoiceTree(choices, 0, 70);
+        put(bytes, 0x100, choices.stream().mapToInt(Integer::intValue).toArray());
+
+        // Both leaves finish, but offset 304 is outside the tree's range of 0..276.
+        put(bytes, 0x800, 0xb9413000, RET);
+        var mismatch = extract(bytes, symbols, rules, PRIO, PID);
+        value(mismatch.result(PID), 304);
+        var rejected = mismatch.result(PRIO);
+        assertTrue(rejected.complete());
+        assertTrue(rejected.candidates().isEmpty());
+        var refuted = observation(rejected).semanticProof().orElseThrow();
+        assertEquals(CodeSemanticProof.Status.REFUTED, refuted.status());
+        assertTrue(refuted.witnesses().isEmpty());
+        assertEquals(2, refuted.obligations().stream().filter(o ->
+                o.status() == CodeSemanticProof.Status.SATISFIED && o.domainClosed()).count());
+
+        // The left leaf finishes before the diagnostic lift limit interrupts the right leaf.
+        int[] delayed = new int[1050];
+        Arrays.fill(delayed, NOP);
+        delayed[1048] = 0xb9403000;
+        delayed[1049] = RET;
+        put(bytes, 0x800, delayed);
+        var report = extract(bytes, symbols, rules, PRIO, PID);
+        var result = report.result(PRIO);
+        var proof = observation(result).semanticProof().orElseThrow();
+        assertTrue(proof.obligations().stream().anyMatch(o -> o.kind().equals("ValueAt")
+                && o.status() == CodeSemanticProof.Status.SATISFIED && o.domainClosed()));
+        if (Boolean.getBoolean("kse.debug.semanticLimits")) {
+            assertFalse(result.complete());
+            assertFalse(result.usable());
+            assertTrue(result.candidates().isEmpty());
+            assertFalse(proof.coverageClosed());
+            assertTrue(proof.witnesses().isEmpty());
+            assertEquals(CodeSemanticProof.Status.UNKNOWN, proof.status());
+            assertEquals("code.budget_exhausted", proof.reason().value());
+            assertTrue(proof.obligations().stream().anyMatch(o -> o.kind().equals("Returns")
+                    && o.status() == CodeSemanticProof.Status.UNKNOWN && !o.domainClosed()));
+        } else {
+            value(report.result(PID), 48);
+            value(result, 48);
+            assertTrue(result.complete());
+            assertTrue(proof.coverageClosed());
+            assertEquals(1, proof.witnesses().size());
+            var sites = proof.witnesses().get(0).offsetBindingSites().get(d);
+            assertEquals(2, sites.size());
+            assertTrue(sites.stream().anyMatch(pc -> pc.toBits() < 0x800));
+            assertTrue(sites.contains(UInt64.fromBits(0x800 + 1048 * 4)));
+        }
     }
 
     /** CMP/B.HS tree selects one of the offsets using the unconstrained x1 argument. */
@@ -2181,18 +2359,27 @@ class SleighRulesIntegrationTest {
         put(bytes, 0x1000, words);
         String symbols = SYMBOLS + "ffff000000001000 T fast\n";
         value(extract(bytes, symbols, rules, PID).result(PID), 48);
+        int previousLifts = FaultInjectingSleighFactory.lifts.get();
         var combined = extract(bytes, symbols, rules, PRIO, PID);
+        boolean diagnostic = Boolean.getBoolean("kse.debug.semanticLimits");
         int visited = 0;
         for (var query : List.of(PRIO, PID)) {
             var result = combined.result(query);
-            assertFalse(result.complete());
-            assertTrue(result.candidates().isEmpty());
             var obs = observation(result);
-            assertTrue(obs.instructions().size() >= 500);
             visited += obs.instructions().size();
-            assertEquals("code.budget_exhausted", obs.semanticProof().orElseThrow().reason().value());
+            if (diagnostic) {
+                assertFalse(result.complete());
+                assertTrue(result.candidates().isEmpty());
+                assertTrue(obs.instructions().size() >= 500);
+                assertEquals("code.budget_exhausted", obs.semanticProof().orElseThrow().reason().value());
+            } else {
+                value(result, 48);
+                assertTrue(result.complete());
+                assertEquals(words.length, obs.instructions().size());
+            }
         }
-        assertEquals(1024, visited);
+        assertEquals(diagnostic ? 1024 : 2 * words.length, visited);
+        assertEquals(visited, FaultInjectingSleighFactory.lifts.get() - previousLifts);
     }
 
     @Test
@@ -2205,14 +2392,31 @@ class SleighRulesIntegrationTest {
         var result = extract(image(512, 0xb4000081, 0xb40000a2, 0xb9403008, RET,
                         0xd4210000, RET, 0x91000442, 0x17ffffff),
                 SYMBOLS, rules, PRIO).result(PRIO);
-        var proof = observation(result).semanticProof().orElseThrow();
+        value(result, 48);
         assertFalse(result.complete());
-        assertFalse(result.candidates().isEmpty());
+        var early = observation(result);
+        assertEquals(List.of(0x100L, 0x104L, 0x108L),
+                early.instructions().stream().map(i -> i.textRelativePc().toBits()).toList());
+        var sufficient = early.semanticProof().orElseThrow();
+        assertEquals("code.evidence_sufficient", sufficient.reason().value());
+        assertTrue(sufficient.obligations().stream().noneMatch(o ->
+                o.kind().equals("ExecutionCoverage") || o.kind().equals("EvaluationStop")));
+
+        // This search visits BRK before taking the long alternative. Keep both causes distinct.
+        var checked = extract(longAlternative(0xd4210000), SYMBOLS,
+                new CodeRuleSet(List.of(subtractionWitness())), PRIO_TWO_SITES).result(PRIO_TWO_SITES);
+        assertFalse(checked.complete());
+        assertFalse(checked.usable());
+        assertEquals(1, checked.candidates().size());
+        assertEquals(48, checked.candidates().get(0).value().value().toBits());
+        var obs = observation(checked);
+        assertTrue(obs.instructions().stream().anyMatch(i -> i.textRelativePc().toBits() == 0x114));
+        var proof = obs.semanticProof().orElseThrow();
         assertEquals("code.trap_resume_unproven", proof.reason().value());
-        assertTrue(proof.obligations().stream().anyMatch(obligation ->
-                obligation.kind().equals("EvaluationStop")
-                        && obligation.reason().value().equals("code.budget_exhausted")
-                        && !obligation.domainClosed()));
+        assertTrue(proof.obligations().stream().anyMatch(o -> o.kind().equals("ExecutionCoverage")
+                && o.reason().value().equals("code.trap_resume_unproven")
+                && o.status() == CodeSemanticProof.Status.UNKNOWN && !o.domainClosed()));
+        checkLongAlternativeStop(proof);
     }
 
     @Test
@@ -2323,8 +2527,11 @@ class SleighRulesIntegrationTest {
         // The zero initial value does not guarantee STXR success: both result branches survive.
         int[] words = {0x9100c008, 0x52800029, 0x885ffd0a, NOP, 0x880b7d09,
                 0x3500006b, 0xb9404008, RET, 0xb9405008, RET};
-        var result = extract(image(512, words), SYMBOLS, rules, PRIO).result(PRIO);
+        var result = extract(image(512, words), SYMBOLS, rules, PRIO_TWO_SITES).result(PRIO_TWO_SITES);
         assertTrue(result.complete());
+        assertEquals(2, result.candidates().size());
+        assertFalse(result.usable());
+        assertEquals(FactState.CONFLICT, result.state());
         assertEquals(Set.of(64L, 80L), result.candidates().stream()
                 .map(c -> c.value().value().toBits()).collect(java.util.stream.Collectors.toSet()));
         // A plain store invalidates the modeled monitor; capture cannot restore it.
@@ -2410,8 +2617,11 @@ class SleighRulesIntegrationTest {
         var rules = new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "prio", d,
                 new RulePattern.Any(List.of(llsc, lse)))));
         var both = extract(image(512, 0xb4000081, 0x9100c008, 0xc85f7d09, RET,
-                0x9101000a, 0x52800008, 0x52800029, 0x88a87d49, RET), SYMBOLS, rules, PRIO).result(PRIO);
+                0x9101000a, 0x52800008, 0x52800029, 0x88a87d49, RET), SYMBOLS, rules, PRIO_TWO_SITES).result(PRIO_TWO_SITES);
         assertTrue(both.complete());
+        assertEquals(2, both.candidates().size());
+        assertFalse(both.usable());
+        assertEquals(FactState.CONFLICT, both.state());
         assertEquals(Set.of(48L, 64L), both.candidates().stream()
                 .map(c -> c.value().value().toBits()).collect(java.util.stream.Collectors.toSet()));
         var pointer = capture("pointer", ScalarWidth.U64); var slot = offset("slot");
@@ -2482,24 +2692,46 @@ class SleighRulesIntegrationTest {
 
     @Test
     void coverageReasonsRemainVisibleBesideAValidWitness() {
-        var result = extract(image(512, 0xb4000081, 0xb4000082, 0xb9404000, RET,
-                0xd4210000, 0xd503205f), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertFalse(result.complete());
-        assertEquals(64L, result.candidates().get(0).value().value().toBits());
-        var proof = observation(result).semanticProof().orElseThrow();
-        var coverage = proof.obligations().stream()
-                .filter(o -> o.kind().equals("ExecutionCoverage")).toList();
-        assertEquals(2, coverage.size());
-        assertEquals(Set.of(new StableCode("code.trap_resume_unproven"),
-                        new StableCode("code.wait_resume_unproven")),
-                coverage.stream().map(CodeSemanticProof.Obligation::reason)
-                        .collect(java.util.stream.Collectors.toSet()));
-        assertTrue(coverage.stream().allMatch(o -> o.status() == CodeSemanticProof.Status.UNKNOWN
-                && !o.domainClosed()));
-        var repeated = extract(image(512, 0xb4000081, 0xb4000082, 0xb9404000, RET,
-                0xd4210000, 0xd4210000), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
-        assertEquals(1, observation(repeated).semanticProof().orElseThrow().obligations().stream()
-                .filter(o -> o.kind().equals("ExecutionCoverage")).count());
+        var d = offset("member");
+        var relation = valueAt(scope("task_prio"), argument(0), RulePattern.UseKind.SUBTRACT_RESULT,
+                subtract(load32(d), u32(100)));
+        var rules = new CodeRuleSet(List.of(CodeRules.memberOffset("task_struct", "prio", d, relation)));
+        for (int second : new int[]{0xd503205f, 0xd4210000}) {
+            var local = extract(image(512, 0xb4000081, 0xb4000082, 0xb9404000, RET,
+                    0xd4210000, second), SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
+            value(local, 64);
+            assertFalse(local.complete());
+            var hit = observation(local);
+            assertEquals(List.of(0x100L, 0x104L, 0x108L),
+                    hit.instructions().stream().map(i -> i.textRelativePc().toBits()).toList());
+            var early = hit.semanticProof().orElseThrow();
+            assertEquals("code.evidence_sufficient", early.reason().value());
+            assertTrue(early.obligations().stream().noneMatch(o -> o.kind().equals("ExecutionCoverage")));
+
+            // A second support site is required. Observe both alternative paths beside the SUB witness.
+            var result = extract(image(512, 0xb40000a1, 0xb40000a2, 0xb9404000, 0x51019000,
+                    RET, 0xd4210000, second), SYMBOLS, rules, PRIO_TWO_SITES).result(PRIO_TWO_SITES);
+            assertFalse(result.complete());
+            assertFalse(result.usable());
+            assertEquals(1, result.candidates().size());
+            assertEquals(64L, result.candidates().get(0).value().value().toBits());
+            var observed = observation(result);
+            assertTrue(observed.instructions().stream().map(i -> i.textRelativePc().toBits())
+                    .toList().containsAll(List.of(0x114L, 0x118L)));
+            var proof = observed.semanticProof().orElseThrow();
+            assertEquals(CodeSemanticProof.Status.SATISFIED, proof.status());
+            assertEquals(1, proof.witnesses().size());
+            var coverage = proof.obligations().stream()
+                    .filter(o -> o.kind().equals("ExecutionCoverage")).toList();
+            var trap = new StableCode("code.trap_resume_unproven");
+            var expected = second == 0xd4210000 ? Set.of(trap)
+                    : Set.of(trap, new StableCode("code.wait_resume_unproven"));
+            assertEquals(expected.size(), coverage.size());
+            assertEquals(expected, coverage.stream().map(CodeSemanticProof.Obligation::reason)
+                    .collect(java.util.stream.Collectors.toSet()));
+            assertTrue(coverage.stream().allMatch(o -> o.status() == CodeSemanticProof.Status.UNKNOWN
+                    && !o.domainClosed()));
+        }
     }
 
     private CodeRuleSet atomicStatusRules(int selected) {
@@ -2877,35 +3109,58 @@ class SleighRulesIntegrationTest {
         assertEquals(OutputSelection.Reason.BLOCKED, report.output(READ, true).selection().reason());
     }
 
-    /**
-     * Checks incomplete disjunctions and dependency conflicts cannot be promoted to a selected
-     * output.
-     */
     @Test
-    void outputSelectionDoesNotPromoteAnIncompleteAnyOrDependencyConflict() {
+    void outputSelectionAcceptsLocallySupportedAnyButBlocksDependencyConflict() {
         byte[] bytes = image(768, 0xd5384108, RET);
         put(bytes, 0x180, 0xd5384108, RET);
-        var rules =
-                new CodeRuleSet(
-                        List.of(
-                                CodeRules.codePredicate(READ.key(), read("remove_waiter")),
-                                CodeRules.codePredicate(READ.key(), read("second")),
-                                CodeRules.codePredicate(
-                                        READ.key(), anyOf(read("second"), read("missing")))));
+        var any = CodeRules.codePredicate(READ.key(), anyOf(read("second"), read("missing")));
+        var rules = new CodeRuleSet(List.of(
+                CodeRules.codePredicate(READ.key(), read("remove_waiter")),
+                CodeRules.codePredicate(READ.key(), read("second")), any));
         String symbols = PREDICATE_SYMBOLS + "ffff000000000180 T second\n";
         var report = extract(bytes, symbols, rules, READ);
-        assertFalse(report.output(READ, true).outputUsable());
-        assertTrue(
-                report.output(READ, true).selection().excludedEvidence().stream()
-                        .anyMatch(e -> e.reason().value().equals("selection.proof_not_closed")));
-        report =
-                extract(
-                        bytes,
-                        symbols + "ffff000000000180 T remove_waiter\n",
-                        predicate(read("remove_waiter")),
-                        READ);
-        assertEquals(FactState.CONFLICT, report.result(READ).state());
-        assertFalse(report.output(READ, true).outputUsable());
+        var selected = report.output(READ, true);
+        assertFalse(report.result(READ).complete());
+        assertTrue(report.result(READ).usable());
+        assertTrue(report.output(READ).outputUsable());
+        assertTrue(selected.outputUsable());
+        assertTrue(selected.selectedCandidate().orElseThrow().value().value());
+        assertEquals(OutputSelection.Reason.ORIGINAL_USABLE, selected.selection().reason());
+        assertTrue(selected.selection().excludedEvidence().isEmpty());
+
+        // Isolate Any so neither standalone read can supply its witness.
+        var onlyAny = new CodeRuleSet(List.of(any));
+        var positive = extract(bytes, symbols, onlyAny, READ).result(READ);
+        flag(positive, true);
+        assertFalse(positive.complete());
+        var proof = observation(positive).semanticProof().orElseThrow();
+        assertFalse(proof.coverageClosed());
+        assertEquals(1, proof.witnesses().size());
+        assertEquals(List.of(UInt64.fromBits(0x180)), proof.witnesses().get(0).physicalSites());
+        assertTrue(proof.obligations().stream().anyMatch(o -> o.kind().equals("LocalSupport")
+                && o.domainClosed() && o.status() == CodeSemanticProof.Status.SATISFIED));
+
+        var conflict = extract(bytes, symbols + "ffff000000000180 T remove_waiter\n",
+                predicate(read("remove_waiter")), READ);
+        assertEquals(FactState.CONFLICT, conflict.result(READ).state());
+        assertFalse(conflict.result(READ).usable());
+        assertFalse(conflict.output(READ).outputUsable());
+        var blocked = conflict.output(READ, true);
+        assertFalse(blocked.outputUsable());
+        assertEquals(OutputSelection.Reason.BLOCKED, blocked.selection().reason());
+        assertTrue(blocked.selection().blockers().contains(new StableCode("selection.dependency_conflict")));
+
+        // An unresolved exclusive store and a missing alternative yield no positive or negative fact.
+        put(bytes, 0x180, 0xc8027c23, RET);
+        var open = extract(bytes, symbols, onlyAny, READ);
+        var unknown = open.result(READ);
+        assertFalse(unknown.complete());
+        assertFalse(unknown.usable());
+        assertTrue(unknown.candidates().isEmpty());
+        assertEquals(CodeSemanticProof.Status.UNKNOWN, observation(unknown).semanticProof().orElseThrow().status());
+        assertFalse(open.output(READ, true).outputUsable());
+        assertEquals(OutputSelection.Reason.BLOCKED, open.output(READ, true).selection().reason());
+        assertTrue(open.output(READ, true).selection().blockers().contains(new StableCode("selection.open_route")));
     }
 
     /** Builds a register-read pattern for the named function. */
@@ -2986,15 +3241,33 @@ class SleighRulesIntegrationTest {
                 .anyMatch(obligation -> obligation.kind().equals("StateInvariant")
                         && obligation.domainClosed()));
         // Growing pointer addresses have no such invariant.
-        var growing = predicate(0xf9400021, 0x17ffffff);
-        assertFalse(growing.complete());
-        assertTrue(growing.candidates().isEmpty());
+        checkGrowingPredicate(0x104, 0xf9400021, 0x17ffffff);
         // Old, independent observations do not constrain the next observation.
         flag(predicate(0xf9400069, 0xb5ffffe9, RET), false);
         // Comparison with a still-live input keeps the historical constraints connected.
-        var correlated = predicate(0xf9400069, 0xeb01013f, 0x54ffffc8, RET);
-        assertFalse(correlated.complete());
-        assertTrue(correlated.candidates().isEmpty());
+        checkGrowingPredicate(0x108, 0xf9400069, 0xeb01013f, 0x54ffffc8, RET);
+    }
+
+    private void checkGrowingPredicate(long backedge, int... words) {
+        // Only the diagnostic JVM bounds growth. The default contract guarantees cancellation.
+        if (Boolean.getBoolean("kse.debug.semanticLimits")) {
+            var result = predicate(words);
+            assertFalse(result.complete());
+            assertTrue(result.candidates().isEmpty());
+            return;
+        }
+
+        FaultInjectingSleighFactory.interruptAtPc = backedge;
+        try {
+            assertThrows(KernelExtractionCancelledException.class, () -> predicate(words));
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertEquals(0, FaultInjectingSleighFactory.liveOwners());
+            assertEquals(FaultInjectingSleighFactory.opens.get(), FaultInjectingSleighFactory.closes.get());
+            assertEquals(opens.get(), closes.get());
+        } finally {
+            FaultInjectingSleighFactory.interruptAtPc = Long.MIN_VALUE;
+            Thread.interrupted(); // The next input must start without a pending interrupt.
+        }
     }
 
     /** Checks a missing or conflicting scope never counts as a false predicate result. */
@@ -3025,12 +3298,12 @@ class SleighRulesIntegrationTest {
         for (int[] code :
                 List.of(
                         new int[] {0xc8027c23, RET},
-                        new int[] {0xd53be048, RET}, // CNTVCT_EL0 remains an unsupported architectural effect.
-                        new int[] {0xf9400021, 0x17ffffff})) {
+                        new int[] {0xd53be048, RET})) { // CNTVCT_EL0 remains unsupported.
             var result = predicate(code);
             assertFalse(result.complete(), result.toString());
             assertTrue(result.candidates().isEmpty());
         }
+        checkGrowingPredicate(0x104, 0xf9400021, 0x17ffffff);
         var truncated =
                 extract(image(260, NOP), PREDICATE_SYMBOLS, predicate(read("remove_waiter")), READ)
                         .result(READ);
@@ -3234,7 +3507,7 @@ class SleighRulesIntegrationTest {
                     byte[] bytes =
                             packedImage(image(512, expected ? 0xd5384108 : NOP, RET), compression);
                     KernelSource input;
-                    if (version == 0) input = KernelSource.arm64Image(source(bytes, true));
+                    if (version == 0) input = KernelSourceAccess.create(SourceKind.ARM64_IMAGE, source(bytes, true), null, null);
                     else {
                         var boot =
                                 ByteBuffer.allocate(4096 + bytes.length)
@@ -3245,19 +3518,19 @@ class SleighRulesIntegrationTest {
                                 .putInt(40, version);
                         boot.position(4096);
                         boot.put(bytes);
-                        input = KernelSource.androidBoot(source(boot.array(), true));
+                        input = KernelSourceAccess.create(SourceKind.ANDROID_BOOT, source(boot.array(), true), null, null);
                     }
                     var report =
                             KernelExtractors.withCodeRules(predicate(read("remove_waiter")))
                                     .extract(
                                             List.of(
                                                     input,
-                                                    KernelSource.systemMap(
+                                                    KernelSourceAccess.create(SourceKind.SYSTEM_MAP,
                                                             source(
                                                                     PREDICATE_SYMBOLS.getBytes(
                                                                             StandardCharsets
                                                                                     .US_ASCII),
-                                                                    false))),
+                                                                    false), null, AddressSpace.STATIC_VIRTUAL)),
                                             READ);
                     flag(report.result(READ), expected);
                 }
@@ -3270,6 +3543,7 @@ class SleighRulesIntegrationTest {
     /** Resets decoder owner and fault state before each integration test. */
     @BeforeEach
     void reset() {
+        FaultInjectingSleighFactory.observeLift = null;
         FaultInjectingSleighFactory.failAtPc = Long.MIN_VALUE;
         FaultInjectingSleighFactory.interruptAtPc = Long.MIN_VALUE;
         FaultInjectingSleighFactory.fault = FaultInjectingSleighFactory.Fault.NONE;
@@ -3281,6 +3555,7 @@ class SleighRulesIntegrationTest {
     /** Verifies integration tests leave no Java decoder owners alive. */
     @AfterEach
     void owners() {
+        FaultInjectingSleighFactory.observeLift = null;
         FaultInjectingSleighFactory.failAtPc = Long.MIN_VALUE;
         FaultInjectingSleighFactory.interruptAtPc = Long.MIN_VALUE;
         Thread.interrupted();
@@ -3303,9 +3578,9 @@ class SleighRulesIntegrationTest {
                 }
 
                 /** Returns the requested bytes from the test artifact source. */
-                public ByteChunk readFully(long offset, int length) {
+                public ByteBuffer readFully(long offset, int length) {
                     if (code && length == 4 && offset >= 256) reads.merge(offset, 1, Integer::sum);
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                             ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                     .slice()
                                     .asReadOnlyBuffer());
@@ -3343,11 +3618,11 @@ class SleighRulesIntegrationTest {
         return KernelExtractors.withCodeRules(rules)
                 .extract(
                         List.of(
-                                KernelSource.arm64Image(source(image, true)),
-                                KernelSource.systemMap(
+                                KernelSourceAccess.create(SourceKind.ARM64_IMAGE, source(image, true), null, null),
+                                KernelSourceAccess.create(SourceKind.SYSTEM_MAP,
                                         source(
                                                 symbols.getBytes(StandardCharsets.US_ASCII),
-                                                false))),
+                                                false), null, AddressSpace.STATIC_VIRTUAL)),
                         queries);
     }
 
@@ -3634,16 +3909,26 @@ class SleighRulesIntegrationTest {
                                 returnsAll(scope("unknown"), argument(0), expression)));
         var bytes = image(768, 0xb9408400, 0x51019000);
         put(bytes, 0x200, 0xc8027c23);
-        var result =
-                extract(
-                                bytes,
-                                SYMBOLS + "ffff000000000200 T unknown\n",
-                                new CodeRuleSet(List.of(rule)),
-                                PRIO)
-                        .result(PRIO);
-        assertEquals(1, result.candidates().size());
+        String symbols = SYMBOLS + "ffff000000000200 T unknown\n";
+        var rules = new CodeRuleSet(List.of(rule));
+        var result = extract(bytes, symbols, rules, PRIO).result(PRIO);
+        value(result, 132);
         assertFalse(result.complete());
-        assertFalse(result.usable());
+        var proof = observation(result).semanticProof().orElseThrow();
+        assertEquals(1, proof.witnesses().size());
+        assertEquals(List.of(UInt64.fromBits(0x100)), proof.witnesses().get(0).offsetBindingSites().get(x));
+        for (String kind : List.of("ExecutionCoverage", "Returns")) {
+            assertTrue(proof.obligations().stream().anyMatch(o -> o.scope().equals(scope("unknown"))
+                    && o.kind().equals(kind) && !o.domainClosed()
+                    && o.status() == CodeSemanticProof.Status.UNKNOWN
+                    && o.reason().value().equals("code.exclusive_monitor_unproven")));
+        }
+        var strict = extract(bytes, symbols, rules, PRIO_TWO_SITES).result(PRIO_TWO_SITES);
+        assertFalse(strict.complete());
+        assertFalse(strict.usable());
+        assertEquals(1, strict.candidates().size());
+        assertEquals(132, strict.candidates().get(0).value().value().toBits());
+        assertFalse(strict.candidates().get(0).policySatisfied());
     }
 
     /** Checks a callee return is accepted only with saved continuation and stack evidence. */
@@ -3722,8 +4007,14 @@ class SleighRulesIntegrationTest {
         value(extract(bytes, symbols, rules, PRIO).result(PRIO), 48);
         put(bytes, 0x200, 0xd2800022, 0xf100005f, RET); // x2=1; CMP x2,#0, so Z=0.
         var changed = extract(bytes, symbols, rules, PRIO).result(PRIO);
-        assertTrue(changed.complete());
-        assertTrue(changed.candidates().isEmpty());
+        checkLocalMiss(changed, "callee clears Z");
+        // Keep the BL, helper and restored registers when checking the unreachable caller PC.
+        var marker = bytes.clone();
+        put(marker, 0x118, 0xd5384108);
+        var event = exists(scope("task_prio", "helper"), systemRegisterRead(CodeRoot.SystemRegister.SP_EL0));
+        var reachable = extract(marker, symbols, predicate(event), READ).result(READ);
+        assertTrue(reachable.complete());
+        flag(reachable, false);
         put(bytes, 0x200, 0xeb00001f, RET); // CMP x0,x0, so Z=1.
         value(extract(bytes, symbols, rules, PRIO).result(PRIO), 48);
     }
@@ -3741,8 +4032,11 @@ class SleighRulesIntegrationTest {
         put(bytes, 0x200, 0xb4000062, 0x9100e001, RET, 0x9100c001, RET);
         value(extract(bytes, symbols, rules, PRIO).result(PRIO), 48);
         put(bytes, 0x20c, 0x91010001); // Zero branch now produces root+64.
-        var different = extract(bytes, symbols, rules, PRIO).result(PRIO);
+        var different = extract(bytes, symbols, rules, PRIO_TWO_SITES).result(PRIO_TWO_SITES);
         assertTrue(different.complete());
+        assertEquals(2, different.candidates().size());
+        assertFalse(different.usable());
+        assertEquals(FactState.CONFLICT, different.state());
         assertEquals(Set.of(48L, 64L), different.candidates().stream()
                 .map(c -> c.value().value().toBits()).collect(java.util.stream.Collectors.toSet()));
     }
@@ -4089,45 +4383,66 @@ class SleighRulesIntegrationTest {
         assertEquals(KernelExtractionPhase.CLEANUP, failure.phase());
     }
 
-    /**
-     * Checks a decoder failure clears an earlier witness and prevents later budget branches from
-     * being evaluated.
-     */
+    @Test
+    void nativeFailureBeforeWitnessStopsImmediately() {
+        var pcs = new ArrayList<Long>();
+        FaultInjectingSleighFactory.observeLift = pcs::add;
+        FaultInjectingSleighFactory.failAtPc = 0x200;
+        assertTranslationFailure(runFailureBranches(PRIO, false));
+        assertEquals(2, FaultInjectingSleighFactory.lifts.get());
+        assertEquals(List.of(0x100L, 0x200L), pcs);
+    }
+
+    @Test
+    void nativeFailureFixtureProducesWitnessBeforeFaultWithSingleSitePolicy() {
+        var pcs = new ArrayList<Long>();
+        FaultInjectingSleighFactory.observeLift = pcs::add;
+        FaultInjectingSleighFactory.failAtPc = 0x200;
+        var result = runFailureBranches(PRIO, true);
+        value(result, 132);
+        assertTrue(observation(result).semanticProof().orElseThrow().witnesses().stream()
+                .anyMatch(w -> w.physicalSites().contains(UInt64.fromBits(0x104))));
+        assertEquals(List.of(0x100L, 0x104L), pcs);
+    }
+
     @Test
     void nativeFailureClearsEarlierWitnessAndStopsBeforeLaterBudgetBranch() {
+        var pcs = new ArrayList<Long>();
+        FaultInjectingSleighFactory.observeLift = pcs::add;
+        FaultInjectingSleighFactory.failAtPc = 0x200;
+        // Keep searching after the first witness so the decoder actually reaches the fault.
+        assertTranslationFailure(runFailureBranches(PRIO_TWO_SITES, true));
+        assertEquals(3, FaultInjectingSleighFactory.lifts.get());
+        assertEquals(List.of(0x100L, 0x104L, 0x200L), pcs);
+    }
+
+    private FactResult<FactValue.OffsetValue> runFailureBranches(
+            FactQuery.MemberOffset query, boolean delayFailure) {
         var x = offset("prio");
         var expression = subtract(load32(x), u32(100));
-        var rule =
-                CodeRules.memberOffset(
-                        "task_struct",
-                        "prio",
-                        x,
-                        anyOf(
-                                valueAt(
-                                        scope("task_prio"),
-                                        argument(0),
-                                        RulePattern.UseKind.SUBTRACT_RESULT,
-                                        expression),
-                                returnsAll(scope("failed"), argument(0), expression),
-                                returnsAll(scope("loop"), argument(0), expression)));
+        var witness = valueAt(scope("task_prio"), argument(0),
+                RulePattern.UseKind.SUBTRACT_RESULT, expression);
+        var failure = returnsAll(scope("failed"), argument(0), expression);
+        var loop = returnsAll(scope("loop"), argument(0), expression);
+        // The missing scope consumes one turn without a lift, letting SUB follow LDR.
+        var branches = delayFailure
+                ? anyOf(witness, anyOf(returnsAll(scope("absent"), argument(0), expression), failure, loop))
+                : anyOf(witness, failure, loop);
+        var rule = CodeRules.memberOffset("task_struct", "prio", x, branches);
         var bytes = image(1024, 0xb9408400, 0x51019000);
         put(bytes, 0x200, NOP);
         put(bytes, 0x300, 0xb9408401, 0x17ffffff);
-        FaultInjectingSleighFactory.failAtPc = 0x200;
-        var result =
-                extract(
-                                bytes,
-                                SYMBOLS + "ffff000000000200 T failed\nffff000000000300 T loop\n",
-                                new CodeRuleSet(List.of(rule)),
-                                PRIO)
-                        .result(PRIO);
+        return extract(bytes, SYMBOLS + "ffff000000000200 T failed\nffff000000000300 T loop\n",
+                new CodeRuleSet(List.of(rule)), query).result(query);
+    }
+
+    private static void assertTranslationFailure(FactResult<FactValue.OffsetValue> result) {
         assertEquals(FactState.FAILED, result.state());
         assertTrue(result.candidates().isEmpty());
         assertFalse(result.complete());
-        assertEquals(
-                "code.decoder_translate_failed",
-                observation(result).semanticProof().orElseThrow().reason().value());
-        assertEquals(3, FaultInjectingSleighFactory.lifts.get());
+        var proof = observation(result).semanticProof().orElseThrow();
+        assertEquals("code.decoder_translate_failed", proof.reason().value());
+        assertTrue(proof.witnesses().isEmpty());
     }
 
     /** Checks return analysis requires allocated private stack space of sufficient width. */
@@ -4263,11 +4578,50 @@ class SleighRulesIntegrationTest {
                 0xd65f0120); // RET x9: original continuation or constant0x180
         put(bytes, 0x180, 0xb9408548, RET);
         value(extract(bytes, SYMBOLS, firstMemberRead(), PRIO).result(PRIO), 132);
+        var strict = extract(bytes, SYMBOLS, firstMemberRead(), PRIO_TWO_SITES).result(PRIO_TWO_SITES);
+        assertFalse(strict.usable());
+        assertEquals(1, strict.candidates().size());
+        assertEquals(132, strict.candidates().get(0).value().value().toBits());
+        assertFalse(strict.candidates().get(0).policySatisfied());
+        var proof = observation(strict).semanticProof().orElseThrow();
+        assertEquals(1, proof.witnesses().size());
+        assertEquals(List.of(UInt64.fromBits(0x180)),
+                proof.witnesses().get(0).offsetBindingSites().get(offset("member")));
     }
 
+    @Test
+    void rewrittenLinkFollowsDynamicChainWithoutCountingReturnsAsReads() {
+        var bytes = image(768, 0xd280301e, NOP, RET); // x30 = 0x180
+        put(bytes, 0x180, 0xd2804009, 0xd65f0120); // RET x9 to 0x200
+        put(bytes, 0x200, 0xb9408408, RET);
+        var result = extract(bytes, SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
+        value(result, 132);
+        var proof = observation(result).semanticProof().orElseThrow();
+        assertEquals(1, proof.witnesses().size());
+        var witness = proof.witnesses().get(0);
+        assertEquals(List.of(UInt64.fromBits(0x100), UInt64.fromBits(0x104), UInt64.fromBits(0x108),
+                UInt64.fromBits(0x180), UInt64.fromBits(0x184), UInt64.fromBits(0x200)), witness.physicalSites());
+        assertEquals(List.of(UInt64.fromBits(0x200)), witness.offsetBindingSites().get(offset("member")));
+    }
 
-
-
+    @Test
+    void ordinaryReturnPrunesUnrelatedSuffixAndInvalidDispatchStaysUnknown() {
+        var bytes = image(768, NOP, RET, 0xb9408408, RET);
+        var miss = extract(bytes, SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
+        checkLocalMiss(miss, "unchanged x30");
+        assertTrue(observation(miss).instructions().isEmpty());
+        for (int move : new int[]{0xd2803029, 0xd2806009}) { // unaligned 0x181 or end 0x300
+            put(bytes, 0x100, move, 0xd65f0120);
+            var result = extract(bytes, SYMBOLS, firstMemberRead(), PRIO).result(PRIO);
+            assertTrue(result.candidates().isEmpty());
+            assertFalse(result.usable());
+            assertFalse(result.complete());
+            var proof = observation(result).semanticProof().orElseThrow();
+            assertEquals(CodeSemanticProof.Status.UNKNOWN, proof.status());
+            assertEquals("code.return_continuation_unproven", proof.reason().value());
+            assertTrue(proof.witnesses().isEmpty());
+        }
+    }
 
     @Test
     void terminalSuffixKeepsRuleVisibleReadsAndExcludedCallInputs() {

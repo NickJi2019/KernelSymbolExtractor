@@ -10,9 +10,11 @@ when the input contains multiple trees or overlays.
 
 ## List the available trees
 
+This example retains [`KernelResources.prepare`](prepared-resources.md), deprecated in 1.1.0. The caller selects the base and overlays and closes their owners after scanning.
+
 Use `KernelSource.rawFdt` for one tree, `vendorBoot` for an ordered DTB list,
 `dtbo` for overlay entries or `elfWithDeviceTrees` for FDTs in file-backed
-ELF load segments. Supply an `ArtifactSource dtboSource` below. The snippets
+ELF load segments. Supply a `ByteBuffer dtboSource` below. The snippets
 show the [ready path](prepared-resources.md#who-closes-what).
 
 ```java

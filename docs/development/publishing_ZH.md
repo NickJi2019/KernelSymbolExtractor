@@ -20,7 +20,7 @@
 
 默认使用受保护环境注入的内存密钥；已有本地GnuPG配置可显式设置`-Pkse.signingBackend=gpg`。签名身份仍由项目规定的指纹约束，不能因删除额外检查而替换密钥。`publishAllPublicationsToConsumerRepository`只写本地测试仓库，不上传；它与远端发布是不同操作。
 
-1.0.0当前实际状态见[唯一计划](../plan/MASTER-PLAN.md)。本页说明操作方式，不表示远端CI、签名或上传已经成功。
+1.1.0 当前实际状态见[唯一计划](../plan/MASTER-PLAN.md)。本页说明操作方式，不表示远端CI、签名或上传已经成功。
 
 ## 确认可用性
 

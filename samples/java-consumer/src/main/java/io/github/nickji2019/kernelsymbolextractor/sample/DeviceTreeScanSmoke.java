@@ -13,8 +13,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecor
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecordSink;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
@@ -38,7 +36,7 @@ final class DeviceTreeScanSmoke {
     static void verify() {
         verifyBlockingSurface();
         byte[] raw = fdt("device-tree-model\0");
-        KernelInput.RawFdt rawInput = new KernelInput.RawFdt(source(raw));
+        KernelInput.RawFdt rawInput = new KernelInput.RawFdt(KernelSource.rawFdt(source(raw)));
         scan(
                 DeviceTreeView.base(DeviceTreeChild.index(rawInput, 0)),
                 List.of(rawInput),
@@ -48,7 +46,7 @@ final class DeviceTreeScanSmoke {
                 1);
 
         byte[] vendor = vendorBoot(raw);
-        KernelInput.VendorBoot vendorInput = new KernelInput.VendorBoot(source(vendor));
+        KernelInput.VendorBoot vendorInput = new KernelInput.VendorBoot(KernelSource.vendorBoot(source(vendor)));
         scan(
                 DeviceTreeView.base(DeviceTreeChild.index(vendorInput, 0)),
                 List.of(vendorInput),
@@ -58,7 +56,7 @@ final class DeviceTreeScanSmoke {
                 2);
 
         byte[] overlay = overlayContainer(overlay("dtbo-model\0"));
-        KernelInput.Dtbo dtboInput = new KernelInput.Dtbo(source(overlay));
+        KernelInput.Dtbo dtboInput = new KernelInput.Dtbo(KernelSource.dtbo(source(overlay)));
         scan(
                 DeviceTreeView.base(DeviceTreeChild.index(dtboInput, 0)),
                 List.of(dtboInput),
@@ -70,7 +68,7 @@ final class DeviceTreeScanSmoke {
                 List.of("/", "/fragment@0", "/fragment@0/__overlay__"));
 
         byte[] elf = elf(raw);
-        KernelInput.ElfWithDeviceTrees elfInput = new KernelInput.ElfWithDeviceTrees(source(elf));
+        KernelInput.ElfWithDeviceTrees elfInput = new KernelInput.ElfWithDeviceTrees(KernelSource.elfWithDeviceTrees(source(elf)));
         scan(
                 DeviceTreeView.base(
                         DeviceTreeChild.elfOffset(
@@ -82,9 +80,9 @@ final class DeviceTreeScanSmoke {
                 2);
 
         byte[] first = overlay("first\0"), second = overlay("second\0");
-        KernelInput.RawFdt baseInput = new KernelInput.RawFdt(source(raw));
-        KernelInput.RawFdt firstInput = new KernelInput.RawFdt(source(first));
-        KernelInput.RawFdt secondInput = new KernelInput.RawFdt(source(second));
+        KernelInput.RawFdt baseInput = new KernelInput.RawFdt(KernelSource.rawFdt(source(raw)));
+        KernelInput.RawFdt firstInput = new KernelInput.RawFdt(KernelSource.rawFdt(source(first)));
+        KernelInput.RawFdt secondInput = new KernelInput.RawFdt(KernelSource.rawFdt(source(second)));
         List<DeviceTreeChild> ordered =
                 List.of(
                         DeviceTreeChild.index(firstInput, 0),
@@ -110,13 +108,12 @@ final class DeviceTreeScanSmoke {
 
     /** Checks that a second overlay failure is reported by the composed scan. */
     private static void verifySecondOverlayFailure() {
-        ArrayList<Integer> closed = new ArrayList<>();
         KernelInput.RawFdt base =
-                new KernelInput.RawFdt(source(fdt("base\0"), () -> closed.add(0)));
+                new KernelInput.RawFdt(KernelSource.rawFdt(source(fdt("base\0"))));
         KernelInput.RawFdt first =
-                new KernelInput.RawFdt(source(overlay("first\0"), () -> closed.add(1)));
+                new KernelInput.RawFdt(KernelSource.rawFdt(source(overlay("first\0"))));
         KernelInput.RawFdt second =
-                new KernelInput.RawFdt(source(overlay("bad\0", "/missing"), () -> closed.add(2)));
+                new KernelInput.RawFdt(KernelSource.rawFdt(source(overlay("bad\0", "/missing"))));
         DeviceTreeView view =
                 DeviceTreeView.overlay(
                         DeviceTreeChild.index(base, 0),
@@ -128,10 +125,9 @@ final class DeviceTreeScanSmoke {
                 || !"device_tree.overlay.target_path_missing"
                         .equals(failed.failure().detailCode().value()))
             throw new IllegalStateException("second overlay failure was not typed: " + outcome);
-        if (!events.isEmpty() || !closed.stream().sorted().toList().equals(List.of(0, 1, 2)))
+        if (!events.isEmpty())
             throw new IllegalStateException(
-                    "failed composite emitted events or preparation leases were not each closed once: "
-                            + closed);
+                    "failed composite emitted events");
     }
 
     /** Checks the Java blocking scan surface using the fixture inputs. */
@@ -215,12 +211,12 @@ final class DeviceTreeScanSmoke {
     /** Prepares a kernel input and returns its resource owner. */
     private static PreparedResources prepare(KernelInput input) {
         KernelSource source;
-        if (input instanceof KernelInput.RawFdt raw) source = KernelSource.rawFdt(raw.source());
+        if (input instanceof KernelInput.RawFdt raw) source = raw.source();
         else if (input instanceof KernelInput.VendorBoot vendor)
-            source = KernelSource.vendorBoot(vendor.source());
-        else if (input instanceof KernelInput.Dtbo dtbo) source = KernelSource.dtbo(dtbo.source());
+            source = vendor.source();
+        else if (input instanceof KernelInput.Dtbo dtbo) source = dtbo.source();
         else if (input instanceof KernelInput.ElfWithDeviceTrees elf)
-            source = KernelSource.elfWithDeviceTrees(elf.source());
+            source = elf.source();
         else throw new IllegalArgumentException("unsupported DeviceTree source");
         PreparationOutcome outcome = KernelResources.prepare(source);
         if (!(outcome instanceof PreparationOutcome.Ready ready))
@@ -293,7 +289,7 @@ final class DeviceTreeScanSmoke {
     }
 
     /** Converts a byte chunk to text for event assertions. */
-    private static String chunkText(ByteChunk chunk) {
+    private static String chunkText(ByteBuffer chunk) {
         ByteBuffer buffer = chunk.asReadOnlyBuffer();
         byte[] bytes = new byte[buffer.remaining()];
         buffer.get(bytes);
@@ -459,36 +455,10 @@ final class DeviceTreeScanSmoke {
     }
 
     /** Creates a byte-array artifact source. */
-    private static ArtifactSource source(byte[] bytes) {
-        return source(bytes, () -> {});
-    }
+
 
     /** Creates a byte-array source that runs a callback when its lease closes. */
-    private static ArtifactSource source(byte[] bytes, Runnable onClose) {
-        return () ->
-                new ArtifactSource.ReadLease() {
-                    /** Returns the source byte-array size. */
-                    @Override
-                    public long size() {
-                        return bytes.length;
-                    }
-
-                    /** Reads the requested byte range. */
-                    @Override
-                    public ByteChunk readFully(long offset, int length) {
-                        return ByteChunk.copyOf(
-                                ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
-                                        .slice()
-                                        .asReadOnlyBuffer());
-                    }
-
-                    /** Runs the configured close callback for the source. */
-                    @Override
-                    public void close() {
-                        onClose.run();
-                    }
-                };
-    }
+    private static ByteBuffer source(byte[] bytes) { return ByteBuffer.wrap(bytes); }
 
     /** Writes a little-endian integer into the fixture at the requested offset. */
     private static void putLe(byte[] bytes, int offset, int value) {

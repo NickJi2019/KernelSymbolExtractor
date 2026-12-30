@@ -5,10 +5,15 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.btf
 
+import io.github.nickji2019.kernelsymbolextractor.internal.validation.LayoutTokenStore
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
+import io.github.nickji2019.kernelsymbolextractor.TestSources
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.*
 import io.github.nickji2019.kernelsymbolextractor.api.*
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfData
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfInput
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
@@ -51,7 +56,7 @@ internal class BtfScanTest {
         val prepared =
             assertInstanceOf(
                 PreparationOutcome.Ready::class.java,
-                KernelResources.prepare(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)))
+                KernelResources.prepare(TestSources.rawBtf(source, BtfTarget.AARCH64_LE)))
         val owner = prepared.resources()
         try {
             val table = assertInstanceOf(BtfTable::class.java, owner.resources().single())
@@ -127,7 +132,7 @@ internal class BtfScanTest {
         val prepared =
             assertInstanceOf(
                 PreparationOutcome.Ready::class.java,
-                KernelResources.prepare(KernelSource.androidBoot(source)))
+                KernelResources.prepare(TestSources.androidBoot(source)))
         val owner = prepared.resources()
         try {
             val view = assertInstanceOf(Arm64Image::class.java, owner.resources().single())
@@ -218,7 +223,7 @@ internal class BtfScanTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready::class.java,
                         KernelResources.prepare(
-                            KernelSource.androidBoot(TestFixtures.source(boot))))
+                            TestSources.androidBoot(TestFixtures.source(boot))))
                     .resources()
             try {
                 val records = ArrayList<KernelRecord>()
@@ -321,15 +326,15 @@ internal class BtfScanTest {
                      * Returns the requested fixture byte range or reports the configured source
                      * fault.
                      */
-                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
                         if (denyReads.get())
                             when (fault) {
                                 "access" -> throw AccessDeniedException("denied")
                                 "security" -> throw SecurityException("denied")
                                 "io" -> throw IOException("read")
-                                else -> return ByteChunk.copyOf(ByteBuffer.allocate(0))
+                                else -> return ModelSupport.copyBytes(ByteBuffer.allocate(0))
                             }
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                             ByteBuffer.wrap(boot, offset.toInt(), length)
                                 .slice()
                                 .asReadOnlyBuffer())
@@ -344,7 +349,7 @@ internal class BtfScanTest {
             val owner =
                 assertInstanceOf(
                         PreparationOutcome.Ready::class.java,
-                        KernelResources.prepare(KernelSource.androidBoot(source)))
+                        KernelResources.prepare(TestSources.androidBoot(source)))
                     .resources()
             val view = owner.resources().single() as Arm64Image
             denyReads.set(true)
@@ -410,10 +415,13 @@ internal class BtfScanTest {
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
                     KernelResources.prepare(
-                        KernelSource.androidBoot(fileSource(path, 0, Files.size(path)))))
+                        TestSources.androidBoot(fileSource(path, 0, Files.size(path)))))
                 .resources()
         try {
-            val image = assertInstanceOf(Arm64Image::class.java, owner.resources().single())
+            val image = owner.resources().filterIsInstance<Arm64Image>().single()
+            val table = owner.resources().filterIsInstance<EmbeddedKallsymsTable>().single()
+            assertEquals(listOf(image, table), owner.resources())
+            assertSame(image, table.image())
             val query = FactQuery.memberOffset("task_struct", "mm", policy)
             val request = AnalysisRequest(listOf(query))
             val extracted =
@@ -464,7 +472,7 @@ internal class BtfScanTest {
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
                     KernelResources.prepare(
-                        KernelSource.rawBtf(
+                        TestSources.rawBtf(
                             TestFixtures.source(TestFixtures.btf(), firstOpens, firstCloses),
                             BtfTarget.AARCH64_LE)))
                 .resources()
@@ -472,7 +480,7 @@ internal class BtfScanTest {
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
                     KernelResources.prepare(
-                        KernelSource.rawBtf(
+                        TestSources.rawBtf(
                             TestFixtures.source(secondBytes, secondOpens, secondCloses),
                             BtfTarget.AARCH64_LE)))
                 .resources()
@@ -542,7 +550,7 @@ internal class BtfScanTest {
                     assertInstanceOf(
                             PreparationOutcome.Ready::class.java,
                             KernelResources.prepare(
-                                KernelSource.rawBtf(
+                                TestSources.rawBtf(
                                     TestFixtures.source(bytes), BtfTarget.AARCH64_LE)))
                         .resources()
                 }
@@ -585,7 +593,7 @@ internal class BtfScanTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready::class.java,
                         KernelResources.prepare(
-                            KernelSource.rawBtf(
+                            TestSources.rawBtf(
                                 TestFixtures.source(TestFixtures.btf()), BtfTarget.AARCH64_LE)))
                     .resources()
             }
@@ -630,7 +638,7 @@ internal class BtfScanTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready::class.java,
                         KernelResources.prepare(
-                            KernelSource.rawBtf(
+                            TestSources.rawBtf(
                                 TestFixtures.source(
                                     TestFixtures.btf(duplicate = true), closes = closes),
                                 BtfTarget.AARCH64_LE)))
@@ -715,7 +723,7 @@ internal class BtfScanTest {
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
                     KernelResources.prepare(
-                        KernelSource.rawBtf(
+                        TestSources.rawBtf(
                             TestFixtures.source(
                                 TestFixtures.btf(duplicate = true), closes = closes),
                             BtfTarget.AARCH64_LE)))
@@ -753,7 +761,7 @@ internal class BtfScanTest {
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
                     KernelResources.prepare(
-                        KernelSource.rawBtf(
+                        TestSources.rawBtf(
                             TestFixtures.source(TestFixtures.btf(), closes = closes),
                             BtfTarget.AARCH64_LE)))
                 .resources()
@@ -790,7 +798,7 @@ internal class BtfScanTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready::class.java,
                         KernelResources.prepare(
-                            KernelSource.rawBtf(
+                            TestSources.rawBtf(
                                 TestFixtures.source(
                                     TestFixtures.btf(duplicate = true), closes = closes),
                                 BtfTarget.AARCH64_LE)))
@@ -852,12 +860,12 @@ internal class BtfScanTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (denyAfterLayoutBegin.get()) {
                         deniedReads.incrementAndGet()
                         throw AccessDeniedException("denied after layout begin")
                     }
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
                 }
 
@@ -870,7 +878,7 @@ internal class BtfScanTest {
         val owner =
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
-                    KernelResources.prepare(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)))
+                    KernelResources.prepare(TestSources.rawBtf(source, BtfTarget.AARCH64_LE)))
                 .resources()
         try {
             val table = owner.resources().single() as BtfTable
@@ -913,7 +921,7 @@ internal class BtfScanTest {
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
                     KernelResources.prepare(
-                        KernelSource.rawBtf(
+                        TestSources.rawBtf(
                             TestFixtures.source(TestFixtures.btf(), opens, closes),
                             BtfTarget.AARCH64_LE)))
                 .resources()
@@ -964,7 +972,7 @@ internal class BtfScanTest {
         val owner =
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
-                    KernelResources.prepare(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)))
+                    KernelResources.prepare(TestSources.rawBtf(source, BtfTarget.AARCH64_LE)))
                 .resources()
         try {
             val table = owner.resources().single() as BtfTable
@@ -998,7 +1006,7 @@ internal class BtfScanTest {
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
                     KernelResources.prepare(
-                        KernelSource.rawBtf(
+                        TestSources.rawBtf(
                             TestFixtures.source(TestFixtures.btf(), AtomicInteger(), firstCloses),
                             BtfTarget.AARCH64_LE)))
                 .resources()
@@ -1006,7 +1014,7 @@ internal class BtfScanTest {
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
                     KernelResources.prepare(
-                        KernelSource.rawBtf(
+                        TestSources.rawBtf(
                             TestFixtures.source(TestFixtures.btf(), AtomicInteger(), secondCloses),
                             BtfTarget.AARCH64_LE)))
                 .resources()
@@ -1060,7 +1068,7 @@ internal class BtfScanTest {
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
                     KernelResources.prepare(
-                        KernelSource.rawBtf(
+                        TestSources.rawBtf(
                             TestFixtures.source(TestFixtures.btf(), closes = closes, reads = reads),
                             BtfTarget.AARCH64_LE)))
                 .resources()
@@ -1101,7 +1109,7 @@ internal class BtfScanTest {
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
                     KernelResources.prepare(
-                        KernelSource.kallsymsText(
+                        TestSources.kallsymsText(
                             TestFixtures.source(
                                 "ffffffffffffffff T _text\n".toByteArray(),
                                 closes = closes,
@@ -1147,9 +1155,9 @@ internal class BtfScanTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (failRead.get()) throw IOException("read failed after prepare")
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                             .slice()
                             .asReadOnlyBuffer())
@@ -1164,7 +1172,7 @@ internal class BtfScanTest {
         val prepared =
             assertInstanceOf(
                 PreparationOutcome.Ready::class.java,
-                KernelResources.prepare(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)))
+                KernelResources.prepare(TestSources.rawBtf(source, BtfTarget.AARCH64_LE)))
         val owner = prepared.resources()
         try {
             val table = owner.resources().single() as BtfTable
@@ -1212,9 +1220,9 @@ internal class BtfScanTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     val resultLength = if (shortRead.get()) length - 1 else length
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, Math.toIntExact(offset), resultLength)
                             .slice()
                             .asReadOnlyBuffer())
@@ -1227,7 +1235,7 @@ internal class BtfScanTest {
         val owner =
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
-                    KernelResources.prepare(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)))
+                    KernelResources.prepare(TestSources.rawBtf(source, BtfTarget.AARCH64_LE)))
                 .resources()
         try {
             val table = owner.resources().single() as BtfTable
@@ -1263,12 +1271,12 @@ internal class BtfScanTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (interruptAndFail.getAndSet(false)) {
                         Thread.currentThread().interrupt()
                         throw IOException("interrupted source failure")
                     }
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                             .slice()
                             .asReadOnlyBuffer())
@@ -1281,7 +1289,7 @@ internal class BtfScanTest {
         val owner =
             assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
-                    KernelResources.prepare(KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)))
+                    KernelResources.prepare(TestSources.rawBtf(source, BtfTarget.AARCH64_LE)))
                 .resources()
         try {
             val table = owner.resources().single() as BtfTable
@@ -1323,7 +1331,7 @@ internal class BtfScanTest {
                 request,
                 ProviderCall(
                     io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                    BtfInput.Raw(source, BtfTarget.AARCH64_LE)),
+                    TestSources.rawInput(source, BtfTarget.AARCH64_LE)),
                 records::add)
         val completed = assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
         val values = records.filterIsInstance<KernelRecord.ScalarCandidate>()
@@ -1364,7 +1372,7 @@ internal class BtfScanTest {
                 request,
                 ProviderCall(
                     io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                    BtfInput.Raw(source, BtfTarget.AARCH64_LE)),
+                    TestSources.rawInput(source, BtfTarget.AARCH64_LE)),
                 { throw AssertionError("No event expected") })
         assertInstanceOf(ExtractionOutcome.Rejected::class.java, outcome)
         assertEquals(0, opens.get())
@@ -1382,7 +1390,7 @@ internal class BtfScanTest {
                 request,
                 ProviderCall(
                     io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                    BtfInput.Raw(TestFixtures.source(TestFixtures.btf()), BtfTarget.AARCH64_LE)),
+                    TestSources.rawInput(TestFixtures.source(TestFixtures.btf()), BtfTarget.AARCH64_LE)),
                 records::add)
         assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
         val shapes = records.filterIsInstance<KernelRecord.LayoutTypeBegin>().map { it.shape() }
@@ -1412,7 +1420,7 @@ internal class BtfScanTest {
             io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider()
                 .extract(
                     request,
-                    BtfInput.Raw(TestFixtures.source(layoutBtf(17, 65)), BtfTarget.AARCH64_LE))
+                    TestSources.rawInput(TestFixtures.source(layoutBtf(17, 65)), BtfTarget.AARCH64_LE))
         val report =
             assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome).report()
                 as ProviderFactReport
@@ -1458,7 +1466,7 @@ internal class BtfScanTest {
                 StableCode("btf.ready"),
                 UInt64.fromBits(raw.size.toLong()),
                 mutableSteps,
-                BtfData.copyOf(ByteBuffer.wrap(raw)))
+                TestSources.tableBytes(ByteBuffer.wrap(raw)))
         mutableSteps.clear()
         val submitted = mutableListOf(material)
         val input = BtfInput.Materials(submitted)
@@ -1534,7 +1542,7 @@ internal class BtfScanTest {
         val query = FactQuery.typeSize("foo", policy)
         val request = AnalysisRequest.of(query)
         val bytes = intTypesBtf(1, "foo")
-        val data = BtfData.copyOf(ByteBuffer.wrap(bytes))
+        val data = TestSources.tableBytes(ByteBuffer.wrap(bytes))
         val materials =
             List(33) {
                 BtfMaterial(
@@ -1694,7 +1702,7 @@ internal class BtfScanTest {
                 request,
                 ProviderCall(
                     io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                    BtfInput.Raw(source, BtfTarget.AARCH64_LE)),
+                    TestSources.rawInput(source, BtfTarget.AARCH64_LE)),
                 records::add)
         assertInstanceOf(ExtractionOutcome.Completed::class.java, scan)
         assertEquals(
@@ -1721,7 +1729,7 @@ internal class BtfScanTest {
 
         val extraction =
             io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider()
-                .extract(request, BtfInput.Raw(source, BtfTarget.AARCH64_LE))
+                .extract(request, TestSources.rawInput(source, BtfTarget.AARCH64_LE))
         assertInstanceOf(ExtractionOutcome.Completed::class.java, extraction)
         val report = (extraction as ExtractionOutcome.Completed<ProviderFactReport>).report()
         assertEquals(ProviderKind.BTF, report.kind())
@@ -1814,9 +1822,9 @@ internal class BtfScanTest {
             PreparedAnalyzerTestSupport.analyze(
                 request,
                 listOf(
-                    KernelInput.rawBtf(TestFixtures.source(bytes), BtfTarget.AARCH64_LE),
-                    KernelInput.systemMap(systemMap),
-                    KernelInput.androidBoot(
+                    TestSources.inputRawBtf(TestFixtures.source(bytes), BtfTarget.AARCH64_LE),
+                    TestSources.inputSystemMap(systemMap),
+                    TestSources.inputAndroidBoot(
                         TestFixtures.source(image), BtfTarget.AARCH64_LE, UInt64.fromBits(0))),
                 emptyList())
         assertInstanceOf(ExtractionOutcome.Completed::class.java, analyzedOutcome)
@@ -1898,7 +1906,7 @@ internal class BtfScanTest {
                 request,
                 ProviderCall(
                     io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                    BtfInput.Raw(
+                    TestSources.rawInput(
                         TestFixtures.source(TestFixtures.btf(duplicate = true)),
                         BtfTarget.AARCH64_LE)),
                 different::add)
@@ -1916,7 +1924,7 @@ internal class BtfScanTest {
                 request,
                 ProviderCall(
                     io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                    BtfInput.Raw(TestFixtures.source(sameBytes), BtfTarget.AARCH64_LE)),
+                    TestSources.rawInput(TestFixtures.source(sameBytes), BtfTarget.AARCH64_LE)),
                 same::add)
         assertInstanceOf(ExtractionOutcome.Completed::class.java, sameResult)
         assertInstanceOf(
@@ -1934,7 +1942,7 @@ internal class BtfScanTest {
                 request,
                 ProviderCall(
                     io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                    BtfInput.Raw(
+                    TestSources.rawInput(
                         TestFixtures.source(TestFixtures.btf(bitfield = true)),
                         BtfTarget.AARCH64_LE)),
                 records::add)
@@ -1966,9 +1974,9 @@ internal class BtfScanTest {
                      * Returns the requested fixture byte range or reports the configured source
                      * fault.
                      */
-                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
                         largestRead = maxOf(largestRead, length)
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                             ByteBuffer.wrap(bytes, offset.toInt(), length)
                                 .slice()
                                 .asReadOnlyBuffer())
@@ -1984,7 +1992,7 @@ internal class BtfScanTest {
                     request,
                     ProviderCall(
                         io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                        BtfInput.Raw(source, BtfTarget.AARCH64_LE))) {
+                        TestSources.rawInput(source, BtfTarget.AARCH64_LE))) {
                         if (it is KernelRecord.LayoutMember) {
                             members++
                             if (members % 1024 == 0) {
@@ -2015,7 +2023,7 @@ internal class BtfScanTest {
             assertInstanceOf(ExtractionOutcome.Completed::class.java, result)
             assertEquals(expectedMembers, members)
             assertInstanceOf(KernelRecord.FactEnd.Value::class.java, terminal)
-            assertTrue(largestRead in 1..ByteChunk.MAX_BYTES)
+            assertTrue(largestRead in 1..KernelResource.MAX_READ_BYTES)
             if (expectedMembers >= 1024) {
                 assertTrue(heapHighWater > 0)
                 assertTrue(scratchHighWater > 0)
@@ -2037,7 +2045,7 @@ internal class BtfScanTest {
                     request,
                     ProviderCall(
                         io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                        BtfInput.Raw(
+                        TestSources.rawInput(
                             TestFixtures.source(arrayLayoutBtf(count)), BtfTarget.AARCH64_LE))) {
                         if (it is KernelRecord.LayoutTypeBegin) shapes += it.shape()
                     }
@@ -2065,7 +2073,7 @@ internal class BtfScanTest {
                 request,
                 ProviderCall(
                     io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                    BtfInput.Raw(
+                    TestSources.rawInput(
                         TestFixtures.source(
                             btfWithTypes(emptyTypes, byteArrayOf(0) + "foo\u0000".toByteArray())),
                         BtfTarget.AARCH64_LE)),
@@ -2089,7 +2097,7 @@ internal class BtfScanTest {
                     request,
                     ProviderCall(
                         io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                        BtfInput.Raw(TestFixtures.source(bytes), BtfTarget.AARCH64_LE)),
+                        TestSources.rawInput(TestFixtures.source(bytes), BtfTarget.AARCH64_LE)),
                     records::add)
             assertInstanceOf(ExtractionOutcome.Completed::class.java, result)
             assertEquals(
@@ -2110,18 +2118,11 @@ internal class BtfScanTest {
     /** Verifies that layout read failure after begin aborts incomplete tree. */
     @Test
     fun layoutReadFailureAfterBeginAbortsIncompleteTree() {
-        val small = TestFixtures.btf()
-        val types = ByteBuffer.wrap(small).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
-        val strings = 3 * 1024 * 1024
-        val bytes = small.copyOf(24 + types + strings)
-        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
-            putInt(20, strings)
-            putInt(24 + 16, 1024 * 1024 - 5)
-            putInt(24 + 16 + 12, strings - 5)
-        }
-        "foo\u0000".toByteArray().copyInto(bytes, 24 + types + 1024 * 1024 - 5)
-        "bar\u0000".toByteArray().copyInto(bytes, 24 + types + strings - 5)
+        // The member's type is outside the retained head/tail windows when layout begins.
+        // Cached names alone must not prevent this fixture from reaching a late source read.
+        val bytes = layoutWithDistantMemberType(typeCount = 200_000, targetTypeId = 80_000)
         val fail = AtomicBoolean()
+        val failedReads = AtomicInteger()
         val source = ArtifactSource {
             object : ArtifactSource.ReadLease {
                 /** Returns the fixture source size in bytes. */
@@ -2130,9 +2131,12 @@ internal class BtfScanTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
-                    if (fail.get()) throw IOException("late layout read")
-                    return ByteChunk.copyOf(
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
+                    if (fail.get()) {
+                        failedReads.incrementAndGet()
+                        throw IOException("late layout read")
+                    }
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
                 }
 
@@ -2147,11 +2151,14 @@ internal class BtfScanTest {
                 request,
                 ProviderCall(
                     io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                    BtfInput.Raw(source, BtfTarget.AARCH64_LE))) { record ->
+                    TestSources.rawInput(source, BtfTarget.AARCH64_LE))) { record ->
                     records += record
                     if (record is KernelRecord.LayoutCandidateBegin) fail.set(true)
                 }
         assertInstanceOf(ExtractionOutcome.Completed::class.java, result)
+        assertTrue(failedReads.get() > 0, "The fixture must inject a source read failure after begin")
+        assertEquals(1, records.filterIsInstance<KernelRecord.LayoutCandidateBegin>().size)
+        assertEquals(0, records.filterIsInstance<KernelRecord.LayoutCandidateEnd>().size)
         assertEquals(1, records.filterIsInstance<KernelRecord.LayoutCandidateAbort>().size)
         assertEquals(
             SourceState.READ_FAILED,
@@ -2203,7 +2210,7 @@ internal class BtfScanTest {
             val result =
                 BtfScanCoordinator.scanSource(
                     request,
-                    TestFixtures.source(TestFixtures.btf(duplicate = true), closes = closes),
+                    TestSources.borrow(TestFixtures.source(TestFixtures.btf(duplicate = true), closes = closes)),
                     SourceKind.RAW_BTF,
                     BtfTarget.AARCH64_LE,
                     KernelRecordSink {},
@@ -2242,8 +2249,8 @@ internal class BtfScanTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk =
-                    ByteChunk.copyOf(
+                override fun readFully(offset: Long, length: Int): ByteBuffer =
+                    ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
 
                 /** Closes the fixture source. */
@@ -2257,7 +2264,7 @@ internal class BtfScanTest {
         val result =
             BtfScanCoordinator.scanSource(
                 AnalysisRequest(listOf(FactQuery.structLayout("foo", policy))),
-                source,
+                TestSources.borrow(source),
                 SourceKind.RAW_BTF,
                 BtfTarget.AARCH64_LE,
                 KernelRecordSink {},
@@ -2328,7 +2335,7 @@ internal class BtfScanTest {
             StableCode("btf.ready"),
             UInt64.fromBits(bytes.size.toLong()),
             emptyList(),
-            BtfData.copyOf(ByteBuffer.wrap(bytes)))
+            TestSources.tableBytes(ByteBuffer.wrap(bytes)))
 
     /** Builds a BTF fixture containing integer types and an optional distinct final name. */
     private fun intTypesBtf(count: Int, repeatedName: String, lastName: String? = null): ByteArray {
@@ -2384,7 +2391,7 @@ internal class BtfScanTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     require(offset >= 0 && length > 0 && offset <= size - length)
                     val bytes = ByteArray(length)
                     for (index in bytes.indices) {
@@ -2408,7 +2415,7 @@ internal class BtfScanTest {
                                 else -> 0.toByte()
                             }
                     }
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                 }
 
                 /** Closes the fixture source. */
@@ -2449,7 +2456,7 @@ internal class BtfScanTest {
                 request,
                 ProviderCall(
                     io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                    BtfInput.Raw(source, BtfTarget.AARCH64_LE)),
+                    TestSources.rawInput(source, BtfTarget.AARCH64_LE)),
                 records::add)
         assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
         assertEquals(
@@ -2474,7 +2481,7 @@ internal class BtfScanTest {
             val outcome =
                 BtfScanCoordinator.scan(
                     request,
-                    BtfInput.Raw(source, BtfTarget.AARCH64_LE),
+                    TestSources.rawInput(source, BtfTarget.AARCH64_LE),
                     KernelRecordSink(records::add),
                     metrics)
             assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
@@ -2484,8 +2491,8 @@ internal class BtfScanTest {
             assertInstanceOf(
                 KernelRecord.FactEnd.Missing::class.java,
                 records.filterIsInstance<KernelRecord.FactEnd>().single())
-            assertTrue(metrics.maxReadBytes in 1..ByteChunk.MAX_BYTES)
-            assertTrue(metrics.maxCachedBytes in 1..ByteChunk.MAX_BYTES)
+            assertTrue(metrics.maxReadBytes in 1..KernelResource.MAX_READ_BYTES)
+            assertTrue(metrics.maxCachedBytes in 1..KernelResource.MAX_READ_BYTES)
             assertTrue(metrics.maxCheckpointPages >= 1)
             assertEquals(3, metrics.completeTypePasses)
             assertTrue(metrics.heapHighWaterBytes > 0)
@@ -2523,7 +2530,7 @@ internal class BtfScanTest {
                         FactQuery.typeSize("task_struct", policy),
                         FactQuery.memberOffset("task_struct", listOf("mm"), policy)))
             val source = fileSource(path, case.offset, case.length)
-            val input = BtfInput.Raw(source, BtfTarget.AARCH64_LE)
+            val input = TestSources.rawInput(source, BtfTarget.AARCH64_LE)
             val records = ArrayList<KernelRecord>()
             val scanned =
                 KernelExtractors.scan(
@@ -2579,8 +2586,8 @@ internal class BtfScanTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk =
-                    ByteChunk.copyOf(
+                override fun readFully(offset: Long, length: Int): ByteBuffer =
+                    ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
 
                 /** Closes the fixture source. */
@@ -2595,7 +2602,7 @@ internal class BtfScanTest {
                 request,
                 ProviderCall(
                     io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                    BtfInput.Raw(source, BtfTarget.AARCH64_LE)),
+                    TestSources.rawInput(source, BtfTarget.AARCH64_LE)),
                 {
                     if (it is KernelRecord.ScalarCandidate)
                         throw IllegalStateException("sink failed")
@@ -2618,7 +2625,7 @@ internal class BtfScanTest {
                     request,
                     ProviderCall(
                         io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                        BtfInput.Raw(source, BtfTarget.AARCH64_LE)),
+                        TestSources.rawInput(source, BtfTarget.AARCH64_LE)),
                     { throw AssertionError("No record expected") })
             assertInstanceOf(ExtractionOutcome.Cancelled::class.java, result)
             assertEquals(0, opens.get())
@@ -2638,7 +2645,7 @@ internal class BtfScanTest {
             val result =
                 BtfScanCoordinator.scan(
                     request,
-                    BtfInput.Raw(virtualBtf(count, 5), BtfTarget.AARCH64_LE),
+                    TestSources.rawInput(virtualBtf(count, 5), BtfTarget.AARCH64_LE),
                     KernelRecordSink(records::add),
                     metrics)
             assertInstanceOf(ExtractionOutcome.Completed::class.java, result)
@@ -2685,7 +2692,7 @@ internal class BtfScanTest {
         val result =
             BtfScanCoordinator.scan(
                 request,
-                BtfInput.Raw(TestFixtures.source(data.array()), BtfTarget.AARCH64_LE),
+                TestSources.rawInput(TestFixtures.source(data.array()), BtfTarget.AARCH64_LE),
                 KernelRecordSink(records::add),
                 metrics)
         assertInstanceOf(ExtractionOutcome.Completed::class.java, result)
@@ -2713,7 +2720,7 @@ internal class BtfScanTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (failReads.get()) throw IOException("late read failed")
                     return lease.readFully(offset, length)
                 }
@@ -2735,7 +2742,7 @@ internal class BtfScanTest {
                 request,
                 ProviderCall(
                     io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                    BtfInput.Raw(source, BtfTarget.AARCH64_LE)),
+                    TestSources.rawInput(source, BtfTarget.AARCH64_LE)),
                 { record ->
                     when (record) {
                         is KernelRecord.ScalarCandidate -> {
@@ -2772,7 +2779,7 @@ internal class BtfScanTest {
                 request,
                 ProviderCall(
                     io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                    BtfInput.Raw(TestFixtures.source(bytes), BtfTarget.AARCH64_LE)),
+                    TestSources.rawInput(TestFixtures.source(bytes), BtfTarget.AARCH64_LE)),
                 records::add)
         assertInstanceOf(ExtractionOutcome.Completed::class.java, result)
         assertEquals(1, records.filterIsInstance<KernelRecord.ScalarCandidate>().size)
@@ -2836,7 +2843,7 @@ internal class BtfScanTest {
                     request,
                     ProviderCall(
                         io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                        BtfInput.Raw(TestFixtures.source(bytes), BtfTarget.AARCH64_LE)),
+                        TestSources.rawInput(TestFixtures.source(bytes), BtfTarget.AARCH64_LE)),
                     records::add)
             val summary =
                 assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome).report()
@@ -2909,7 +2916,7 @@ internal class BtfScanTest {
                     request,
                     ProviderCall(
                         io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                        BtfInput.Raw(source, BtfTarget.AARCH64_LE)),
+                        TestSources.rawInput(source, BtfTarget.AARCH64_LE)),
                     records::add)
             val summary =
                 assertInstanceOf(ExtractionOutcome.Completed::class.java, result).report()
@@ -3038,7 +3045,7 @@ internal class BtfScanTest {
                     request,
                     ProviderCall(
                         io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                        BtfInput.Raw(TestFixtures.source(buffer.array()), BtfTarget.AARCH64_LE)),
+                        TestSources.rawInput(TestFixtures.source(buffer.array()), BtfTarget.AARCH64_LE)),
                     records::add)
             assertInstanceOf(ExtractionOutcome.Completed::class.java, result)
             val candidates = records.filterIsInstance<KernelRecord.ScalarCandidate>()
@@ -3069,7 +3076,7 @@ internal class BtfScanTest {
                 request,
                 ProviderCall(
                     io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
-                    BtfInput.Raw(TestFixtures.source(buffer.array()), BtfTarget.AARCH64_LE)),
+                    TestSources.rawInput(TestFixtures.source(buffer.array()), BtfTarget.AARCH64_LE)),
                 records::add)
         assertInstanceOf(ExtractionOutcome.Completed::class.java, result)
         assertEquals(
@@ -3090,11 +3097,11 @@ internal class BtfScanTest {
             override fun size() = length
 
             /** Returns the requested fixture byte range or reports the configured source fault. */
-            override fun readFully(offset: Long, count: Int): ByteChunk {
+            override fun readFully(offset: Long, count: Int): ByteBuffer {
                 val bytes = ByteArray(count)
                 file.seek(base + offset)
                 file.readFully(bytes)
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
             }
 
             /** Closes the fixture source. */
@@ -3157,7 +3164,7 @@ internal class BtfScanTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     val bytes = ByteArray(length)
                     for (index in bytes.indices) {
                         val at = offset + index
@@ -3171,7 +3178,7 @@ internal class BtfScanTest {
                                 else -> 0
                             }
                     }
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                 }
 
                 /** Closes the fixture source. */

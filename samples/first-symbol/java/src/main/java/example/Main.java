@@ -6,7 +6,11 @@ package example;
 
 import io.github.nickji2019.kernelsymbolextractor.api.KernelExtractionException;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import java.nio.ByteBuffer;
+import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
 
 import java.io.IOException;
@@ -22,10 +26,10 @@ public class Main {
             } else if (args.length == 1 && args[0].equals("all")) {
                 runExamples();
             } else if (args.length == 3 && args[0].equals("map")) {
-                var input = FileSource.file(Path.of(args[1]));
-                System.out.println(FirstSymbol.lookup(input, args[2]));
+                var source = KernelSource.systemMap(Path.of(args[1]));
+                System.out.println(FirstSymbol.lookup(source, args[2]));
             } else if (args.length == 4 && args[0].equals("boot")) {
-                Examples.boot(FileSource.file(Path.of(args[1])), args[2], args[3]);
+                Examples.boot(KernelSource.androidBoot(Path.of(args[1])), args[2], args[3]);
             } else {
                 throw new IllegalArgumentException(
                         "Expected no arguments, all, map <file> <symbol>, or boot <file> <symbol> <type>");
@@ -61,7 +65,7 @@ public class Main {
 
     // Only the tiny example files are loaded in full.
     /** Opens a named artifact bundled with the sample resources. */
-    private static ArtifactSource bundled(String name) throws IOException {
+    private static ByteBuffer bundled(String name) throws IOException {
         try (var input = Main.class.getResourceAsStream("/" + name)) {
             if (input == null) throw new IOException("Missing " + name);
             return FirstSymbol.snapshot(input.readAllBytes());

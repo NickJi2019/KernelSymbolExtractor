@@ -41,3 +41,21 @@ for Kotlin DSL and the [CLI guide](../../docs/guides/cli.md) for the wire format
 
 Tests and independent sample consumers compile this Java source in their own
 source sets. Production engine/CLI source sets never compile or package it.
+
+## Sony 5.10 Boot example
+
+[This request](requests/sony-510-boot.json) supplies 19 explicit rules for 15
+task fields, plus eight symbol queries and two layout queries. It uses the Boot
+image's own symbols. The field queries select only ARM64 disassembly, so BTF
+cannot hide a missing Code result. Both `real_cred` and `pi_blocked_on` require
+two independent Code recipes.
+
+```sh
+kse extract --request samples/code-rules/requests/sony-510-boot.json \
+  --input kernel=boot.img --output sony-report.json
+```
+
+An exit status of 1 can accompany a completed report. Inspect each
+`outputUsable` and the corresponding raw result. A candidate alone does not
+satisfy a two-recipe requirement. The optional CLI tests use
+`KSE_TEST_510_BOOT_IMAGE` for SO-54C and `KSE_TEST_BOOT_IMAGE` for A301SO.

@@ -23,8 +23,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.fact.FactValue;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.PhysicalRange;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.ProviderKind;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.SupportingFact;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.FdtBlob;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
@@ -49,7 +47,7 @@ final class PhysicalLayoutSmoke {
     /** Checks physical address extraction and the expected unavailable cases. */
     static void verify() {
         byte[] payload = ("[MemoryMap]\n" + ROW + "\n").getBytes(StandardCharsets.US_ASCII);
-        ArtifactSource elfSource = source(elfFdt(payload));
+        KernelSource elfSource = KernelSource.elfWithDeviceTrees(source(elfFdt(payload)));
         KernelInput.ElfWithDeviceTrees elf =
                 (KernelInput.ElfWithDeviceTrees) KernelInput.elfWithDeviceTrees(elfSource);
         DeviceTreeChild child =
@@ -61,7 +59,7 @@ final class PhysicalLayoutSmoke {
         FactQuery.KernelPhysicalOffset offset = FactQuery.kernelPhysicalOffset(view);
 
         PreparationOutcome preparation =
-                KernelResources.prepare(KernelSource.elfWithDeviceTrees(elfSource));
+                KernelResources.prepare(elfSource);
         if (!(preparation instanceof PreparationOutcome.Ready ready))
             throw new IllegalStateException(
                     "prepared ELF DeviceTree did not complete: " + preparation);
@@ -260,27 +258,5 @@ final class PhysicalLayoutSmoke {
     }
 
     /** Creates a byte-array source for the fixture. */
-    private static ArtifactSource source(byte[] bytes) {
-        return () ->
-                new ArtifactSource.ReadLease() {
-                    /** Returns the fixture byte length. */
-                    @Override
-                    public long size() {
-                        return bytes.length;
-                    }
-
-                    /** Reads a fixture byte range. */
-                    @Override
-                    public ByteChunk readFully(long offset, int length) {
-                        return ByteChunk.copyOf(
-                                ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
-                                        .slice()
-                                        .asReadOnlyBuffer());
-                    }
-
-                    /** Implements the close contract without releasing any resources. */
-                    @Override
-                    public void close() {}
-                };
-    }
+    private static ByteBuffer source(byte[] bytes) { return ByteBuffer.wrap(bytes); }
 }

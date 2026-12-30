@@ -34,7 +34,7 @@ The [build guide](../../CONTRIBUTING.md) owns maintainer prerequisites and local
 
 The default backend uses in-memory keys injected through a protected environment. Existing local GnuPG configuration can be selected with `-Pkse.signingBackend=gpg`. The project's pinned signing identity remains required; removing an extra check does not authorize a different key. `publishAllPublicationsToConsumerRepository` writes only a local test repository, separately from remote publication.
 
-See the [master plan](../plan/MASTER-PLAN.md) for actual 1.0.0 status. These instructions do not establish a successful CI run, signature or upload.
+See the [master plan](../plan/MASTER-PLAN.md) for actual 1.1.0 status. These instructions do not establish a successful CI run, signature or upload.
 
 ## Confirm availability
 

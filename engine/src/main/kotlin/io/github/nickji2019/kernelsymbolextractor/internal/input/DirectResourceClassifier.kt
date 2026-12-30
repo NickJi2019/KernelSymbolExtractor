@@ -80,14 +80,14 @@ internal object DirectResourceClassifier {
                 SourceState.EMPTY, "input.empty", DetectedFormat.UNKNOWN)
         checkpoint.check()
         val magic = source.readFully(0, minOf(source.size, 2L).toInt()).asReadOnlyBuffer()
-        if (!isBtfMagic(magic))
+        if (!BtfEnvelope.hasMagic(magic, 0))
             return DirectResourceClassification(
                 SourceState.FORMAT_UNSUPPORTED, "input.format_unsupported", DetectedFormat.UNKNOWN)
         checkpoint.check()
         return when (val candidate =
-            ArtifactResolver.inspectBtfCandidate(source, 0, source.size, 0)) {
-            ArtifactResolver.Candidate.Noise -> corruptBtf()
-            is ArtifactResolver.Candidate.Invalid -> {
+            BtfEnvelope.inspect(source, 0, source.size, 0)) {
+            BtfEnvelope.Candidate.Noise -> corruptBtf()
+            is BtfEnvelope.Candidate.Invalid -> {
                 if (candidate.code.value() == "btf.kind_unsupported")
                     DirectResourceClassification(
                         SourceState.FORMAT_UNSUPPORTED,
@@ -96,7 +96,7 @@ internal object DirectResourceClassifier {
                 else corruptBtf()
             }
 
-            is ArtifactResolver.Candidate.Valid -> {
+            is BtfEnvelope.Candidate.Valid -> {
                 val header = source.readFully(0, 24).asReadOnlyBuffer()
                 val order =
                     if (candidate.span.endianness == Endianness.LITTLE) ByteOrder.LITTLE_ENDIAN
@@ -196,12 +196,4 @@ internal object DirectResourceClassifier {
     private fun corruptBtf() =
         DirectResourceClassification(
             SourceState.BTF_CORRUPT, "btf.malformed", DetectedFormat.RAW_BTF)
-
-    /** Checks whether a header buffer begins with the BTF magic value. */
-    private fun isBtfMagic(bytes: java.nio.ByteBuffer): Boolean {
-        if (bytes.remaining() < 2) return false
-        val first = bytes.get(0).toInt() and 0xff
-        val second = bytes.get(1).toInt() and 0xff
-        return (first == 0x9f && second == 0xeb) || (first == 0xeb && second == 0x9f)
-    }
 }

@@ -4,6 +4,11 @@
 
 package io.github.nickji2019.kernelsymbolextractor;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.*;
@@ -65,7 +70,7 @@ final class PreparedDeviceTreeOracleTest {
 
     /** Checks records for one selected child against the oracle and source bytes. */
     private static void verifySelected(
-            Oracle oracle, FdtBlob blob, ArtifactSource root, DeviceTreeChild selected)
+            Oracle oracle, FdtBlob blob, KernelSource root, DeviceTreeChild selected)
             throws Exception {
         assertSame(root, blob.origin().root(), oracle.selector);
         assertEquals(oracle.rootOffset, blob.origin().sourceOffset().toBits(), oracle.selector);
@@ -126,8 +131,8 @@ final class PreparedDeviceTreeOracleTest {
             Oracle oracle,
             FdtBlob base,
             FdtBlob overlay,
-            ArtifactSource vendorRoot,
-            ArtifactSource dtboRoot)
+            KernelSource vendorRoot,
+            KernelSource dtboRoot)
             throws Exception {
         assertEquals(4, oracle.sourceCount);
         assertEquals(vendorRoot, base.origin().root());
@@ -148,8 +153,8 @@ final class PreparedDeviceTreeOracleTest {
         assertEquals(oracle.sourceCount, summary.sourceCounts().get(SourceState.READY));
         assertEquals(verifier.events, summary.emittedRecordCount());
 
-        KernelInput legacyBase = KernelInput.vendorBoot(vendorRoot);
-        KernelInput legacyOverlay = KernelInput.dtbo(dtboRoot);
+        KernelInput legacyBase = TestSources.inputVendorBoot(vendorRoot);
+        KernelInput legacyOverlay = TestSources.inputDtbo(dtboRoot);
         ArrayList<DeviceTreeRecord> legacyRecords = new ArrayList<>();
         ExtractionOutcome<AnalysisSummary> legacyOutcome =
                 LegacyDeviceTreeScanTestAccess.scan(
@@ -193,7 +198,7 @@ final class PreparedDeviceTreeOracleTest {
                                         + "|"
                                         + chunk.propertyOffset().toBits()
                                         + "|"
-                                        + chunk.bytes().size()
+                                        + chunk.bytes().remaining()
                                         + "|"
                                         + HexFormat.of()
                                                 .formatHex(digest().digest(bytes(chunk.bytes())));
@@ -218,7 +223,7 @@ final class PreparedDeviceTreeOracleTest {
                                         + "|"
                                         + chunk.tupleOffset().toBits()
                                         + "|"
-                                        + chunk.bytes().size()
+                                        + chunk.bytes().remaining()
                                         + "|"
                                         + HexFormat.of()
                                                 .formatHex(digest().digest(bytes(chunk.bytes())));
@@ -235,7 +240,7 @@ final class PreparedDeviceTreeOracleTest {
     }
 
     /** Copies the bytes represented by a chunk. */
-    private static byte[] bytes(ByteChunk chunk) {
+    private static byte[] bytes(ByteBuffer chunk) {
         ByteBuffer buffer = chunk.asReadOnlyBuffer();
         byte[] bytes = new byte[buffer.remaining()];
         buffer.get(bytes);
@@ -367,7 +372,7 @@ final class PreparedDeviceTreeOracleTest {
     }
 
     /** Adds a byte chunk to the supplied digest. */
-    private static void update(MessageDigest digest, ByteChunk chunk) {
+    private static void update(MessageDigest digest, ByteBuffer chunk) {
         ByteBuffer bytes = chunk.asReadOnlyBuffer();
         digest.update(bytes);
     }
@@ -412,7 +417,7 @@ final class PreparedDeviceTreeOracleTest {
 
                 /** Reads bytes from the file source at the requested range. */
                 @Override
-                public ByteChunk readFully(long offset, int length) throws IOException {
+                public ByteBuffer readFully(long offset, int length) throws IOException {
                     if (offset < 0 || length < 1 || offset > size || length > size - offset)
                         throw new IOException("range");
                     ByteBuffer buffer = ByteBuffer.allocate(length);
@@ -422,7 +427,7 @@ final class PreparedDeviceTreeOracleTest {
                         if (count == 0) continue;
                     }
                     buffer.flip();
-                    return ByteChunk.copyOf(buffer.asReadOnlyBuffer());
+                    return ModelSupport.copyBytes(buffer.asReadOnlyBuffer());
                 }
 
                 /** Closes the file-backed artifact source. */
@@ -451,7 +456,7 @@ final class PreparedDeviceTreeOracleTest {
         MessageDigest digest = digest();
         long offset = 0;
         while (offset < blob.size()) {
-            int length = (int) Math.min(ByteChunk.MAX_BYTES, blob.size() - offset);
+            int length = (int) Math.min(KernelResource.MAX_READ_BYTES, blob.size() - offset);
             digest.update(blob.readFully(offset, length).asReadOnlyBuffer());
             offset += length;
         }
@@ -481,12 +486,12 @@ final class PreparedDeviceTreeOracleTest {
         assertEquals(DTBO_SHA, sha256(DTBO));
         assertEquals(ELF_SHA, sha256(ELF));
 
-        ArtifactSource vendorSource = fileSource(VENDOR_BOOT);
-        ArtifactSource dtboSource = fileSource(DTBO);
-        ArtifactSource elfSource = fileSource(ELF);
-        PreparedResources vendorOwner = ready(KernelSource.vendorBoot(vendorSource));
-        PreparedResources dtboOwner = ready(KernelSource.dtbo(dtboSource));
-        PreparedResources elfOwner = ready(KernelSource.elfWithDeviceTrees(elfSource));
+        KernelSource vendorSource = KernelSource.vendorBoot(VENDOR_BOOT);
+        KernelSource dtboSource = KernelSource.dtbo(DTBO);
+        KernelSource elfSource = KernelSource.elfWithDeviceTrees(ELF);
+        PreparedResources vendorOwner = ready(TestSources.vendorBoot(vendorSource));
+        PreparedResources dtboOwner = ready(TestSources.dtbo(dtboSource));
+        PreparedResources elfOwner = ready(TestSources.elfWithDeviceTrees(elfSource));
         try {
             List<FdtBlob> vendor = blobs(vendorOwner),
                     dtbo = blobs(dtboOwner),
@@ -498,7 +503,7 @@ final class PreparedDeviceTreeOracleTest {
                     continue;
                 }
                 FdtBlob blob;
-                ArtifactSource root;
+                KernelSource root;
                 if (oracle.selector.startsWith("vendor_boot child ")) {
                     int index =
                             Integer.parseInt(
@@ -509,7 +514,7 @@ final class PreparedDeviceTreeOracleTest {
                             oracle,
                             blob,
                             root,
-                            DeviceTreeChild.index(KernelInput.vendorBoot(root), index));
+                            DeviceTreeChild.index(TestSources.inputVendorBoot(root), index));
                 } else if (oracle.selector.startsWith("DTBO entry ")) {
                     int index = Integer.parseInt(oracle.selector.substring("DTBO entry ".length()));
                     blob = findIndex(dtbo, index);
@@ -518,7 +523,7 @@ final class PreparedDeviceTreeOracleTest {
                             oracle,
                             blob,
                             root,
-                            DeviceTreeChild.index(KernelInput.dtbo(root), index));
+                            DeviceTreeChild.index(TestSources.inputDtbo(root), index));
                 } else {
                     int index =
                             Integer.parseInt(
@@ -539,7 +544,7 @@ final class PreparedDeviceTreeOracleTest {
                             blob,
                             root,
                             DeviceTreeChild.elfOffset(
-                                    KernelInput.elfWithDeviceTrees(root),
+                                    TestSources.inputElfWithDeviceTrees(root),
                                     UInt64.fromBits(oracle.rootOffset),
                                     UInt64.fromBits(blob.size())));
                 }
@@ -661,7 +666,7 @@ final class PreparedDeviceTreeOracleTest {
                 assertEquals(activeProperty.name(), chunk.name());
                 assertEquals(propertyBytes, chunk.propertyOffset().toBits());
                 update(propertyDigest, chunk.bytes());
-                propertyBytes += chunk.bytes().size();
+                propertyBytes += chunk.bytes().remaining();
                 if (propertyBytes == activeProperty.length()) finishProperty();
             } else if (record instanceof DeviceTreeRecord.RegTupleBegin begin) {
                 TupleExpected expected;
@@ -694,7 +699,7 @@ final class PreparedDeviceTreeOracleTest {
                 assertEquals(activeTuple.path(), chunk.path());
                 assertEquals(tupleBytes, chunk.tupleOffset().toBits());
                 update(tupleDigest, chunk.bytes());
-                tupleBytes += chunk.bytes().size();
+                tupleBytes += chunk.bytes().remaining();
                 if (tupleBytes == activeTuple.length()) finishTuple();
             } else if (record instanceof DeviceTreeRecord.RegTupleUnavailable unavailable) {
                 UnavailableExpected expected;

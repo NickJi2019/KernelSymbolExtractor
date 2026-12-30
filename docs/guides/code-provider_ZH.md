@@ -96,4 +96,4 @@ public final class CodeReportReader {
 后端无法读取 SLEIGH 语言文件时报告 `code.decoder_open_failed`，文件与预期版本不符时报告 `code.decoder_version_mismatch`。两种情况都不会切换到其他解码器。
 
 `CodeRuleObservation` 位于 `api.fact`，`CodeSemanticProof` 和 `CodeWitnessSelection` 位于 `api.code`。
-更多信息见[报告与验证](reading-results_ZH.md)、[CLI 输出](cli_ZH.md)和[开发版迁移说明](../release-notes/1.0.0_ZH.md)。
+更多信息见[报告与验证](reading-results_ZH.md)、[CLI 输出](cli_ZH.md)和[1.1.0 迁移说明](../release-notes/1.1.0_ZH.md)。

@@ -5,12 +5,15 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.btf
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.TestSources
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.KernelBtfConversions
 import io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfData
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfInput
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
@@ -25,6 +28,8 @@ import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge
 import io.github.nickji2019.kernelsymbolextractor.internal.reconcile.EvidenceReconciler
 import io.github.nickji2019.kernelsymbolextractor.internal.session.ExtractionCoordinator
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
+import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationStop
+import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.RequestedProbe
 import java.io.RandomAccessFile
 import java.lang.management.ManagementFactory
@@ -44,6 +49,228 @@ import org.junit.jupiter.api.Test
  * inputs.
  */
 internal class BtfEvidenceProviderTest {
+    /** Repeated partial names reuse exact-offset outcomes without poisoning valid suffixes. */
+    @Test
+    fun repeatedPartialNamesReuseSuccessfulAndMalformedDecodes() {
+        val longName = "x".repeat(4096).toByteArray()
+        val cases = listOf(
+            Triple(byteArrayOf(0) + longName + byteArrayOf(0, 0xff.toByte(), 0), 1, false),
+            Triple(byteArrayOf(0) + longName + byteArrayOf(0xff.toByte(), 0), 1, true),
+            Triple(byteArrayOf(0, 0xff.toByte()) + longName + byteArrayOf(0), 2, false))
+        for ((strings, offset, malformed) in cases) {
+            val metrics = BtfScanMetrics()
+            val index = parseNameReferences(strings, List(64) { offset }, 0,
+                Endianness.LITTLE, true, metrics)
+            assertEquals(1L, metrics.nameDecodes)
+            assertEquals(63L, metrics.nameCacheHits)
+            assertEquals(1, metrics.maxCachedNameEntries)
+            assertEquals(if (malformed) 0L else 8192L, metrics.maxCachedNameBytes)
+            assertEquals(if (malformed) 64 else 0, index.recordFaults.size)
+            assertEquals(1, index.stringFaults.size)
+            if (malformed) assertTrue(index.recordFaults.values.all { it.name == null })
+        }
+        val strings = byteArrayOf(0, 0xff.toByte()) + longName + byteArrayOf(0)
+        val mixed = parseNameReferences(strings, List(64) { if (it % 2 == 0) 1 else 2 },
+            999, Endianness.LITTLE, true)
+        assertTrue(mixed.recordFaults.values.filter { it.recordId % 2 == 1 }.all { it.name == null })
+        assertTrue(mixed.recordFaults.values.filter { it.recordId % 2 == 0 }.all { it.name == "x".repeat(4096) })
+    }
+
+    /** The entry limit uses access order and evicted offsets are decoded again. */
+    @Test
+    fun decodedNameCacheEvictsLeastRecentlyUsedOffsetsAtItsEntryLimit() {
+        val text = StringBuilder("\u0000")
+        val offsets = List(4097) { ordinal -> text.length.also { text.append("n$ordinal\u0000") } }
+        val strings = text.toString().toByteArray() + byteArrayOf(0xff.toByte(), 0)
+        val sequence = offsets.take(4096) + offsets[0] + offsets.last() + offsets[0] + offsets[1]
+        val metrics = BtfScanMetrics()
+        val index = parseNameReferences(strings, sequence, 0, Endianness.LITTLE, true, metrics)
+        assertTrue(index.recordFaults.isEmpty())
+        assertEquals(4096, metrics.maxCachedNameEntries)
+        assertTrue(metrics.maxCachedNameBytes <= 1_048_576L)
+        assertEquals(4098L, metrics.nameDecodes)
+        assertEquals(2L, metrics.nameCacheHits)
+    }
+
+    /** Character payload has its own cap; an oversized name remains accepted without caching. */
+    @Test
+    fun decodedNameCacheBoundsPayloadAndDoesNotRejectOversizedNames() {
+        val name = "x".repeat(8192)
+        val strings = ("\u0000" + (name + "\u0000").repeat(65)).toByteArray() + byteArrayOf(0xff.toByte(), 0)
+        val metrics = BtfScanMetrics()
+        val index = parseNameReferences(strings, List(65) { 1 + it * 8193 } + 1,
+            0, Endianness.LITTLE, true, metrics)
+        assertTrue(index.recordFaults.isEmpty())
+        assertEquals(64, metrics.maxCachedNameEntries)
+        assertEquals(1_048_576L, metrics.maxCachedNameBytes)
+        assertEquals(66L, metrics.nameDecodes)
+
+        val oversized = ("\u0000" + "x".repeat(524289) + "\u0000").toByteArray() + byteArrayOf(0xff.toByte(), 0)
+        val oversizeMetrics = BtfScanMetrics()
+        val large = parseNameReferences(oversized, listOf(1, 1, 1), 0,
+            Endianness.LITTLE, true, oversizeMetrics)
+        assertTrue(large.recordFaults.isEmpty())
+        assertEquals(3L, oversizeMetrics.nameDecodes)
+        assertEquals(0, oversizeMetrics.maxCachedNameEntries)
+        assertEquals(0L, oversizeMetrics.maxCachedNameBytes)
+    }
+
+    /** Cached diagnostic strings cannot cross index ownership, and clean records need no cache. */
+    @Test
+    fun nameReuseStaysWithinItsIndexAndCleanValidationDoesNotCreateEntries() {
+        for (name in listOf("first", "other")) {
+            val strings = ("\u0000$name\u0000").toByteArray()
+            val metrics = BtfScanMetrics()
+            val faulty = parseNameReferences(strings, List(64) { 1 }, 999,
+                Endianness.LITTLE, false, metrics)
+            assertTrue(faulty.recordFaults.values.all { it.name == name })
+            assertEquals(1L, metrics.nameDecodes)
+            assertEquals(63L, metrics.nameCacheHits)
+            val cleanMetrics = BtfScanMetrics()
+            val clean = parseNameReferences(strings, List(64) { 1 }, 0,
+                Endianness.LITTLE, false, cleanMetrics)
+            assertFalse(clean.hasDamage)
+            assertEquals(0L, cleanMetrics.nameDecodes)
+            assertEquals(0, cleanMetrics.maxCachedNameEntries)
+        }
+    }
+
+    /** Preserves code-point suffixes, empty names, and the first failed record field. */
+    @Test
+    fun cleanStringProofPreservesNameBoundariesAndDiagnosticNames() {
+        val strings = "\u0000a¢中😀ok\u0000".toByteArray(Charsets.UTF_8)
+        val valid = listOf(0, 1, 2, 4, 7, 11, 12, 13)
+        val invalid = listOf(3, 5, 6, 8, 9, 10, strings.size, -1)
+        for (endian in Endianness.values()) {
+            for (partial in listOf(false, true)) {
+                val clean = parseNameReferences(strings, valid, 0, endian, partial)
+                assertFalse(clean.hasDamage)
+                val faulty = parseNameReferences(strings, valid + invalid, 999, endian, partial)
+                assertTrue(faulty.stringFaults.isEmpty())
+                assertEquals(valid.size + invalid.size, faulty.recordFaults.size)
+                for ((ordinal, offset) in (valid + invalid).withIndex()) {
+                    val validName = ordinal < valid.size
+                    val expectedName =
+                        if (validName) {
+                            val end = (offset until strings.size).first { strings[it] == 0.toByte() }
+                            String(strings, offset, end - offset, Charsets.UTF_8)
+                        }
+                        else null
+                    assertEquals(
+                        BtfIndex.RecordFault(
+                            ordinal + 1, 8, expectedName,
+                            24L + ordinal * 12 + if (validName) 8 else 0,
+                            4, "btf.malformed"),
+                        faulty.recordFaults[ordinal + 1],
+                        "endian=$endian partial=$partial nameOffset=$offset")
+                }
+            }
+        }
+    }
+
+    /** Keeps strict rejection and partial name failure for every malformed encoding class. */
+    @Test
+    fun damagedStringsKeepEncodingFailuresAndRecoverableSuffixes() {
+        val malformed = listOf(
+            byteArrayOf(0xc0.toByte(), 0xaf.toByte()),
+            byteArrayOf(0xe0.toByte(), 0x80.toByte(), 0xaf.toByte()),
+            byteArrayOf(0xed.toByte(), 0xa0.toByte(), 0x80.toByte()),
+            byteArrayOf(0xf4.toByte(), 0x90.toByte(), 0x80.toByte(), 0x80.toByte()),
+            byteArrayOf(0xef.toByte(), 0xbf.toByte(), 0xbd.toByte()),
+            byteArrayOf(0xe4.toByte(), 0xb8.toByte()),
+            byteArrayOf(0xff.toByte()))
+        for (endian in Endianness.values()) {
+            for (bad in malformed) {
+                val strings = byteArrayOf(0) + bad + byteArrayOf(0)
+                assertEquals("btf.malformed", assertThrows(BtfProblem::class.java) {
+                    parseNameReferences(strings, listOf(1), 999, endian, false)
+                }.code)
+                val partial = parseNameReferences(strings, listOf(1), 999, endian, true)
+                assertEquals(1, partial.stringFaults.size)
+                assertEquals(BtfIndex.RecordFault(1, 8, null, 24, 4, "btf.malformed"),
+                    partial.recordFaults[1])
+            }
+            val strings = byteArrayOf(0, 0xff.toByte(), 'o'.code.toByte(), 'k'.code.toByte(), 0)
+            val suffix = parseNameReferences(strings, listOf(1, 2), 999, endian, true)
+            assertEquals(BtfIndex.RecordFault(1, 8, null, 24, 4, "btf.malformed"), suffix.recordFaults[1])
+            assertEquals(BtfIndex.RecordFault(2, 8, "ok", 44, 4, "btf.malformed"), suffix.recordFaults[2])
+            val damage = suffix.stringFaults.single()
+            assertEquals(49L, damage.checkedOffset)
+            assertEquals(1L, damage.checkedLength)
+            assertEquals(50L, damage.unknownOffset)
+            assertEquals(2L, damage.unknownLength)
+            assertEquals(52L, damage.terminatorOffset)
+            val unterminated = byteArrayOf(0, 'o'.code.toByte(), 'k'.code.toByte())
+            assertThrows(BtfProblem::class.java) {
+                parseNameReferences(unterminated, listOf(1), 999, endian, false)
+            }
+            val partial = parseNameReferences(unterminated, listOf(1), 999, endian, true)
+            assertEquals(BtfIndex.RecordFault(1, 8, null, 24, 4, "btf.malformed"), partial.recordFaults[1])
+            assertNull(partial.stringFaults.single().terminatorOffset)
+        }
+    }
+
+    /** Lazy diagnostic decoding still works after source-window eviction and preserves cancel. */
+    @Test
+    fun diagnosticNameCrossesSourceWindowsAndStringValidationRemainsCancellable() {
+        val window = KernelResource.MAX_READ_BYTES / 2
+        val nameOffset = window - 1 - 36
+        val strings = ByteArray(window * 2 + 64)
+        "中ok".toByteArray(Charsets.UTF_8).copyInto(strings, nameOffset)
+        for (endian in Endianness.values()) {
+            val bytes = nameReferenceBtf(strings, listOf(nameOffset), 999, endian)
+            var cancel = false
+            var reads = 0
+            val reader = object : BoundedReader {
+                override val size = bytes.size.toLong()
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
+                    assertTrue(length in 1..window)
+                    reads++
+                    if (cancel && offset >= window) Thread.currentThread().interrupt()
+                    return ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer()
+                }
+            }
+            for (partial in listOf(false, true)) {
+                val index = BtfIndex.parse(BtfByteReader.Source(reader, endian), endian,
+                    StandardLimits.btf, OperationCheckpoint(), false, allowPartialPrefix = partial)
+                assertTrue(index.stringFaults.isEmpty())
+                assertEquals(BtfIndex.RecordFault(1, 8, "中ok", 32, 4, "btf.malformed"), index.recordFaults[1])
+            }
+            assertTrue(reads >= 6, "both parses cross three source windows")
+            cancel = true
+            try {
+                assertThrows(OperationStop::class.java) {
+                    BtfIndex.parse(BtfByteReader.Source(reader, endian), endian,
+                        StandardLimits.btf, OperationCheckpoint(), false)
+                }
+                assertTrue(Thread.currentThread().isInterrupted)
+            } finally {
+                Thread.interrupted()
+            }
+        }
+    }
+
+    /** Parses typedef name references without imposing query-specific traversal. */
+    private fun parseNameReferences(
+        strings: ByteArray, offsets: List<Int>, type: Int, endian: Endianness, partial: Boolean,
+        metrics: BtfScanMetrics? = null
+    ): BtfIndex = BtfIndex.parse(
+        BtfByteReader.Memory(ByteBuffer.wrap(nameReferenceBtf(strings, offsets, type, endian)), endian),
+        endian, StandardLimits.btf, OperationCheckpoint(), false, metrics, allowPartialPrefix = partial)
+
+    /** Builds a compact BTF table whose only varying fields are names and a type reference. */
+    private fun nameReferenceBtf(
+        strings: ByteArray, offsets: List<Int>, type: Int, endian: Endianness
+    ): ByteArray {
+        val typeBytes = offsets.size * 12
+        val buffer = ByteBuffer.allocate(24 + typeBytes + strings.size)
+            .order(if (endian == Endianness.LITTLE) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN)
+        buffer.putShort(0xeb9f.toShort()).put(1.toByte()).put(0.toByte()).putInt(24)
+            .putInt(0).putInt(typeBytes).putInt(typeBytes).putInt(strings.size)
+        for (offset in offsets) buffer.putInt(offset).putInt(8 shl 24).putInt(type)
+        return buffer.put(strings).array()
+    }
+
     /** Verifies that checkpoint pages round up partial type records without under allocation. */
     @Test
     fun checkpointPagesRoundUpPartialTypeRecordsWithoutUnderAllocation() {
@@ -268,7 +495,7 @@ internal class BtfEvidenceProviderTest {
                 StableCode("provider.completed"),
                 UInt64.fromBits(bytes.size.toLong()),
                 emptyList(),
-                BtfData.copyOf(ByteBuffer.wrap(bytes)))
+                TestSources.tableBytes(ByteBuffer.wrap(bytes)))
         val query =
             FactQuery.memberOffset(
                 "foo", listOf("bar"), VerificationPolicy.RequireIndependentFamilies(1))
@@ -314,7 +541,7 @@ internal class BtfEvidenceProviderTest {
                 StableCode("provider.completed"),
                 UInt64.fromBits(unterminated.size.toLong()),
                 emptyList(),
-                BtfData.copyOf(ByteBuffer.wrap(unterminated)))
+                TestSources.tableBytes(ByteBuffer.wrap(unterminated)))
         val unterminatedOutcome =
             LegacyBtfTestAccess.provider()
                 .extract(
@@ -347,7 +574,7 @@ internal class BtfEvidenceProviderTest {
                 StableCode("provider.completed"),
                 UInt64.fromBits(bytes.size.toLong()),
                 emptyList(),
-                BtfData.copyOf(ByteBuffer.wrap(bytes)))
+                TestSources.tableBytes(ByteBuffer.wrap(bytes)))
         val query =
             FactQuery.enumValue("enumy", "value", VerificationPolicy.RequireIndependentFamilies(1))
         val request = AnalysisRequest(listOf(query))
@@ -400,7 +627,7 @@ internal class BtfEvidenceProviderTest {
                 StableCode("provider.completed"),
                 UInt64.fromBits(bytes.size.toLong()),
                 emptyList(),
-                BtfData.copyOf(ByteBuffer.wrap(bytes)))
+                TestSources.tableBytes(ByteBuffer.wrap(bytes)))
 
         val query =
             FactQuery.enumValue("enumx", "value", VerificationPolicy.RequireIndependentFamilies(1))
@@ -452,7 +679,7 @@ internal class BtfEvidenceProviderTest {
                 StableCode("provider.completed"),
                 UInt64.fromBits(bytes.size.toLong()),
                 emptyList(),
-                BtfData.copyOf(ByteBuffer.wrap(bytes)))
+                TestSources.tableBytes(ByteBuffer.wrap(bytes)))
 
         val query =
             FactQuery.memberOffset(
@@ -489,7 +716,7 @@ internal class BtfEvidenceProviderTest {
                 StableCode("provider.completed"),
                 UInt64.fromBits(bytes.size.toLong()),
                 emptyList(),
-                BtfData.copyOf(ByteBuffer.wrap(bytes)))
+                TestSources.tableBytes(ByteBuffer.wrap(bytes)))
         val query =
             FactQuery.enumValue("enumy", "value", VerificationPolicy.RequireIndependentFamilies(1))
         val report =
@@ -520,7 +747,7 @@ internal class BtfEvidenceProviderTest {
                 StableCode("provider.completed"),
                 UInt64.fromBits(bytes.size.toLong()),
                 emptyList(),
-                BtfData.copyOf(ByteBuffer.wrap(bytes)))
+                TestSources.tableBytes(ByteBuffer.wrap(bytes)))
         val query =
             FactQuery.enumValue("enumy", "value", VerificationPolicy.RequireIndependentFamilies(1))
         val report =
@@ -570,7 +797,7 @@ internal class BtfEvidenceProviderTest {
                 StableCode("provider.completed"),
                 UInt64.fromBits(bytes.size.toLong()),
                 emptyList(),
-                BtfData.copyOf(ByteBuffer.wrap(bytes)))
+                TestSources.tableBytes(ByteBuffer.wrap(bytes)))
         val query =
             FactQuery.enumValue("enumy", "value", VerificationPolicy.RequireIndependentFamilies(1))
         val outcome =
@@ -784,7 +1011,7 @@ internal class BtfEvidenceProviderTest {
                 StableCode("provider.completed"),
                 UInt64.fromBits(bytes.size.toLong()),
                 emptyList(),
-                BtfData.copyOf(ByteBuffer.wrap(bytes)))
+                TestSources.tableBytes(ByteBuffer.wrap(bytes)))
         val query =
             FactQuery.memberOffset(
                 "foo", listOf("bar"), VerificationPolicy.RequireIndependentFamilies(1))
@@ -840,11 +1067,11 @@ internal class BtfEvidenceProviderTest {
         val reads = AtomicInteger()
         val source = sparseSource(tableSize.toLong(), listOf(0L to bytes), opens, closes, reads)
         val conversion: BtfConversionOutcome =
-            KernelBtfConversions.fromRaw(source, BtfTarget.AARCH64_LE)
+            TestSources.convertRaw(source, BtfTarget.AARCH64_LE)
         val material = (conversion as BtfConversionOutcome.Completed).material()
         assertEquals(SourceState.READY, material.state())
         assertEquals(DetectedFormat.RAW_BTF, material.detectedFormat())
-        assertEquals(tableSize, material.data().size())
+        assertEquals(tableSize, material.data().remaining())
         assertEquals(1, opens.get())
         assertEquals(1, closes.get())
         assertTrue(reads.get() > 100)
@@ -891,12 +1118,12 @@ internal class BtfEvidenceProviderTest {
                 closes,
                 reads)
         val conversion: BtfConversionOutcome =
-            KernelBtfConversions.fromAndroidBoot(source, BtfTarget.AARCH64_LE)
+            TestSources.convertBoot(source, BtfTarget.AARCH64_LE)
         val material = (conversion as BtfConversionOutcome.Completed).material()
         assertEquals(SourceKind.ANDROID_BOOT, material.sourceKind())
         assertEquals(DetectedFormat.ANDROID_BOOT, material.detectedFormat())
         assertEquals(SourceState.READY, material.state())
-        assertEquals(tableSize, material.data().size())
+        assertEquals(tableSize, material.data().remaining())
         assertEquals(1, opens.get())
         assertEquals(1, closes.get())
         assertTrue(reads.get() > 100)
@@ -917,7 +1144,7 @@ internal class BtfEvidenceProviderTest {
         val tableSize = Int.MAX_VALUE.toLong() + 1L
         val prefix = largeValidBtfPrefix(tableSize)
         val converted: BtfConversionOutcome =
-            KernelBtfConversions.fromRaw(
+            TestSources.convertRaw(
                 sparseSource(tableSize, listOf(0L to prefix)), BtfTarget.AARCH64_LE)
         val material = (converted as BtfConversionOutcome.Completed).material()
         assertEquals(SourceState.LIMIT_EXCEEDED, material.state())
@@ -930,7 +1157,7 @@ internal class BtfEvidenceProviderTest {
             LegacyBtfTestAccess.provider()
                 .extract(
                     request,
-                    BtfInput.Raw(
+                    TestSources.rawInput(
                         sparseSource(tableSize, listOf(0L to prefix)), BtfTarget.AARCH64_LE))
         val report = (extraction as ExtractionOutcome.Completed<ProviderFactReport>).report()
         assertFalse(report.result(query).usable())
@@ -968,7 +1195,7 @@ internal class BtfEvidenceProviderTest {
             override fun size() = size
 
             /** Returns the requested fixture byte range or reports the configured source fault. */
-            override fun readFully(offset: Long, length: Int): ByteChunk {
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
                 reads.incrementAndGet()
                 require(
                     offset >= 0 && length > 0 && offset <= size && length.toLong() <= size - offset)
@@ -985,7 +1212,7 @@ internal class BtfEvidenceProviderTest {
                             (overlapEnd - segmentOffset).toInt())
                     }
                 }
-                return ByteChunk.copyOf(ByteBuffer.wrap(block).asReadOnlyBuffer())
+                return ModelSupport.copyBytes(ByteBuffer.wrap(block).asReadOnlyBuffer())
             }
 
             /** Closes the fixture source. */
@@ -1029,7 +1256,7 @@ internal class BtfEvidenceProviderTest {
     }
 
     /** Checks parsed BTF data against the complete large-input oracle. */
-    private fun assertFullLargeBtfOracle(data: BtfData, tableSize: Int, prefix: ByteArray) {
+    private fun assertFullLargeBtfOracle(data: ByteBuffer, tableSize: Int, prefix: ByteArray) {
         val expectedDigest = MessageDigest.getInstance("SHA-256")
         expectedDigest.update(prefix)
         val zeroes = ByteArray(1 shl 20)
@@ -1071,7 +1298,7 @@ internal class BtfEvidenceProviderTest {
         assertInstanceOf(
                 BtfConversionOutcome.Completed::class.java,
                 ExtractionCoordinator.convert(
-                    TestFixtures.source(bytes, opens, closes, reads), kind, target, limits))
+                    TestSources.borrow(TestFixtures.source(bytes, opens, closes, reads)), kind, target, limits))
             .material()
 
     private val policy = VerificationPolicy.RequireIndependentFamilies(1)
@@ -1105,11 +1332,11 @@ internal class BtfEvidenceProviderTest {
             override fun size() = length
 
             /** Returns the requested fixture byte range or reports the configured source fault. */
-            override fun readFully(offset: Long, count: Int): ByteChunk {
+            override fun readFully(offset: Long, count: Int): ByteBuffer {
                 val bytes = ByteArray(count)
                 file.seek(base + offset)
                 file.readFully(bytes)
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
             }
 
             /** Closes the fixture source. */
@@ -1131,7 +1358,7 @@ internal class BtfEvidenceProviderTest {
         assertEquals(SourceKind.SYSFS_BTF_VMLINUX, sysfs.sourceKind())
         assertEquals(DetectedFormat.RAW_BTF, sysfs.detectedFormat())
         assertTrue(raw.conversionSteps().isEmpty())
-        assertEquals(bytes.size, raw.data()!!.size())
+        assertEquals(bytes.size, raw.data()!!.remaining())
         assertEquals(1, opens.get())
         assertEquals(1, closes.get())
         val before = reads.get()
@@ -1290,7 +1517,7 @@ internal class BtfEvidenceProviderTest {
                 original.reasonCode(),
                 original.sourceByteCount(),
                 original.conversionSteps(),
-                BtfData.copyOf(ByteBuffer.wrap(byteArrayOf(1))))
+                TestSources.tableBytes(ByteBuffer.wrap(byteArrayOf(1))))
         val query = member("foo", "bar")
         val result = report(AnalysisRequest.of(query), listOf(forged))
         assertEquals(SourceState.BTF_CORRUPT, result.sources().single().state())
@@ -1332,7 +1559,7 @@ internal class BtfEvidenceProviderTest {
                 assertInstanceOf(
                         BtfConversionOutcome.Completed::class.java,
                         ExtractionCoordinator.convert(
-                            fileSource(path),
+                            TestSources.borrow(fileSource(path)),
                             SourceKind.ANDROID_BOOT,
                             BtfTarget.AARCH64_LE,
                             StandardLimits.btf))
@@ -1348,7 +1575,7 @@ internal class BtfEvidenceProviderTest {
         }
         val steps = boot.conversionSteps()
         val btfOffset = steps[0].inputOffset().toBits() + steps[1].inputOffset().toBits()
-        val btfLength = boot.data()!!.size().toLong()
+        val btfLength = boot.data()!!.remaining().toLong()
         assertEquals(36_569_676L, btfOffset)
         assertEquals(5_788_519L, btfLength)
         val raw =
@@ -1356,7 +1583,7 @@ internal class BtfEvidenceProviderTest {
                 assertInstanceOf(
                         BtfConversionOutcome.Completed::class.java,
                         ExtractionCoordinator.convert(
-                            fileSource(path, btfOffset, btfLength),
+                            TestSources.borrow(fileSource(path, btfOffset, btfLength)),
                             SourceKind.RAW_BTF,
                             BtfTarget.AARCH64_LE,
                             StandardLimits.btf))
@@ -1396,7 +1623,7 @@ internal class BtfEvidenceProviderTest {
                 assertInstanceOf(
                         BtfConversionOutcome.Completed::class.java,
                         ExtractionCoordinator.convert(
-                            fileSource(path, 23_548_552L, 5_870_685L),
+                            TestSources.borrow(fileSource(path, 23_548_552L, 5_870_685L)),
                             SourceKind.RAW_BTF,
                             BtfTarget.AARCH64_LE,
                             StandardLimits.btf))
@@ -1409,13 +1636,13 @@ internal class BtfEvidenceProviderTest {
                 assertInstanceOf(
                         BtfConversionOutcome.Completed::class.java,
                         extractor.convertBtf(
-                            fileSource(path), SourceKind.ELF_VMLINUX, BtfTarget.AARCH64_LE))
+                            TestSources.borrow(fileSource(path)), SourceKind.ELF_VMLINUX, BtfTarget.AARCH64_LE))
                     .material()
             }
         assertEquals(SourceState.READY, elf.state())
         assertEquals(SourceKind.ELF_VMLINUX, elf.sourceKind())
         assertEquals(DetectedFormat.ELF, elf.detectedFormat())
-        assertEquals(5_870_685, elf.data()!!.size())
+        assertEquals(5_870_685, elf.data()!!.remaining())
         val step = elf.conversionSteps().single()
         assertEquals(ArtifactConversionOperation.ELF_BTF_SECTION, step.operation())
         assertEquals(UInt64.fromBits(23_548_552L), step.inputOffset())
@@ -1463,7 +1690,7 @@ internal class BtfEvidenceProviderTest {
                 assertInstanceOf(
                         BtfConversionOutcome.Completed::class.java,
                         extractor.convertBtf(
-                            fileSource(path), SourceKind.SYSFS_BTF_VMLINUX, BtfTarget.AARCH64_LE))
+                            TestSources.borrow(fileSource(path)), SourceKind.SYSFS_BTF_VMLINUX, BtfTarget.AARCH64_LE))
                     .material()
             }
         assertEquals(SourceState.READY, material.state())
@@ -1479,7 +1706,7 @@ internal class BtfEvidenceProviderTest {
                 assertInstanceOf(
                         BtfConversionOutcome.Completed::class.java,
                         extractor.convertBtf(
-                            fileSource(rawImagePath), SourceKind.ARM64_IMAGE, BtfTarget.AARCH64_LE))
+                            TestSources.borrow(fileSource(rawImagePath)), SourceKind.ARM64_IMAGE, BtfTarget.AARCH64_LE))
                     .material()
             assertEquals(SourceState.READY, image.state())
             assertEquals(SourceKind.ARM64_IMAGE, image.sourceKind())
@@ -1552,7 +1779,7 @@ internal class BtfEvidenceProviderTest {
             assertInstanceOf(
                     BtfConversionOutcome.Completed::class.java,
                     extractor.convertBtf(
-                        fileSource(path), SourceKind.ARM64_IMAGE, BtfTarget.AARCH64_LE))
+                        TestSources.borrow(fileSource(path)), SourceKind.ARM64_IMAGE, BtfTarget.AARCH64_LE))
                 .material()
 
         val gzip = measure("pixel5_gzip_convert") { convertPath(gzipPath) }
@@ -1562,7 +1789,7 @@ internal class BtfEvidenceProviderTest {
             assertInstanceOf(
                     BtfConversionOutcome.Completed::class.java,
                     extractor.convertBtf(
-                        fileSource(livePath), SourceKind.SYSFS_BTF_VMLINUX, BtfTarget.AARCH64_LE))
+                        TestSources.borrow(fileSource(livePath)), SourceKind.SYSFS_BTF_VMLINUX, BtfTarget.AARCH64_LE))
                 .material()
         assertEquals(SourceState.READY, gzip.state())
         assertEquals(SourceState.READY, lz4.state())

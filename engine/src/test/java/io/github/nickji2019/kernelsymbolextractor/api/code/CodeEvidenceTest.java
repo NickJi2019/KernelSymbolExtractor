@@ -5,6 +5,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api.code;
 
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+
 import example.TaskRules;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
@@ -53,7 +55,7 @@ class CodeEvidenceTest {
     private CodeRuleObservation observation(boolean complete) {
         var origin =
                 new ResourceOrigin(
-                        bytes(new byte[512]),
+                        TestSources.borrow(bytes(new byte[512])),
                         SourceKind.ARM64_IMAGE,
                         DetectedFormat.ARM64_IMAGE,
                         u(0),

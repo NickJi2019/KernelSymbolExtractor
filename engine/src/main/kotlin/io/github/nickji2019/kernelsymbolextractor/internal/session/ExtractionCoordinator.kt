@@ -32,7 +32,7 @@ internal object ExtractionCoordinator {
      * artifact-size limit.
      */
     fun convert(
-        source: ArtifactSource?,
+        source: KernelSource?,
         kind: SourceKind,
         target: BtfTarget?,
         limits: ExtractionLimits
@@ -257,7 +257,7 @@ internal object ExtractionCoordinator {
                         SourceState.REDACTED,
                         SourceState.DENIED))
                     return rejected("provider.contract_violation")
-                val size = material.data()?.size()?.toLong() ?: 0L
+                val size = material.data()?.remaining()?.toLong() ?: 0L
                 if (size > limits.maxTemporaryBytes().toBits() - total)
                     return rejected("object.limit")
                 total += size
@@ -302,7 +302,8 @@ internal object ExtractionCoordinator {
         submitted: List<KernelResource>?,
         borrow: PreparedResourcesAccess.CallBorrow?,
         limits: ExtractionLimits,
-        producer: () -> ExtractorBuildIdentity = { BuildIdentityProvider.current() }
+        producer: () -> ExtractorBuildIdentity = { BuildIdentityProvider.current() },
+        discovery: ArtifactResolver.PreparedImageDiscovery? = null
     ): ExtractionOutcome<ProviderReport> {
         if (request == null || submitted == null || borrow == null) return rejected("object.null")
         val checkpoint = OperationCheckpoint()
@@ -326,7 +327,7 @@ internal object ExtractionCoordinator {
                 try {
                     materials +=
                         ArtifactResolver.convertPreparedOccurrences(
-                            resource, reader, rootSize, checkpoint)
+                            resource, reader, rootSize, checkpoint, discovery)
                 } catch (_: OptionalReadFailed) {
                     materials +=
                         ResolvedBtfOccurrence(

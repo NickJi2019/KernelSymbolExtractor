@@ -9,7 +9,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.Endianness
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*
-import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactResolver
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchResourceFailed
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.InputFailed
@@ -98,9 +97,9 @@ internal object KernelImageAccess {
             if (source.size == 0L) ByteBuffer.allocate(0).asReadOnlyBuffer()
             else source.readFully(0, minOf(source.size, 64L).toInt()).asReadOnlyBuffer()
         val root =
-            if (prefix.remaining() >= 8 && ArtifactResolver.ascii(prefix, 0, 8) == "ANDROID!")
+            if (prefix.remaining() >= 8 && ascii(prefix, 0, 8) == "ANDROID!")
                 DetectedFormat.ANDROID_BOOT
-            else ArtifactResolver.kernelFormat(prefix)
+            else kernelFormat(prefix)
 
         /**
          * Builds the invalid result passed to the scoped consumer, retaining conversion steps
@@ -122,9 +121,9 @@ internal object KernelImageAccess {
         if (kind == SourceKind.ANDROID_BOOT) {
             if (prefix.remaining() < 44)
                 return invalid(SourceState.SOURCE_CORRUPT, "input.boot_corrupt")
-            val version = ArtifactResolver.littleInt(prefix, 40)
-            val headerSize = ArtifactResolver.littleInt(prefix, 20)
-            val kernelSize = ArtifactResolver.littleInt(prefix, 8).toLong() and 0xffff_ffffL
+            val version = littleInt(prefix, 40)
+            val headerSize = littleInt(prefix, 20)
+            val kernelSize = littleInt(prefix, 8).toLong() and 0xffff_ffffL
             if (version !in 3..4)
                 return invalid(SourceState.FORMAT_UNSUPPORTED, "input.format_unsupported")
             if (headerSize !in 1580..4096 ||
@@ -135,7 +134,7 @@ internal object KernelImageAccess {
             offset = 4096L
             length = kernelSize
             payload =
-                ArtifactResolver.kernelFormat(
+                kernelFormat(
                     source.readFully(offset, minOf(length, 64L).toInt()).asReadOnlyBuffer())
             if (payload == DetectedFormat.UNKNOWN)
                 return invalid(SourceState.FORMAT_UNSUPPORTED, "input.kernel_format_unsupported")
@@ -161,18 +160,18 @@ internal object KernelImageAccess {
                 return invalid(SourceState.FORMAT_UNSUPPORTED, "input.kernel_format_unsupported")
             }
             val header = reader.readFully(0, 64).asReadOnlyBuffer()
-            val checked = ArtifactResolver.imageCheck(header)
+            val checked = imageCheck(header)
             if (checked != null) {
                 owner?.close()
                 return invalid(checked, "input.kernel_corrupt")
             }
-            val declared = ArtifactResolver.littleLong(header, 16)
+            val declared = littleLong(header, 16)
             if (declared == 0L) {
                 owner?.close()
                 return invalid(SourceState.FORMAT_UNSUPPORTED, "symbol.image_size_unavailable")
             }
             val endianness =
-                if (ArtifactResolver.littleLong(header, 24) and 1L == 0L) Endianness.LITTLE
+                if (littleLong(header, 24) and 1L == 0L) Endianness.LITTLE
                 else Endianness.BIG
             return OwnedPreparedImageAccess(
                 PreparedImageAccess.Ready(
@@ -243,9 +242,9 @@ internal object KernelImageAccess {
         val steps = ArrayList<ArtifactConversionStep>(2)
         val prefix = source.readFully(0, minOf(source.size, 64L).toInt()).asReadOnlyBuffer()
         val root =
-            if (prefix.remaining() >= 8 && ArtifactResolver.ascii(prefix, 0, 8) == "ANDROID!")
+            if (prefix.remaining() >= 8 && ascii(prefix, 0, 8) == "ANDROID!")
                 DetectedFormat.ANDROID_BOOT
-            else ArtifactResolver.kernelFormat(prefix)
+            else kernelFormat(prefix)
 
         /** Passes an invalid image state and reason to the enclosing action. */
         fun invalid(state: SourceState, reason: String) =
@@ -262,11 +261,11 @@ internal object KernelImageAccess {
         if (kind == SourceKind.ANDROID_BOOT) {
             if (prefix.remaining() < 44)
                 return invalid(SourceState.SOURCE_CORRUPT, "input.boot_corrupt")
-            val version = ArtifactResolver.littleInt(prefix, 40)
-            val headerSize = ArtifactResolver.littleInt(prefix, 20)
+            val version = littleInt(prefix, 40)
+            val headerSize = littleInt(prefix, 20)
             val kernelSize =
-                if (streaming) ArtifactResolver.littleInt(prefix, 8).toLong() and 0xffff_ffffL
-                else ArtifactResolver.littleInt(prefix, 8).toLong()
+                if (streaming) littleInt(prefix, 8).toLong() and 0xffff_ffffL
+                else littleInt(prefix, 8).toLong()
             if (version !in 3..4)
                 return invalid(SourceState.FORMAT_UNSUPPORTED, "input.format_unsupported")
             if (headerSize !in 1580..4096 ||
@@ -277,7 +276,7 @@ internal object KernelImageAccess {
             offset = 4096L
             length = kernelSize
             payloadFormat =
-                ArtifactResolver.kernelFormat(
+                kernelFormat(
                     source.readFully(offset, minOf(length, 64L).toInt()).asReadOnlyBuffer())
             if (payloadFormat == DetectedFormat.UNKNOWN)
                 return invalid(SourceState.FORMAT_UNSUPPORTED, "input.kernel_format_unsupported")
@@ -296,13 +295,13 @@ internal object KernelImageAccess {
             if (size < 64L)
                 return invalid(SourceState.FORMAT_UNSUPPORTED, "input.kernel_format_unsupported")
             val header = reader.readFully(0, 64).asReadOnlyBuffer()
-            val checked = ArtifactResolver.imageCheck(header)
+            val checked = imageCheck(header)
             if (checked != null) return invalid(checked, "input.kernel_corrupt")
-            val declared = ArtifactResolver.littleLong(header, 16)
+            val declared = littleLong(header, 16)
             if (declared == 0L)
                 return invalid(SourceState.FORMAT_UNSUPPORTED, "symbol.image_size_unavailable")
             val endianness =
-                if (ArtifactResolver.littleLong(header, 24) and 1L == 0L) Endianness.LITTLE
+                if (littleLong(header, 24) and 1L == 0L) Endianness.LITTLE
                 else Endianness.BIG
             return action(
                 PreparedImageAccess.Ready(reader, size, declared, endianness, root, steps.toList()))
@@ -360,10 +359,17 @@ internal object KernelImageAccess {
          * Translates an image-relative read into a range-checked read from the selected source
          * slice.
          */
-        override fun readFully(offset: Long, length: Int): ByteChunk {
+        override fun readFully(offset: Long, length: Int): ByteBuffer {
             if (offset < 0 || length < 1 || offset > size || length.toLong() > size - offset)
                 throw InputFailed(StableCode("input.invalid_range"))
             return source.readFully(start + offset, length)
+        }
+
+        override fun readInto(offset: Long, destination: ByteBuffer) {
+            val length = destination.remaining()
+            if (offset < 0 || length < 1 || offset > size || length.toLong() > size - offset)
+                throw InputFailed(StableCode("input.invalid_range"))
+            source.readInto(start + offset, destination)
         }
     }
 }

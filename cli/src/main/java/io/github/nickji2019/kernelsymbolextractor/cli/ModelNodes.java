@@ -516,11 +516,11 @@ final class ModelNodes {
     }
 
     /** Request-only tree writer; graph reports use ReportWriter's identity queue instead. */
-    static Object tree(Object value, Map<ArtifactSource, String> sources) {
+    static Object tree(Object value, Map<KernelSource, String> sources) {
         Object scalar = scalar(value);
         if (scalar != NOT_SCALAR) return scalar;
         if (value instanceof Optional<?> optional) return tree(optional.orElse(null), sources);
-        if (value instanceof ArtifactSource source) {
+        if (value instanceof KernelSource source) {
             String id = sources.get(source);
             if (id == null) throw new IllegalStateException("document.unbound_source");
             return Map.of("source", id);

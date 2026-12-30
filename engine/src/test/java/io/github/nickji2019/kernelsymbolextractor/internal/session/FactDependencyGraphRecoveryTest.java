@@ -129,6 +129,14 @@ final class FactDependencyGraphRecoveryTest {
                 new FactDependencyGraph(request, request, request.queries(), List.of(), List.of());
         graph.recordExternal(report);
 
+        ClassLoader noFallback = new ClassLoader(null) {
+            @Override
+            public java.io.InputStream getResourceAsStream(String name) {
+                throw new AssertionError("unexpected identity lookup: " + name);
+            }
+        };
+        assertEquals(producer, graph.merge(noFallback).producer());
+        assertEquals(producer, graph.mergePlanned(noFallback).producer());
         assertEquals(FactState.PARTIAL, direct.result(query).state());
         assertEquals(FactState.PARTIAL, graph.merge().result(query).state());
         assertEquals(

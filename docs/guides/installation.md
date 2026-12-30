@@ -13,6 +13,8 @@ library, which Gradle and Maven resolve automatically.
 Maven Central requires no credentials. To use GitHub instead, follow the
 [GitHub Packages instructions](#github-packages).
 
+After installation, follow [first call](../tutorials/first-symbol.md) → [result handling](reading-results.md) → [input release](../reference/inputs.md#when-can-i-change-or-release-inputs).
+
 ## JVM
 
 Use Java 17 or later. For Gradle, enable Maven Central in `settings.gradle.kts`.

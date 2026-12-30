@@ -5,9 +5,15 @@
 
 package io.github.nickji2019.kernelsymbolextractor;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome;
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleSet;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfInput;
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfMaterial;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecord;
@@ -18,7 +24,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.provider.AnalysisSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelEvidenceProvider;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderCall;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolInput;
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
 import io.github.nickji2019.kernelsymbolextractor.internal.session.ObservationBatch;
 import org.junit.jupiter.api.Assumptions;
@@ -62,7 +68,7 @@ final class KernelAnalyzerTest {
     }
 
     /** Copies the readable bytes from a bounded byte chunk into an array. */
-    private static byte[] bytes(ByteChunk chunk) {
+    private static byte[] bytes(ByteBuffer chunk) {
         ByteBuffer view = chunk.asReadOnlyBuffer();
         byte[] result = new byte[view.remaining()];
         view.get(result);
@@ -238,8 +244,8 @@ final class KernelAnalyzerTest {
 
                     /** Reads a byte range from the fixture source. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) {
-                        return ByteChunk.copyOf(
+                    public ByteBuffer readFully(long offset, int length) {
+                        return ModelSupport.copyBytes(
                                 ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                         .slice()
                                         .asReadOnlyBuffer());
@@ -329,7 +335,7 @@ final class KernelAnalyzerTest {
 
                     /** Throws the configured read failure for the requested source range. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                    public ByteBuffer readFully(long offset, int length) throws java.io.IOException {
                         throw new java.io.IOException("fixture read failure");
                     }
 
@@ -383,12 +389,12 @@ final class KernelAnalyzerTest {
                      * contents.
                      */
                     @Override
-                    public ByteChunk readFully(long offset, int length) {
+                    public ByteBuffer readFully(long offset, int length) {
                         byte[] data = new byte[length];
                         copyRange(header, 0, data, offset);
                         copyRange(structurePrefix, structureOffset, data, offset);
                         copyRange(strings, stringsOffset, data, offset);
-                        return ByteChunk.copyOf(ByteBuffer.wrap(data).asReadOnlyBuffer());
+                        return ModelSupport.copyBytes(ByteBuffer.wrap(data).asReadOnlyBuffer());
                     }
 
                     /** No cleanup is required for this in-memory fixture. */
@@ -599,7 +605,7 @@ final class KernelAnalyzerTest {
         byte[] strings = "model\0".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         byte[] tail =
                 ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putInt(2).putInt(9).array();
-        ArtifactSource root = byteSource(prefix);
+        KernelSource root = TestSources.rawFdt(byteSource(prefix));
         ResourceAttempt attempt =
                 new ResourceAttempt(
                         root,
@@ -618,7 +624,7 @@ final class KernelAnalyzerTest {
                             copyOverlap(prefix, 0, offset, block);
                             copyOverlap(strings, stringsOffset, offset, block);
                             copyOverlap(tail, tailOffset, offset, block);
-                            return ByteChunk.copyOf(ByteBuffer.wrap(block).asReadOnlyBuffer());
+                            return ModelSupport.copyBytes(ByteBuffer.wrap(block).asReadOnlyBuffer());
                         },
                         List.of());
         ResourceOrigin origin =
@@ -679,7 +685,7 @@ final class KernelAnalyzerTest {
     /** Creates prepared resources whose reads fail with the requested typed fault. */
     private static PreparedResources faultyPrepared(
             PreparedResourcesAccess.ReadFaultKind kind, byte[] bytes) {
-        ArtifactSource root = byteSource(bytes);
+        KernelSource root = TestSources.rawFdt(byteSource(bytes));
         ResourceAttempt attempt =
                 new ResourceAttempt(
                         root,
@@ -715,7 +721,7 @@ final class KernelAnalyzerTest {
 
     /** Creates prepared resources whose read result violates the non-null source contract. */
     private static PreparedResources nullReadPrepared(byte[] bytes) {
-        ArtifactSource root = byteSource(bytes);
+        KernelSource root = TestSources.rawFdt(byteSource(bytes));
         ResourceAttempt attempt =
                 new ResourceAttempt(
                         root,
@@ -768,12 +774,16 @@ final class KernelAnalyzerTest {
     private static PreparedResources prepared(SourceKind kind, ArtifactSource artifact) {
         KernelSource source =
                 switch (kind) {
-                    case RAW_FDT -> KernelSource.rawFdt(artifact);
-                    case VENDOR_BOOT -> KernelSource.vendorBoot(artifact);
-                    case DTBO -> KernelSource.dtbo(artifact);
-                    case ELF_DEVICE_TREES -> KernelSource.elfWithDeviceTrees(artifact);
+                    case RAW_FDT -> TestSources.rawFdt(artifact);
+                    case VENDOR_BOOT -> TestSources.vendorBoot(artifact);
+                    case DTBO -> TestSources.dtbo(artifact);
+                    case ELF_DEVICE_TREES -> TestSources.elfWithDeviceTrees(artifact);
                     default -> throw new IllegalArgumentException("unsupported test source");
                 };
+        return ((PreparationOutcome.Ready) KernelResources.prepare(source)).resources();
+    }
+
+    private static PreparedResources prepared(KernelSource source) {
         return ((PreparationOutcome.Ready) KernelResources.prepare(source)).resources();
     }
 
@@ -799,8 +809,8 @@ final class KernelAnalyzerTest {
 
                     /** Reads the requested range from the counted source. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) {
-                        return ByteChunk.copyOf(
+                    public ByteBuffer readFully(long offset, int length) {
+                        return ModelSupport.copyBytes(
                                 ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                         .slice()
                                         .asReadOnlyBuffer());
@@ -867,9 +877,9 @@ final class KernelAnalyzerTest {
 
                     /** Reads bytes and increments the shared read counter. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) {
+                    public ByteBuffer readFully(long offset, int length) {
                         reads.incrementAndGet();
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                                 ByteBuffer.wrap(content, Math.toIntExact(offset), length)
                                         .slice()
                                         .asReadOnlyBuffer());
@@ -1129,11 +1139,11 @@ final class KernelAnalyzerTest {
 
                 /** Reads the requested file range. */
                 @Override
-                public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                public ByteBuffer readFully(long offset, int length) throws java.io.IOException {
                     byte[] bytes = new byte[length];
                     file.seek(offset);
                     file.readFully(bytes);
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer());
                 }
 
                 /** Closes the file-backed source. */
@@ -1481,7 +1491,7 @@ final class KernelAnalyzerTest {
         ExtractionOutcome<CombinedFactReport> outcome =
                 PreparedAnalyzerTestSupport.analyze(
                         request,
-                        KernelInput.androidBoot(
+                        TestSources.inputAndroidBoot(
                                 byteSource(boot), BtfTarget.AARCH64_LE, UInt64.fromBits(0)));
         CombinedFactReport report =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -1570,24 +1580,24 @@ final class KernelAnalyzerTest {
         byte[] compressedImage = gzipBytes(image);
 
         assertBtfOccurrenceEvidence(
-                KernelInput.arm64Image(byteSource(image), BtfTarget.AARCH64_LE),
+                TestSources.inputArm64Image(byteSource(image), BtfTarget.AARCH64_LE),
                 List.of(308L, 390L),
                 null,
                 256L);
         assertBtfOccurrenceEvidence(
-                KernelInput.arm64Image(byteSource(compressedImage), BtfTarget.AARCH64_LE),
+                TestSources.inputArm64Image(byteSource(compressedImage), BtfTarget.AARCH64_LE),
                 List.of(0L, 0L),
                 compressedImage.length,
                 256L);
         assertBtfOccurrenceEvidence(
-                KernelInput.androidBoot(
+                TestSources.inputAndroidBoot(
                         byteSource(androidBoot(image)), BtfTarget.AARCH64_LE, UInt64.fromBits(0)),
                 List.of(4404L, 4486L),
                 null,
                 256L);
         byte[] compressedBoot = androidBoot(gzipBytes(image));
         assertBtfOccurrenceEvidence(
-                KernelInput.androidBoot(
+                TestSources.inputAndroidBoot(
                         byteSource(compressedBoot), BtfTarget.AARCH64_LE, UInt64.fromBits(0)),
                 List.of(4096L, 4096L),
                 compressedBoot.length - 4096,
@@ -1610,7 +1620,7 @@ final class KernelAnalyzerTest {
         ExtractionOutcome<CombinedFactReport> outcome =
                 PreparedAnalyzerTestSupport.analyze(
                         AnalysisRequest.of(query),
-                        KernelInput.androidBoot(
+                        TestSources.inputAndroidBoot(
                                 byteSource(androidBoot(image)),
                                 BtfTarget.AARCH64_LE,
                                 UInt64.fromBits(0)));
@@ -1667,7 +1677,7 @@ final class KernelAnalyzerTest {
     @Test
     void rawFdtAnalyzerProjectsExactNodePropertyAndCompatibleWithSourceLocations() {
         byte[] bytes = rawFdtFixture();
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(bytes));
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(bytes));
         DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
         FactQuery.DeviceTreeNode node = FactQuery.deviceTreeNode(view, "/soc");
         FactQuery.DeviceTreeProperty property = FactQuery.deviceTreeProperty(view, "/soc", "model");
@@ -1747,7 +1757,7 @@ final class KernelAnalyzerTest {
     @Test
     void rawDeviceTreeScanStreamsTentativeEventsAndCountsAcceptedRecords() {
         byte[] bytes = rawFdtFixture();
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(bytes));
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(bytes));
         DeviceTreeChild child = DeviceTreeChild.index(input, 0);
         ArrayList<DeviceTreeRecord> records = new ArrayList<>();
         var outcome =
@@ -1983,9 +1993,9 @@ final class KernelAnalyzerTest {
         byte[] baseTree = rawFdtFixture();
         byte[] overlayTree = overlayFixture("shared-root", "/soc");
         byte[] vendorBytes = vendorBootFixture(baseTree, overlayTree);
-        ArtifactSource sharedRoot = byteSource(vendorBytes);
-        try (PreparedResources firstOwner = prepared(SourceKind.VENDOR_BOOT, sharedRoot);
-                PreparedResources secondOwner = prepared(SourceKind.VENDOR_BOOT, sharedRoot)) {
+        KernelSource sharedRoot = TestSources.vendorBoot(byteSource(vendorBytes));
+        try (PreparedResources firstOwner = prepared(sharedRoot);
+                PreparedResources secondOwner = prepared(sharedRoot)) {
             List<FdtBlob> firstBlobs =
                     firstOwner.resources().stream()
                             .filter(FdtBlob.class::isInstance)
@@ -2096,7 +2106,7 @@ final class KernelAnalyzerTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length)
+                            public ByteBuffer readFully(long offset, int length)
                                     throws java.io.IOException {
                                 if (blockReads.get()) {
                                     readEntered.countDown();
@@ -2107,7 +2117,7 @@ final class KernelAnalyzerTest {
                                         throw new java.io.IOException(interrupted);
                                     }
                                 }
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(tree, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -2201,7 +2211,7 @@ final class KernelAnalyzerTest {
                 assertInstanceOf(ExtractionOutcome.Failed.class, streamed);
         assertEquals("device_tree.sink_failed", streamFailure.failure().detailCode().value());
         assertEquals(2, chunks.get());
-        assertEquals(List.of(0L, (long) ByteChunk.MAX_BYTES), offsets);
+        assertEquals(List.of(0L, (long) KernelResource.MAX_READ_BYTES), offsets);
 
         try (PreparedResources baseOwner = prepared(SourceKind.RAW_FDT, rawFdtFixture())) {
             ArrayList<DeviceTreeRecord> events = new ArrayList<>();
@@ -2234,7 +2244,7 @@ final class KernelAnalyzerTest {
         AtomicInteger closes = new AtomicInteger();
         KernelInput.RawFdt input =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 () ->
                                         new ArtifactSource.ReadLease() {
                                             /**
@@ -2251,8 +2261,8 @@ final class KernelAnalyzerTest {
                                              * artifact source.
                                              */
                                             @Override
-                                            public ByteChunk readFully(long offset, int length) {
-                                                return ByteChunk.copyOf(
+                                            public ByteBuffer readFully(long offset, int length) {
+                                                return ModelSupport.copyBytes(
                                                         ByteBuffer.wrap(
                                                                         bytes,
                                                                         Math.toIntExact(offset),
@@ -2292,7 +2302,7 @@ final class KernelAnalyzerTest {
         byte[] bytes = rawFdtFixture();
         KernelInput.RawFdt input =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 () ->
                                         new ArtifactSource.ReadLease() {
                                             /**
@@ -2309,8 +2319,8 @@ final class KernelAnalyzerTest {
                                              * artifact source.
                                              */
                                             @Override
-                                            public ByteChunk readFully(long offset, int length) {
-                                                return ByteChunk.copyOf(
+                                            public ByteBuffer readFully(long offset, int length) {
+                                                return ModelSupport.copyBytes(
                                                         ByteBuffer.wrap(
                                                                         bytes,
                                                                         Math.toIntExact(offset),
@@ -2339,13 +2349,13 @@ final class KernelAnalyzerTest {
                             record -> {
                                 tentative.add(record);
                                 if (tentative.size() == 1)
-                                    ByteChunkAllocationAgent.failNextAllocation();
+                                    ByteBufferAllocationAgent.failNextAllocation();
                             });
         } finally {
-            injectionConsumed = ByteChunkAllocationAgent.clearFailure();
+            injectionConsumed = ByteBufferAllocationAgent.clearFailure();
         }
 
-        assertTrue(injectionConsumed, "the selected ByteChunk allocation fault must fire");
+        assertTrue(injectionConsumed, "the selected ByteBuffer allocation fault must fire");
         ExtractionOutcome.Failed<?> failed =
                 assertInstanceOf(ExtractionOutcome.Failed.class, outcome);
         assertEquals(FailureStage.RESOURCE, failed.stage());
@@ -2376,8 +2386,8 @@ final class KernelAnalyzerTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -2393,7 +2403,7 @@ final class KernelAnalyzerTest {
                             }
                         };
         KernelInput.VendorBoot vendor =
-                (KernelInput.VendorBoot) KernelInput.vendorBoot(vendorSource);
+                (KernelInput.VendorBoot) TestSources.inputVendorBoot(vendorSource);
         ArrayList<DeviceTreeRecord> tentative = new ArrayList<>();
         ExtractionOutcome<AnalysisSummary> outcome;
         boolean injectionConsumed;
@@ -2405,10 +2415,10 @@ final class KernelAnalyzerTest {
                             record -> {
                                 tentative.add(record);
                                 if (tentative.size() == 1)
-                                    ByteChunkAllocationAgent.failNextAllocation();
+                                    ByteBufferAllocationAgent.failNextAllocation();
                             });
         } finally {
-            injectionConsumed = ByteChunkAllocationAgent.clearFailure();
+            injectionConsumed = ByteBufferAllocationAgent.clearFailure();
         }
 
         assertTrue(injectionConsumed, "the selected-child streaming allocation fault must fire");
@@ -2442,8 +2452,8 @@ final class KernelAnalyzerTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -2456,7 +2466,7 @@ final class KernelAnalyzerTest {
                             @Override
                             public void close() throws java.io.IOException {
                                 closeOrder.add("vendor");
-                                if (ByteChunkAllocationAgent.failureWasConsumed()) {
+                                if (ByteBufferAllocationAgent.failureWasConsumed()) {
                                     throw new java.io.IOException(
                                             "controlled vendor lease close failure after injected OOME");
                                 }
@@ -2476,8 +2486,8 @@ final class KernelAnalyzerTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -2493,8 +2503,8 @@ final class KernelAnalyzerTest {
                             }
                         };
         KernelInput.VendorBoot vendor =
-                (KernelInput.VendorBoot) KernelInput.vendorBoot(vendorSource);
-        KernelInput.RawFdt overlay = (KernelInput.RawFdt) KernelInput.rawFdt(overlaySource);
+                (KernelInput.VendorBoot) TestSources.inputVendorBoot(vendorSource);
+        KernelInput.RawFdt overlay = (KernelInput.RawFdt) TestSources.inputRawFdt(overlaySource);
         DeviceTreeView view =
                 DeviceTreeView.overlay(
                         DeviceTreeChild.index(vendor, 1),
@@ -2510,10 +2520,10 @@ final class KernelAnalyzerTest {
                             record -> {
                                 tentative.add(record);
                                 if (tentative.size() == 1)
-                                    ByteChunkAllocationAgent.failNextAllocation();
+                                    ByteBufferAllocationAgent.failNextAllocation();
                             });
         } finally {
-            injectionConsumed = ByteChunkAllocationAgent.clearFailure();
+            injectionConsumed = ByteBufferAllocationAgent.clearFailure();
         }
 
         assertTrue(
@@ -2530,7 +2540,7 @@ final class KernelAnalyzerTest {
     /** Checks that raw scan splits large property and reg tuple into owned continuous windows. */
     @Test
     void rawScanSplitsLargePropertyAndRegTupleIntoOwnedContinuousWindows() {
-        int addressCells = (ByteChunk.MAX_BYTES / 4) + 1;
+        int addressCells = (KernelResource.MAX_READ_BYTES / 4) + 1;
         byte[] rawReg = new byte[addressCells * 4];
         FdtNodeSpec tree =
                 fdtNode(
@@ -2538,7 +2548,7 @@ final class KernelAnalyzerTest {
                         Map.of("#address-cells", beCell(addressCells), "#size-cells", beCell(0)),
                         fdtNode("device", Map.of("reg", rawReg)));
         KernelInput.RawFdt input =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(fdtImage(tree)));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(fdtImage(tree)));
         ArrayList<DeviceTreeRecord> records = new ArrayList<>();
         var outcome =
                 LegacyDeviceTreeScanTestAccess.scan(
@@ -2556,10 +2566,10 @@ final class KernelAnalyzerTest {
                                                 && record.name().equals("reg"))
                         .toList();
         assertEquals(
-                List.of((long) ByteChunk.MAX_BYTES, 4L),
-                propertyChunks.stream().map(record -> (long) record.bytes().size()).toList());
+                List.of((long) KernelResource.MAX_READ_BYTES, 4L),
+                propertyChunks.stream().map(record -> (long) record.bytes().remaining()).toList());
         assertEquals(
-                List.of(0L, (long) ByteChunk.MAX_BYTES),
+                List.of(0L, (long) KernelResource.MAX_READ_BYTES),
                 propertyChunks.stream().map(record -> record.propertyOffset().toBits()).toList());
         List<DeviceTreeRecord.RegTupleChunk> tupleChunks =
                 records.stream()
@@ -2567,10 +2577,10 @@ final class KernelAnalyzerTest {
                         .map(DeviceTreeRecord.RegTupleChunk.class::cast)
                         .toList();
         assertEquals(
-                List.of((long) ByteChunk.MAX_BYTES, 4L),
-                tupleChunks.stream().map(record -> (long) record.bytes().size()).toList());
+                List.of((long) KernelResource.MAX_READ_BYTES, 4L),
+                tupleChunks.stream().map(record -> (long) record.bytes().remaining()).toList());
         assertEquals(
-                List.of(0L, (long) ByteChunk.MAX_BYTES),
+                List.of(0L, (long) KernelResource.MAX_READ_BYTES),
                 tupleChunks.stream().map(record -> record.tupleOffset().toBits()).toList());
         DeviceTreeRecord.RegTupleBegin tuple =
                 records.stream()
@@ -2606,7 +2616,7 @@ final class KernelAnalyzerTest {
                                     fdtNode(
                                             "memory@0",
                                             Map.of("device_type", nulText("memory"), "reg", reg))));
-            KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(fdt));
+            KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(fdt));
             DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
             ArrayList<DeviceTreeRecord> records = new ArrayList<>();
             assertInstanceOf(
@@ -2661,7 +2671,7 @@ final class KernelAnalyzerTest {
     @Test
     void rawScanKeepsReadAndEmissionWindowsBoundedAtTwoPropertySizes() {
         for (int windows : List.of(1, 2)) {
-            int byteLength = Math.multiplyExact(windows, ByteChunk.MAX_BYTES) + 4;
+            int byteLength = Math.multiplyExact(windows, KernelResource.MAX_READ_BYTES) + 4;
             int addressCells = byteLength / 4;
             byte[] fdt =
                     fdtImage(
@@ -2676,7 +2686,7 @@ final class KernelAnalyzerTest {
             AtomicInteger maxRead = new AtomicInteger();
             KernelInput.RawFdt input =
                     (KernelInput.RawFdt)
-                            KernelInput.rawFdt(
+                            TestSources.inputRawFdt(
                                     () ->
                                             new ArtifactSource.ReadLease() {
                                                 /**
@@ -2693,10 +2703,10 @@ final class KernelAnalyzerTest {
                                                  * artifact source.
                                                  */
                                                 @Override
-                                                public ByteChunk readFully(
+                                                public ByteBuffer readFully(
                                                         long offset, int length) {
                                                     maxRead.accumulateAndGet(length, Math::max);
-                                                    return ByteChunk.copyOf(
+                                                    return ModelSupport.copyBytes(
                                                             ByteBuffer.wrap(
                                                                             fdt,
                                                                             Math.toIntExact(offset),
@@ -2724,11 +2734,11 @@ final class KernelAnalyzerTest {
                                 if (record instanceof DeviceTreeRecord.PropertyChunk chunk
                                         && chunk.path().equals("/device")
                                         && chunk.name().equals("reg")) {
-                                    assertTrue(chunk.bytes().size() <= ByteChunk.MAX_BYTES);
+                                    assertTrue(chunk.bytes().remaining() <= KernelResource.MAX_READ_BYTES);
                                     propertyChunks.incrementAndGet();
                                 }
                                 if (record instanceof DeviceTreeRecord.RegTupleChunk chunk) {
-                                    assertTrue(chunk.bytes().size() <= ByteChunk.MAX_BYTES);
+                                    assertTrue(chunk.bytes().remaining() <= KernelResource.MAX_READ_BYTES);
                                     tupleChunks.incrementAndGet();
                                 }
                             });
@@ -2739,7 +2749,7 @@ final class KernelAnalyzerTest {
             assertEquals(windows + 1, propertyChunks.get());
             assertEquals(windows + 1, tupleChunks.get());
             assertEquals(emitted.get(), summary.emittedRecordCount());
-            assertTrue(maxRead.get() <= ByteChunk.MAX_BYTES);
+            assertTrue(maxRead.get() <= KernelResource.MAX_READ_BYTES);
         }
     }
 
@@ -2748,7 +2758,7 @@ final class KernelAnalyzerTest {
      */
     @Test
     void rawScanSecondPropertyAndTupleChunksFailWithoutSummaryAndCloseOnce() {
-        int addressCells = (ByteChunk.MAX_BYTES / 4) + 1;
+        int addressCells = (KernelResource.MAX_READ_BYTES / 4) + 1;
         byte[] reg = new byte[addressCells * 4];
         byte[] fdt =
                 fdtImage(
@@ -2760,7 +2770,7 @@ final class KernelAnalyzerTest {
                                         "#size-cells",
                                         beCell(0)),
                                 fdtNode("device", Map.of("reg", reg))));
-        KernelInput.RawFdt baselineInput = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(fdt));
+        KernelInput.RawFdt baselineInput = (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(fdt));
         ArrayList<DeviceTreeRecord> baseline = new ArrayList<>();
         assertInstanceOf(
                 ExtractionOutcome.Completed.class,
@@ -2785,7 +2795,7 @@ final class KernelAnalyzerTest {
             AtomicInteger matchingReads = new AtomicInteger();
             KernelInput.RawFdt input =
                     (KernelInput.RawFdt)
-                            KernelInput.rawFdt(
+                            TestSources.inputRawFdt(
                                     () ->
                                             new ArtifactSource.ReadLease() {
                                                 /**
@@ -2802,11 +2812,11 @@ final class KernelAnalyzerTest {
                                                  * artifact source.
                                                  */
                                                 @Override
-                                                public ByteChunk readFully(long offset, int length)
+                                                public ByteBuffer readFully(long offset, int length)
                                                         throws java.io.IOException {
                                                     if (offset
                                                             == regValueOffset
-                                                                    + ByteChunk.MAX_BYTES) {
+                                                                    + KernelResource.MAX_READ_BYTES) {
                                                         int ordinal =
                                                                 matchingReads.incrementAndGet();
                                                         // Property streaming reaches this offset
@@ -2818,7 +2828,7 @@ final class KernelAnalyzerTest {
                                                             throw new java.io.IOException(
                                                                     "second chunk read");
                                                     }
-                                                    return ByteChunk.copyOf(
+                                                    return ModelSupport.copyBytes(
                                                             ByteBuffer.wrap(
                                                                             fdt,
                                                                             Math.toIntExact(offset),
@@ -2854,7 +2864,7 @@ final class KernelAnalyzerTest {
         AtomicInteger sinkCloses = new AtomicInteger();
         KernelInput.RawFdt sinkInput =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 () ->
                                         new ArtifactSource.ReadLease() {
                                             /**
@@ -2871,8 +2881,8 @@ final class KernelAnalyzerTest {
                                              * artifact source.
                                              */
                                             @Override
-                                            public ByteChunk readFully(long offset, int length) {
-                                                return ByteChunk.copyOf(
+                                            public ByteBuffer readFully(long offset, int length) {
+                                                return ModelSupport.copyBytes(
                                                         ByteBuffer.wrap(
                                                                         fdt,
                                                                         Math.toIntExact(offset),
@@ -2898,7 +2908,7 @@ final class KernelAnalyzerTest {
                         record -> {
                             acceptedBeforeSinkFailure.incrementAndGet();
                             if (record instanceof DeviceTreeRecord.PropertyChunk chunk
-                                    && chunk.propertyOffset().toBits() == ByteChunk.MAX_BYTES)
+                                    && chunk.propertyOffset().toBits() == KernelResource.MAX_READ_BYTES)
                                 throw new java.io.IOException("second property chunk");
                         });
         ExtractionOutcome.Failed<?> sinkFailed =
@@ -2910,7 +2920,7 @@ final class KernelAnalyzerTest {
         AtomicInteger interruptCloses = new AtomicInteger();
         KernelInput.RawFdt interruptInput =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 () ->
                                         new ArtifactSource.ReadLease() {
                                             /**
@@ -2927,8 +2937,8 @@ final class KernelAnalyzerTest {
                                              * artifact source.
                                              */
                                             @Override
-                                            public ByteChunk readFully(long offset, int length) {
-                                                return ByteChunk.copyOf(
+                                            public ByteBuffer readFully(long offset, int length) {
+                                                return ModelSupport.copyBytes(
                                                         ByteBuffer.wrap(
                                                                         fdt,
                                                                         Math.toIntExact(offset),
@@ -2953,7 +2963,7 @@ final class KernelAnalyzerTest {
                             List.of(interruptInput),
                             record -> {
                                 if (record instanceof DeviceTreeRecord.RegTupleChunk chunk
-                                        && chunk.tupleOffset().toBits() == ByteChunk.MAX_BYTES)
+                                        && chunk.tupleOffset().toBits() == KernelResource.MAX_READ_BYTES)
                                     Thread.currentThread().interrupt();
                             });
             assertInstanceOf(ExtractionOutcome.Cancelled.class, interrupted);
@@ -2971,7 +2981,7 @@ final class KernelAnalyzerTest {
     void scanMapsReadCleanupAndInterruptFailuresWithoutCompletingPartialEvents() {
         KernelInput.RawFdt readFailure =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 () ->
                                         new ArtifactSource.ReadLease() {
                                             /**
@@ -2988,7 +2998,7 @@ final class KernelAnalyzerTest {
                                              * artifact source.
                                              */
                                             @Override
-                                            public ByteChunk readFully(long offset, int length)
+                                            public ByteBuffer readFully(long offset, int length)
                                                     throws java.io.IOException {
                                                 throw new java.io.IOException("read");
                                             }
@@ -3011,7 +3021,7 @@ final class KernelAnalyzerTest {
 
         KernelInput.RawFdt closeFailure =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 () ->
                                         new ArtifactSource.ReadLease() {
                                             private final byte[] bytes = rawFdtFixture();
@@ -3030,8 +3040,8 @@ final class KernelAnalyzerTest {
                                              * artifact source.
                                              */
                                             @Override
-                                            public ByteChunk readFully(long offset, int length) {
-                                                return ByteChunk.copyOf(
+                                            public ByteBuffer readFully(long offset, int length) {
+                                                return ModelSupport.copyBytes(
                                                         ByteBuffer.wrap(
                                                                         bytes,
                                                                         Math.toIntExact(offset),
@@ -3060,7 +3070,7 @@ final class KernelAnalyzerTest {
         assertEquals("resource.cleanup_failed", cleanup.failure().detailCode().value());
 
         KernelInput.RawFdt input =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(rawFdtFixture()));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(rawFdtFixture()));
         try {
             var interrupted =
                     LegacyDeviceTreeScanTestAccess.scan(
@@ -3078,7 +3088,7 @@ final class KernelAnalyzerTest {
     @Test
     void finalSinkAndLeaseCloseInterruptsCancelAfterCleanup() {
         byte[] bytes = rawFdtFixture();
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(bytes));
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(bytes));
         ArrayList<DeviceTreeRecord> expectedRecords = new ArrayList<>();
         var baseline =
                 LegacyDeviceTreeScanTestAccess.scan(
@@ -3105,7 +3115,7 @@ final class KernelAnalyzerTest {
         AtomicInteger closes = new AtomicInteger();
         KernelInput.RawFdt closeInterrupt =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 () ->
                                         new ArtifactSource.ReadLease() {
                                             /**
@@ -3122,8 +3132,8 @@ final class KernelAnalyzerTest {
                                              * artifact source.
                                              */
                                             @Override
-                                            public ByteChunk readFully(long offset, int length) {
-                                                return ByteChunk.copyOf(
+                                            public ByteBuffer readFully(long offset, int length) {
+                                                return ModelSupport.copyBytes(
                                                         ByteBuffer.wrap(
                                                                         bytes,
                                                                         Math.toIntExact(offset),
@@ -3168,7 +3178,7 @@ final class KernelAnalyzerTest {
                                 Map.of(),
                                 fdtNode("soc", Map.of("reg", rawReg)),
                                 fdtNode("later", Map.of())));
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(bytes));
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(bytes));
         DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
         ArrayList<DeviceTreeRecord> records = new ArrayList<>();
         var outcome = LegacyDeviceTreeScanTestAccess.scan(view, List.of(input), records::add);
@@ -3266,7 +3276,7 @@ final class KernelAnalyzerTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
+                            public ByteBuffer readFully(long offset, int length) {
                                 throw new AssertionError(
                                         "scan must stop before reads when the final open fails");
                             }
@@ -3281,7 +3291,7 @@ final class KernelAnalyzerTest {
                             }
                         };
                     };
-            KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(source);
+            KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(source);
             inputs.add(input);
             children.add(DeviceTreeChild.index(input, 0));
         }
@@ -3304,7 +3314,7 @@ final class KernelAnalyzerTest {
         byte[] tree = rawFdtFixture();
         KernelInput.VendorBoot vendor =
                 (KernelInput.VendorBoot)
-                        KernelInput.vendorBoot(byteSource(vendorBootFixture(tree, tree)));
+                        TestSources.inputVendorBoot(byteSource(vendorBootFixture(tree, tree)));
         ArrayList<DeviceTreeRecord> vendorRecords = new ArrayList<>();
         var vendorOutcome =
                 LegacyDeviceTreeScanTestAccess.scan(
@@ -3331,7 +3341,7 @@ final class KernelAnalyzerTest {
                         - vendorModel.location().leafViewOffset().toBits());
         assertEquals(Map.of(SourceState.READY, 2L), vendorSummary.sourceCounts());
 
-        KernelInput.Dtbo dtbo = (KernelInput.Dtbo) KernelInput.dtbo(byteSource(dtboFixture(tree)));
+        KernelInput.Dtbo dtbo = (KernelInput.Dtbo) TestSources.inputDtbo(byteSource(dtboFixture(tree)));
         ArrayList<DeviceTreeRecord> dtboRecords = new ArrayList<>();
         var dtboOutcome =
                 LegacyDeviceTreeScanTestAccess.scan(
@@ -3349,7 +3359,7 @@ final class KernelAnalyzerTest {
 
         KernelInput.ElfWithDeviceTrees elf =
                 (KernelInput.ElfWithDeviceTrees)
-                        KernelInput.elfWithDeviceTrees(byteSource(elfFdtFixture(tree)));
+                        TestSources.inputElfWithDeviceTrees(byteSource(elfFdtFixture(tree)));
         ArrayList<DeviceTreeRecord> elfRecords = new ArrayList<>();
         var elfOutcome =
                 LegacyDeviceTreeScanTestAccess.scan(
@@ -3381,7 +3391,7 @@ final class KernelAnalyzerTest {
                         badVendorBytes
                                 .length); // dtb_size extends past the vendor_boot child region.
         KernelInput.VendorBoot badVendor =
-                (KernelInput.VendorBoot) KernelInput.vendorBoot(byteSource(badVendorBytes));
+                (KernelInput.VendorBoot) TestSources.inputVendorBoot(byteSource(badVendorBytes));
         ArrayList<DeviceTreeRecord> vendorEvents = new ArrayList<>();
         ExtractionOutcome<AnalysisSummary> vendorOutcome =
                 LegacyDeviceTreeScanTestAccess.scan(
@@ -3397,7 +3407,7 @@ final class KernelAnalyzerTest {
         ByteBuffer.wrap(badDtboBytes)
                 .order(ByteOrder.BIG_ENDIAN)
                 .putInt(36, badDtboBytes.length - 1);
-        KernelInput.Dtbo badDtbo = (KernelInput.Dtbo) KernelInput.dtbo(byteSource(badDtboBytes));
+        KernelInput.Dtbo badDtbo = (KernelInput.Dtbo) TestSources.inputDtbo(byteSource(badDtboBytes));
         ArrayList<DeviceTreeRecord> dtboEvents = new ArrayList<>();
         ExtractionOutcome<AnalysisSummary> dtboOutcome =
                 LegacyDeviceTreeScanTestAccess.scan(
@@ -3415,7 +3425,7 @@ final class KernelAnalyzerTest {
                 .putLong(96, tree.length - 1L);
         KernelInput.ElfWithDeviceTrees shortLoadElf =
                 (KernelInput.ElfWithDeviceTrees)
-                        KernelInput.elfWithDeviceTrees(byteSource(shortLoadElfBytes));
+                        TestSources.inputElfWithDeviceTrees(byteSource(shortLoadElfBytes));
         ArrayList<DeviceTreeRecord> elfEvents = new ArrayList<>();
         ExtractionOutcome<AnalysisSummary> elfOutcome =
                 LegacyDeviceTreeScanTestAccess.scan(
@@ -3447,13 +3457,13 @@ final class KernelAnalyzerTest {
         };
         KernelInput.RawFdt base =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(countedSource(baseBytes, 0, closeCounts, closeOrder));
+                        TestSources.inputRawFdt(countedSource(baseBytes, 0, closeCounts, closeOrder));
         KernelInput.RawFdt first =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(countedSource(firstBytes, 1, closeCounts, closeOrder));
+                        TestSources.inputRawFdt(countedSource(firstBytes, 1, closeCounts, closeOrder));
         KernelInput.RawFdt second =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(countedSource(secondBytes, 2, closeCounts, closeOrder));
+                        TestSources.inputRawFdt(countedSource(secondBytes, 2, closeCounts, closeOrder));
         DeviceTreeChild baseChild = DeviceTreeChild.index(base, 0);
         DeviceTreeChild firstChild = DeviceTreeChild.index(first, 0);
         DeviceTreeChild secondChild = DeviceTreeChild.index(second, 0);
@@ -3492,7 +3502,7 @@ final class KernelAnalyzerTest {
     @Test
     void overlayScanUsesPreorderAndSyntheticSymbolsNodeBeginTokenOrigin() {
         KernelInput.RawFdt base =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(rawFdtFixture()));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(rawFdtFixture()));
         byte[] symbolOverlayBytes =
                 fdtImage(
                         fdtNode(
@@ -3511,7 +3521,7 @@ final class KernelAnalyzerTest {
                                                 "overlay_label",
                                                 nulText("/fragment@0/__overlay__/added")))));
         KernelInput.RawFdt overlay =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(symbolOverlayBytes));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(symbolOverlayBytes));
         DeviceTreeChild baseChild = DeviceTreeChild.index(base, 0);
         DeviceTreeChild overlayChild = DeviceTreeChild.index(overlay, 0);
         DeviceTreeView view = DeviceTreeView.overlay(baseChild, List.of(overlayChild));
@@ -3586,7 +3596,7 @@ final class KernelAnalyzerTest {
         byte[] overlayBytes = overlayFixture("/soc", "model", "overlay-model");
         KernelInput.VendorBoot sameRoot =
                 (KernelInput.VendorBoot)
-                        KernelInput.vendorBoot(
+                        TestSources.inputVendorBoot(
                                 byteSource(vendorBootFixture(baseBytes, overlayBytes)));
         DeviceTreeView sameRootView =
                 DeviceTreeView.overlay(
@@ -3603,9 +3613,9 @@ final class KernelAnalyzerTest {
 
         KernelInput.VendorBoot firstRoot =
                 (KernelInput.VendorBoot)
-                        KernelInput.vendorBoot(byteSource(vendorBootFixture(baseBytes, baseBytes)));
+                        TestSources.inputVendorBoot(byteSource(vendorBootFixture(baseBytes, baseBytes)));
         KernelInput.Dtbo secondRoot =
-                (KernelInput.Dtbo) KernelInput.dtbo(byteSource(dtboFixture(overlayBytes)));
+                (KernelInput.Dtbo) TestSources.inputDtbo(byteSource(dtboFixture(overlayBytes)));
         DeviceTreeView differentRoots =
                 DeviceTreeView.overlay(
                         DeviceTreeChild.index(firstRoot, 0),
@@ -3630,11 +3640,11 @@ final class KernelAnalyzerTest {
         byte[] tree = rawFdtFixture();
         KernelInput.VendorBoot vendor =
                 (KernelInput.VendorBoot)
-                        KernelInput.vendorBoot(byteSource(vendorBootFixture(tree, tree)));
-        KernelInput.Dtbo dtbo = (KernelInput.Dtbo) KernelInput.dtbo(byteSource(dtboFixture(tree)));
+                        TestSources.inputVendorBoot(byteSource(vendorBootFixture(tree, tree)));
+        KernelInput.Dtbo dtbo = (KernelInput.Dtbo) TestSources.inputDtbo(byteSource(dtboFixture(tree)));
         KernelInput.ElfWithDeviceTrees elf =
                 (KernelInput.ElfWithDeviceTrees)
-                        KernelInput.elfWithDeviceTrees(byteSource(elfFdtFixture(tree)));
+                        TestSources.inputElfWithDeviceTrees(byteSource(elfFdtFixture(tree)));
         FactQuery.DeviceTreeProperty vendorProperty =
                 FactQuery.deviceTreeProperty(
                         DeviceTreeView.base(DeviceTreeChild.index(vendor, 1)), "/soc", "model");
@@ -3715,9 +3725,9 @@ final class KernelAnalyzerTest {
     void selectedOverlayProjectsMergedFactsWithOrderedRequiredLineageAndLastWriterLeaf() {
         byte[] baseBytes = rawFdtFixture();
         byte[] overlayBytes = overlayFixture("/soc", "model", "overlay-model");
-        KernelInput.RawFdt base = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(baseBytes));
+        KernelInput.RawFdt base = (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(baseBytes));
         KernelInput.RawFdt overlay =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(overlayBytes));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(overlayBytes));
         DeviceTreeView view =
                 DeviceTreeView.overlay(
                         DeviceTreeChild.index(base, 0), List.of(DeviceTreeChild.index(overlay, 0)));
@@ -3727,7 +3737,7 @@ final class KernelAnalyzerTest {
         byte[] originalSymbolPath = nulText("/fragment@0/__overlay__/added");
         KernelInput.RawFdt symbolOverlay =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 byteSource(
                                         fdtImage(
                                                 fdtNode(
@@ -3872,14 +3882,14 @@ final class KernelAnalyzerTest {
     @Test
     void failedLaterOverlayHasNoCompositeCandidateAndLeavesIndependentChildrenQueryable() {
         KernelInput.RawFdt base =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(rawFdtFixture()));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(rawFdtFixture()));
         KernelInput.RawFdt first =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 byteSource(overlayFixture("/soc", "model", "first-overlay")));
         KernelInput.RawFdt second =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 byteSource(overlayFixture("/missing", "model", "second-overlay")));
         DeviceTreeChild baseChild = DeviceTreeChild.index(base, 0);
         DeviceTreeChild firstChild = DeviceTreeChild.index(first, 0);
@@ -3951,7 +3961,7 @@ final class KernelAnalyzerTest {
     void externalFixupCandidateCarriesOnlyItsTargetAndFixupControlLeaves() {
         KernelInput.RawFdt base =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 byteSource(
                                         fdtImage(
                                                 fdtNode(
@@ -3976,7 +3986,7 @@ final class KernelAnalyzerTest {
                                         "__fixups__",
                                         Map.of("soc", nulText("/fragment@0/__overlay__:link:0")))));
         KernelInput.RawFdt overlay =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(overlayBytes));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(overlayBytes));
         DeviceTreeView view =
                 DeviceTreeView.overlay(
                         DeviceTreeChild.index(base, 0), List.of(DeviceTreeChild.index(overlay, 0)));
@@ -4037,7 +4047,7 @@ final class KernelAnalyzerTest {
     void externalFixupThroughEarlierOverlaySymbolRetainsBothOverlayControlChains() {
         KernelInput.RawFdt base =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 byteSource(
                                         fdtImage(
                                                 fdtNode(
@@ -4080,9 +4090,9 @@ final class KernelAnalyzerTest {
                                                 "new_device",
                                                 nulText("/fragment@0/__overlay__:link:0")))));
         KernelInput.RawFdt firstOverlay =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(firstOverlayBytes));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(firstOverlayBytes));
         KernelInput.RawFdt secondOverlay =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(secondOverlayBytes));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(secondOverlayBytes));
         DeviceTreeChild baseChild = DeviceTreeChild.index(base, 0);
         DeviceTreeChild firstChild = DeviceTreeChild.index(firstOverlay, 0);
         DeviceTreeChild secondChild = DeviceTreeChild.index(secondOverlay, 0);
@@ -4162,7 +4172,7 @@ final class KernelAnalyzerTest {
         byte[] valid = rawFdtFixture();
         KernelInput.VendorBoot vendor =
                 (KernelInput.VendorBoot)
-                        KernelInput.vendorBoot(byteSource(vendorBootFixture(malformed, valid)));
+                        TestSources.inputVendorBoot(byteSource(vendorBootFixture(malformed, valid)));
         FactQuery.DeviceTreeNode badChild =
                 FactQuery.deviceTreeNode(
                         DeviceTreeView.base(DeviceTreeChild.index(vendor, 0)), "/");
@@ -4220,7 +4230,7 @@ final class KernelAnalyzerTest {
         byte[] tree = rawFdtFixture();
         KernelInput.VendorBoot vendor =
                 (KernelInput.VendorBoot)
-                        KernelInput.vendorBoot(byteSource(vendorBootFixture(tree, tree)));
+                        TestSources.inputVendorBoot(byteSource(vendorBootFixture(tree, tree)));
         FactQuery.DeviceTreeNode outOfRange =
                 FactQuery.deviceTreeNode(
                         DeviceTreeView.base(DeviceTreeChild.index(vendor, 2)), "/");
@@ -4241,7 +4251,7 @@ final class KernelAnalyzerTest {
     @Test
     void malformedCompatibleDoesNotInvalidateRawPropertyQuery() {
         KernelInput.RawFdt input =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(rawFdtFixture(true)));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(rawFdtFixture(true)));
         DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
         FactQuery.DeviceTreeProperty raw = FactQuery.deviceTreeProperty(view, "/", "compatible");
         FactQuery.DeviceTreeCompatible decoded = FactQuery.deviceTreeCompatible(view, "/");
@@ -4306,7 +4316,7 @@ final class KernelAnalyzerTest {
                                                 beCell(1)),
                                         fdtNode("static@0", Map.of("reg", regReserved)),
                                         fdtNode("dynamic@0", Map.of("size", beCell(0x4000))))));
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(fdt));
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(fdt));
         DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
         FactQuery.DeviceTreeMemory memory = FactQuery.deviceTreeMemory(view);
         FactQuery.DeviceTreeReservedMemory reserved = FactQuery.deviceTreeReservedMemory(view);
@@ -4345,7 +4355,7 @@ final class KernelAnalyzerTest {
         byte[] malformedReg = new byte[11];
         KernelInput.RawFdt input =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 byteSource(
                                         fdtImage(
                                                 fdtNode(
@@ -4381,7 +4391,7 @@ final class KernelAnalyzerTest {
         byte[] reg = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(0x1000).array();
         KernelInput.RawFdt input =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 byteSource(
                                         fdtImage(
                                                 fdtNode(
@@ -4428,7 +4438,7 @@ final class KernelAnalyzerTest {
     void memoryQueryHasNoCandidateWhenNoRootNodeQualifies() {
         KernelInput.RawFdt input =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 byteSource(
                                         fdtImage(
                                                 fdtNode(
@@ -4482,7 +4492,7 @@ final class KernelAnalyzerTest {
                         .array();
         KernelInput.RawFdt base =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 byteSource(
                                         fdtImage(
                                                 fdtNode(
@@ -4501,7 +4511,7 @@ final class KernelAnalyzerTest {
                                                                         originalReg))))));
         KernelInput.RawFdt overlay =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 byteSource(
                                         fdtImage(
                                                 fdtNode(
@@ -4561,7 +4571,7 @@ final class KernelAnalyzerTest {
                                 "memory@0",
                                 Map.of("device_type", nulText("memory"), "reg", beCell(0x1000))));
         KernelInput.RawFdt base =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(fdtImage(baseTree)));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(fdtImage(baseTree)));
         FdtNodeSpec overlayTree =
                 fdtNode(
                         "",
@@ -4574,7 +4584,7 @@ final class KernelAnalyzerTest {
                                 "__fixups__",
                                 Map.of("ram", nulText("/fragment@0/__overlay__:reg:0"))));
         KernelInput.RawFdt overlay =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(fdtImage(overlayTree)));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(fdtImage(overlayTree)));
         DeviceTreeView view =
                 DeviceTreeView.overlay(
                         DeviceTreeChild.index(base, 0), List.of(DeviceTreeChild.index(overlay, 0)));
@@ -4664,7 +4674,7 @@ final class KernelAnalyzerTest {
                         .array();
         KernelInput.RawFdt base =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(
+                        TestSources.inputRawFdt(
                                 byteSource(
                                         fdtImage(
                                                 fdtNode(
@@ -4704,7 +4714,7 @@ final class KernelAnalyzerTest {
                                                         fdtNode("soc", Map.of())))));
         KernelInput.RawFdt overlay =
                 (KernelInput.RawFdt)
-                        KernelInput.rawFdt(byteSource(overlayFixture("/soc", "status", "okay")));
+                        TestSources.inputRawFdt(byteSource(overlayFixture("/soc", "status", "okay")));
         DeviceTreeView baseView = DeviceTreeView.base(DeviceTreeChild.index(base, 0));
         DeviceTreeView compositeView =
                 DeviceTreeView.overlay(
@@ -4762,7 +4772,7 @@ final class KernelAnalyzerTest {
     @Test
     void rawFdtSelectionMustBeDeclaredAndUseItsOnlyChild() {
         KernelInput.RawFdt input =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(rawFdtFixture()));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(rawFdtFixture()));
         FactQuery.DeviceTreeNode undeclared =
                 FactQuery.deviceTreeNode(DeviceTreeView.base(DeviceTreeChild.index(input, 0)), "/");
         var missingInput =
@@ -4804,9 +4814,9 @@ final class KernelAnalyzerTest {
                     unrelatedOpens.incrementAndGet();
                     throw new UnsupportedOperationException("unrelated input must not open");
                 };
-        KernelInput.RawFdt selected = (KernelInput.RawFdt) KernelInput.rawFdt(selectedSource);
+        KernelInput.RawFdt selected = (KernelInput.RawFdt) TestSources.inputRawFdt(selectedSource);
         KernelInput.RawBtf unrelated =
-                (KernelInput.RawBtf) KernelInput.rawBtf(unrelatedSource, BtfTarget.AARCH64_LE);
+                (KernelInput.RawBtf) TestSources.inputRawBtf(unrelatedSource, BtfTarget.AARCH64_LE);
         FactQuery.PhysicalRegion query =
                 FactQuery.physicalRegion(
                         DeviceTreeView.base(DeviceTreeChild.index(selected, 0)), "Kernel");
@@ -4843,7 +4853,7 @@ final class KernelAnalyzerTest {
                                                 "uefi",
                                                 Map.of(),
                                                 fdtNode("uefiplat", Map.of("payload", payload))))));
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(tree));
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(tree));
         DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
         FactQuery.PhysicalRegion region = FactQuery.physicalRegion(view, "Kernel");
         FactQuery.KernelPhysicalLoad load = FactQuery.kernelPhysicalLoad(view);
@@ -4949,7 +4959,7 @@ final class KernelAnalyzerTest {
     @Test
     void conflictingHiddenPropertiesMakeAnAgreedRegionUnusableAfterClose() throws Exception {
         var input =
-                KernelInput.rawFdt(
+                TestSources.inputRawFdt(
                         () -> {
                             throw new AssertionError("unexpected source open");
                         });
@@ -4977,7 +4987,7 @@ final class KernelAnalyzerTest {
             var ready =
                     assertInstanceOf(
                             PreparationOutcome.Ready.class,
-                            KernelResources.prepare(KernelSource.rawFdt(byteSource(tree))));
+                            KernelResources.prepare(TestSources.rawFdt(byteSource(tree))));
             try (var owner = ready.resources()) {
                 var blob = (FdtBlob) owner.resources().get(0);
                 var outcome =
@@ -5047,8 +5057,8 @@ final class KernelAnalyzerTest {
 
                         /** Reads the requested bounded range from this test artifact source. */
                         @Override
-                        public ByteChunk readFully(long offset, int length) {
-                            return ByteChunk.copyOf(
+                        public ByteBuffer readFully(long offset, int length) {
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(tree, Math.toIntExact(offset), length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -5059,7 +5069,7 @@ final class KernelAnalyzerTest {
                         public void close() {}
                     };
                 };
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(source);
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(source);
         DeviceTreeChild child = DeviceTreeChild.index(input, 0);
         DeviceTreeView view = DeviceTreeView.base(child);
         FactQuery.DeviceTreeProperty property =
@@ -5068,7 +5078,7 @@ final class KernelAnalyzerTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.rawFdt(source)));
+                        KernelResources.prepare(TestSources.rawFdt(source)));
         PreparedResources owner = ready.resources();
         FdtBlob blob =
                 owner.resources().stream().map(FdtBlob.class::cast).findFirst().orElseThrow();
@@ -5156,7 +5166,7 @@ final class KernelAnalyzerTest {
         byte[] overlayTree = overlayFixture("/sw/uefi/uefiplat", "payload", overlayMap);
         byte[] vendorImage = vendorBootFixture(baseTree, overlayTree);
         ArtifactSource source = byteSource(vendorImage);
-        KernelInput.VendorBoot input = (KernelInput.VendorBoot) KernelInput.vendorBoot(source);
+        KernelInput.VendorBoot input = (KernelInput.VendorBoot) TestSources.inputVendorBoot(source);
         DeviceTreeChild base = DeviceTreeChild.index(input, 0);
         DeviceTreeChild overlay = DeviceTreeChild.index(input, 1);
         DeviceTreeView view = DeviceTreeView.overlay(base, List.of(overlay));
@@ -5171,7 +5181,7 @@ final class KernelAnalyzerTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.vendorBoot(source)));
+                        KernelResources.prepare(TestSources.vendorBoot(source)));
         try (PreparedResources owner = ready.resources()) {
             List<FdtBlob> blobs = owner.resources().stream().map(FdtBlob.class::cast).toList();
             Map<DeviceTreeChild, FdtBlob> bindings =
@@ -5266,14 +5276,14 @@ final class KernelAnalyzerTest {
                 .putInt(4, dtbo.length)
                 .putInt(32, fdt.length + padding);
         ArtifactSource source = byteSource(dtbo);
-        KernelInput.Dtbo input = (KernelInput.Dtbo) KernelInput.dtbo(source);
+        KernelInput.Dtbo input = (KernelInput.Dtbo) TestSources.inputDtbo(source);
         DeviceTreeChild child = DeviceTreeChild.index(input, 0);
         DeviceTreeView view = DeviceTreeView.base(child);
         FactQuery.PhysicalRegion region = FactQuery.physicalRegion(view, "Kernel");
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.dtbo(source)));
+                        KernelResources.prepare(TestSources.dtbo(source)));
         try (PreparedResources owner = ready.resources()) {
             FdtBlob blob =
                     owner.resources().stream().map(FdtBlob.class::cast).findFirst().orElseThrow();
@@ -5346,6 +5356,30 @@ final class KernelAnalyzerTest {
         }
     }
 
+    @Test
+    void preparedTreeReadFailuresKeepTheCallerOwnerAndSourceState() throws Exception {
+        for (var fault : List.of(PreparedResourcesAccess.ReadFaultKind.READ,
+                PreparedResourcesAccess.ReadFaultKind.DENIED)) {
+            var owner = faultyPrepared(fault, rawFdtFixture());
+            var blob = (FdtBlob) owner.resources().get(0);
+            var child = DeviceTreeChild.index(KernelInput.rawFdt(blob.origin().root()), 0);
+            var node = FactQuery.deviceTreeNode(DeviceTreeView.base(child), "/");
+            try (owner) {
+                var outcome = KernelExtractors.analyzer().analyzePrepared(
+                        AnalysisRequest.of(node), List.of(), Map.of(), Map.of(child, blob), List.of());
+                var completed = assertInstanceOf(ExtractionOutcome.Completed.class, outcome);
+                var result = ((CombinedFactReport) completed.report()).result(node);
+                assertFalse(result.usable());
+                var attempt = assertInstanceOf(FactAttempt.FromSource.class, result.attempts().get(0));
+                boolean denied = fault == PreparedResourcesAccess.ReadFaultKind.DENIED;
+                assertEquals(denied ? SourceState.DENIED : SourceState.READ_FAILED, attempt.source().state());
+                assertEquals(denied ? "input.denied" : "input.read_failed", attempt.source().reason().value());
+                assertThrows(java.io.IOException.class, () -> blob.readFully(0, 1));
+            }
+            assertThrows(IllegalStateException.class, () -> blob.readFully(0, 1));
+        }
+    }
+
     /** Checks that prepared binding conflict is rejected before typed reads. */
     @Test
     void preparedBindingConflictIsRejectedBeforeTypedReads() throws Exception {
@@ -5362,9 +5396,9 @@ final class KernelAnalyzerTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
+                            public ByteBuffer readFully(long offset, int length) {
                                 reads.incrementAndGet();
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -5374,18 +5408,18 @@ final class KernelAnalyzerTest {
                             @Override
                             public void close() {}
                         };
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(source);
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(source);
         DeviceTreeChild selected = DeviceTreeChild.index(input, 0);
         FactQuery.DeviceTreeNode query =
                 FactQuery.deviceTreeNode(DeviceTreeView.base(selected), "/");
         PreparationOutcome.Ready firstReady =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.rawFdt(source)));
+                        KernelResources.prepare(TestSources.rawFdt(source)));
         PreparationOutcome.Ready secondReady =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.rawFdt(source)));
+                        KernelResources.prepare(TestSources.rawFdt(source)));
         try (PreparedResources first = firstReady.resources();
                 PreparedResources second = secondReady.resources()) {
             FdtBlob firstBlob =
@@ -5424,8 +5458,8 @@ final class KernelAnalyzerTest {
         AtomicInteger overlayReads = new AtomicInteger();
         ArtifactSource baseSource = countingSource(baseBytes, baseReads);
         ArtifactSource overlaySource = countingSource(overlayBytes, overlayReads);
-        KernelInput.RawFdt baseInput = (KernelInput.RawFdt) KernelInput.rawFdt(baseSource);
-        KernelInput.RawFdt overlayInput = (KernelInput.RawFdt) KernelInput.rawFdt(overlaySource);
+        KernelInput.RawFdt baseInput = (KernelInput.RawFdt) TestSources.inputRawFdt(baseSource);
+        KernelInput.RawFdt overlayInput = (KernelInput.RawFdt) TestSources.inputRawFdt(overlaySource);
         DeviceTreeChild base = DeviceTreeChild.index(baseInput, 0);
         DeviceTreeChild overlay = DeviceTreeChild.index(overlayInput, 0);
         FactQuery.DeviceTreeProperty query =
@@ -5434,11 +5468,11 @@ final class KernelAnalyzerTest {
         PreparationOutcome.Ready baseReady =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.rawFdt(baseSource)));
+                        KernelResources.prepare(TestSources.rawFdt(baseSource)));
         PreparationOutcome.Ready overlayReady =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.rawFdt(overlaySource)));
+                        KernelResources.prepare(TestSources.rawFdt(overlaySource)));
         try (PreparedResources baseOwner = baseReady.resources();
                 PreparedResources overlayOwner = overlayReady.resources()) {
             FdtBlob baseBlob =
@@ -5485,7 +5519,7 @@ final class KernelAnalyzerTest {
                 "A301SO xbl_config oracle image identity");
 
         KernelInput.ElfWithDeviceTrees input =
-                (KernelInput.ElfWithDeviceTrees) KernelInput.elfWithDeviceTrees(fileSource(image));
+                (KernelInput.ElfWithDeviceTrees) TestSources.inputElfWithDeviceTrees(fileSource(image));
         DeviceTreeChild selected =
                 DeviceTreeChild.elfOffset(input, UInt64.fromBits(0xff5c), UInt64.fromBits(0xdc65));
         DeviceTreeView view = DeviceTreeView.base(selected);
@@ -5611,10 +5645,10 @@ final class KernelAnalyzerTest {
                                                                                         .StandardCharsets
                                                                                         .US_ASCII)))))));
         KernelInput.RawFdt firstRoot =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(unrelatedTree));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(unrelatedTree));
         KernelInput.VendorBoot selectedRoot =
                 (KernelInput.VendorBoot)
-                        KernelInput.vendorBoot(byteSource(vendorBootFixture(childZero, childOne)));
+                        TestSources.inputVendorBoot(byteSource(vendorBootFixture(childZero, childOne)));
         DeviceTreeView firstView = DeviceTreeView.base(DeviceTreeChild.index(firstRoot, 0));
         DeviceTreeView selectedView = DeviceTreeView.base(DeviceTreeChild.index(selectedRoot, 1));
         FactQuery.PhysicalRegion first = FactQuery.physicalRegion(firstView, "Kernel");
@@ -5678,7 +5712,7 @@ final class KernelAnalyzerTest {
                                                                                         .US_ASCII)))))));
         KernelInput.VendorBoot input =
                 (KernelInput.VendorBoot)
-                        KernelInput.vendorBoot(byteSource(vendorBootFixture(malformed, healthy)));
+                        TestSources.inputVendorBoot(byteSource(vendorBootFixture(malformed, healthy)));
         DeviceTreeView badView = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
         DeviceTreeView healthyView = DeviceTreeView.base(DeviceTreeChild.index(input, 1));
         FactQuery.PhysicalRegion bad = FactQuery.physicalRegion(badView, "Kernel");
@@ -5719,11 +5753,11 @@ final class KernelAnalyzerTest {
      */
     @Test
     void physicalLayoutFdtReadFailureTerminatesPreparationWithoutPartialReport() {
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(readFailureSource());
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(readFailureSource());
         PreparationOutcome.Failed failed =
                 assertInstanceOf(
                         PreparationOutcome.Failed.class,
-                        KernelResources.prepare(KernelSource.rawFdt(input.source())));
+                        KernelResources.prepare(TestSources.rawFdt(input.source())));
         assertEquals(FailureStage.RESOURCE, failed.stage());
         assertEquals("resource.read_failed", failed.failure().detailCode().value());
     }
@@ -5756,9 +5790,9 @@ final class KernelAnalyzerTest {
                         "/sw/uefi/uefiplat",
                         "payload",
                         "[MemoryMap]\n0x2000, 0x1000, \"Kernel\", A, B, C, D, E\n");
-        KernelInput.RawFdt base = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(baseTree));
+        KernelInput.RawFdt base = (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(baseTree));
         KernelInput.RawFdt overlay =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(overlayTree));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(overlayTree));
         DeviceTreeView view =
                 DeviceTreeView.overlay(
                         DeviceTreeChild.index(base, 0), List.of(DeviceTreeChild.index(overlay, 0)));
@@ -5857,9 +5891,9 @@ final class KernelAnalyzerTest {
                                                 fdtNode(
                                                         "__overlay__",
                                                         Map.of("payload", beCell(0)))))));
-        KernelInput.RawFdt base = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(baseTree));
+        KernelInput.RawFdt base = (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(baseTree));
         KernelInput.RawFdt overlay =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(overlayTree));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(overlayTree));
         DeviceTreeView view =
                 DeviceTreeView.overlay(
                         DeviceTreeChild.index(base, 0), List.of(DeviceTreeChild.index(overlay, 0)));
@@ -5890,6 +5924,129 @@ final class KernelAnalyzerTest {
                 (FactValue.DeviceTreePropertyValue)
                         result.supportingFacts().get(0).result().candidates().get(0).value();
         assertEquals(6, ByteBuffer.wrap(finalPayload.bytes()).getInt());
+
+        // The same property in sibling views has different provenance and availability.
+        var exactInput = TestSources.inputRawFdt(byteSource(overlayFixture(
+                "/sw/uefi/uefiplat", "payload", new String(memoryMap, java.nio.charset.StandardCharsets.US_ASCII))));
+        var exactView = DeviceTreeView.overlay(DeviceTreeChild.index(base, 0),
+                List.of(DeviceTreeChild.index(exactInput, 0)));
+        var exact = FactQuery.physicalRegion(exactView, "Kernel");
+        var missing = FactQuery.physicalRegion(DeviceTreeView.base(DeviceTreeChild.index(base, 0)), "Kernel");
+        var together = PreparedAnalyzerTestSupport.analyze(
+                AnalysisRequest.of(exact, query, missing), base, overlay, exactInput);
+        var mixed = assertInstanceOf(CombinedFactReport.class,
+                assertInstanceOf(ExtractionOutcome.Completed.class, together).report());
+        assertEquals(FactState.VALUE, mixed.result(exact).state());
+        assertEquals(FactState.NO_CANDIDATE, mixed.result(missing).state());
+        assertEquals(FactState.UNSUPPORTED, mixed.result(query).state());
+        assertEquals("physical_layout.transformed_property_no_exact_line",
+                mixed.result(query).attempts().get(0).reason().value());
+    }
+
+    private static byte[] kernelRegionTree() {
+        return fdtImage(fdtNode("", Map.of(), fdtNode("sw", Map.of(),
+                fdtNode("uefi", Map.of(), fdtNode("uefiplat", Map.of("payload",
+                        "[MemoryMap]\n0x2000, 0x1000, \"Kernel\", A, B, C, D, E\n"
+                                .getBytes(java.nio.charset.StandardCharsets.US_ASCII)))))));
+    }
+
+    @Test
+    void derivedBindingsReplaceOnlyTheirOwnPhase() throws Exception {
+        var input = TestSources.inputRawFdt(byteSource(kernelRegionTree()));
+        var child = DeviceTreeChild.index(input, 0);
+        var view = DeviceTreeView.base(child);
+        var property = FactQuery.deviceTreeProperty(view, "/sw/uefi/uefiplat", "payload");
+        var region = FactQuery.physicalRegion(view, "Kernel");
+        var code = FactQuery.codePredicate("unconfigured");
+        var request = AnalysisRequest.of(property, region, code);
+        var defaults = KernelExtractors.preparedBindings();
+        try (var owner = assertInstanceOf(PreparationOutcome.Ready.class,
+                PreparedAnalyzerTestSupport.prepare(input)).resources()) {
+            var blob = assertInstanceOf(FdtBlob.class, owner.resources().get(0));
+            for (var replaced : List.of(ProviderKind.DEVICE_TREE, ProviderKind.PHYSICAL_LAYOUT,
+                    ProviderKind.ARM64_DISASSEMBLY)) {
+                var calls = new AtomicInteger();
+                AnalysisBindings.TreeRead tree = (planned, selected, borrow, checkpoint, properties, loader) -> {
+                    calls.incrementAndGet();
+                    assertSame(blob, selected.get(child));
+                    assertNotNull(borrow);
+                    assertTrue(properties.isEmpty());
+                    return List.of();
+                };
+                AnalysisBindings.PhysicalRead physical = (planned, properties, checkpoint, loader) -> {
+                    calls.incrementAndGet();
+                    assertEquals(1, properties.size());
+                    assertSame(property, properties.get(0).query());
+                    assertTrue(properties.get(0).exactSourceBytes());
+                    assertEquals(FactState.VALUE, properties.get(0).result().state());
+                    return List.of();
+                };
+                AnalysisBindings.CodeRead rules = (demands, resources, dependencies, borrow) -> {
+                    calls.incrementAndGet();
+                    assertEquals(1, demands.size());
+                    assertSame(code, demands.get(0).query());
+                    assertEquals(FactState.VALUE, dependencies.result(region).state());
+                    return List.of();
+                };
+                var bindings = new AnalysisBindings(defaults.operations(), defaults.staticData(),
+                        defaults.staticRead(),
+                        replaced == ProviderKind.DEVICE_TREE ? tree : defaults.treeRead(),
+                        replaced == ProviderKind.PHYSICAL_LAYOUT ? physical : defaults.physicalRead(),
+                        replaced == ProviderKind.ARM64_DISASSEMBLY ? rules : defaults.codeRead());
+                var analyzer = new KernelAnalyzer(new CodeRuleSet(List.of()), bindings);
+                var outcome = analyzer.analyzePrepared(request, List.of(), Map.of(),
+                        Map.of(child, blob), List.of());
+                var report = assertInstanceOf(CombinedFactReport.class,
+                        assertInstanceOf(ExtractionOutcome.Completed.class, outcome).report());
+                assertEquals(1, calls.get());
+                var kinds = report.attempts().stream().map(ProviderAttempt::kind).toList();
+                // Without a tree observation the physical phase runs but has nothing to emit.
+                if (replaced == ProviderKind.DEVICE_TREE)
+                    assertEquals(List.of(ProviderKind.ARM64_DISASSEMBLY), kinds);
+                else if (replaced == ProviderKind.PHYSICAL_LAYOUT)
+                    assertEquals(List.of(ProviderKind.DEVICE_TREE, ProviderKind.ARM64_DISASSEMBLY), kinds);
+                else assertEquals(List.of(ProviderKind.DEVICE_TREE, ProviderKind.PHYSICAL_LAYOUT), kinds);
+            }
+        }
+    }
+
+    @Test
+    void externalPayloadCannotSupplyAnUnboundPhysicalView() throws Exception {
+        byte[] tree = kernelRegionTree();
+        var externalInput = TestSources.inputRawFdt(byteSource(tree));
+        var externalView = DeviceTreeView.base(DeviceTreeChild.index(externalInput, 0));
+        var property = FactQuery.deviceTreeProperty(externalView, "/sw/uefi/uefiplat", "payload");
+        var previous = PreparedAnalyzerTestSupport.analyze(AnalysisRequest.of(property), externalInput);
+        var prior = assertInstanceOf(CombinedFactReport.class,
+                assertInstanceOf(ExtractionOutcome.Completed.class, previous).report());
+        var external = new KernelEvidenceProvider<String>() {
+            @Override public ProviderKind kind() { return ProviderKind.DEVICE_TREE; }
+            @Override public boolean supports(FactQuery<?> q, String input) { return q == property; }
+            @Override public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest request, String input) {
+                return new ExtractionOutcome.Completed<>(new ProviderFactReport(
+                        request, prior.producer(), kind(), List.of(new FactEntry<>(property, prior.result(property))),
+                        prior.sources(), prior.attempts().get(0)));
+            }
+        };
+
+        var localInput = TestSources.inputRawFdt(byteSource(tree));
+        var localChild = DeviceTreeChild.index(localInput, 0);
+        var local = FactQuery.physicalRegion(DeviceTreeView.base(localChild), "Kernel");
+        var unbound = FactQuery.physicalRegion(externalView, "Kernel");
+        try (var owner = assertInstanceOf(PreparationOutcome.Ready.class,
+                PreparedAnalyzerTestSupport.prepare(localInput)).resources()) {
+            var blob = assertInstanceOf(FdtBlob.class, owner.resources().get(0));
+            var outcome = KernelExtractors.analyzer().analyzePrepared(
+                    AnalysisRequest.of(property, unbound, local), List.of(), Map.of(),
+                    Map.of(localChild, blob), List.of(new ProviderCall<>(external, "external")));
+            var report = assertInstanceOf(CombinedFactReport.class,
+                    assertInstanceOf(ExtractionOutcome.Completed.class, outcome).report());
+            assertEquals(FactState.VALUE, report.result(property).state());
+            assertEquals(FactState.VALUE, report.result(local).state());
+            assertTrue(report.result(unbound).candidates().isEmpty());
+            assertEquals(1, report.attempts().stream()
+                    .filter(it -> it.kind() == ProviderKind.PHYSICAL_LAYOUT).count());
+        }
     }
 
     /**
@@ -5919,11 +6076,11 @@ final class KernelAnalyzerTest {
                                                                                 .US_ASCII)))))));
         byte[] firstOverlay = overlayFixture("/sw/uefi/uefiplat", "unused", "first");
         byte[] failingOverlay = overlayFixture("/missing", "unused", "later");
-        KernelInput.RawFdt base = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(baseTree));
+        KernelInput.RawFdt base = (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(baseTree));
         KernelInput.RawFdt first =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(firstOverlay));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(firstOverlay));
         KernelInput.RawFdt failing =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(failingOverlay));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(failingOverlay));
         DeviceTreeView view =
                 DeviceTreeView.overlay(
                         DeviceTreeChild.index(base, 0),
@@ -6000,9 +6157,9 @@ final class KernelAnalyzerTest {
                                         fdtNode(
                                                 "__overlay__",
                                                 Map.of("unused", nulText("value"))))));
-        KernelInput.RawFdt base = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(baseTree));
+        KernelInput.RawFdt base = (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(baseTree));
         KernelInput.RawFdt overlay =
-                (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(unsupportedOverlay));
+                (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(unsupportedOverlay));
         DeviceTreeView view =
                 DeviceTreeView.overlay(
                         DeviceTreeChild.index(base, 0), List.of(DeviceTreeChild.index(overlay, 0)));
@@ -6050,7 +6207,7 @@ final class KernelAnalyzerTest {
                                                                                 java.nio.charset
                                                                                         .StandardCharsets
                                                                                         .US_ASCII)))))));
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(byteSource(tree));
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(byteSource(tree));
         FactQuery.PhysicalRegion query =
                 FactQuery.physicalRegion(
                         DeviceTreeView.base(DeviceTreeChild.index(input, 0)), "Kernel");
@@ -6112,9 +6269,9 @@ final class KernelAnalyzerTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
+                            public ByteBuffer readFully(long offset, int length) {
                                 Thread.currentThread().interrupt();
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(baseTree, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -6140,8 +6297,8 @@ final class KernelAnalyzerTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(
                                                         overlayTree,
                                                         Math.toIntExact(offset),
@@ -6159,8 +6316,8 @@ final class KernelAnalyzerTest {
                                 closes[1].incrementAndGet();
                             }
                         };
-        KernelInput.RawFdt base = (KernelInput.RawFdt) KernelInput.rawFdt(baseSource);
-        KernelInput.RawFdt overlay = (KernelInput.RawFdt) KernelInput.rawFdt(overlaySource);
+        KernelInput.RawFdt base = (KernelInput.RawFdt) TestSources.inputRawFdt(baseSource);
+        KernelInput.RawFdt overlay = (KernelInput.RawFdt) TestSources.inputRawFdt(overlaySource);
         DeviceTreeView view =
                 DeviceTreeView.overlay(
                         DeviceTreeChild.index(base, 0), List.of(DeviceTreeChild.index(overlay, 0)));
@@ -6181,11 +6338,11 @@ final class KernelAnalyzerTest {
     /** Checks that raw FDT read failure terminates preparation without partial report. */
     @Test
     void rawFdtReadFailureTerminatesPreparationWithoutPartialReport() {
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(readFailureSource());
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(readFailureSource());
         PreparationOutcome.Failed failed =
                 assertInstanceOf(
                         PreparationOutcome.Failed.class,
-                        KernelResources.prepare(KernelSource.rawFdt(input.source())));
+                        KernelResources.prepare(TestSources.rawFdt(input.source())));
         assertEquals(FailureStage.RESOURCE, failed.stage());
         assertEquals("resource.read_failed", failed.failure().detailCode().value());
     }
@@ -6193,7 +6350,7 @@ final class KernelAnalyzerTest {
     /** Checks that oversized selected raw FDT property maps to resource output capacity. */
     @Test
     void oversizedSelectedRawFdtPropertyMapsToResourceOutputCapacity() {
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(oversizedFdtSource());
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(oversizedFdtSource());
         FactQuery.DeviceTreeProperty query =
                 FactQuery.deviceTreeProperty(
                         DeviceTreeView.base(DeviceTreeChild.index(input, 0)), "/", "large");
@@ -6228,8 +6385,8 @@ final class KernelAnalyzerTest {
 
                         /** Reads the requested bounded range from this test artifact source. */
                         @Override
-                        public ByteChunk readFully(long offset, int length) {
-                            return ByteChunk.copyOf(
+                        public ByteBuffer readFully(long offset, int length) {
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -6245,12 +6402,13 @@ final class KernelAnalyzerTest {
                         }
                     };
                 };
+        KernelSource selected = TestSources.rawBtf(source, BtfTarget.AARCH64_LE);
         Thread caller = Thread.currentThread();
         var outcome =
                 PreparedAnalyzerTestSupport.analyze(
                         request,
-                        KernelInput.rawBtf(source, BtfTarget.AARCH64_LE),
-                        KernelInput.rawBtf(source, BtfTarget.AARCH64_LE));
+                        TestSources.inputRawBtf(selected, BtfTarget.AARCH64_LE),
+                        TestSources.inputRawBtf(selected, BtfTarget.AARCH64_LE));
         assertInstanceOf(ExtractionOutcome.Completed.class, outcome);
         assertEquals(1, opens.get());
         assertEquals(1, closes.get());
@@ -6285,8 +6443,8 @@ final class KernelAnalyzerTest {
 
                         /** Reads the requested bounded range from this test artifact source. */
                         @Override
-                        public ByteChunk readFully(long offset, int length) {
-                            return ByteChunk.copyOf(
+                        public ByteBuffer readFully(long offset, int length) {
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(invalidBoot, Math.toIntExact(offset), length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -6306,7 +6464,7 @@ final class KernelAnalyzerTest {
         var outcome =
                 PreparedAnalyzerTestSupport.analyze(
                         request,
-                        KernelInput.androidBoot(source, BtfTarget.AARCH64_LE, UInt64.fromBits(0)));
+                        TestSources.inputAndroidBoot(source, BtfTarget.AARCH64_LE, UInt64.fromBits(0)));
         CombinedFactReport report =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
                                 assertInstanceOf(
@@ -6394,8 +6552,8 @@ final class KernelAnalyzerTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -6410,7 +6568,7 @@ final class KernelAnalyzerTest {
                 PreparedAnalyzerTestSupport.analyze(
                         callerRequest,
                         List.of(
-                                KernelInput.androidBoot(
+                                TestSources.inputAndroidBoot(
                                         invalidBoot, BtfTarget.AARCH64_LE, UInt64.fromBits(0))),
                         List.of(new ProviderCall<>(provider, "external")));
 
@@ -6994,7 +7152,7 @@ final class KernelAnalyzerTest {
                 BuildIdentityProvider.INSTANCE.current(KernelAnalyzerTest.class.getClassLoader());
         var pooled = typeSizeReport(producer, query, methods, level, satisfied);
         var evidence = pooled.result(query).candidates().get(0).evidence();
-        assertEquals(satisfied, KernelExtractors.policySatisfied(query, evidence));
+        assertEquals(satisfied, ProviderProjection.policySatisfied(query, evidence));
         assertEquals(
                 "entries",
                 assertThrows(
@@ -7074,7 +7232,7 @@ final class KernelAnalyzerTest {
     @Test
     void emptyEvidenceCannotProduceAValueCandidate() {
         var query = FactQuery.typeSize("foo");
-        assertFalse(KernelExtractors.policySatisfied(query, List.of()));
+        assertFalse(ProviderProjection.policySatisfied(query, List.of()));
         var value = new FactValue.OffsetValue(UInt64.fromBits(8), OffsetBase.TYPE_SIZE);
         assertEquals(
                 "evidence",
@@ -7134,7 +7292,7 @@ final class KernelAnalyzerTest {
                 assertInstanceOf(
                         PreparationOutcome.Failed.class,
                         KernelResources.prepare(
-                                KernelSource.rawBtf(
+                                TestSources.rawBtf(
                                         () ->
                                                 new ArtifactSource.ReadLease() {
                                                     /**
@@ -7151,7 +7309,7 @@ final class KernelAnalyzerTest {
                                                      * test artifact source.
                                                      */
                                                     @Override
-                                                    public ByteChunk readFully(
+                                                    public ByteBuffer readFully(
                                                             long offset, int length) {
                                                         throw new AssertionError();
                                                     }
@@ -7171,7 +7329,7 @@ final class KernelAnalyzerTest {
                 assertInstanceOf(
                         PreparationOutcome.Failed.class,
                         KernelResources.prepare(
-                                KernelSource.rawBtf(
+                                TestSources.rawBtf(
                                         () ->
                                                 new ArtifactSource.ReadLease() {
                                                     /**
@@ -7188,9 +7346,9 @@ final class KernelAnalyzerTest {
                                                      * test artifact source.
                                                      */
                                                     @Override
-                                                    public ByteChunk readFully(
+                                                    public ByteBuffer readFully(
                                                             long offset, int length) {
-                                                        return ByteChunk.copyOf(
+                                                        return ModelSupport.copyBytes(
                                                                 ByteBuffer.allocate(
                                                                         Math.max(1, length - 1)));
                                                     }
@@ -7210,7 +7368,7 @@ final class KernelAnalyzerTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
                         KernelResources.prepare(
-                                KernelSource.arm64Image(
+                                TestSources.arm64Image(
                                         () ->
                                                 new ArtifactSource.ReadLease() {
                                                     /**
@@ -7227,7 +7385,7 @@ final class KernelAnalyzerTest {
                                                      * test artifact source.
                                                      */
                                                     @Override
-                                                    public ByteChunk readFully(
+                                                    public ByteBuffer readFully(
                                                             long offset, int length) {
                                                         throw new AssertionError();
                                                     }
@@ -7274,7 +7432,7 @@ final class KernelAnalyzerTest {
                 assertInstanceOf(
                         PreparationOutcome.Failed.class,
                         KernelResources.prepare(
-                                KernelSource.rawBtf(openFailure, BtfTarget.AARCH64_LE)));
+                                TestSources.rawBtf(openFailure, BtfTarget.AARCH64_LE)));
         assertEquals(FailureStage.RESOURCE, opened.stage());
         assertEquals("resource.open_failed", opened.failure().detailCode().value());
 
@@ -7290,7 +7448,7 @@ final class KernelAnalyzerTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
+                            public ByteBuffer readFully(long offset, int length) {
                                 throw new AssertionError();
                             }
 
@@ -7308,7 +7466,7 @@ final class KernelAnalyzerTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
                         KernelResources.prepare(
-                                KernelSource.rawBtf(closeFailure, BtfTarget.AARCH64_LE)));
+                                TestSources.rawBtf(closeFailure, BtfTarget.AARCH64_LE)));
         java.io.IOException closed =
                 assertThrows(java.io.IOException.class, ready.resources()::close);
         assertEquals("cleanup failure", closed.getMessage());
@@ -7410,7 +7568,7 @@ final class KernelAnalyzerTest {
         ProviderFactReport symbol;
         BtfMaterial material =
                 ((BtfConversionOutcome.Completed)
-                                KernelBtfConversions.fromAndroidBoot(source, BtfTarget.AARCH64_LE))
+                                TestSources.convertBoot(source, BtfTarget.AARCH64_LE))
                         .material();
         ByteBuffer btfBytes = material.data().asReadOnlyBuffer();
         ArtifactSource standaloneBtf =
@@ -7424,11 +7582,11 @@ final class KernelAnalyzerTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
+                            public ByteBuffer readFully(long offset, int length) {
                                 ByteBuffer view = btfBytes.asReadOnlyBuffer();
                                 view.position(Math.toIntExact(offset));
                                 view.limit(Math.toIntExact(offset) + length);
-                                return ByteChunk.copyOf(view.slice().asReadOnlyBuffer());
+                                return ModelSupport.copyBytes(view.slice().asReadOnlyBuffer());
                             }
 
                             /** No cleanup is required for this in-memory fixture. */
@@ -7439,7 +7597,7 @@ final class KernelAnalyzerTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
                         KernelResources.prepare(
-                                KernelSource.rawBtf(standaloneBtf, BtfTarget.AARCH64_LE)));
+                                TestSources.rawBtf(standaloneBtf, BtfTarget.AARCH64_LE)));
         try (PreparedResources btfOwner = btfReady.resources()) {
             BtfTable table = assertInstanceOf(BtfTable.class, btfOwner.resources().get(0));
             btf =
@@ -7450,7 +7608,7 @@ final class KernelAnalyzerTest {
         PreparationOutcome.Ready dependencyReady =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.androidBoot(source)));
+                        KernelResources.prepare(TestSources.androidBoot(source)));
         try (PreparedResources dependencyOwner = dependencyReady.resources()) {
             Arm64Image image =
                     dependencyOwner.resources().stream()
@@ -7472,13 +7630,13 @@ final class KernelAnalyzerTest {
                                 KernelExtractors.staticData()
                                         .extract(
                                                 request,
-                                                new StaticDataInput.AndroidBootWithFacts(
+                                                TestSources.staticBoot(
                                                         source, UInt64.fromBits(0), dependencies)))
                         .report();
         PreparationOutcome.Ready preparedReady =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.androidBoot(source)));
+                        KernelResources.prepare(TestSources.androidBoot(source)));
         ProviderFactReport preparedData;
         byte[] independentObjectBytes;
         try (PreparedResources prepared = preparedReady.resources()) {
@@ -7589,7 +7747,7 @@ final class KernelAnalyzerTest {
                                 KernelExtractors.merge(request, List.of(btf, symbol, data)))
                         .report();
         PreparationOutcome preparedOutcome =
-                KernelResources.prepare(KernelSource.androidBoot(source));
+                KernelResources.prepare(TestSources.androidBoot(source));
         PreparationOutcome.Ready analysisReady =
                 assertInstanceOf(PreparationOutcome.Ready.class, preparedOutcome);
         CombinedFactReport analyzed;
@@ -7656,12 +7814,12 @@ final class KernelAnalyzerTest {
         AnalysisRequest request = objectRequest(good, missing);
         var material =
                 ((BtfConversionOutcome.Completed)
-                                KernelBtfConversions.fromAndroidBoot(source, BtfTarget.AARCH64_LE))
+                                TestSources.convertBoot(source, BtfTarget.AARCH64_LE))
                         .material();
         var outcome =
                 PreparedAnalyzerTestSupport.analyze(
                         request,
-                        KernelInput.androidBoot(source, BtfTarget.AARCH64_LE, UInt64.fromBits(0)));
+                        TestSources.inputAndroidBoot(source, BtfTarget.AARCH64_LE, UInt64.fromBits(0)));
         assertInstanceOf(
                 ExtractionOutcome.Completed.class,
                 outcome,
@@ -7697,11 +7855,11 @@ final class KernelAnalyzerTest {
         var policy = new VerificationPolicy.RequireIndependentFamilies(1);
         var object = FactQuery.initializedObject("init_cred", "cred", policy);
         AnalysisRequest request = objectRequest(object);
-        PreparationOutcome bootOutcome = KernelResources.prepare(KernelSource.androidBoot(boot));
+        PreparationOutcome bootOutcome = KernelResources.prepare(TestSources.androidBoot(boot));
         PreparedResources bootOwner =
                 assertInstanceOf(PreparationOutcome.Ready.class, bootOutcome).resources();
         try (bootOwner) {
-            PreparationOutcome elfOutcome = KernelResources.prepare(KernelSource.elfVmlinux(elf));
+            PreparationOutcome elfOutcome = KernelResources.prepare(TestSources.elfVmlinux(elf));
             PreparedResources elfOwner =
                     assertInstanceOf(PreparationOutcome.Ready.class, elfOutcome).resources();
             try (elfOwner) {
@@ -7755,8 +7913,8 @@ final class KernelAnalyzerTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
-                                return ByteChunk.copyOf(
+                            public ByteBuffer readFully(long offset, int length) {
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(tree, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -7771,13 +7929,13 @@ final class KernelAnalyzerTest {
                                 closes.incrementAndGet();
                             }
                         };
-        PreparationOutcome firstOutcome = KernelResources.prepare(KernelSource.rawFdt(firstSource));
+        PreparationOutcome firstOutcome = KernelResources.prepare(TestSources.rawFdt(firstSource));
         PreparedResources firstOwner =
                 assertInstanceOf(PreparationOutcome.Ready.class, firstOutcome).resources();
         try (firstOwner) {
             PreparationOutcome laterOutcome =
                     KernelResources.prepare(
-                            KernelSource.elfVmlinux(
+                            TestSources.elfVmlinux(
                                     () -> {
                                         throw new java.io.IOException(
                                                 "injected later root open failure");
@@ -7803,7 +7961,7 @@ final class KernelAnalyzerTest {
         var outcome =
                 PreparedAnalyzerTestSupport.analyze(
                         request,
-                        KernelInput.androidBoot(boot, BtfTarget.AARCH64_LE, UInt64.fromBits(0)));
+                        TestSources.inputAndroidBoot(boot, BtfTarget.AARCH64_LE, UInt64.fromBits(0)));
         var report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
         assertEquals(FactState.VALUE, report.result(symbolQuery(object)).state());
         FactAttempt.FromSource layoutAttempt =
@@ -7895,7 +8053,7 @@ final class KernelAnalyzerTest {
         AnalysisRequest request = objectRequest(first, second);
         var material =
                 ((BtfConversionOutcome.Completed)
-                                KernelBtfConversions.fromAndroidBoot(boot, BtfTarget.AARCH64_LE))
+                                TestSources.convertBoot(boot, BtfTarget.AARCH64_LE))
                         .material();
         AtomicInteger opens = new AtomicInteger();
         ArtifactSource brokenImage =
@@ -7910,7 +8068,7 @@ final class KernelAnalyzerTest {
 
                         /** Reads the requested bounded range from this test artifact source. */
                         @Override
-                        public ByteChunk readFully(long offset, int length)
+                        public ByteBuffer readFully(long offset, int length)
                                 throws java.io.IOException {
                             throw new java.io.IOException("injected read failure");
                         }
@@ -7930,7 +8088,7 @@ final class KernelAnalyzerTest {
         ProviderFactReport symbolReport =
                 ((ExtractionOutcome.Completed<ProviderFactReport>)
                                 LegacySymbolOracle.symbols()
-                                        .extract(request, new SymbolInput.AndroidBoot(boot)))
+                                        .extract(request, TestSources.symbolAndroidBoot(boot)))
                         .report();
         CombinedFactReport dependencies =
                 ((ExtractionOutcome.Completed<CombinedFactReport>)
@@ -7947,10 +8105,10 @@ final class KernelAnalyzerTest {
                                         new BtfInput.Materials(List.of(material))),
                                 new ProviderCall<>(
                                         LegacySymbolOracle.symbols(),
-                                        new SymbolInput.AndroidBoot(boot)),
+                                        TestSources.symbolAndroidBoot(boot)),
                                 new ProviderCall<>(
                                         KernelExtractors.staticData(),
-                                        new StaticDataInput.AndroidBootWithFacts(
+                                        TestSources.staticBoot(
                                                 brokenImage, UInt64.fromBits(0), dependencies))));
         var report = ((ExtractionOutcome.Completed<CombinedFactReport>) outcome).report();
         assertEquals(1, opens.get());
@@ -8077,7 +8235,7 @@ final class KernelAnalyzerTest {
                         List.of(
                                 new ProviderCall<>(
                                         broken,
-                                        new StaticDataInput.AndroidBootWithFacts(
+                                        TestSources.staticBoot(
                                                 forbidden, UInt64.fromBits(0), dependencies))));
         var report = ((ExtractionOutcome.Completed<CombinedFactReport>) result).report();
         assertEquals(ProviderTerminalState.FAILED, report.attempts().get(0).terminal());
@@ -8114,7 +8272,7 @@ final class KernelAnalyzerTest {
 
                         /** Reads the requested bounded range from this test artifact source. */
                         @Override
-                        public ByteChunk readFully(long offset, int length)
+                        public ByteBuffer readFully(long offset, int length)
                                 throws java.io.IOException {
                             if (ordinal == 1) {
                                 firstRead.countDown();
@@ -8130,7 +8288,7 @@ final class KernelAnalyzerTest {
                                     || offset > bytes.length
                                     || length > bytes.length - offset)
                                 throw new java.io.IOException("range");
-                            return ByteChunk.copyOf(
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(bytes, (int) offset, length)
                                             .slice()
                                             .asReadOnlyBuffer());
@@ -8156,9 +8314,9 @@ final class KernelAnalyzerTest {
                         new ProviderCall<>(
                                 io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess
                                         .provider(),
-                                new BtfInput.Raw(source, BtfTarget.AARCH64_LE)),
+                                TestSources.rawInput(source, BtfTarget.AARCH64_LE)),
                         new ProviderCall<>(
-                                LegacySymbolOracle.symbols(), new SymbolInput.SystemMap(source)));
+                                LegacySymbolOracle.symbols(), TestSources.symbolSystemMap(source)));
         AtomicReference<ExtractionOutcome<CombinedFactReport>> result = new AtomicReference<>();
         Thread runner =
                 new Thread(
@@ -8236,8 +8394,8 @@ final class KernelAnalyzerTest {
                 };
         var calls =
                 List.of(
-                        new ProviderCall<>(provider, new SymbolInput.SystemMap(source)),
-                        new ProviderCall<>(provider, new SymbolInput.ProcKallsyms(source)));
+                        new ProviderCall<>(provider, TestSources.symbolSystemMap(source)),
+                        new ProviderCall<>(provider, TestSources.symbolProcKallsyms(source)));
         AnalysisRequest symbolRequest =
                 AnalysisRequest.of(
                         FactQuery.symbol(
@@ -8320,7 +8478,7 @@ final class KernelAnalyzerTest {
                                  * Reads the requested bounded range from this test artifact source.
                                  */
                                 @Override
-                                public ByteChunk readFully(long offset, int length) {
+                                public ByteBuffer readFully(long offset, int length) {
                                     throw new OutOfMemoryError(
                                             "controlled symbol allocation failure");
                                 }
@@ -8340,7 +8498,7 @@ final class KernelAnalyzerTest {
 
             ExtractionOutcome<ProviderFactReport> direct =
                     LegacySymbolOracle.symbols()
-                            .extract(request, new SymbolInput.AndroidBoot(source));
+                            .extract(request, TestSources.symbolAndroidBoot(source));
             assertInstanceOf(ExtractionOutcome.Failed.class, direct);
             assertEquals(
                     closeFails ? FailureStage.CLEANUP : FailureStage.RESOURCE,
@@ -8361,7 +8519,7 @@ final class KernelAnalyzerTest {
                                  * Reads the requested bounded range from this test artifact source.
                                  */
                                 @Override
-                                public ByteChunk readFully(long offset, int length) {
+                                public ByteBuffer readFully(long offset, int length) {
                                     throw new OutOfMemoryError(
                                             "controlled symbol allocation failure");
                                 }
@@ -8385,7 +8543,7 @@ final class KernelAnalyzerTest {
                             List.of(
                                     new ProviderCall<>(
                                             LegacySymbolOracle.symbols(),
-                                            new SymbolInput.AndroidBoot(analyzerSource))));
+                                            TestSources.symbolAndroidBoot(analyzerSource))));
             if (closeFails) {
                 assertInstanceOf(ExtractionOutcome.Failed.class, analyzed);
                 assertEquals(
@@ -8433,12 +8591,12 @@ final class KernelAnalyzerTest {
                                  * Reads the requested bounded range from this test artifact source.
                                  */
                                 @Override
-                                public ByteChunk readFully(long offset, int length)
+                                public ByteBuffer readFully(long offset, int length)
                                         throws java.io.IOException {
                                     if (!contractViolation)
                                         throw new java.io.IOException(
                                                 "controlled source read failure");
-                                    return ByteChunk.copyOf(
+                                    return ModelSupport.copyBytes(
                                             ByteBuffer.wrap(new byte[length - 1])
                                                     .asReadOnlyBuffer());
                                 }
@@ -8454,7 +8612,7 @@ final class KernelAnalyzerTest {
                             };
             ExtractionOutcome<ProviderFactReport> direct =
                     LegacySymbolOracle.symbols()
-                            .extract(request, new SymbolInput.AndroidBoot(directSource));
+                            .extract(request, TestSources.symbolAndroidBoot(directSource));
 
             AtomicInteger analyzerCloses = new AtomicInteger();
             ArtifactSource analyzerSource =
@@ -8470,12 +8628,12 @@ final class KernelAnalyzerTest {
                                  * Reads the requested bounded range from this test artifact source.
                                  */
                                 @Override
-                                public ByteChunk readFully(long offset, int length)
+                                public ByteBuffer readFully(long offset, int length)
                                         throws java.io.IOException {
                                     if (!contractViolation)
                                         throw new java.io.IOException(
                                                 "controlled source read failure");
-                                    return ByteChunk.copyOf(
+                                    return ModelSupport.copyBytes(
                                             ByteBuffer.wrap(new byte[length - 1])
                                                     .asReadOnlyBuffer());
                                 }
@@ -8496,7 +8654,7 @@ final class KernelAnalyzerTest {
                             List.of(
                                     new ProviderCall<>(
                                             LegacySymbolOracle.symbols(),
-                                            new SymbolInput.AndroidBoot(analyzerSource))));
+                                            TestSources.symbolAndroidBoot(analyzerSource))));
 
             if (contractViolation) {
                 assertInstanceOf(ExtractionOutcome.Failed.class, direct);
@@ -8559,9 +8717,9 @@ final class KernelAnalyzerTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
+                            public ByteBuffer readFully(long offset, int length) {
                                 Thread.currentThread().interrupt();
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.allocate(length).asReadOnlyBuffer());
                             }
 
@@ -8578,7 +8736,7 @@ final class KernelAnalyzerTest {
         try {
             direct =
                     LegacySymbolOracle.symbols()
-                            .extract(request, new SymbolInput.AndroidBoot(directSource));
+                            .extract(request, TestSources.symbolAndroidBoot(directSource));
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
             Thread.interrupted();
@@ -8598,9 +8756,9 @@ final class KernelAnalyzerTest {
 
                             /** Reads the requested bounded range from this test artifact source. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) {
+                            public ByteBuffer readFully(long offset, int length) {
                                 Thread.currentThread().interrupt();
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.allocate(length).asReadOnlyBuffer());
                             }
 
@@ -8620,7 +8778,7 @@ final class KernelAnalyzerTest {
                         List.of(
                                 new ProviderCall<>(
                                         LegacySymbolOracle.symbols(),
-                                        new SymbolInput.AndroidBoot(analyzerSource))));
+                                        TestSources.symbolAndroidBoot(analyzerSource))));
         assertInstanceOf(ExtractionOutcome.Cancelled.class, analyzed);
         assertEquals(1, analyzerCloses.get());
     }

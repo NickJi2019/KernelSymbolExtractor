@@ -1,13 +1,13 @@
 # KSE 命令行工具
 
-[English](cli.md) · **简体中文** · [文档首页](../README_ZH.md) · [v1.0.0](https://github.com/NickJi2019/KernelSymbolExtractor/releases/tag/v1.0.0)
+[English](cli.md) · **简体中文** · [文档首页](../README_ZH.md) · [v1.1.0](https://github.com/NickJi2019/KernelSymbolExtractor/releases/tag/v1.1.0)
 
 按运行平台下载一个 ZIP，解压后保留完整目录。两种启动脚本接受同一份请求，输出格式也相同。
 
 | 运行平台 | 下载 | 环境要求 |
 |---|---|---|
-| macOS · Linux · Windows | [kse-1.0.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.0.0/kse-1.0.0.zip) | Java 17+ |
-| Android shell | [kse-android-1.0.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.0.0/kse-android-1.0.0.zip) | Android 12+ (API 31+) · ADB |
+| macOS · Linux · Windows | [kse-1.1.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.1.0/kse-1.1.0.zip) | Java 17+ |
+| Android shell | [kse-android-1.1.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.1.0/kse-android-1.1.0.zip) | Android 12+ (API 31+) · ADB |
 
 [示例](#第一次查询) · [JVM](#jvm) · [Android](#android) · [结果](#读取报告) · [退出码](#文件失败与限制)
 
@@ -42,16 +42,16 @@
 **macOS · Linux**
 
 ```sh
-unzip kse-1.0.0.zip
-./kse-1.0.0/bin/kse extract --request request.json \
+unzip kse-1.1.0.zip
+./kse-1.1.0/bin/kse extract --request request.json \
   --input symbols=System.map --output report.json
 ```
 
 **Windows PowerShell**
 
 ```powershell
-Expand-Archive .\kse-1.0.0.zip -DestinationPath .
-.\kse-1.0.0\bin\kse.bat extract --request request.json --input symbols=System.map --output report.json
+Expand-Archive .\kse-1.1.0.zip -DestinationPath .
+.\kse-1.1.0\bin\kse.bat extract --request request.json --input symbols=System.map --output report.json
 ```
 
 ## Android
@@ -61,11 +61,11 @@ Expand-Archive .\kse-1.0.0.zip -DestinationPath .
 如果 `adb devices` 列出多台设备，先用 `export ANDROID_SERIAL=emulator-5554` 选择目标，将示例序列号换成实际值。
 
 ```sh
-unzip kse-android-1.0.0.zip
+unzip kse-android-1.1.0.zip
 dir=$(adb shell mktemp -d /data/local/tmp/kse.XXXXXX) || exit 1
-adb push kse-android-1.0.0 request.json System.map "$dir/"
-adb shell chmod 755 "$dir/kse-android-1.0.0/bin/kse"
-adb shell "$dir/kse-android-1.0.0/bin/kse" extract \
+adb push kse-android-1.1.0 request.json System.map "$dir/"
+adb shell chmod 755 "$dir/kse-android-1.1.0/bin/kse"
+adb shell "$dir/kse-android-1.1.0/bin/kse" extract \
   --request "$dir/request.json" --input symbols="$dir/System.map" \
   --output "$dir/report.json"
 adb pull "$dir/report.json" android-report.json
@@ -110,7 +110,7 @@ jq -r '
 | 原始 BTF 或 sysfs BTF | 必填 `target`，取 `aarch64_le` 或 `aarch64_be`。 |
 | 保存的 kallsyms | 必填 `addressSpace`。 |
 | Image 或 boot 中的初始化对象 | 用十进制字符串设置 `textImageOffset`。 |
-| Code | 用 `codeRules.rules` 传入规则。1.0.0 的内置集合为空，打开 `includeBuiltins` 也不会添加规则。 |
+| Code | 用 `codeRules.rules` 传入规则。1.1.0 的内置集合为空，打开 `includeBuiltins` 也不会添加规则。 |
 
 查看[输入格式与限制](../reference/inputs_ZH.md)和[规则示例](../../samples/code-rules/README.md)。示例仅针对 Android 5.10 ARM64，尚未广泛验证。
 
@@ -163,7 +163,11 @@ CLI 加 `--auto-select` 才启用。原 `FactState`、`complete`、`policySatisf
 
 ## 文件、失败与限制
 
-输入只接受 caller 提供的普通文件，先复制成私有稳定快照；每个 source 上限 512 MiB，一次总量 1 GiB。内部 parser/decompression 仍有自己的更严格限制。请求上限 8 MiB UTF-8、深度 64、单字符串 64 KiB、64 个来源、1024 个查询；未知字段、重复 key、错误引用及 revision 都拒绝。
+仅当查询或依赖需要符号时，CLI 才在分析阶段定位 Image 内的 kallsyms。输入准备失败优先返回，定位读取失败的阶段为 `analysis`。
+
+每个声明的 ID 都必须绑定路径。CLI 在打开输入前按查询及其依赖选择来源。未选中的路径可以不存在，缺少选中的文件仍会导致调用失败。规范化请求保留全部 ID，`preparation` 只列实际尝试。没有选中输入时不创建快照目录。
+
+每个选中的 ID 必须指向普通文件。即使两个 ID 绑定同一路径，也分别创建私有稳定快照。快照读取到 EOF，不设置每个来源或单次调用的总字节额度；磁盘或 I/O 失败仍报告失败，取消和清理语义不变。请求上限 8 MiB UTF-8、深度 64、单字符串 64 KiB、64 个来源、1024 个查询；未知字段、重复 key、错误引用及 revision 都拒绝。
 
 输出目标通过 `CREATE_NEW` 直接打开：已有文件、符号链接或竞争创建的目标均不会被覆盖。执行和输入资源清理完成后才开始写报告，不创建临时报告，也不使用硬链接。写入过程中目标可见；写入失败、取消或进程终止可能留下不完整文件，CLI 不自动删除。`--output -` 直接写入 caller 的 stdout，只 flush、不关闭；诊断只到 stderr。输出开始后发生错误会返回失败，不重开文件、不覆盖已写字节，也不追加第二份失败 JSON。
 
@@ -179,7 +183,7 @@ CLI 加 `--auto-select` 才启用。原 `FactState`、`complete`、`policySatisf
 
 ## 1.1.0 的 Code 节点扩展
 
-以上下载针对 1.0.0。捕获、显式地址、原子及内存域节点需要 CLI 1.1.0 或更新版本；使用这些节点时可从对应版本源码构建 CLI。手写请求请查[Code 节点标签与字段](../reference/code-rules_ZH.md#wire)；模型构造限制与序列化字段是不同层面的校验。
+以上 1.1.0 下载包含捕获、显式地址、原子及内存域节点支持。手写请求请查[Code 节点标签与字段](../reference/code-rules_ZH.md#wire)；模型构造限制与序列化字段是不同层面的校验。
 
 从[第一条规则](../tutorials/first-code-rule_ZH.md)运行本地 CLI。换用以下请求时，请同时提供包含对应函数的镜像和符号表。
 

@@ -4,6 +4,9 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api.fact;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.ObjectReferenceFixtures;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
@@ -67,7 +70,7 @@ final class PhysicalLayoutFactApiTest {
      */
     @Test
     void queriesAreDistinctTypedAndBindOnlyKernelImageSelectedViews() {
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(new EmptySource());
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(new EmptySource());
         DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
         FactQuery.PhysicalRegion region = FactQuery.physicalRegion(view, "Kernel");
         FactQuery.KernelPhysicalLoad load = FactQuery.kernelPhysicalLoad(view);
@@ -155,7 +158,7 @@ final class PhysicalLayoutFactApiTest {
     /** Checks typed provider and combined reports accept physical-layout evidence. */
     @Test
     void typedProviderAndCombinedReportsAcceptPhysicalLayoutEvidence() {
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(new EmptySource());
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(new EmptySource());
         FactQuery.PhysicalRegion query =
                 FactQuery.physicalRegion(
                         DeviceTreeView.base(DeviceTreeChild.index(input, 0)), "Kernel");
@@ -220,7 +223,7 @@ final class PhysicalLayoutFactApiTest {
      */
     @Test
     void regionEntryRequiresTheExactRequestedLabelAndApprovedPhysicalLayoutRecipe() {
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(new EmptySource());
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(new EmptySource());
         FactQuery.PhysicalRegion query =
                 FactQuery.physicalRegion(
                         DeviceTreeView.base(DeviceTreeChild.index(input, 0)), "Kernel");
@@ -297,7 +300,7 @@ final class PhysicalLayoutFactApiTest {
     /** Checks physical-load and physical-offset results cannot contain candidates. */
     @Test
     void physicalLoadAndOffsetContractsDoNotAllowCandidates() {
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(new EmptySource());
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(new EmptySource());
         DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
         FactQuery.KernelPhysicalLoad load = FactQuery.kernelPhysicalLoad(view);
         FactQuery.KernelPhysicalOffset offset = FactQuery.kernelPhysicalOffset(view);
@@ -380,7 +383,7 @@ final class PhysicalLayoutFactApiTest {
      */
     @Test
     void supportingFactsAllowIndependentProviderEvidenceForPhysicalLoadAndOffset() {
-        KernelInput.RawFdt input = (KernelInput.RawFdt) KernelInput.rawFdt(new EmptySource());
+        KernelInput.RawFdt input = (KernelInput.RawFdt) TestSources.inputRawFdt(new EmptySource());
         DeviceTreeView view = DeviceTreeView.base(DeviceTreeChild.index(input, 0));
         FactQuery.KernelPhysicalLoad load = FactQuery.kernelPhysicalLoad(view);
         FactQuery.KernelPhysicalOffset offset = FactQuery.kernelPhysicalOffset(view);

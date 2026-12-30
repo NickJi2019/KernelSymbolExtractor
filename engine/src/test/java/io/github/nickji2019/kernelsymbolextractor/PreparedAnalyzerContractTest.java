@@ -4,11 +4,23 @@
 
 package io.github.nickji2019.kernelsymbolextractor;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelEvidenceProvider;
-import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderCall;
+import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRuleSet;
+import io.github.nickji2019.kernelsymbolextractor.api.execution.ExtractionOptions;
+import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.AnalysisRequestAdapter;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderObservation;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport;
+import io.github.nickji2019.kernelsymbolextractor.api.probe.SourceReport;
+import io.github.nickji2019.kernelsymbolextractor.api.provider.*;
+import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolNeighborDirection;
 import org.junit.jupiter.api.Test;
@@ -39,7 +51,7 @@ final class PreparedAnalyzerContractTest {
 
                     /** Reads a byte range and records the read. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                    public ByteBuffer readFully(long offset, int length) throws java.io.IOException {
                         if (offset < 0
                                 || length < 1
                                 || offset > content.length
@@ -47,7 +59,7 @@ final class PreparedAnalyzerContractTest {
                             throw new java.io.IOException("range");
                         reads.incrementAndGet();
                         events.add("read");
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                                 ByteBuffer.wrap(content, (int) offset, length)
                                         .slice()
                                         .asReadOnlyBuffer());
@@ -72,13 +84,13 @@ final class PreparedAnalyzerContractTest {
 
                 /** Reads a requested range from the counted source. */
                 @Override
-                public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                public ByteBuffer readFully(long offset, int length) throws java.io.IOException {
                     if (offset < 0
                             || length < 1
                             || offset > content.length
                             || length > content.length - offset)
                         throw new java.io.IOException("range");
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                             ByteBuffer.wrap(content, (int) offset, length)
                                     .slice()
                                     .asReadOnlyBuffer());
@@ -106,14 +118,14 @@ final class PreparedAnalyzerContractTest {
 
                     /** Reads image bytes and records the requested object range. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) throws java.io.IOException {
+                    public ByteBuffer readFully(long offset, int length) throws java.io.IOException {
                         if (offset < 0
                                 || length < 1
                                 || offset > content.length
                                 || length > content.length - offset)
                             throw new java.io.IOException("range");
                         if (offset == 2560) objectReads.add(tag);
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                                 ByteBuffer.wrap(content, (int) offset, length)
                                         .slice()
                                         .asReadOnlyBuffer());
@@ -345,13 +357,13 @@ final class PreparedAnalyzerContractTest {
                         assertInstanceOf(
                                         PreparationOutcome.Ready.class,
                                         KernelResources.prepare(
-                                                KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)))
+                                                TestSources.rawBtf(source, BtfTarget.AARCH64_LE)))
                                 .resources();
                 var builtIn =
                         assertInstanceOf(
                                         PreparationOutcome.Ready.class,
                                         KernelResources.prepare(
-                                                KernelSource.rawBtf(local, BtfTarget.AARCH64_LE)))
+                                                TestSources.rawBtf(local, BtfTarget.AARCH64_LE)))
                                 .resources()) {
             var table = assertInstanceOf(BtfTable.class, external.resources().get(0));
             var outcome =
@@ -405,7 +417,7 @@ final class PreparedAnalyzerContractTest {
         var opens = new AtomicInteger();
         var closes = new AtomicInteger();
         var source =
-                KernelSource.rawBtf(
+                TestSources.rawBtf(
                         countedBytes(tinyFooBtf(), opens, closes), BtfTarget.AARCH64_LE);
         for (FactReport report : reportsAfterClose(source, closes)) {
             assertLookupBoundary(report);
@@ -424,7 +436,7 @@ final class PreparedAnalyzerContractTest {
     void closedImageReportsKeepMissingMetadataDistinctFromAnUnrequestedQuery() throws Exception {
         var opens = new AtomicInteger();
         var closes = new AtomicInteger();
-        var source = KernelSource.arm64Image(countedBytes(arm64ImageWithBtf(64), opens, closes));
+        var source = TestSources.arm64Image(countedBytes(arm64ImageWithBtf(64), opens, closes));
         for (FactReport report : reportsAfterClose(source, closes)) {
             assertLookupBoundary(report);
             for (String name : List.of("int", "absent")) {
@@ -477,14 +489,14 @@ final class PreparedAnalyzerContractTest {
 
         AtomicInteger sameFamilyOpens = new AtomicInteger();
         AtomicInteger sameFamilyCloses = new AtomicInteger();
-        ArtifactSource sameFamilySource =
-                countedBytes(systemMap(), sameFamilyOpens, sameFamilyCloses);
+        KernelSource sameFamilySource =
+                TestSources.systemMap(countedBytes(systemMap(), sameFamilyOpens, sameFamilyCloses));
         var sameFamilyOutcome =
                 PreparedAnalyzerTestSupport.analyze(
                         request,
                         List.of(
-                                KernelInput.systemMap(sameFamilySource),
-                                KernelInput.systemMap(sameFamilySource)));
+                                TestSources.inputSystemMap(sameFamilySource),
+                                TestSources.inputSystemMap(sameFamilySource)));
         assertInstanceOf(
                 ExtractionOutcome.Completed.class,
                 sameFamilyOutcome,
@@ -499,8 +511,8 @@ final class PreparedAnalyzerContractTest {
                 PreparedAnalyzerTestSupport.analyze(
                         request,
                         List.of(
-                                KernelInput.systemMap(sharedFamilySource),
-                                KernelInput.procKallsyms(sharedFamilySource)));
+                                TestSources.inputSystemMap(sharedFamilySource),
+                                TestSources.inputProcKallsyms(sharedFamilySource)));
         assertInstanceOf(
                 ExtractionOutcome.Completed.class, familyOutcome, outcomeDetail(familyOutcome));
         assertEquals(
@@ -517,9 +529,9 @@ final class PreparedAnalyzerContractTest {
                 PreparedAnalyzerTestSupport.analyze(
                         request,
                         List.of(
-                                KernelInput.kallsymsText(
+                                TestSources.inputKallsymsText(
                                         sharedDeclarationSource, AddressSpace.STATIC_VIRTUAL),
-                                KernelInput.kallsymsText(
+                                TestSources.inputKallsymsText(
                                         sharedDeclarationSource, AddressSpace.RUNTIME_VIRTUAL)));
         assertInstanceOf(
                 ExtractionOutcome.Completed.class,
@@ -546,11 +558,11 @@ final class PreparedAnalyzerContractTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         PreparedResources unselectedOwner =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
-                                KernelResources.prepare(KernelSource.arm64Image(source)))
+                                KernelResources.prepare(TestSources.arm64Image(source)))
                         .resources();
         try (PreparedResources owner = ready.resources();
                 PreparedResources ignored = unselectedOwner) {
@@ -703,6 +715,53 @@ final class PreparedAnalyzerContractTest {
         assertEquals(0, calls.get());
     }
 
+    @Test
+    void mappedImageUsesSeparateLayoutRootAndCommitsEarlyAttemptsOnce() throws Exception {
+        var bytes = tinyImageWithKallsyms();
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(2560, 0x12345678);
+        var reads = new ArrayList<String>();
+        var source = TestSources.arm64Image(taggedImageBytes(bytes, "image", reads));
+        var layout = TestSources.rawBtf(
+                bytes(tinyFooBtf(), new AtomicInteger(), new ArrayList<>()), BtfTarget.AARCH64_LE);
+        try (var images = assertInstanceOf(PreparationOutcome.Ready.class,
+                        KernelResources.prepare(source)).resources();
+                var tables = assertInstanceOf(PreparationOutcome.Ready.class,
+                        KernelResources.prepare(layout)).resources()) {
+            var image = images.resources().stream().filter(Arm64Image.class::isInstance)
+                    .map(Arm64Image.class::cast).findFirst().orElseThrow();
+            var table = assertInstanceOf(BtfTable.class, tables.resources().get(0));
+            var object = FactQuery.initializedObject("foo_obj", "foo");
+            var request = AnalysisRequest.of(object);
+            var selected = List.<KernelResource>of(image, table);
+            var analyzer = KernelExtractors.analyzer();
+            var early = assertInstanceOf(CombinedFactReport.class, assertInstanceOf(
+                    ExtractionOutcome.Completed.class, analyzer.analyzePrepared(request, selected)).report());
+            var kinds = early.attempts().stream().map(ProviderAttempt::kind).toList();
+            assertEquals(List.of(ProviderKind.SYMBOL, ProviderKind.BTF, ProviderKind.BTF), kinds);
+            assertEquals(2, early.result(object).supportingFacts().size());
+            assertTrue(reads.isEmpty());
+
+            for (long offset : new long[] {-1L, 512L}) {
+                var outcome = analyzer.analyzePrepared(request, selected,
+                        Map.of(image, UInt64.fromBits(offset)), List.of());
+                var report = assertInstanceOf(CombinedFactReport.class,
+                        assertInstanceOf(ExtractionOutcome.Completed.class, outcome).report());
+                var expected = new ArrayList<>(kinds);
+                expected.add(ProviderKind.STATIC_DATA);
+                assertEquals(expected, report.attempts().stream().map(ProviderAttempt::kind).toList());
+                var result = report.result(object);
+                if (offset == -1L) {
+                    assertTrue(result.candidates().isEmpty());
+                    assertEquals("static.object_out_of_range", result.attempts().get(0).reason().value());
+                    assertTrue(reads.isEmpty());
+                } else {
+                    assertTrue(result.usable());
+                    assertEquals(List.of("image"), reads);
+                }
+            }
+        }
+    }
+
     /** Checks that prepared-image static data uses the phase-one dependency snapshot. */
     @Test
     void preparedImageStaticDataConsumesThePhaseOneDependencySnapshot() throws Exception {
@@ -718,7 +777,7 @@ final class PreparedAnalyzerContractTest {
         PreparationOutcome.Ready prepared =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.arm64Image(source)));
+                        KernelResources.prepare(TestSources.arm64Image(source)));
         try (PreparedResources owner = prepared.resources()) {
             Arm64Image preparedImage =
                     owner.resources().stream()
@@ -853,7 +912,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.arm64Image(
+                                        TestSources.arm64Image(
                                                 taggedImageBytes(
                                                         tinyImageWithFooObject(),
                                                         "first",
@@ -863,7 +922,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.arm64Image(
+                                        TestSources.arm64Image(
                                                 taggedImageBytes(
                                                         tinyImageWithFooObject(),
                                                         "second",
@@ -950,7 +1009,7 @@ final class PreparedAnalyzerContractTest {
         PreparedResources prepared =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
-                                KernelResources.prepare(KernelSource.arm64Image(source)))
+                                KernelResources.prepare(TestSources.arm64Image(source)))
                         .resources();
         try (prepared) {
             Arm64Image image =
@@ -1055,7 +1114,7 @@ final class PreparedAnalyzerContractTest {
         AtomicInteger reads = new AtomicInteger();
         ArrayList<String> events = new ArrayList<>();
         ArtifactSource source = bytes(systemMap(), reads, events);
-        PreparationOutcome prepOutcome = KernelResources.prepare(KernelSource.systemMap(source));
+        PreparationOutcome prepOutcome = KernelResources.prepare(TestSources.systemMap(source));
         PreparedResources prepared =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
@@ -1137,7 +1196,7 @@ final class PreparedAnalyzerContractTest {
     void selectedClosedResourceIsRejectedBeforeAnyBuiltInRead() throws Exception {
         AtomicInteger reads = new AtomicInteger();
         ArtifactSource source = bytes(systemMap(), reads, new ArrayList<>());
-        PreparationOutcome prepOutcome = KernelResources.prepare(KernelSource.systemMap(source));
+        PreparationOutcome prepOutcome = KernelResources.prepare(TestSources.systemMap(source));
         PreparedResources owner =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
@@ -1197,13 +1256,13 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.rawBtf(firstRoot, BtfTarget.AARCH64_LE)))
+                                        TestSources.rawBtf(firstRoot, BtfTarget.AARCH64_LE)))
                         .resources();
         PreparedResources second =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.rawBtf(secondRoot, BtfTarget.AARCH64_LE)))
+                                        TestSources.rawBtf(secondRoot, BtfTarget.AARCH64_LE)))
                         .resources();
         try (first;
                 second) {
@@ -1253,7 +1312,7 @@ final class PreparedAnalyzerContractTest {
                     assertInstanceOf(
                                     PreparationOutcome.Ready.class,
                                     KernelResources.prepare(
-                                            KernelSource.rawBtf(
+                                            TestSources.rawBtf(
                                                     bytes(
                                                             tinyBtf(),
                                                             new AtomicInteger(),
@@ -1264,7 +1323,7 @@ final class PreparedAnalyzerContractTest {
                     assertInstanceOf(
                                     PreparationOutcome.Ready.class,
                                     KernelResources.prepare(
-                                            KernelSource.rawBtf(
+                                            TestSources.rawBtf(
                                                     bytes(
                                                             malformedBytes,
                                                             new AtomicInteger(),
@@ -1326,7 +1385,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.rawBtf(
+                                        TestSources.rawBtf(
                                                 bytes(
                                                         tinyBtf(16),
                                                         new AtomicInteger(),
@@ -1337,7 +1396,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.rawBtf(
+                                        TestSources.rawBtf(
                                                 bytes(
                                                         tinyBtf(32),
                                                         new AtomicInteger(),
@@ -1427,7 +1486,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)))
+                                        TestSources.rawBtf(source, BtfTarget.AARCH64_LE)))
                         .resources()) {
             int before = reads.get();
             var outcome =
@@ -1462,7 +1521,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.arm64Image(
+                                        TestSources.arm64Image(
                                                 bytes(
                                                         content,
                                                         new AtomicInteger(),
@@ -1524,12 +1583,12 @@ final class PreparedAnalyzerContractTest {
 
                             /** Reads the requested fixture bytes and may throw an I/O error. */
                             @Override
-                            public ByteChunk readFully(long offset, int length)
+                            public ByteBuffer readFully(long offset, int length)
                                     throws java.io.IOException {
                                 if (deny.get())
                                     throw new java.nio.file.AccessDeniedException(
                                             "denied after preparation");
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(content, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -1543,7 +1602,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.rawBtf(source, BtfTarget.AARCH64_LE)))
+                                        TestSources.rawBtf(source, BtfTarget.AARCH64_LE)))
                         .resources();
         try (owner) {
             BtfTable table =
@@ -1591,7 +1650,7 @@ final class PreparedAnalyzerContractTest {
                             new VerificationPolicy.RequireIndependentFamilies(1));
             AnalysisRequest request = AnalysisRequest.of(query);
             PreparationOutcome prepOutcome =
-                    KernelResources.prepare(KernelSource.arm64Image(source));
+                    KernelResources.prepare(TestSources.arm64Image(source));
             PreparedResources owner =
                     assertInstanceOf(
                                     PreparationOutcome.Ready.class,
@@ -1655,7 +1714,7 @@ final class PreparedAnalyzerContractTest {
         PreparedResources owner =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
-                                KernelResources.prepare(KernelSource.arm64Image(source)))
+                                KernelResources.prepare(TestSources.arm64Image(source)))
                         .resources();
         try (owner) {
             Arm64Image image =
@@ -1851,7 +1910,7 @@ final class PreparedAnalyzerContractTest {
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
                                 KernelResources.prepare(
-                                        KernelSource.systemMap(bytes(systemMap(), reads, events))))
+                                        TestSources.systemMap(bytes(systemMap(), reads, events))))
                         .resources();
         SymbolText symbols =
                 owner.resources().stream()
@@ -1913,7 +1972,7 @@ final class PreparedAnalyzerContractTest {
         PreparedResources owner =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
-                                KernelResources.prepare(KernelSource.systemMap(source)))
+                                KernelResources.prepare(TestSources.systemMap(source)))
                         .resources();
         try (owner) {
             SymbolText symbols =
@@ -1993,7 +2052,7 @@ final class PreparedAnalyzerContractTest {
                         List.of("bar"),
                         new VerificationPolicy.RequireIndependentFamilies(1));
         AnalysisRequest request = AnalysisRequest.of(query);
-        PreparationOutcome prepOutcome = KernelResources.prepare(KernelSource.arm64Image(source));
+        PreparationOutcome prepOutcome = KernelResources.prepare(TestSources.arm64Image(source));
         PreparedResources owner =
                 assertInstanceOf(
                                 PreparationOutcome.Ready.class,
@@ -2026,4 +2085,291 @@ final class PreparedAnalyzerContractTest {
                     prepared.result(query).candidates().size());
         }
     }
+
+    @Test
+    void replacingOwnedSymbolReadSkipsDefaultImageDiscovery() {
+        var calls = new AtomicInteger();
+        var bytes = tinyImageWithKallsyms();
+        var ranges = new ArrayList<String>();
+        var source = TestSources.arm64Image(() -> new ArtifactSource.ReadLease() {
+            public long size() { return bytes.length; }
+            public ByteBuffer readFully(long offset, int length) {
+                ranges.add(offset + "+" + length);
+                return ByteBuffer.wrap(bytes, Math.toIntExact(offset), length).slice();
+            }
+            public void close() {}
+        });
+        var query = FactQuery.symbol("init_task", AddressSpace.STATIC_VIRTUAL, ProviderKind.SYMBOL);
+        var defaults = KernelExtractors.preparedBindings();
+        var operations = defaults.operations().stream().map(op ->
+                op.provider().kind() == ProviderKind.SYMBOL
+                        ? new AnalysisBindings.Operation(op.provider(), op.views(), true,
+                                (request, resource, borrow) -> {
+                                    calls.incrementAndGet();
+                                    assertInstanceOf(Arm64Image.class, resource);
+                                    return new ExtractionOutcome.Cancelled<>(CancellationReason.CALLER_REQUEST);
+                                }) : op).toList();
+        var bindings = new AnalysisBindings(operations, defaults.staticData(), defaults.staticRead(),
+                defaults.treeRead(), defaults.physicalRead(), defaults.codeRead());
+        var invocation = OwnedExtraction.snapshot(List.of(source), ExtractionOptions.defaults(), query);
+        assertThrows(KernelExtractionCancelledException.class, () ->
+                invocation.execution().runSync(() -> invocation.run(
+                        new CodeRuleSet(List.of()), bindings, getClass().getClassLoader(),
+                        EngineBridge::prepareSelected)));
+        assertEquals(1, calls.get());
+        // Root format and payload format each inspect the same header. No symbol payload read.
+        assertEquals(List.of("0+64", "0+64"), ranges);
+    }
+
+    @Test
+    void sameKindBindingOwnsBorrowedReportAndStream() throws Exception {
+        var reads = new AtomicInteger();
+        var source = TestSources.rawBtf(bytes(tinyFooBtf(), reads, new ArrayList<>()), BtfTarget.AARCH64_LE);
+        var query = FactQuery.typeSize("int");
+        var request = AnalysisRequest.of(query);
+        var value = new FactValue.OffsetValue(UInt64.fromBits(73), OffsetBase.TYPE_SIZE);
+        try (var owner = assertInstanceOf(PreparationOutcome.Ready.class,
+                KernelResources.prepare(source)).resources()) {
+            var table = owner.resources().get(0);
+            int preparedReads = reads.get();
+            var raw = new ProviderReport(ProviderKind.BTF, ProviderTerminalState.COMPLETED,
+                    new StableCode("provider.completed"),
+                    BuildIdentityProvider.INSTANCE.current(getClass().getClassLoader()), List.of(),
+                    List.of(new SourceReport(SourceKind.RAW_BTF, DetectedFormat.RAW_BTF,
+                            SourceState.READY, UInt64.fromBits(table.size()), new StableCode("source.ready"),
+                            table.origin().steps(), List.of(new ProviderObservation.Candidate(
+                                    AnalysisRequestAdapter.legacyHandle(0),
+                                    AnalysisRequestAdapter.toLegacy(request).facts().get(0).probes().get(0),
+                                    value, new EvidenceLocation.ArtifactByteRange(
+                                            UInt64.fromBits(24), UInt64.fromBits(12)), List.of())), List.of())));
+            class Replacement implements KernelStreamingProvider<KernelResource> {
+                int reports;
+                int streams;
+
+                public ProviderKind kind() { return ProviderKind.BTF; }
+
+                public boolean supports(FactQuery<?> fact, KernelResource input) {
+                    return fact.equals(query) && input instanceof BtfTable;
+                }
+
+                public ExtractionOutcome<ProviderReport> borrowed(
+                        AnalysisRequest selected, KernelResource input, PreparedResourcesAccess.CallBorrow borrow) {
+                    assertEquals(request, selected);
+                    assertSame(source, input.origin().root());
+                    assertEquals(table.size(), borrow.rootSourceSize(input));
+                    reports++;
+                    return new ExtractionOutcome.Completed<>(raw);
+                }
+
+                public ExtractionOutcome<ProviderFactReport> extract(AnalysisRequest selected, KernelResource input) {
+                    return ProviderProjection.direct(selected, new ExtractionOutcome.Completed<>(raw), null, input);
+                }
+
+                public ExtractionOutcome<AnalysisSummary> scan(
+                        AnalysisRequest selected, KernelResource input, KernelRecordSink sink) {
+                    streams++;
+                    return RecordScan.emitReport(selected, new ProviderCall<>(this, input),
+                            new RecordProtocolSink(selected, sink));
+                }
+            }
+            var replacement = new Replacement();
+            var defaults = KernelExtractors.preparedBindings();
+            var operations = defaults.operations().stream().map(op ->
+                    op.provider().kind() == ProviderKind.BTF
+                            ? new AnalysisBindings.Operation(replacement, op.views(),
+                                    op.deduplicateViews(), replacement::borrowed) : op).toList();
+            var bindings = new AnalysisBindings(operations, defaults.staticData(), defaults.staticRead(),
+                    defaults.treeRead(), defaults.physicalRead(), defaults.codeRead());
+            var analyzer = new KernelAnalyzer(new CodeRuleSet(List.of()), bindings);
+            var result = completedLookup(analyzer.analyzePrepared(request, List.of(table, table)));
+            assertEquals(2, replacement.reports);
+            assertEquals(value, result.result(query).candidates().get(0).value());
+            var bound = bindings.operations().stream().filter(op -> op.provider().kind() == ProviderKind.BTF)
+                    .findFirst().orElseThrow();
+            var records = new ArrayList<KernelRecord>();
+            var call = new ProviderCall<>(bound.provider(), table);
+            var summary = completedLookup(KernelExtractors.scan(request, call, records::add));
+            assertEquals(1, replacement.streams);
+            assertEquals(records.size(), summary.emittedRecordCount());
+            assertEquals(List.of(value), records.stream().filter(KernelRecord.ScalarCandidate.class::isInstance)
+                    .map(KernelRecord.ScalarCandidate.class::cast).map(KernelRecord.ScalarCandidate::value).toList());
+            assertInstanceOf(KernelRecord.FactEnd.Value.class, records.get(records.size() - 1));
+            var delivered = new AtomicInteger();
+            var stopped = KernelExtractors.scan(request, call, record -> {
+                delivered.incrementAndGet();
+                throw new java.io.IOException("stop");
+            });
+            var failure = assertInstanceOf(ExtractionOutcome.Failed.class, stopped);
+            assertEquals("scan.sink_failed", failure.failure().detailCode().value());
+            assertEquals(1, delivered.get());
+            assertEquals(2, replacement.streams);
+            assertEquals(preparedReads, reads.get(), "the original BTF reader must not run");
+
+            var invocation = OwnedExtraction.snapshot(List.of(source), ExtractionOptions.defaults(), query);
+            var owned = invocation.execution().runSync(() -> invocation.run(
+                    new CodeRuleSet(List.of()), bindings, getClass().getClassLoader(),
+                    EngineBridge::prepareSelected));
+            assertEquals(3, replacement.reports);
+            assertEquals(value, owned.result(query).candidates().get(0).value());
+        }
+    }
+
+    /** Only full-image discovery reads the entire view. Table payload reads stay independent. */
+    private static final class ImageReads implements ArtifactSource {
+        final byte[] bytes;
+        final int tableLength = tinyBtf().length;
+        final AtomicInteger discoveries = new AtomicInteger();
+        final AtomicInteger tables = new AtomicInteger();
+        final AtomicInteger reads = new AtomicInteger();
+        java.util.concurrent.CountDownLatch parallelGate;
+        boolean active;
+        boolean interrupt;
+        boolean fail;
+
+        ImageReads(byte[]... parts) {
+            bytes = arm64ImageWithBtf(0, parts);
+        }
+
+        public ReadLease openRead() {
+            return new ReadLease() {
+                public long size() { return bytes.length; }
+
+                public ByteBuffer readFully(long offset, int length) throws java.io.IOException {
+                    if (active) {
+                        reads.incrementAndGet();
+                        if (offset == 0 && length == bytes.length) {
+                            discoveries.incrementAndGet();
+                            if (parallelGate != null) {
+                                parallelGate.countDown();
+                                ExtractionTaskTest.waitFor(parallelGate);
+                            }
+                            if (interrupt) Thread.currentThread().interrupt();
+                            if (fail) throw new java.io.IOException("discovery");
+                        }
+                        if (offset >= 64 && length == tableLength) tables.incrementAndGet();
+                    }
+                    return ByteBuffer.wrap(bytes, (int) offset, length).slice().asReadOnlyBuffer();
+                }
+
+                public void close() {}
+            };
+        }
+
+        PreparedResources prepare() {
+            var owner = assertInstanceOf(PreparationOutcome.Ready.class,
+                    KernelResources.prepare(TestSources.arm64Image(this))).resources();
+            active = true;
+            return owner;
+        }
+    }
+
+    @Test
+    void repeatedImageReusesOnlyDiscoveryAndPreservesConflictingOccurrences() throws Exception {
+        var first = new ImageReads(tinyBtf(16), new byte[3], tinyBtf(32));
+        var second = new ImageReads(new byte[128]);
+        var query = FactQuery.memberOffset("foo", "bar");
+        var request = AnalysisRequest.of(query);
+        var strict = FactQuery.memberOffset("foo", "bar",
+                new VerificationPolicy.RequireIndependentFamilies(2));
+        try (var owner = first.prepare(); var empty = second.prepare()) {
+            var a = owner.resources().get(0);
+            var b = empty.resources().get(0);
+            var analyzer = KernelExtractors.analyzer();
+            var result = completedLookup(analyzer.analyzePrepared(request, List.of(a, b, a, b)));
+            assertEquals(1, first.discoveries.get());
+            assertEquals(1, second.discoveries.get());
+            assertEquals(4, first.tables.get());
+            assertEquals(4, result.attempts().size());
+            assertEquals(List.of(SourceState.READY, SourceState.READY, SourceState.BTF_ABSENT,
+                            SourceState.READY, SourceState.READY, SourceState.BTF_ABSENT),
+                    result.sources().stream().map(SourceAttempt::state).toList());
+            assertEquals(FactState.CONFLICT, result.result(query).state());
+            assertEquals(2, result.result(query).candidates().size());
+            assertEquals(2, result.result(query).candidates().get(0).evidence().size());
+            completedLookup(analyzer.analyzePrepared(request, List.of(a, b)));
+            assertEquals(2, first.discoveries.get());
+            assertEquals(2, second.discoveries.get());
+            var strictResult = completedLookup(analyzer.analyzePrepared(
+                    AnalysisRequest.of(strict), List.of(a, a)));
+            assertEquals(3, first.discoveries.get());
+            assertEquals(2, strictResult.result(strict).candidates().size());
+            for (var candidate : strictResult.result(strict).candidates()) {
+                assertEquals(2, candidate.evidence().size());
+                assertFalse(candidate.policySatisfied());
+            }
+            int before = first.reads.get();
+            var symbols = AnalysisRequest.of(FactQuery.symbol("_text", AddressSpace.TEXT_RELATIVE));
+            completedLookup(analyzer.analyzePrepared(symbols, List.of(a, a)));
+            assertEquals(before, first.reads.get());
+        }
+    }
+
+    @Test
+    void repeatedImageDoesNotPublishReadFailureOrCancellationAsAbsence() throws Exception {
+        var source = new ImageReads(tinyBtf());
+        var query = FactQuery.typeSize("int");
+        var request = AnalysisRequest.of(query);
+        try (var owner = source.prepare()) {
+            var image = owner.resources().get(0);
+            var twice = List.of(image, image);
+            var analyzer = KernelExtractors.analyzer();
+            source.fail = true;
+            var failed = completedLookup(analyzer.analyzePrepared(request, twice));
+            assertEquals(List.of(SourceState.READ_FAILED, SourceState.READ_FAILED),
+                    failed.sources().stream().map(SourceAttempt::state).toList());
+            assertEquals(1, source.discoveries.get());
+            source.interrupt = true;
+            try {
+                assertInstanceOf(ExtractionOutcome.Cancelled.class, analyzer.analyzePrepared(request, twice));
+                assertTrue(Thread.currentThread().isInterrupted());
+            } finally {
+                Thread.interrupted();
+            }
+            assertEquals(2, source.discoveries.get());
+            source.interrupt = false;
+            source.fail = false;
+            var success = completedLookup(analyzer.analyzePrepared(request, twice));
+            assertEquals(FactState.VALUE, success.result(query).state());
+            assertEquals(3, source.discoveries.get());
+        }
+    }
+
+
+    @Test
+    void repeatedImageKeepsDamageBesideEachIndependentTableRead() throws Exception {
+        byte[] damaged = tinyBtf();
+        ByteBuffer.wrap(damaged).order(ByteOrder.LITTLE_ENDIAN).putInt(4, 0);
+        var source = new ImageReads(tinyBtf(), new byte[3], damaged);
+        var query = FactQuery.typeSize("int");
+        try (var owner = source.prepare()) {
+            var view = owner.resources().get(0);
+            var result = completedLookup(KernelExtractors.analyzer().analyzePrepared(
+                    AnalysisRequest.of(query), List.of(view, view)));
+            assertEquals(1, source.discoveries.get());
+            assertEquals(2, source.tables.get());
+            assertEquals(List.of(SourceState.READY, SourceState.PARTIAL,
+                            SourceState.READY, SourceState.PARTIAL),
+                    result.sources().stream().map(SourceAttempt::state).toList());
+            assertEquals(1, result.result(query).candidates().size());
+            assertEquals(2, result.result(query).candidates().get(0).evidence().size());
+        }
+    }
+
+    @Test
+    void parallelImageWorkersKeepIndependentDiscoveries() {
+        var first = new ImageReads(tinyBtf(16));
+        var second = new ImageReads(tinyBtf(32));
+        var gate = new java.util.concurrent.CountDownLatch(2);
+        first.parallelGate = second.parallelGate = gate;
+        first.active = second.active = true;
+        var a = TestSources.arm64Image(first);
+        var b = TestSources.arm64Image(second);
+        var query = FactQuery.memberOffset("foo", "bar");
+        var result = KernelExtractors.extract(List.of(a, b, a), new ExtractionOptions(2), query);
+        assertEquals(FactState.CONFLICT, result.result(query).state());
+        assertEquals(2, result.sources().size());
+        assertEquals(1, first.discoveries.get());
+        assertEquals(1, second.discoveries.get());
+    }
+
 }

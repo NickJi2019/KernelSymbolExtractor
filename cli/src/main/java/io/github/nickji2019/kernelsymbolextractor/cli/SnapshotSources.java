@@ -5,8 +5,6 @@
 
 package io.github.nickji2019.kernelsymbolextractor.cli;
 
-import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
-
 import java.io.*;
 import java.nio.*;
 import java.nio.channels.FileChannel;
@@ -14,7 +12,7 @@ import java.nio.file.*;
 import java.util.*;
 
 /**
- * Owns stable disk snapshots and every lease opened against them. No caller path enters the model.
+ * Owns stable private disk snapshots. Prepared owners must close before these files are deleted.
  */
 final class SnapshotSources implements AutoCloseable {
     /** Represents a failure while cleaning up captured input snapshots. */
@@ -25,11 +23,10 @@ final class SnapshotSources implements AutoCloseable {
         }
     }
 
-    static final long PER_SOURCE = 512L * 1024 * 1024, TOTAL = 1024L * 1024 * 1024;
+    private static final long TRANSFER_CHUNK_BYTES = 8L * 1024 * 1024;
     private final Path directory;
-    private final Map<String, ArtifactSource> sources = new LinkedHashMap<>();
+    private final Map<String, Path> sources = new LinkedHashMap<>();
     private final List<Path> files = new ArrayList<>();
-    private final Set<Lease> leases = Collections.newSetFromMap(new IdentityHashMap<>());
     private boolean closed;
 
     /** Creates an owner for the temporary snapshot directory. */
@@ -38,13 +35,11 @@ final class SnapshotSources implements AutoCloseable {
     }
 
     /**
-     * Copies each bound input into a private snapshot and returns artifact sources backed by those
-     * copies.
+     * Copies each bound input into a private snapshot owned until this scope closes.
      */
     static SnapshotSources capture(Map<String, Path> bindings) throws IOException {
         SnapshotSources owner = new SnapshotSources(Files.createTempDirectory("kse-input-"));
         try {
-            long total = 0;
             for (var binding : bindings.entrySet()) {
                 checkpoint();
                 Path input = binding.getValue();
@@ -52,29 +47,11 @@ final class SnapshotSources implements AutoCloseable {
                     throw new IOException("input.regular_file_required");
                 Path file = Files.createTempFile(owner.directory, "source-", ".bin");
                 owner.files.add(file);
-                long size = 0;
                 try (var in = FileChannel.open(input, StandardOpenOption.READ);
                         var out = FileChannel.open(file, StandardOpenOption.WRITE)) {
-                    ByteBuffer buffer = ByteBuffer.allocate(65536);
-                    while (true) {
-                        checkpoint();
-                        buffer.clear();
-                        int read = in.read(buffer);
-                        if (read < 0) break;
-                        if (read == 0) throw new IOException("input.no_progress");
-                        if (read > PER_SOURCE - size || read > TOTAL - total)
-                            throw new IOException("input.byte_limit");
-                        size += read;
-                        total += read;
-                        buffer.flip();
-                        while (buffer.hasRemaining()) {
-                            checkpoint();
-                            if (out.write(buffer) == 0) throw new IOException("input.no_progress");
-                        }
-                    }
+                    copy(in, out);
                 }
-                long length = size;
-                owner.sources.put(binding.getKey(), () -> owner.open(file, length));
+                owner.sources.put(binding.getKey(), file);
             }
             return owner;
         } catch (Throwable failure) {
@@ -87,19 +64,44 @@ final class SnapshotSources implements AutoCloseable {
         }
     }
 
-    /** Returns the artifact sources backed by the captured snapshots. */
-    Map<String, ArtifactSource> sources() {
-        return Collections.unmodifiableMap(sources);
+    /** Copies through EOF; a short or zero transfer is not itself an EOF indication. */
+    static void copy(FileChannel in, FileChannel out) throws IOException {
+        long position = 0;
+        ByteBuffer buffer = null;
+        while (true) {
+            checkpoint();
+            long transferred = in.transferTo(position, TRANSFER_CHUNK_BYTES, out);
+            if (transferred > 0) {
+                position = advance(position, transferred);
+                continue;
+            }
+            checkpoint();
+            // Some providers cannot transfer directly, and virtual regular files may report size 0.
+            if (buffer == null) buffer = ByteBuffer.allocate(65536);
+            buffer.clear();
+            int read = in.read(buffer, position);
+            if (read < 0) return;
+            if (read == 0) throw new IOException("input.no_progress");
+            buffer.flip();
+            while (buffer.hasRemaining()) {
+                checkpoint();
+                if (out.write(buffer) == 0) throw new IOException("input.no_progress");
+            }
+            position = advance(position, read);
+        }
     }
 
-    /** Opens and tracks a bounded lease on the specified snapshot file. */
-    private synchronized Lease open(Path path, long length) throws IOException {
-        checkpoint();
-        if (closed) throw new IOException("input.closed");
-        FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
-        Lease lease = new Lease(channel, length);
-        leases.add(lease);
-        return lease;
+    private static long advance(long position, long count) throws IOException {
+        try {
+            return Math.addExact(position, count);
+        } catch (ArithmeticException overflow) {
+            throw new IOException("input.invalid_range", overflow);
+        }
+    }
+
+    /** Returns the private snapshot paths keyed by the declared source identifiers. */
+    Map<String, Path> sources() {
+        return Collections.unmodifiableMap(sources);
     }
 
     /**
@@ -111,63 +113,12 @@ final class SnapshotSources implements AutoCloseable {
             throw new InterruptedIOException("call.cancelled");
     }
 
-    /** Provides a bounded read lease over one captured snapshot file. */
-    private final class Lease implements ArtifactSource.ReadLease {
-        private final FileChannel channel;
-        private final long length;
-        private boolean released;
-
-        /** Creates a lease over the channel with the captured file length. */
-        Lease(FileChannel channel, long length) {
-            this.channel = channel;
-            this.length = length;
-        }
-
-        /** Returns the fixed snapshot length exposed by this lease. */
-        public long size() {
-            return length;
-        }
-
-        /** Reads the requested snapshot range, checking cancellation and bounds. */
-        public ByteChunk readFully(long offset, int count) throws IOException {
-            checkpoint();
-            if (count < 1 || count > ByteChunk.MAX_BYTES || offset < 0 || offset > length - count)
-                throw new IOException("input.range");
-            ByteBuffer buffer = ByteBuffer.allocate(count);
-            while (buffer.hasRemaining()) {
-                checkpoint();
-                int read = channel.read(buffer, offset + buffer.position());
-                if (read <= 0) throw new IOException("input.short_read");
-            }
-            return ByteChunk.copyOf(buffer.flip().asReadOnlyBuffer());
-        }
-
-        /** Closes the snapshot channel and reports any close failure. */
-        public void close() throws IOException {
-            synchronized (SnapshotSources.this) {
-                if (released) return;
-                try {
-                    channel.close();
-                } finally {
-                    released = true;
-                    leases.remove(this);
-                }
-            }
-        }
-    }
-
-    /** Closes all leases and deletes the snapshot directory, aggregating cleanup failures. */
+    /** Deletes private files and the snapshot directory, aggregating cleanup failures. */
     @Override
     public synchronized void close() throws IOException {
         if (closed) return;
         closed = true;
         IOException failure = null;
-        for (Lease lease : List.copyOf(leases))
-            try {
-                lease.close();
-            } catch (IOException e) {
-                failure = add(failure, e);
-            }
         for (Path file : files)
             try {
                 Files.deleteIfExists(file);

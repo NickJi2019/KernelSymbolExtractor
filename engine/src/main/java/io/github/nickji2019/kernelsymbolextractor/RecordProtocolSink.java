@@ -15,7 +15,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.provider.ProviderSummary;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.DetectedFormat;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
-import io.github.nickji2019.kernelsymbolextractor.internal.provider.btf.LayoutTokenStore;
+import io.github.nickji2019.kernelsymbolextractor.internal.validation.LayoutTokenStore;
 
 import java.util.*;
 
@@ -210,12 +210,19 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
                     || sourceStates[ordinal].probeState != null
                     || !rawValueMatches(candidate.query(), candidate.value())) throw bad();
             RawFactState local = sourceStates[ordinal];
+            boolean unique = candidate.status() == RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE;
+            if (local.nextCandidate != 0
+                    && (unique || local.first != null || local.recoveryDamage == null
+                            || candidate.query() instanceof FactQuery.StructLayout
+                            || !local.recoveryDamage.equals(candidate.damage()))) throw bad();
+            local.recoveryDamage = candidate.damage();
             local.nextCandidate = Math.addExact(local.nextCandidate, 1);
             local.recoveryCandidates.add(candidate.candidate());
             RawFactState aggregate = rawFacts[ordinal];
             aggregate.recoveryCandidates.add(candidate.candidate());
-            if (candidate.status() == RecoveryStatus.UNIQUE_WITHIN_OCCURRENCE) {
-                acceptRawValue(aggregate, candidate.value(), candidate.candidate());
+            if (unique) {
+                if (!aggregate.authoritative)
+                    acceptRawValue(aggregate, candidate.value(), candidate.candidate());
                 acceptRawValue(local, candidate.value(), candidate.candidate());
             } else aggregate.partial = true;
             return;
@@ -243,6 +250,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
                     || !begin.method().equals(evidenceMethod(query, ProviderKind.BTF))
                     || begin.candidate().probeOrdinal() != 0
                     || sourceFacts == null
+                    || sourceFacts[ordinal].recoveryDamage != null
                     || begin.candidate().candidateOrdinal() != sourceFacts[ordinal].nextCandidate
                     || sourceFacts[ordinal].probeState != null) throw bad();
             layouts.begin(ordinal);
@@ -301,6 +309,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
             if (!same) state.layoutConflict = true;
             state.layoutCandidates++;
             state.nextCandidate++;
+            aggregate.beginOrdinaryEvidence();
             if (aggregate.winner == null) aggregate.winner = end.candidate();
             if (!same) aggregate.layoutConflict = true;
             aggregate.layoutCandidates++;
@@ -346,6 +355,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
             if (rawBtf
                     && ((end.state() == SourceState.READY && !formatMatchesDirectBtf(end.format()))
                             || !rawSourceState(end.state()))) throw bad();
+            if (rawBtf) checkRecoveryDamage(end);
             if (rawBtf && end.state() == SourceState.READY) checkRawSourceEnd(end.source());
             if (rawBtf && end.state() == SourceState.PARTIAL) {
                 if (end.damageObservations().isEmpty()) throw bad();
@@ -387,10 +397,21 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
                     || !factsEnded.add(end.factOrdinal())) throw bad();
             if (rawBtf) checkRawFactEnd(end);
             if (end instanceof KernelRecord.FactEnd.Value value
-                    && sources.get(value.winner().source()) != SourceState.READY) throw bad();
+                    && sources.get(value.winner().source()) != SourceState.READY
+                    && !isUniqueRecovery(value)) throw bad();
             return;
         }
         throw bad();
+    }
+
+    /** The ordinary terminal checks have already verified the winning reference and policy. */
+    private boolean isUniqueRecovery(KernelRecord.FactEnd.Value value) {
+        var ref = value.winner();
+        if (!rawBtf || sources.get(ref.source()) != SourceState.PARTIAL) return false;
+        RawFactState fact = rawFacts[value.factOrdinal()];
+        RawFactState local = rawSourceFacts.get(ref.source())[value.factOrdinal()];
+        return !fact.authoritative && !fact.partial && ref.equals(local.winner)
+                && local.recoveryCandidates.size() == 1 && ref.equals(local.recoveryCandidates.get(0));
     }
 
     /** Checks whether the source reference has been opened in this provider stream. */
@@ -485,6 +506,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         if (sourceStates == null
                 || candidate.candidate().probeOrdinal() != 0
                 || candidate.candidate().candidateOrdinal() != sourceStates[ordinal].nextCandidate
+                || sourceStates[ordinal].recoveryDamage != null
                 || !candidate
                         .method()
                         .equals(evidenceMethod(request.queries().get(ordinal), ProviderKind.BTF))
@@ -507,6 +529,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
                     Math.addExact(sourceStates[ordinal].nextCandidate, 1);
             return;
         }
+        state.beginOrdinaryEvidence();
         if (state.first == null) state.first = candidate.value();
         else if (!state.first.equals(candidate.value()) && state.second == null)
             state.second = candidate.value();
@@ -520,7 +543,6 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         if (local.winner == null || compare(candidate.candidate(), local.winner) < 0)
             local.winner = candidate.candidate();
         local.nextCandidate = Math.addExact(local.nextCandidate, 1);
-        state.authoritative = true;
         local.authoritative = true;
     }
 
@@ -613,6 +635,19 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
                                                 || source == SourceState.NOT_OPENED);
     }
 
+    /** Check every terminal, including those which do not commit any usable source data. */
+    private void checkRecoveryDamage(KernelRecord.SourceEnd end) {
+        RawFactState[] local = rawSourceFacts.get(end.source());
+        for (int i = 0; i < local.length; i++) {
+            DamageObservation damage = local[i].recoveryDamage;
+            if (damage != null && (end.state() != SourceState.PARTIAL
+                    || !end.damageObservations().contains(damage))) throw bad();
+            if (local[i].probeState == KernelRecord.SourceProbeState.State.UNAVAILABLE
+                    && ((end.state() != SourceState.PARTIAL && end.state() != SourceState.BTF_CORRUPT)
+                            || end.damageObservations().isEmpty())) throw bad();
+        }
+    }
+
     /** Validates the terminal record for a raw source against its accumulated probe state. */
     private void checkRawSourceEnd(KernelRecord.SourceRef source) {
         RawFactState[] states = rawSourceFacts.get(source);
@@ -622,7 +657,7 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
             boolean layout = request.queries().get(ordinal) instanceof FactQuery.StructLayout;
             if (state.failed) continue;
             if (layout
-                    ? state.layoutCandidates == 0 && state.probeState == null
+                    ? state.layoutCandidates == 0 && state.probeState == null && state.recoveryDamage == null
                     : state.first == null
                             && state.probeState == null
                             && state.recoveryCandidates.isEmpty()) throw bad();
@@ -673,7 +708,10 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     private void checkRawFactEnd(KernelRecord.FactEnd end) {
         RawFactState state = rawFacts[end.factOrdinal()];
         boolean ready = rawSourcesReady();
-        if (request.queries().get(end.factOrdinal()) instanceof FactQuery.StructLayout) {
+        // Recovery records carry a complete typed value, so use the same reference, conflict
+        // and policy checks as other recovered values. Token trees keep their own validation.
+        if (request.queries().get(end.factOrdinal()) instanceof FactQuery.StructLayout
+                && (state.layoutCandidates != 0 || (!state.partial && state.recoveryCandidates.isEmpty()))) {
             checkLayoutFactEnd(end, state, ready);
             return;
         }
@@ -727,14 +765,6 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
     private void checkLayoutFactEnd(KernelRecord.FactEnd end, RawFactState state, boolean ready) {
         if (ready && !state.failed && state.layoutCandidates == 0 && state.probeState == null)
             throw bad();
-        if (state.partial
-                && !state.authoritative
-                && state.layoutCandidates == 0
-                && !(end instanceof KernelRecord.FactEnd.Partial)) throw bad();
-        if (state.partial
-                && !state.authoritative
-                && state.layoutCandidates == 0
-                && end instanceof KernelRecord.FactEnd.Partial) return;
         if (ready && state.failed) {
             if (!(end instanceof KernelRecord.FactEnd.Failed)) throw bad();
         } else if (rawTerminal() == ProviderTerminalState.FAILED && !ready) {
@@ -802,6 +832,16 @@ final class RecordProtocolSink implements KernelRecordSink, AutoCloseable {
         boolean authoritative;
         long layoutCandidates;
         boolean layoutConflict;
+        DamageObservation recoveryDamage;
+
+        /** Keep recovery references for validation, but rank ordinary candidates separately. */
+        void beginOrdinaryEvidence() {
+            if (authoritative) return;
+            first = null;
+            second = null;
+            winner = null;
+            authoritative = true;
+        }
     }
 
     /** Tracks the layout shape and token state for an open layout fact. */

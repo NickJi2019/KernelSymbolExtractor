@@ -23,6 +23,10 @@ internal class SymbolQueryCollector(
     private val named = ArrayList<SymbolEntry>()
     private var retainedTextAnchor = false
 
+    /** Neighbor queries need every eligible address, regardless of its name. */
+    val exactNamesOnly: Set<String>?
+        get() = if (nearest.isEmpty()) exact else null
+
     /** Accepts a parsed symbol for exact-name retention and any active nearest-neighbor probe. */
     fun accept(entry: SymbolEntry) {
         if (entry.name in exact) {

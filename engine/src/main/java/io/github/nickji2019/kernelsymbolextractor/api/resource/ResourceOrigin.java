@@ -21,7 +21,7 @@ import java.util.List;
  * @param mappings coordinate mappings applied to the source
  */
 public record ResourceOrigin(
-        ArtifactSource root,
+        KernelSource root,
         SourceKind sourceKind,
         DetectedFormat format,
         UInt64 sourceOffset,

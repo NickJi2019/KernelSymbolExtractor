@@ -12,7 +12,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.internal.MergeValidationBr
 import io.github.nickji2019.kernelsymbolextractor.api.probe.ExtractionRequestSet
 import io.github.nickji2019.kernelsymbolextractor.api.probe.ProviderReport
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*
-import io.github.nickji2019.kernelsymbolextractor.api.symbol.SymbolInput
+import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolInput
 import io.github.nickji2019.kernelsymbolextractor.internal.ExtractionLimits
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider
 import io.github.nickji2019.kernelsymbolextractor.internal.input.ScratchResourceFailed
@@ -29,6 +29,55 @@ import io.github.nickji2019.kernelsymbolextractor.internal.session.*
  * construction.
  */
 internal object SymbolExtractionCoordinator {
+    /** Discover once under the worker borrow and project each physical table independently. */
+    fun extractOwnedImage(
+        request: ExtractionRequestSet,
+        image: Arm64Image,
+        borrow: PreparedResourcesAccess.CallBorrow,
+        emit: java.util.function.Consumer<ExtractionOutcome<ProviderReport>>
+    ) {
+        val probes = RequestValidator.expected(request, ProviderKind.SYMBOL)
+        if (probes.isEmpty() || image.declaredImageSize().toBits() == 0L) {
+            emit.accept(extractPrepared(request, image, borrow))
+            return
+        }
+        val exact = SymbolQueryCollector(probes.map { it.probe }, AddressSpace.STATIC_VIRTUAL, null).exactNamesOnly
+        val origin = image.origin()
+        val checkpoint = OperationCheckpoint()
+        val view = EmbeddedImage(
+            SourceReader.fromPrepared(borrow, image, checkpoint), image.size(),
+            image.declaredImageSize().toBits(), image.endianness(), origin.format(), origin.steps())
+        val index = try {
+            EmbeddedKallsymsParser.locate(view, origin.sourceKind(), checkpoint, exact)
+        } catch (failure: Exception) {
+            // Required discovery failures must not become optional missing-source observations.
+            if (failure is OperationStop || Thread.currentThread().isInterrupted)
+                throw AnalyzerOutcomeException(
+                    ExtractionOutcome.Cancelled<ProviderReport>(CancellationReason.CALLER_REQUEST))
+            val reason = when (failure) {
+                is SymbolAllocationFailure -> "resource.allocation_failed"
+                is OptionalReadFailed, is java.io.IOException -> "resource.read_failed"
+                is InputFailed -> when {
+                    failure.detail.value().startsWith("scratch.") -> "resource.scratch_failed"
+                    failure.detail.value() == "input.source_contract" -> "input.source_contract"
+                    else -> "resource.read_failed"
+                }
+                else -> "input.source_contract"
+            }
+            val stage = if (reason == "input.source_contract") FailureStage.COORDINATION else FailureStage.RESOURCE
+            val code = StableCode(reason)
+            throw AnalyzerOutcomeException(
+                ExtractionOutcome.Failed<ProviderReport>(stage, ExtractionFailure(code, code)))
+        }
+        if (index.locations.size <= 1) {
+            // An empty index carries the negative result. Never fall back to a second scan.
+            emit.accept(extractPrepared(request, image, borrow, index))
+        } else {
+            for (location in index.locations)
+                emit.accept(extractPrepared(request, image, borrow, index.copy(locations = listOf(location))))
+        }
+    }
+
     /**
      * Extracts symbols from a prepared resource through a borrowed reader and optional prepared
      * tables.
@@ -36,7 +85,8 @@ internal object SymbolExtractionCoordinator {
     fun extractPrepared(
         request: ExtractionRequestSet?,
         resource: KernelResource,
-        admittedBorrow: PreparedResourcesAccess.CallBorrow? = null
+        admittedBorrow: PreparedResourcesAccess.CallBorrow? = null,
+        discovered: PreparedKallsymsIndex? = null
     ): ExtractionOutcome<ProviderReport> {
         if (request == null ||
             resource !is SymbolText &&
@@ -127,7 +177,8 @@ internal object SymbolExtractionCoordinator {
                 preparedFormat = origin.format(),
                 preparedSteps = origin.steps(),
                 preparedImage = preparedImage,
-                preparedEmbeddedTable = resource as? EmbeddedKallsymsTable)
+                preparedEmbeddedTable = resource as? EmbeddedKallsymsTable,
+                discovered = discovered)
         } catch (_: OutOfMemoryError) {
             if (Thread.currentThread().isInterrupted)
                 return ExtractionOutcome.Cancelled(CancellationReason.CALLER_REQUEST)
@@ -381,6 +432,7 @@ internal object SymbolExtractionCoordinator {
         preparedSteps: List<ArtifactConversionStep>? = null,
         preparedImage: Arm64Image? = null,
         preparedEmbeddedTable: EmbeddedKallsymsTable? = null,
+        discovered: PreparedKallsymsIndex? = null,
     ): ExtractionOutcome<ProviderReport> {
         if (request == null || input == null) return rejected("object.null")
         val checkpoint = operationCheckpoint
@@ -443,6 +495,11 @@ internal object SymbolExtractionCoordinator {
                                 SymbolQueryCollector(probes.map { it.probe }, space, null)
                             val parsed =
                                 when {
+                                    discovered != null ->
+                                        EmbeddedKallsymsParser.walkIndex(
+                                            discovered, image, kind, checkpoint, collector::accept,
+                                            null, collector::setTextAnchor, collector.exactNamesOnly)
+
                                     preparedEmbeddedTable != null ->
                                         EmbeddedKallsymsParser.walkTable(
                                             preparedEmbeddedTable,
@@ -450,7 +507,8 @@ internal object SymbolExtractionCoordinator {
                                             kind,
                                             checkpoint,
                                             collector::accept,
-                                            onValidatedTextAnchor = collector::setTextAnchor)
+                                            onValidatedTextAnchor = collector::setTextAnchor,
+                                            exactNames = collector.exactNamesOnly)
 
                                     preparedImage != null ->
                                         EmbeddedKallsymsParser.walkPrepared(
@@ -459,7 +517,8 @@ internal object SymbolExtractionCoordinator {
                                             kind,
                                             checkpoint,
                                             collector::accept,
-                                            onValidatedTextAnchor = collector::setTextAnchor)
+                                            onValidatedTextAnchor = collector::setTextAnchor,
+                                            exactNames = collector.exactNamesOnly)
 
                                     else ->
                                         EmbeddedKallsymsParser.walkTokenStreaming(

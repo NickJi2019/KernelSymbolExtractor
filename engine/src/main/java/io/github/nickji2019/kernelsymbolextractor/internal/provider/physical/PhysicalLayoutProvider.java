@@ -11,10 +11,9 @@ import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparedResourcesAccess;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.SourceState;
 import io.github.nickji2019.kernelsymbolextractor.internal.identity.BuildIdentityProvider;
-import io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree.OverlayComposer;
+import io.github.nickji2019.kernelsymbolextractor.internal.session.TreePropertyObservation;
 import io.github.nickji2019.kernelsymbolextractor.internal.session.AnalyzerOutcomeException;
 import io.github.nickji2019.kernelsymbolextractor.internal.session.ObservationBatch;
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint;
@@ -26,64 +25,25 @@ public final class PhysicalLayoutProvider {
     /** Prevents construction of this static provider. */
     private PhysicalLayoutProvider() {}
 
-    /**
-     * Collects physical-layout observations from prepared device-tree reports and overlay
-     * compositions.
-     */
+    /** Consume only selected occurrences from the prepared tree phase. */
     public static List<ObservationBatch> collectPreparedPhysicalLayout(
             AnalysisRequest planned,
-            List<ObservationBatch> reports,
-            PreparedResourcesAccess.CallBorrow borrow,
+            List<TreePropertyObservation> properties,
             OperationCheckpoint checkpoint,
-            IdentityHashMap<DeviceTreeView.Overlay, OverlayComposer.Result> compositions,
             ClassLoader identityLoader) {
         ArrayList<ObservationBatch> result = new ArrayList<>();
         ExtractorBuildIdentity producer = BuildIdentityProvider.INSTANCE.current(identityLoader);
         for (FactQuery<?> query : planned.queries()) {
             if (!query.providers().allows(ProviderKind.PHYSICAL_LAYOUT)) continue;
-            if (!(query instanceof FactQuery.PhysicalRegion
-                    || query instanceof FactQuery.KernelPhysicalLoad
-                    || query instanceof FactQuery.KernelPhysicalOffset)) continue;
-            DeviceTreeView view =
-                    query instanceof FactQuery.PhysicalRegion value
-                            ? value.view()
-                            : query instanceof FactQuery.KernelPhysicalLoad value
-                                    ? value.view()
-                                    : ((FactQuery.KernelPhysicalOffset) query).view();
-            FactQuery.DeviceTreeProperty generated =
-                    FactQuery.deviceTreeProperty(view, "/sw/uefi/uefiplat", "payload");
-            FactQuery.DeviceTreeProperty propertyQuery =
-                    planned.queries().stream()
-                            .filter(
-                                    item ->
-                                            item instanceof FactQuery.DeviceTreeProperty property
-                                                    && property.equals(generated))
-                            .map(item -> (FactQuery.DeviceTreeProperty) item)
-                            .findFirst()
-                            .orElse(null);
-            if (propertyQuery == null) continue;
-            FactResult<?> propertyResult = null;
-            for (ObservationBatch batch : reports) {
-                if (batch.kind() != ProviderKind.DEVICE_TREE) continue;
-                FactResult<?> candidate = batch.resultOrNull(propertyQuery);
-                if (hasSelectedPropertyObservation(candidate, propertyQuery)) {
-                    propertyResult = candidate;
-                    break;
-                }
+            var dependency = TreePropertyObservation.physicalDependency(query);
+            if (dependency == null) continue;
+            for (var property : properties) {
+                if (!property.query().equals(dependency)
+                        || !hasSelectedPropertyObservation(property.result(), property.query())) continue;
+                result.add(physicalLayoutEntry(query, property.query(), property.result(),
+                        producer, checkpoint, property.exactSourceBytes()));
+                break;
             }
-            if (propertyResult == null) continue;
-            OverlayComposer.Result composition =
-                    propertyQuery.view() instanceof DeviceTreeView.Overlay overlay
-                            ? compositions.get(overlay)
-                            : null;
-            result.add(
-                    physicalLayoutEntry(
-                            query,
-                            propertyQuery,
-                            propertyResult,
-                            producer,
-                            checkpoint,
-                            composition));
         }
         return result;
     }
@@ -130,7 +90,7 @@ public final class PhysicalLayoutProvider {
             FactResult<?> propertyResult,
             ExtractorBuildIdentity producer,
             OperationCheckpoint checkpoint,
-            OverlayComposer.Result overlayComposition) {
+            boolean exactSourceBytes) {
         boolean overlay = propertyQuery.view() instanceof DeviceTreeView.Overlay;
         FactAttempt.FromSource parentAttempt =
                 propertyResult.attempts().stream()
@@ -177,19 +137,11 @@ public final class PhysicalLayoutProvider {
                             ? "device_tree.property.unsupported"
                             : "device_tree.property.failed";
         }
-        OverlayComposer.PropertyOrigin overlayOrigin =
-                overlayComposition == null
-                        ? null
-                        : overlayComposition
-                                .getOrigins()
-                                .get(
-                                        new OverlayComposer.PropertyKey(
-                                                "/sw/uefi/uefiplat", "payload"));
         boolean transformedProperty =
                 overlay
                         && propertyResult.state() == FactState.VALUE
                         && query instanceof FactQuery.PhysicalRegion
-                        && (overlayOrigin == null || !overlayOrigin.getExactSourceBytes());
+                        && !exactSourceBytes;
         List<
                         io.github.nickji2019.kernelsymbolextractor.internal.provider.physical
                                 .MemoryMapParser.Entry>

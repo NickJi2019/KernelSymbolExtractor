@@ -5,9 +5,11 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.devicetree
 
+import io.github.nickji2019.kernelsymbolextractor.TestSources
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput
 import io.github.nickji2019.kernelsymbolextractor.internal.input.fdt.FdtParser
 import io.github.nickji2019.kernelsymbolextractor.internal.input.fdt.FdtSpan
@@ -122,8 +124,8 @@ internal class OverlayComposerTest {
             override val size = bytes.size.toLong()
 
             /** Returns the requested fixture byte range or reports the configured source fault. */
-            override fun readFully(offset: Long, length: Int): ByteChunk =
-                ByteChunk.copyOf(
+            override fun readFully(offset: Long, length: Int): ByteBuffer =
+                ModelSupport.copyBytes(
                     ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
         }
 
@@ -141,14 +143,14 @@ internal class OverlayComposerTest {
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
                 override fun readFully(offset: Long, length: Int) =
-                    ByteChunk.copyOf(
+                    ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
 
                 /** Closes the fixture source. */
                 override fun close() = Unit
             }
         }
-        val child = DeviceTreeChild(KernelInput.rawFdt(source), index)
+        val child = DeviceTreeChild(TestSources.inputRawFdt(source), index)
         return OverlayComposer.Input(
             child, FdtSpan(spanOffset, bytes.size.toLong(), index), tree(bytes))
     }
@@ -164,14 +166,14 @@ internal class OverlayComposerTest {
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
                 override fun readFully(offset: Long, length: Int) =
-                    ByteChunk.copyOf(ByteBuffer.wrap(ByteArray(length)).asReadOnlyBuffer())
+                    ModelSupport.copyBytes(ByteBuffer.wrap(ByteArray(length)).asReadOnlyBuffer())
 
                 /** Closes the fixture source. */
                 override fun close() = Unit
             }
         }
         return OverlayComposer.Input(
-            DeviceTreeChild(KernelInput.rawFdt(source), index), FdtSpan(0, 40, index), tree)
+            DeviceTreeChild(TestSources.inputRawFdt(source), index), FdtSpan(0, 40, index), tree)
     }
 
     /** Creates an overlay composer configured for these tests. */

@@ -2,7 +2,7 @@
  * Stores streamed layout tokens in a bounded temporary backing store.
  */
 
-package io.github.nickji2019.kernelsymbolextractor.internal.provider.btf;
+package io.github.nickji2019.kernelsymbolextractor.internal.validation;
 
 import io.github.nickji2019.kernelsymbolextractor.api.fact.LayoutShape;
 import io.github.nickji2019.kernelsymbolextractor.api.provider.KernelRecord;

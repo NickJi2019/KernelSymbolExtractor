@@ -11,8 +11,9 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import io.github.nickji2019.kernelsymbolextractor.api.execution.ExtractionProgress;
 import io.github.nickji2019.kernelsymbolextractor.api.execution.ExtractionStage;
 import io.github.nickji2019.kernelsymbolextractor.api.execution.ExtractionState;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -50,15 +51,13 @@ public final class LookupUiTest {
         app.runOnMainSync(ui::stop);
     }
 
-    private static ArtifactSource map(String address) {
+    private static KernelSource map(String address) {
         byte[] data = (address + " T example_start\n").getBytes(StandardCharsets.US_ASCII);
-        return () -> new ArtifactSource.ReadLease() {
-            public long size() { return data.length; }
-            public ByteChunk readFully(long offset, int length) {
-                return ByteChunk.copyOf(ByteBuffer.wrap(data, (int) offset, length).asReadOnlyBuffer());
-            }
-            public void close() {}
-        };
+        return KernelSource.systemMap(ByteBuffer.wrap(data));
+    }
+
+    private static KernelSource faultSource(ArtifactSource source) {
+        return KernelSourceAccess.create(SourceKind.SYSTEM_MAP, source, null, AddressSpace.STATIC_VIRTUAL);
     }
 
     private Runnable nextResult() throws InterruptedException {
@@ -87,7 +86,7 @@ public final class LookupUiTest {
     private CountDownLatch startBlockedLookup() throws Exception {
         var entered = new CountDownLatch(1);
         var interrupted = new CountDownLatch(1);
-        app.runOnMainSync(() -> ui.start(() -> {
+        app.runOnMainSync(() -> ui.start(faultSource(() -> {
             entered.countDown();
             try {
                 new CountDownLatch(1).await(10, TimeUnit.SECONDS);
@@ -95,8 +94,8 @@ public final class LookupUiTest {
                 interrupted.countDown();
                 Thread.currentThread().interrupt();
             }
-            return map("0000000000001020").openRead();
-        }));
+            return KernelSourceAccess.open(map("0000000000001020"));
+        })));
         assertTrue(entered.await(5, TimeUnit.SECONDS));
         return interrupted;
     }
@@ -145,7 +144,7 @@ public final class LookupUiTest {
     }
 
     @Test public void failureBeforePlanningHidesProgress() throws Exception {
-        app.runOnMainSync(() -> ui.start(() -> { throw new IOException("Unreadable map"); }));
+        app.runOnMainSync(() -> ui.start(faultSource(() -> { throw new IOException("Unreadable map"); })));
         nextResult().run();
         assertEquals("FAILED", screen().text());
         assertEquals(View.GONE, screen().visibility());

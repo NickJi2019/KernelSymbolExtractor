@@ -4,6 +4,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
+import java.nio.ByteBuffer;
+
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
@@ -210,7 +212,7 @@ public final class BtfTable implements KernelResource {
      * @return the requested bytes
      * @throws IOException if the source read fails or violates its contract
      */
-    public ByteChunk readFully(long offset, int length) throws IOException {
+    public ByteBuffer readFully(long offset, int length) throws IOException {
         if (!isComposite()) return owner.readResource(sourceOffset, size, offset, length);
         try (PreparedResourcesAccess.CallBorrow borrow =
                 PreparedResourcesAccess.borrow(List.of(this))) {

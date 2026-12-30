@@ -5,10 +5,17 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.symbol
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolInput
+
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
+import io.github.nickji2019.kernelsymbolextractor.TestSources
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.*
 import io.github.nickji2019.kernelsymbolextractor.api.*
 import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfConversionOutcome
-import io.github.nickji2019.kernelsymbolextractor.api.btf.BtfInput
+import io.github.nickji2019.kernelsymbolextractor.internal.input.BtfInput
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode
 import io.github.nickji2019.kernelsymbolextractor.api.internal.AnalysisRequestAdapter
@@ -175,11 +182,11 @@ internal class SymbolProviderTest {
             override fun size() = file.length()
 
             /** Returns the requested fixture byte range or reports the configured source fault. */
-            override fun readFully(offset: Long, length: Int): ByteChunk {
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
                 val data = ByteArray(length)
                 file.seek(offset)
                 file.readFully(data)
-                return ByteChunk.copyOf(ByteBuffer.wrap(data).asReadOnlyBuffer())
+                return ModelSupport.copyBytes(ByteBuffer.wrap(data).asReadOnlyBuffer())
             }
 
             /** Closes the fixture source. */
@@ -268,6 +275,147 @@ internal class SymbolProviderTest {
         return bytes
     }
 
+    @Test
+    fun emptyDictionaryDoesNotRevisitEvictedMarkerPages() {
+        val data = ByteArray(12 * 65536) { 1 }
+        val index = data.size - 512
+        data.fill(0, index - 256, index)
+        val buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(256) { buffer.putShort(index + it * 2, it.toShort()) }
+        val pages = ArrayList<Long>()
+        val reader = object : BoundedReader {
+            override val size = data.size.toLong()
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
+                pages += offset
+                return ByteBuffer.wrap(data, offset.toInt(), length).slice()
+            }
+        }
+        val image = EmbeddedImage(reader, reader.size, reader.size, Endianness.LITTLE,
+            DetectedFormat.ARM64_IMAGE, emptyList())
+        val result = EmbeddedKallsymsParser.locate(image, SourceKind.ARM64_IMAGE, OperationCheckpoint())
+        assertTrue(result.locations.isEmpty())
+        assertEquals(List(12) { it * 65536L }, pages)
+    }
+
+    @Test
+    fun shortAndLongMarkerRunsKeepTheirFullReachWithoutRereadingTheExcludedPrefix() {
+        for (rows in listOf(256, 512, 768, 769)) {
+            val table = embeddedSequenceRows(rows)
+            val prefix = 80 * 65536
+            val data = ByteArray(prefix + table.size) { 1 }
+            table.copyInto(data, prefix)
+            var firstPageReads = 0
+            val reader = object : BoundedReader {
+                override val size = data.size.toLong()
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
+                    if (offset == 0L) firstPageReads++
+                    return ByteBuffer.wrap(data, offset.toInt(), length).slice()
+                }
+            }
+            val image = EmbeddedImage(reader, reader.size, 0x1000, Endianness.LITTLE,
+                DetectedFormat.ARM64_IMAGE, emptyList())
+            val result = EmbeddedKallsymsParser.locate(image, SourceKind.ARM64_IMAGE, OperationCheckpoint())
+            assertEquals(1, result.locations.size, "rows=$rows")
+            assertEquals(1, firstPageReads, "rows=$rows")
+        }
+    }
+
+    @Test
+    fun fourMarkersSplitAcrossPagesRemainEligibleBeyondShortReach() {
+        val rows = 1024
+        val table = embeddedSequenceRows(rows)
+        // The fixture ends in four markers, BE24 entries, token bytes and u16 indices.
+        val markerAt = table.size - 16 - rows * 3 - 512 - 512
+        val prefix = 65536 - 8 - markerAt
+        val data = ByteArray(prefix + table.size) { 1 }
+        table.copyInto(data, prefix)
+        val image = EmbeddedImage(ByteArrayReader(data), data.size.toLong(), 0x1000,
+            Endianness.LITTLE, DetectedFormat.ARM64_IMAGE, emptyList())
+        val result = EmbeddedKallsymsParser.locate(image, SourceKind.ARM64_IMAGE, OperationCheckpoint())
+        assertEquals(1, result.locations.size)
+    }
+
+    @Test
+    fun denseRejectedTokensObserveInterruptBeforeLeavingPage() {
+        var failure: Throwable? = null
+        val worker = object : Thread() {
+            var checksAfterRead = 0
+            var loaded = false
+            override fun isInterrupted(): Boolean {
+                if (loaded && ++checksAfterRead == 2) interrupt()
+                return super.isInterrupted()
+            }
+            override fun run() {
+                val reader = object : BoundedReader {
+                    override val size = 65536L
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
+                        loaded = true
+                        return ByteBuffer.allocate(length)
+                    }
+                }
+                val image = EmbeddedImage(reader, reader.size, reader.size, Endianness.LITTLE,
+                    DetectedFormat.ARM64_IMAGE, emptyList())
+                failure = runCatching {
+                    EmbeddedKallsymsParser.locate(image, SourceKind.ARM64_IMAGE, OperationCheckpoint())
+                }.exceptionOrNull()
+            }
+        }
+        worker.start()
+        worker.join()
+        assertTrue(failure is io.github.nickji2019.kernelsymbolextractor.internal.session.OperationStop)
+    }
+
+    @Test
+    fun emptyDictionaryDoesNotSuppressLaterReadFailureOrCancellation() {
+        val first = ByteArray(65536) { 1 }
+        first.fill(0, 1024, 1280)
+        val buffer = ByteBuffer.wrap(first).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(256) { buffer.putShort(1280 + it * 2, it.toShort()) }
+        var interrupt = false
+        val reader = object : BoundedReader {
+            override val size = first.size + 1L
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
+                if (offset != 0L) throw IOException("later page")
+                if (interrupt) Thread.currentThread().interrupt()
+                return ByteBuffer.wrap(first)
+            }
+        }
+        val image = EmbeddedImage(reader, reader.size, reader.size, Endianness.LITTLE,
+            DetectedFormat.ARM64_IMAGE, emptyList())
+        fun locate() = EmbeddedKallsymsParser.locate(image, SourceKind.ARM64_IMAGE, OperationCheckpoint())
+        assertThrows(IOException::class.java) { locate() }
+        try {
+            interrupt = true
+            assertThrows(io.github.nickji2019.kernelsymbolextractor.internal.session.OperationStop::class.java) {
+                locate()
+            }
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun emptyLastTokenStillMatchesAfterAnEarlierNulAtTheSameIndex() {
+        // The penultimate and empty final token end in the same aligned block.
+        val image = embeddedTokenDiscoveryFixture(false, true, finalTokenLength = 0)
+        val entries = ArrayList<SymbolEntry>()
+        val result =
+            EmbeddedKallsymsParser.walkTokenStreaming(
+                EmbeddedImage(
+                    ByteArrayReader(image),
+                    image.size.toLong(),
+                    0x1000,
+                    Endianness.LITTLE,
+                    DetectedFormat.ARM64_IMAGE,
+                    emptyList()),
+                SourceKind.ARM64_IMAGE,
+                OperationCheckpoint(),
+                entries::add)
+        assertEquals(SourceState.READY, result.state)
+        assertEquals(256, entries.size)
+        assertEquals("_end", entries[2].name)
+    }
+
     /** Verifies that embedded sequence index is validated but does not reorder records. */
     @Test
     fun embeddedSequenceIndexIsValidatedButDoesNotReorderRecords() {
@@ -292,6 +440,7 @@ internal class SymbolProviderTest {
 
         val malformedTables =
             listOf(
+                embedded(true, "relative", sequence = intArrayOf(0, 0, 2, 3)),
                 embedded(true, "relative", sequence = intArrayOf(0, 1, 1, 3)),
                 embedded(true, "relative", sequence = intArrayOf(0, 1, 2, 4)),
                 embedded(true, "relative", sequence = intArrayOf(0, 1, 2, 3)).also {
@@ -324,8 +473,8 @@ internal class SymbolProviderTest {
         override val size = data.size.toLong()
 
         /** Returns the requested fixture byte range or reports the configured source fault. */
-        override fun readFully(offset: Long, length: Int): ByteChunk =
-            ByteChunk.copyOf(
+        override fun readFully(offset: Long, length: Int): ByteBuffer =
+            ModelSupport.copyBytes(
                 ByteBuffer.wrap(data, offset.toInt(), length).slice().asReadOnlyBuffer())
     }
 
@@ -498,11 +647,11 @@ internal class SymbolProviderTest {
                          * Returns the requested fixture byte range or reports the configured source
                          * fault.
                          */
-                        override fun readFully(offset: Long, length: Int): ByteChunk {
+                        override fun readFully(offset: Long, length: Int): ByteBuffer {
                             val buffer = ByteArray(length)
                             file.seek(0x1000L + offset)
                             file.readFully(buffer)
-                            return ByteChunk.copyOf(ByteBuffer.wrap(buffer).asReadOnlyBuffer())
+                            return ModelSupport.copyBytes(ByteBuffer.wrap(buffer).asReadOnlyBuffer())
                         }
                     }
                 val oracleLines = Files.newBufferedReader(records)
@@ -591,7 +740,7 @@ internal class SymbolProviderTest {
             val prepared =
                 assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
-                    KernelResources.prepare(KernelSource.androidBoot(fileSource(boot))))
+                    KernelResources.prepare(TestSources.androidBoot(fileSource(boot))))
             prepared.resources().use { owner ->
                 val image =
                     assertInstanceOf(
@@ -751,7 +900,7 @@ internal class SymbolProviderTest {
                 PreparedAnalyzerTestSupport.analyze(
                     staticRequest,
                     listOf(
-                        KernelInput.androidBoot(
+                        TestSources.inputAndroidBoot(
                             fileSource(boot), BtfTarget.AARCH64_LE, UInt64.fromBits(0))),
                     emptyList())
             val combined =
@@ -784,7 +933,7 @@ internal class SymbolProviderTest {
                 PreparedAnalyzerTestSupport.analyze(
                     relativeRequest,
                     listOf(
-                        KernelInput.androidBoot(
+                        TestSources.inputAndroidBoot(
                             fileSource(boot), BtfTarget.AARCH64_LE, UInt64.fromBits(0))),
                     emptyList())
             val relative =
@@ -808,7 +957,7 @@ internal class SymbolProviderTest {
                 PreparedAnalyzerTestSupport.analyze(
                     negativeRequest,
                     listOf(
-                        KernelInput.androidBoot(
+                        TestSources.inputAndroidBoot(
                             damagedSource, BtfTarget.AARCH64_LE, UInt64.fromBits(0))),
                     emptyList())
             val negativeReport =
@@ -832,7 +981,7 @@ internal class SymbolProviderTest {
                 assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
                     KernelResources.prepare(
-                        KernelSource.androidBoot(
+                        TestSources.androidBoot(
                             duplicateFirstSequenceEntry(boot, fixture.sequenceOffset))))
             damagedPrepared.resources().use { owner ->
                 val image =
@@ -878,7 +1027,7 @@ internal class SymbolProviderTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     val bytes = ByteArray(length)
                     file.seek(offset)
                     file.readFully(bytes)
@@ -892,7 +1041,7 @@ internal class SymbolProviderTest {
                                 bytes[(target - offset).toInt()] = second[index]
                         }
                     }
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                 }
 
                 /** Closes the fixture source. */
@@ -1244,7 +1393,7 @@ internal class SymbolProviderTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (offset >= seqStart + 65_536)
                         throw IOException("injected late sequence read")
                     return delegate.readFully(offset, length)
@@ -1268,7 +1417,7 @@ internal class SymbolProviderTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     val bytes = delegate.readFully(offset, length)
                     if (offset >= seqStart + 65_536) Thread.currentThread().interrupt()
                     return bytes
@@ -1302,7 +1451,7 @@ internal class SymbolProviderTest {
             assertInstanceOf(
                 PreparationOutcome.Ready::class.java,
                 KernelResources.prepare(
-                    KernelSource.arm64Image(TestFixtures.source(image, opens, closes))))
+                    TestSources.arm64Image(TestFixtures.source(image, opens, closes))))
         prepared.resources().use { owner ->
             val resource =
                 assertInstanceOf(
@@ -1336,9 +1485,9 @@ internal class SymbolProviderTest {
                      * Returns the requested fixture byte range or reports the configured source
                      * fault.
                      */
-                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
                         readBytes += length
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                             ByteBuffer.wrap(image, offset.toInt(), length)
                                 .slice()
                                 .asReadOnlyBuffer())
@@ -1380,7 +1529,7 @@ internal class SymbolProviderTest {
             override val size = tokenStart
 
             /** Returns the requested fixture byte range or reports the configured source fault. */
-            override fun readFully(offset: Long, length: Int): ByteChunk {
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
                 val page = ByteArray(length)
                 val from = maxOf(offset, seqStart)
                 val to = minOf(offset + length, seqEnd)
@@ -1397,7 +1546,7 @@ internal class SymbolProviderTest {
                         }
                     at++
                 }
-                return ByteChunk.copyOf(ByteBuffer.wrap(page).asReadOnlyBuffer())
+                return ModelSupport.copyBytes(ByteBuffer.wrap(page).asReadOnlyBuffer())
             }
         }
     }
@@ -1632,9 +1781,9 @@ internal class SymbolProviderTest {
             assertTokenFixtureRawOracle(image, emptyToken, longFinalToken)
             val inputs =
                 listOf(
-                    SymbolInput.Arm64Image(TestFixtures.source(image)),
-                    SymbolInput.AndroidBoot(TestFixtures.source(TestFixtures.boot(image))),
-                    SymbolInput.Arm64Image(
+                    TestSources.symbolArm64Image(TestFixtures.source(image)),
+                    TestSources.symbolAndroidBoot(TestFixtures.source(TestFixtures.boot(image))),
+                    TestSources.symbolArm64Image(
                         TestFixtures.source(
                             java.io
                                 .ByteArrayOutputStream()
@@ -1683,7 +1832,7 @@ internal class SymbolProviderTest {
             val neighbor = ArrayList<KernelRecord>()
             val outcome =
                 LegacySymbolOracle.scanSymbols(
-                    SymbolInput.Arm64Image(TestFixtures.source(image)),
+                    TestSources.symbolArm64Image(TestFixtures.source(image)),
                     SymbolSelection.Neighbor(
                         UInt64.fromBits(0x7ff),
                         AddressSpace.TEXT_RELATIVE,
@@ -1735,7 +1884,7 @@ internal class SymbolProviderTest {
             val records = ArrayList<KernelRecord>()
             return records to
                 LegacySymbolOracle.scanSymbols(
-                    SymbolInput.Arm64Image(TestFixtures.source(image)), selection) {
+                    TestSources.symbolArm64Image(TestFixtures.source(image)), selection) {
                         records += it
                     }
         }
@@ -1767,7 +1916,7 @@ internal class SymbolProviderTest {
         val lateReadEvents = ArrayList<KernelRecord>()
         val lateReadOutcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.Arm64Image(
+                TestSources.symbolArm64Image(
                     ArtifactSource {
                         lateOpens.incrementAndGet()
                         object : ArtifactSource.ReadLease {
@@ -1778,9 +1927,9 @@ internal class SymbolProviderTest {
                              * Returns the requested fixture byte range or reports the configured
                              * source fault.
                              */
-                            override fun readFully(offset: Long, length: Int): ByteChunk {
+                            override fun readFully(offset: Long, length: Int): ByteBuffer {
                                 if (offset >= 65_536L) throw IOException("injected late read")
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(
                                             lateImage.copyOfRange(
                                                 offset.toInt(), offset.toInt() + length))
@@ -1814,7 +1963,7 @@ internal class SymbolProviderTest {
         val cancelRunner = Thread {
             cancelOutcome.set(
                 LegacySymbolOracle.scanSymbols(
-                    SymbolInput.Arm64Image(
+                    TestSources.symbolArm64Image(
                         ArtifactSource {
                             cancelOpens.incrementAndGet()
                             object : ArtifactSource.ReadLease {
@@ -1825,7 +1974,7 @@ internal class SymbolProviderTest {
                                  * Returns the requested fixture byte range or reports the
                                  * configured source fault.
                                  */
-                                override fun readFully(offset: Long, length: Int): ByteChunk {
+                                override fun readFully(offset: Long, length: Int): ByteBuffer {
                                     if (offset >= 65_536L) {
                                         cancelEntered.countDown()
                                         var restoreInterrupt = false
@@ -1837,7 +1986,7 @@ internal class SymbolProviderTest {
                                             }
                                         }
                                         val chunk =
-                                            ByteChunk.copyOf(
+                                            ModelSupport.copyBytes(
                                                 ByteBuffer.wrap(
                                                         lateImage.copyOfRange(
                                                             offset.toInt(),
@@ -1846,7 +1995,7 @@ internal class SymbolProviderTest {
                                         if (restoreInterrupt) Thread.currentThread().interrupt()
                                         return chunk
                                     }
-                                    return ByteChunk.copyOf(
+                                    return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(
                                                 lateImage.copyOfRange(
                                                     offset.toInt(), offset.toInt() + length))
@@ -1967,7 +2116,7 @@ internal class SymbolProviderTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (offset == 0L && length >= 65_536) {
                         scanPageRead.set(true)
                         firstRead.countDown()
@@ -1983,7 +2132,7 @@ internal class SymbolProviderTest {
                     }
                     val data = ByteArray(length)
                     image.copyInto(data, 0, offset.toInt(), offset.toInt() + length)
-                    return ByteChunk.copyOf(ByteBuffer.wrap(data).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(data).asReadOnlyBuffer())
                 }
 
                 /** Closes the fixture source. */
@@ -1995,7 +2144,7 @@ internal class SymbolProviderTest {
         val runner = Thread {
             result.set(
                 LegacySymbolOracle.scanSymbols(
-                    SymbolInput.Arm64Image(source),
+                    TestSources.symbolArm64Image(source),
                     SymbolSelection.ExactName("_end", SymbolFilter.any())) {})
         }
         runner.start()
@@ -2022,7 +2171,7 @@ internal class SymbolProviderTest {
         val closes = java.util.concurrent.atomic.AtomicInteger()
         val outcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.Arm64Image(TestFixtures.source(gzip, closes = closes)),
+                TestSources.symbolArm64Image(TestFixtures.source(gzip, closes = closes)),
                 SymbolSelection.ExactName("_end", SymbolFilter.any())) { record ->
                     if (record is KernelRecord.SymbolMatch)
                         throw IllegalStateException("f7 sink failure")
@@ -2090,7 +2239,7 @@ internal class SymbolProviderTest {
             val records = ArrayList<KernelRecord>()
             val outcome =
                 LegacySymbolOracle.scanSymbols(
-                    SymbolInput.Arm64Image(TestFixtures.source(bytes)),
+                    TestSources.symbolArm64Image(TestFixtures.source(bytes)),
                     SymbolSelection.ExactName("_end", SymbolFilter.any())) {
                         records += it
                     }
@@ -2135,9 +2284,9 @@ internal class SymbolProviderTest {
                 .toByteArray()
         val inputs =
             listOf(
-                SymbolInput.Arm64Image(TestFixtures.source(crossing)),
-                SymbolInput.AndroidBoot(TestFixtures.source(TestFixtures.boot(crossing))),
-                SymbolInput.Arm64Image(TestFixtures.source(gzip)))
+                TestSources.symbolArm64Image(TestFixtures.source(crossing)),
+                TestSources.symbolAndroidBoot(TestFixtures.source(TestFixtures.boot(crossing))),
+                TestSources.symbolArm64Image(TestFixtures.source(gzip)))
         val scratchBefore = scratchCount()
         for ((index, input) in inputs.withIndex()) {
             val records = ArrayList<KernelRecord>()
@@ -2204,7 +2353,7 @@ internal class SymbolProviderTest {
         val neighborRecords = ArrayList<KernelRecord>()
         val neighborOutcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.Arm64Image(TestFixtures.source(crossing)),
+                TestSources.symbolArm64Image(TestFixtures.source(crossing)),
                 SymbolSelection.Neighbor(
                     UInt64.fromBits(0x800),
                     AddressSpace.TEXT_RELATIVE,
@@ -2242,7 +2391,7 @@ internal class SymbolProviderTest {
         val scannedRecords = ArrayList<KernelRecord>()
         val scanOutcome =
             SymbolScanCoordinator.scan(
-                SymbolInput.Arm64Image(TestFixtures.source(crossing)),
+                TestSources.symbolArm64Image(TestFixtures.source(crossing)),
                 SymbolSelection.ExactName("_end", SymbolFilter.any()),
                 KernelRecordSink { scannedRecords += it })
         assertInstanceOf(ExtractionOutcome.Completed::class.java, scanOutcome)
@@ -2272,7 +2421,7 @@ internal class SymbolProviderTest {
             val records = ArrayList<KernelRecord>()
             val outcome =
                 LegacySymbolOracle.scanSymbols(
-                    SymbolInput.Arm64Image(TestFixtures.source(image)),
+                    TestSources.symbolArm64Image(TestFixtures.source(image)),
                     SymbolSelection.ExactName(name, SymbolFilter.any())) {
                         records += it
                     }
@@ -2303,7 +2452,7 @@ internal class SymbolProviderTest {
                          * fault.
                          */
                         override fun readFully(offset: Long, length: Int) =
-                            ByteChunk.copyOf(
+                            ModelSupport.copyBytes(
                                 ByteBuffer.wrap(compactBytes, offset.toInt(), length)
                                     .slice()
                                     .asReadOnlyBuffer())
@@ -2331,7 +2480,7 @@ internal class SymbolProviderTest {
             val events = ArrayList<KernelRecord>()
             val outcome =
                 LegacySymbolOracle.scanSymbols(
-                    SymbolInput.Arm64Image(TestFixtures.source(image)), selection) {
+                    TestSources.symbolArm64Image(TestFixtures.source(image)), selection) {
                         events += it
                     }
             assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
@@ -2348,6 +2497,14 @@ internal class SymbolProviderTest {
         assertEquals(listOf("dup", "dup"), exact.map { it.name() })
         val fragments = scan(SymbolSelection.AllFragments(listOf("D", "up"), SymbolFilter.any()))
         assertEquals(listOf("dup", "dup", "duplicate"), fragments.map { it.name() })
+        val dataFilter = SymbolFilter(
+            java.util.Optional.of(SymbolCategory.DATA), java.util.Optional.empty())
+        assertTrue(scan(SymbolSelection.ExactName("du", SymbolFilter.any())).isEmpty())
+        assertTrue(scan(SymbolSelection.ExactName("dupx", SymbolFilter.any())).isEmpty())
+        assertTrue(scan(SymbolSelection.ExactName("duplicate", dataFilter)).isEmpty())
+        assertTrue(scan(SymbolSelection.AllFragments(listOf("dup", "missing"), dataFilter)).isEmpty())
+        assertEquals(listOf("dup", "dup"),
+            scan(SymbolSelection.AllFragments(listOf("UP", "d"), dataFilter)).map { it.name() })
         val neighbor =
             scan(
                 SymbolSelection.Neighbor(
@@ -2393,7 +2550,7 @@ internal class SymbolProviderTest {
         val events = ArrayList<KernelRecord>()
         val outcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.Arm64Image(TestFixtures.source(image)),
+                TestSources.symbolArm64Image(TestFixtures.source(image)),
                 SymbolSelection.ExactName("common", SymbolFilter.any())) {
                     events += it
                 }
@@ -2441,7 +2598,7 @@ internal class SymbolProviderTest {
             val closes = java.util.concurrent.atomic.AtomicInteger()
             val events = ArrayList<KernelRecord>()
             val input =
-                SymbolInput.Arm64Image(TestFixtures.source(gzip, opens = opens, closes = closes))
+                TestSources.symbolArm64Image(TestFixtures.source(gzip, opens = opens, closes = closes))
             val scratchBefore = scratchCount()
             val outcome =
                 SymbolScanCoordinator.scan(
@@ -2491,7 +2648,7 @@ internal class SymbolProviderTest {
     fun preparedSymbolScanAllocationFailureReturnsResourceOutcomeAndUnwindsBorrow() {
         val prepared =
             KernelResources.prepare(
-                KernelSource.arm64Image(
+                TestSources.arm64Image(
                     TestFixtures.source(embedded(newLayout = true, mode = "absolute"))))
         val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, prepared)
         ready.resources().use { owner ->
@@ -2541,7 +2698,7 @@ internal class SymbolProviderTest {
             val records = ArrayList<KernelRecord>()
             val outcome =
                 LegacySymbolOracle.scanSymbols(
-                    SymbolInput.Arm64Image(TestFixtures.source(image)),
+                    TestSources.symbolArm64Image(TestFixtures.source(image)),
                     SymbolSelection.ExactName(name, SymbolFilter.any())) {
                         records += it
                     }
@@ -2605,7 +2762,7 @@ internal class SymbolProviderTest {
         val records = ArrayList<KernelRecord>()
         val outcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.Arm64Image(TestFixtures.source(bytes)),
+                TestSources.symbolArm64Image(TestFixtures.source(bytes)),
                 SymbolSelection.ExactName("_end", SymbolFilter.any())) {
                     records += it
                 }
@@ -2637,7 +2794,7 @@ internal class SymbolProviderTest {
             val rejected = ArrayList<KernelRecord>()
             val terminal =
                 LegacySymbolOracle.scanSymbols(
-                    SymbolInput.Arm64Image(TestFixtures.source(image)),
+                    TestSources.symbolArm64Image(TestFixtures.source(image)),
                     SymbolSelection.ExactName("_end", SymbolFilter.any())) {
                         rejected += it
                     }
@@ -2662,10 +2819,10 @@ internal class SymbolProviderTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     requested += offset to length
                     val data = ByteArray(length) { ((offset + it) and 0xff).toByte() }
-                    return ByteChunk.copyOf(ByteBuffer.wrap(data).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(data).asReadOnlyBuffer())
                 }
             }
         val indexed = IndexedImageBytes(reader, reader.size)
@@ -2692,14 +2849,14 @@ internal class SymbolProviderTest {
                      * Returns the requested fixture byte range or reports the configured source
                      * fault.
                      */
-                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
                         val data = ByteArray(length)
                         for (index in 0 until length) {
                             val absolute = offset + index
                             if (absolute >= at && absolute < at + bytes.size)
                                 data[index] = bytes[(absolute - at).toInt()]
                         }
-                        return ByteChunk.copyOf(ByteBuffer.wrap(data).asReadOnlyBuffer())
+                        return ModelSupport.copyBytes(ByteBuffer.wrap(data).asReadOnlyBuffer())
                     }
                 }
             val indexed = IndexedImageBytes(reader, reader.size)
@@ -2885,7 +3042,7 @@ internal class SymbolProviderTest {
         val events = ArrayList<KernelRecord>()
         val outcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.Arm64Image(TestFixtures.source(table.image)),
+                TestSources.symbolArm64Image(TestFixtures.source(table.image)),
                 SymbolSelection.ExactName("_end", SymbolFilter.any())) {
                     events += it
                 }
@@ -3028,7 +3185,7 @@ internal class SymbolProviderTest {
         val events = ArrayList<KernelRecord>()
         val outcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.Arm64Image(TestFixtures.source(table.image)),
+                TestSources.symbolArm64Image(TestFixtures.source(table.image)),
                 SymbolSelection.ExactName("_end", SymbolFilter.any())) {
                     events += it
                 }
@@ -3057,7 +3214,7 @@ internal class SymbolProviderTest {
             LegacySymbolOracle.symbols()
                 .extract(
                     request,
-                    SymbolInput.SystemMap(TestFixtures.source(rows.joinToString("").toByteArray())))
+                    TestSources.symbolSystemMap(TestFixtures.source(rows.joinToString("").toByteArray())))
 
         assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
         val report = (outcome as ExtractionOutcome.Completed<ProviderFactReport>).report()
@@ -3086,7 +3243,7 @@ internal class SymbolProviderTest {
         val request = AnalysisRequest(listOf(query))
         val outcome =
             LegacySymbolOracle.symbols()
-                .extract(request, SymbolInput.Arm64Image(TestFixtures.source(table.image)))
+                .extract(request, TestSources.symbolArm64Image(TestFixtures.source(table.image)))
 
         assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
         val report = (outcome as ExtractionOutcome.Completed<ProviderFactReport>).report()
@@ -3138,8 +3295,8 @@ internal class SymbolProviderTest {
 
         for ((label, input) in
             listOf(
-                "raw" to SymbolInput.Arm64Image(TestFixtures.source(image)),
-                "boot" to SymbolInput.AndroidBoot(TestFixtures.source(boot)),
+                "raw" to TestSources.symbolArm64Image(TestFixtures.source(image)),
+                "boot" to TestSources.symbolAndroidBoot(TestFixtures.source(boot)),
             )) {
             val outcome = LegacySymbolOracle.symbols().extract(request, input)
             assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome, label)
@@ -3237,7 +3394,7 @@ internal class SymbolProviderTest {
 
         val ambiguous =
             LegacySymbolOracle.symbols()
-                .extract(request, SymbolInput.Arm64Image(TestFixtures.source(twoTables)))
+                .extract(request, TestSources.symbolArm64Image(TestFixtures.source(twoTables)))
         assertInstanceOf(ExtractionOutcome.Completed::class.java, ambiguous)
         val ambiguousReport =
             (ambiguous as ExtractionOutcome.Completed<ProviderFactReport>).report()
@@ -3247,7 +3404,7 @@ internal class SymbolProviderTest {
 
         val recovered =
             LegacySymbolOracle.symbols()
-                .extract(request, SymbolInput.Arm64Image(TestFixtures.source(badThenGood)))
+                .extract(request, TestSources.symbolArm64Image(TestFixtures.source(badThenGood)))
         assertInstanceOf(ExtractionOutcome.Completed::class.java, recovered)
         val recoveredReport =
             (recovered as ExtractionOutcome.Completed<ProviderFactReport>).report()
@@ -3277,9 +3434,9 @@ internal class SymbolProviderTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     furthestReadEnd.accumulateAndGet(offset + length, ::maxOf)
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(
                                 table.image.copyOfRange(offset.toInt(), offset.toInt() + length))
                             .asReadOnlyBuffer())
@@ -3298,7 +3455,7 @@ internal class SymbolProviderTest {
                 VerificationPolicy.RequireIndependentFamilies(1))
         val miss =
             LegacySymbolOracle.symbols()
-                .extract(AnalysisRequest(listOf(missing)), SymbolInput.Arm64Image(noHitSource))
+                .extract(AnalysisRequest(listOf(missing)), TestSources.symbolArm64Image(noHitSource))
         assertInstanceOf(ExtractionOutcome.Completed::class.java, miss)
         val missReport = (miss as ExtractionOutcome.Completed<ProviderFactReport>).report()
         assertEquals(SourceState.READY, missReport.sources().single().state())
@@ -3350,7 +3507,7 @@ internal class SymbolProviderTest {
                 LegacySymbolOracle.symbols()
                     .extract(
                         AnalysisRequest(listOf(target)),
-                        SymbolInput.Arm64Image(TestFixtures.source(bytes)))
+                        TestSources.symbolArm64Image(TestFixtures.source(bytes)))
             assertInstanceOf(ExtractionOutcome.Completed::class.java, extracted, label)
             val report = (extracted as ExtractionOutcome.Completed<ProviderFactReport>).report()
             val source = report.sources().single()
@@ -3379,13 +3536,13 @@ internal class SymbolProviderTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     val result = ByteArray(length)
                     if (offset < hugeImage.size) {
                         val from = offset.toInt()
                         hugeImage.copyInto(result, 0, from, minOf(hugeImage.size, from + length))
                     }
-                    return ByteChunk.copyOf(ByteBuffer.wrap(result).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(result).asReadOnlyBuffer())
                 }
 
                 /** Closes the fixture source. */
@@ -3394,7 +3551,7 @@ internal class SymbolProviderTest {
         }
         val huge =
             LegacySymbolOracle.symbols()
-                .extract(AnalysisRequest(listOf(target)), SymbolInput.Arm64Image(virtualSource))
+                .extract(AnalysisRequest(listOf(target)), TestSources.symbolArm64Image(virtualSource))
         assertInstanceOf(ExtractionOutcome.Completed::class.java, huge)
         val hugeReport = (huge as ExtractionOutcome.Completed<ProviderFactReport>).report()
         assertEquals(SourceState.READY, hugeReport.sources().single().state())
@@ -3418,7 +3575,7 @@ internal class SymbolProviderTest {
             LegacySymbolOracle.symbols()
                 .extract(
                     AnalysisRequest(listOf(candidateQuery)),
-                    SymbolInput.Arm64Image(TestFixtures.source(candidateImage)))
+                    TestSources.symbolArm64Image(TestFixtures.source(candidateImage)))
         assertInstanceOf(ExtractionOutcome.Completed::class.java, candidateOutcome)
         val candidateReport =
             (candidateOutcome as ExtractionOutcome.Completed<ProviderFactReport>).report()
@@ -3437,7 +3594,7 @@ internal class SymbolProviderTest {
             LegacySymbolOracle.symbols()
                 .extract(
                     AnalysisRequest(queries),
-                    SymbolInput.Arm64Image(TestFixtures.source(observationImage)))
+                    TestSources.symbolArm64Image(TestFixtures.source(observationImage)))
         assertInstanceOf(ExtractionOutcome.Completed::class.java, observationOutcome)
         val observationReport =
             (observationOutcome as ExtractionOutcome.Completed<ProviderFactReport>).report()
@@ -3486,7 +3643,7 @@ internal class SymbolProviderTest {
                     }
                 }
             val source = TestFixtures.source(gzip, opens, closes)
-            val input = SymbolInput.Arm64Image(source)
+            val input = TestSources.symbolArm64Image(source)
             val direct =
                 SymbolExtractionCoordinator.extract(
                     legacyRequest, input, StandardLimits.btf, scratchFaults = faults) {
@@ -3575,7 +3732,7 @@ internal class SymbolProviderTest {
                     }
                 }
             val analyzerInput =
-                SymbolInput.Arm64Image(TestFixtures.source(gzip, analyzerOpens, analyzerCloses))
+                TestSources.symbolArm64Image(TestFixtures.source(gzip, analyzerOpens, analyzerCloses))
             val analyzed =
                 PreparedAnalyzerTestSupport.analyze(
                     request, emptyList(), listOf(ProviderCall(injectedProvider, analyzerInput)))
@@ -3619,7 +3776,7 @@ internal class SymbolProviderTest {
         val rawBtf = syntheticCredBtf()
         assertSyntheticCredBtfRawOracle(rawBtf)
         val material =
-            (KernelBtfConversions.fromRaw(TestFixtures.source(rawBtf), BtfTarget.AARCH64_LE)
+            (TestSources.convertRaw(TestFixtures.source(rawBtf), BtfTarget.AARCH64_LE)
                     as BtfConversionOutcome.Completed)
                 .material()
         val objectQuery =
@@ -3646,7 +3803,7 @@ internal class SymbolProviderTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk =
+                override fun readFully(offset: Long, length: Int): ByteBuffer =
                     throw OutOfMemoryError("controlled symbol allocation failure")
 
                 /** Closes the fixture source. */
@@ -3664,7 +3821,7 @@ internal class SymbolProviderTest {
                         io.github.nickji2019.kernelsymbolextractor.LegacyBtfTestAccess.provider(),
                         BtfInput.Materials(listOf(material))),
                     ProviderCall(
-                        LegacySymbolOracle.symbols(), SymbolInput.AndroidBoot(failedSymbolSource)),
+                        LegacySymbolOracle.symbols(), TestSources.symbolAndroidBoot(failedSymbolSource)),
                 ))
         assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
         val report = (outcome as ExtractionOutcome.Completed<CombinedFactReport>).report()
@@ -3816,12 +3973,12 @@ internal class SymbolProviderTest {
                 objectQuery.verification())
         val request = AnalysisRequest.of(objectQuery, layoutQuery, symbolQuery)
         val material =
-            (KernelBtfConversions.fromRaw(TestFixtures.source(rawBtf), BtfTarget.AARCH64_LE)
+            (TestSources.convertRaw(TestFixtures.source(rawBtf), BtfTarget.AARCH64_LE)
                     as BtfConversionOutcome.Completed)
                 .material()
         assertEquals(SourceState.READY, material.state())
         val bootMaterial =
-            (KernelBtfConversions.fromAndroidBoot(TestFixtures.source(boot), BtfTarget.AARCH64_LE)
+            (TestSources.convertBoot(TestFixtures.source(boot), BtfTarget.AARCH64_LE)
                     as BtfConversionOutcome.Completed)
                 .material()
         assertEquals(
@@ -3830,8 +3987,8 @@ internal class SymbolProviderTest {
             (PreparedAnalyzerTestSupport.analyze(
                     request,
                     listOf(
-                        KernelInput.rawBtf(TestFixtures.source(rawBtf), BtfTarget.AARCH64_LE),
-                        KernelInput.androidBoot(
+                        TestSources.inputRawBtf(TestFixtures.source(rawBtf), BtfTarget.AARCH64_LE),
+                        TestSources.inputAndroidBoot(
                             TestFixtures.source(boot), BtfTarget.AARCH64_LE, UInt64.fromBits(0))),
                     emptyList()) as ExtractionOutcome.Completed<CombinedFactReport>)
                 .report()
@@ -4370,7 +4527,7 @@ internal class SymbolProviderTest {
             val events = ArrayList<KernelRecord>()
             val outcome =
                 LegacySymbolOracle.scanSymbols(
-                    SymbolInput.Arm64Image(
+                    TestSources.symbolArm64Image(
                         TestFixtures.source(table.image, opens = opens, closes = closes)),
                     SymbolSelection.ExactName("_end", SymbolFilter.any())) {
                         events += it
@@ -4433,7 +4590,7 @@ internal class SymbolProviderTest {
         val raw =
             InputCase(
                 "raw",
-                SymbolInput.Arm64Image(TestFixtures.source(image)),
+                TestSources.symbolArm64Image(TestFixtures.source(image)),
                 SourceKind.ARM64_IMAGE,
                 DetectedFormat.ARM64_IMAGE,
                 image.size,
@@ -4451,7 +4608,7 @@ internal class SymbolProviderTest {
         val bootV3 =
             InputCase(
                 "boot_v3",
-                SymbolInput.AndroidBoot(TestFixtures.source(bootV3Bytes)),
+                TestSources.symbolAndroidBoot(TestFixtures.source(bootV3Bytes)),
                 SourceKind.ANDROID_BOOT,
                 DetectedFormat.ANDROID_BOOT,
                 bootV3Bytes.size,
@@ -4459,7 +4616,7 @@ internal class SymbolProviderTest {
         val bootV4 =
             InputCase(
                 "boot_v4",
-                SymbolInput.AndroidBoot(TestFixtures.source(bootV4Bytes)),
+                TestSources.symbolAndroidBoot(TestFixtures.source(bootV4Bytes)),
                 SourceKind.ANDROID_BOOT,
                 DetectedFormat.ANDROID_BOOT,
                 bootV4Bytes.size,
@@ -4475,7 +4632,7 @@ internal class SymbolProviderTest {
         val gzipInput =
             InputCase(
                 "gzip",
-                SymbolInput.Arm64Image(TestFixtures.source(gzip)),
+                TestSources.symbolArm64Image(TestFixtures.source(gzip)),
                 SourceKind.ARM64_IMAGE,
                 DetectedFormat.GZIP,
                 gzip.size,
@@ -4570,9 +4727,9 @@ internal class SymbolProviderTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     furthestReadEnd.accumulateAndGet(offset + length, ::maxOf)
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(
                                 table.image.copyOfRange(offset.toInt(), offset.toInt() + length))
                             .asReadOnlyBuffer())
@@ -4587,7 +4744,7 @@ internal class SymbolProviderTest {
         val events = ArrayList<KernelRecord>()
         val outcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.Arm64Image(source),
+                TestSources.symbolArm64Image(source),
                 SymbolSelection.ExactName("no_such_kallsyms_symbol", SymbolFilter.any())) {
                     events += it
                 }
@@ -4632,7 +4789,7 @@ internal class SymbolProviderTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     readEntered.countDown()
                     var restoreInterrupt = false
                     while (releaseRead.count != 0L) {
@@ -4644,7 +4801,7 @@ internal class SymbolProviderTest {
                     }
                     val data = image.copyOfRange(offset.toInt(), offset.toInt() + length)
                     if (restoreInterrupt) Thread.currentThread().interrupt()
-                    return ByteChunk.copyOf(ByteBuffer.wrap(data).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(data).asReadOnlyBuffer())
                 }
 
                 /** Closes the fixture source. */
@@ -4659,7 +4816,7 @@ internal class SymbolProviderTest {
         val runner = Thread {
             outcome.set(
                 LegacySymbolOracle.scanSymbols(
-                    SymbolInput.Arm64Image(source),
+                    TestSources.symbolArm64Image(source),
                     SymbolSelection.ExactName("_end", SymbolFilter.any())) {
                         events += it
                     })
@@ -4694,7 +4851,7 @@ internal class SymbolProviderTest {
                      * Returns the requested fixture byte range or reports the configured source
                      * fault.
                      */
-                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
                         val result = ByteArray(length)
                         for ((start, bytes) in regions) {
                             val from = maxOf(offset, start)
@@ -4706,7 +4863,7 @@ internal class SymbolProviderTest {
                                     (from - start).toInt(),
                                     (to - start).toInt())
                         }
-                        return ByteChunk.copyOf(ByteBuffer.wrap(result).asReadOnlyBuffer())
+                        return ModelSupport.copyBytes(ByteBuffer.wrap(result).asReadOnlyBuffer())
                     }
 
                     /** Closes the fixture source. */
@@ -4733,7 +4890,7 @@ internal class SymbolProviderTest {
                 sparseSource(
                     if (kind == SourceKind.ANDROID_BOOT) 4096L + 0x8000_0000L else longSize,
                     listOf(0L to boot, imageOffset to image))
-            SourceReader.use(source, OperationCheckpoint()) { reader ->
+            SourceReader.use(TestSources.borrow(source), OperationCheckpoint()) { reader ->
                 KernelImageAccess.useStreaming(reader, kind, OperationCheckpoint()) { prepared ->
                     val ready = assertInstanceOf(PreparedImageAccess.Ready::class.java, prepared)
                     assertEquals(
@@ -4763,7 +4920,7 @@ internal class SymbolProviderTest {
             image[fakeCountAt + 8] = 23
             image[tableOffset + 48] = 'T'.code.toByte()
 
-            val input = SymbolInput.Arm64Image(TestFixtures.source(image))
+            val input = TestSources.symbolArm64Image(TestFixtures.source(image))
             val selection = SymbolSelection.ExactName("init_task", SymbolFilter.any())
             val publicEvents = ArrayList<KernelRecord>()
             val publicOutcome =
@@ -4823,8 +4980,8 @@ internal class SymbolProviderTest {
                      * Returns the requested fixture byte range or reports the configured source
                      * fault.
                      */
-                    override fun readFully(offset: Long, length: Int): ByteChunk {
-                        return ByteChunk.copyOf(
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
+                        return ModelSupport.copyBytes(
                             ByteBuffer.wrap(image, offset.toInt(), length).asReadOnlyBuffer())
                     }
                 }
@@ -4889,7 +5046,7 @@ internal class SymbolProviderTest {
         val source =
             TestFixtures.source(
                 "0000000000001000 T _text\n0000000000001200 D init_task\n".toByteArray())
-        val result = report(request("init_task", "_text"), SymbolInput.SystemMap(source))
+        val result = report(request("init_task", "_text"), TestSources.symbolSystemMap(source))
         assertEquals(SourceState.READY, result.sources().single().state())
         assertEquals(DetectedFormat.SYMBOL_TEXT, result.sources().single().detectedFormat())
         assertEquals(0x1200L, value(result, "init_task"))
@@ -4908,19 +5065,19 @@ internal class SymbolProviderTest {
         val static =
             report(
                 request("init_task", "module_only"),
-                SymbolInput.KallsymsText(TestFixtures.source(rows), AddressSpace.STATIC_VIRTUAL))
+                TestSources.symbolKallsymsText(TestFixtures.source(rows), AddressSpace.STATIC_VIRTUAL))
         assertEquals(0x1300L, value(static, "init_task"))
         assertEquals(FactState.NO_CANDIDATE, fact(static, "module_only").state())
         val wrongSpace =
             report(
                 request("init_task", space = AddressSpace.RUNTIME_VIRTUAL),
-                SymbolInput.SystemMap(TestFixtures.source(rows)))
+                TestSources.symbolSystemMap(TestFixtures.source(rows)))
         assertEquals(FactState.UNSUPPORTED, fact(wrongSpace, "init_task").state())
         val zero = ("0000000000000000 T _text\n" + "0000000000000000 D init_task\n").toByteArray()
         val redacted =
             report(
                 request("init_task", space = AddressSpace.RUNTIME_VIRTUAL),
-                SymbolInput.ProcKallsyms(TestFixtures.source(zero)))
+                TestSources.symbolProcKallsyms(TestFixtures.source(zero)))
         assertEquals(SourceState.REDACTED, redacted.sources().single().state())
         assertEquals(FactState.UNSUPPORTED, fact(redacted, "init_task").state())
         assertTrue(fact(redacted, "init_task").candidates().isEmpty())
@@ -4937,7 +5094,7 @@ internal class SymbolProviderTest {
         val ready =
             assertInstanceOf(
                 PreparationOutcome.Ready::class.java,
-                KernelResources.prepare(KernelSource.procKallsyms(TestFixtures.source(bytes))))
+                KernelResources.prepare(TestSources.procKallsyms(TestFixtures.source(bytes))))
         ready.resources().use { owner ->
             val text = assertInstanceOf(SymbolText::class.java, owner.resources().single())
             val request = request("init_task", space = AddressSpace.RUNTIME_VIRTUAL)
@@ -4974,7 +5131,7 @@ internal class SymbolProviderTest {
             ("1000 T _text\n1200 D init_task\n1200 D init_task\n" + "1300 D init_task\n")
                 .toByteArray()
         val conflict =
-            report(request("init_task"), SymbolInput.SystemMap(TestFixtures.source(duplicate)))
+            report(request("init_task"), TestSources.symbolSystemMap(TestFixtures.source(duplicate)))
         assertEquals(
             FactState.CONFLICT,
             fact(conflict, "init_task").state(),
@@ -4982,7 +5139,7 @@ internal class SymbolProviderTest {
                 "sources=${conflict.sources().map { it.state() to it.reason().value() }}")
         assertEquals(2, fact(conflict, "init_task").candidates().size)
         val beyondOldCandidateBudget =
-            report(request("init_task"), SymbolInput.SystemMap(TestFixtures.source(duplicate)))
+            report(request("init_task"), TestSources.symbolSystemMap(TestFixtures.source(duplicate)))
         assertEquals(SourceState.READY, beyondOldCandidateBudget.sources().single().state())
         assertEquals(
             ProviderTerminalState.COMPLETED,
@@ -4991,7 +5148,7 @@ internal class SymbolProviderTest {
         val relative =
             report(
                 request("init_task", space = AddressSpace.TEXT_RELATIVE),
-                SymbolInput.SystemMap(
+                TestSources.symbolSystemMap(
                     TestFixtures.source("1000 T _text\n1200 D init_task\n".toByteArray())))
         assertEquals(0x200L, value(relative, "init_task"))
         val anchored = fact(relative, "init_task").candidates().single().evidence().single()
@@ -5006,7 +5163,7 @@ internal class SymbolProviderTest {
             val missing =
                 report(
                     request("init_task", space = AddressSpace.TEXT_RELATIVE),
-                    SymbolInput.SystemMap(TestFixtures.source(rows.toByteArray())))
+                    TestSources.symbolSystemMap(TestFixtures.source(rows.toByteArray())))
             assertTrue(
                 fact(missing, "init_task").state() in
                     setOf(FactState.NO_CANDIDATE, FactState.UNSUPPORTED))
@@ -5018,17 +5175,17 @@ internal class SymbolProviderTest {
     fun textLineAndRecordSizesBeyondFormerBudgetsRemainReady() {
         val prefix = "1000 T "
         val exact = (prefix + "x".repeat(4096 - prefix.length)).toByteArray()
-        val valid = report(request("init_task"), SymbolInput.SystemMap(TestFixtures.source(exact)))
+        val valid = report(request("init_task"), TestSources.symbolSystemMap(TestFixtures.source(exact)))
         assertEquals(SourceState.READY, valid.sources().single().state())
         val over =
             report(
                 request("init_task"),
-                SymbolInput.SystemMap(TestFixtures.source(exact + byteArrayOf('x'.code.toByte()))))
+                TestSources.symbolSystemMap(TestFixtures.source(exact + byteArrayOf('x'.code.toByte()))))
         assertEquals(SourceState.READY, over.sources().single().state())
         val million = "0 T x\n".repeat(1_000_000).toByteArray()
         /** Checks the extraction state produced from the supplied symbol bytes. */
         fun state(bytes: ByteArray) =
-            report(request("init_task"), SymbolInput.SystemMap(TestFixtures.source(bytes)))
+            report(request("init_task"), TestSources.symbolSystemMap(TestFixtures.source(bytes)))
                 .sources()
                 .single()
                 .state()
@@ -5045,7 +5202,7 @@ internal class SymbolProviderTest {
                 "not a symbol row\n".toByteArray(),
                 "1000 T name\u0000suffix\n".toByteArray())) {
             val result =
-                report(request("init_task"), SymbolInput.SystemMap(TestFixtures.source(bytes)))
+                report(request("init_task"), TestSources.symbolSystemMap(TestFixtures.source(bytes)))
             assertTrue(
                 result.sources().single().state() in
                     setOf(SourceState.SOURCE_CORRUPT, SourceState.LIMIT_EXCEEDED))
@@ -5054,7 +5211,7 @@ internal class SymbolProviderTest {
         val formerLongNameBudget =
             report(
                 request("init_task"),
-                SymbolInput.SystemMap(
+                TestSources.symbolSystemMap(
                     TestFixtures.source(("1000 T " + "x".repeat(4097)).toByteArray())))
         assertEquals(SourceState.READY, formerLongNameBudget.sources().single().state())
         assertEquals(
@@ -5062,12 +5219,12 @@ internal class SymbolProviderTest {
         val denied =
             report(
                 request("init_task"),
-                SymbolInput.ProcKallsyms(ArtifactSource { throw AccessDeniedException("test") }))
+                TestSources.symbolProcKallsyms(ArtifactSource { throw AccessDeniedException("test") }))
         assertEquals(SourceState.DENIED, denied.sources().single().state())
         assertNull(denied.sources().single().sourceByteCount())
         val closes = java.util.concurrent.atomic.AtomicInteger()
         val source = TestFixtures.source("1000 T init_task\n".toByteArray(), closes = closes)
-        report(request("init_task"), SymbolInput.SystemMap(source))
+        report(request("init_task"), TestSources.symbolSystemMap(source))
         assertEquals(1, closes.get())
     }
 
@@ -5076,13 +5233,13 @@ internal class SymbolProviderTest {
     fun openReadCleanupAndInterruptionHaveDistinctOutcomes() {
         val request = request("init_task")
         val openFailed =
-            report(request, SymbolInput.SystemMap(ArtifactSource { throw IOException("test") }))
+            report(request, TestSources.symbolSystemMap(ArtifactSource { throw IOException("test") }))
         assertEquals(SourceState.READ_FAILED, openFailed.sources().single().state())
         assertNull(openFailed.sources().single().sourceByteCount())
         val readFailed =
             report(
                 request,
-                SymbolInput.SystemMap(
+                TestSources.symbolSystemMap(
                     ArtifactSource {
                         object : ArtifactSource.ReadLease {
                             /** Returns the fixture source size in bytes. */
@@ -5092,7 +5249,7 @@ internal class SymbolProviderTest {
                              * Returns the requested fixture byte range or reports the configured
                              * source fault.
                              */
-                            override fun readFully(offset: Long, length: Int): ByteChunk =
+                            override fun readFully(offset: Long, length: Int): ByteBuffer =
                                 throw IOException("test")
 
                             /** Closes the fixture source. */
@@ -5105,7 +5262,7 @@ internal class SymbolProviderTest {
             LegacySymbolOracle.symbols()
                 .extract(
                     request,
-                    SymbolInput.SystemMap(
+                    TestSources.symbolSystemMap(
                         ArtifactSource {
                             object : ArtifactSource.ReadLease {
                                 /** Returns the fixture source size in bytes. */
@@ -5116,7 +5273,7 @@ internal class SymbolProviderTest {
                                  * configured source fault.
                                  */
                                 override fun readFully(offset: Long, length: Int) =
-                                    ByteChunk.copyOf(
+                                    ModelSupport.copyBytes(
                                         ByteBuffer.wrap("1000 T init_task\n".toByteArray())
                                             .asReadOnlyBuffer())
 
@@ -5133,7 +5290,7 @@ internal class SymbolProviderTest {
         val cancelled =
             try {
                 Thread.currentThread().interrupt()
-                LegacySymbolOracle.symbols().extract(request, SymbolInput.SystemMap(source))
+                LegacySymbolOracle.symbols().extract(request, TestSources.symbolSystemMap(source))
             } finally {
                 Thread.interrupted()
             }
@@ -5148,13 +5305,13 @@ internal class SymbolProviderTest {
         assumeTrue(text != null && Files.isRegularFile(Path.of(text)))
         val selectedRequest = request("_text", "init_task", "init_cred")
         val path = Path.of(text!!)
-        val result = report(selectedRequest, SymbolInput.Vmlinux(fileSource(path)), real = true)
+        val result = report(selectedRequest, TestSources.symbolVmlinux(fileSource(path)), real = true)
         assertEquals(SourceState.READY, result.sources().single().state())
         assertEquals(0xffffffc080000000uL.toLong(), value(result, "_text"))
         assertEquals(0xffffffc08202cac0uL.toLong(), value(result, "init_task"))
         assertEquals(0xffffffc08203ed30uL.toLong(), value(result, "init_cred"))
 
-        val preparation = KernelResources.prepare(KernelSource.elfVmlinux(fileSource(path)))
+        val preparation = KernelResources.prepare(TestSources.elfVmlinux(fileSource(path)))
         val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, preparation)
         ready.resources().use { owner ->
             val table =
@@ -5230,7 +5387,7 @@ internal class SymbolProviderTest {
         val endings = ArrayList<KernelRecord.SourceEnd>()
         val outcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.ProcKallsyms(fileSource(snapshot)),
+                TestSources.symbolProcKallsyms(fileSource(snapshot)),
                 SymbolSelection.ExactName("init_task", SymbolFilter.any())) { record ->
                     if (record is KernelRecord.SymbolMatch) matches += record.record()
                     if (record is KernelRecord.SourceEnd) endings += record
@@ -5245,7 +5402,7 @@ internal class SymbolProviderTest {
         assertEquals(
             EvidenceLocation.LiveRecord(UInt64.fromBits(initTaskLine)), matches.single().location())
 
-        val prepared = KernelResources.prepare(KernelSource.procKallsyms(fileSource(snapshot)))
+        val prepared = KernelResources.prepare(TestSources.procKallsyms(fileSource(snapshot)))
         val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, prepared)
         ready.resources().use { owner ->
             val text = assertInstanceOf(SymbolText::class.java, owner.resources().single())
@@ -5284,7 +5441,7 @@ internal class SymbolProviderTest {
     fun realGkiSymtabScanPreservesNmTypeAndRouteName() {
         val text = System.getenv("KSE_TEST_ELF_VMLINUX")
         assumeTrue(text != null && Files.isRegularFile(Path.of(text)))
-        val input = SymbolInput.Vmlinux(fileSource(Path.of(text!!)))
+        val input = TestSources.symbolVmlinux(fileSource(Path.of(text!!)))
         /** Runs the requested symbol scan and returns the selected records. */
         fun scan(selection: SymbolSelection): List<SymbolRecord> {
             val events = ArrayList<KernelRecord>()
@@ -5365,9 +5522,9 @@ internal class SymbolProviderTest {
             return Scan(matches.single().record(), source)
         }
 
-        val mapInput = SymbolInput.SystemMap(fileSource(systemMap))
-        val rawInput = SymbolInput.Arm64Image(fileSource(raw))
-        val gzipInput = SymbolInput.Arm64Image(fileSource(gzip))
+        val mapInput = TestSources.symbolSystemMap(fileSource(systemMap))
+        val rawInput = TestSources.symbolArm64Image(fileSource(raw))
+        val gzipInput = TestSources.symbolArm64Image(fileSource(gzip))
         val mapKind = SourceKind.SYSTEM_MAP
         val imageKind = SourceKind.ARM64_IMAGE
         val mapFormat = DetectedFormat.SYMBOL_TEXT
@@ -5402,15 +5559,15 @@ internal class SymbolProviderTest {
         val mapReady =
             assertInstanceOf(
                 PreparationOutcome.Ready::class.java,
-                KernelResources.prepare(KernelSource.systemMap(fileSource(systemMap))))
+                KernelResources.prepare(TestSources.systemMap(fileSource(systemMap))))
         val rawReady =
             assertInstanceOf(
                 PreparationOutcome.Ready::class.java,
-                KernelResources.prepare(KernelSource.arm64Image(fileSource(raw))))
+                KernelResources.prepare(TestSources.arm64Image(fileSource(raw))))
         val gzipReady =
             assertInstanceOf(
                 PreparationOutcome.Ready::class.java,
-                KernelResources.prepare(KernelSource.arm64Image(fileSource(gzip))))
+                KernelResources.prepare(TestSources.arm64Image(fileSource(gzip))))
         mapReady.resources().use { mapOwner ->
             rawReady.resources().use { rawOwner ->
                 gzipReady.resources().use { gzipOwner ->
@@ -5498,7 +5655,7 @@ internal class SymbolProviderTest {
         val result =
             report(
                 request("_text", "init_task", "init_cred"),
-                SymbolInput.AndroidBoot(fileSource(path)),
+                TestSources.symbolAndroidBoot(fileSource(path)),
                 real = true)
         assertEquals(SourceState.READY, result.sources().single().state())
         assertTrue(value(result, "_text") != 0L)
@@ -5507,12 +5664,12 @@ internal class SymbolProviderTest {
         val relative =
             report(
                 request("init_task", "init_cred", space = AddressSpace.TEXT_RELATIVE),
-                SymbolInput.AndroidBoot(fileSource(path)),
+                TestSources.symbolAndroidBoot(fileSource(path)),
                 real = true)
         assertEquals(46_412_800L, value(relative, "init_task"))
         assertEquals(46_126_472L, value(relative, "init_cred"))
 
-        val preparation = KernelResources.prepare(KernelSource.androidBoot(fileSource(path)))
+        val preparation = KernelResources.prepare(TestSources.androidBoot(fileSource(path)))
         val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, preparation)
         ready.resources().use { owner ->
             val image =
@@ -5566,11 +5723,11 @@ internal class SymbolProviderTest {
             "f472f9b83dab30f5fedf83df813018ddd5975b6f7467b551ad8f79e0e5851837")
         val fromBoot =
             report(
-                request(*names), SymbolInput.AndroidBoot(fileSource(Path.of(boot!!))), real = true)
+                request(*names), TestSources.symbolAndroidBoot(fileSource(Path.of(boot!!))), real = true)
         val fromText =
             report(
                 request(*names, space = AddressSpace.RUNTIME_VIRTUAL),
-                SymbolInput.KallsymsText(
+                TestSources.symbolKallsymsText(
                     fileSource(Path.of(symbols)), AddressSpace.RUNTIME_VIRTUAL),
                 real = true)
         for (name in names) assertEquals(
@@ -5594,10 +5751,10 @@ internal class SymbolProviderTest {
             return events.filterIsInstance<KernelRecord.SymbolMatch>().single().record()
         }
 
-        val bootRecord = record(SymbolInput.AndroidBoot(fileSource(Path.of(boot))))
+        val bootRecord = record(TestSources.symbolAndroidBoot(fileSource(Path.of(boot))))
         val textRecord =
             record(
-                SymbolInput.KallsymsText(
+                TestSources.symbolKallsymsText(
                     fileSource(Path.of(symbols)), AddressSpace.RUNTIME_VIRTUAL))
         assertEquals(
             textRecord.address().toBits() - value(fromText, "_text"),
@@ -5607,7 +5764,7 @@ internal class SymbolProviderTest {
 
         val prepared =
             KernelResources.prepare(
-                KernelSource.kallsymsText(
+                TestSources.kallsymsText(
                     fileSource(Path.of(symbols)), AddressSpace.RUNTIME_VIRTUAL))
         val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, prepared)
         ready.resources().use { owner ->
@@ -5648,11 +5805,11 @@ internal class SymbolProviderTest {
         val names = arrayOf("_text", "init_task", "init_cred")
         val static =
             report(
-                request(*names), SymbolInput.AndroidBoot(fileSource(Path.of(boot!!))), real = true)
+                request(*names), TestSources.symbolAndroidBoot(fileSource(Path.of(boot!!))), real = true)
         val runtime =
             report(
                 request(*names, space = AddressSpace.RUNTIME_VIRTUAL),
-                SymbolInput.ProcKallsyms(fileSource(Path.of(symbols!!))),
+                TestSources.symbolProcKallsyms(fileSource(Path.of(symbols!!))),
                 real = true)
         for (name in names) assertEquals(
             value(runtime, name) - value(runtime, "_text"),
@@ -5672,7 +5829,7 @@ internal class SymbolProviderTest {
         verifyScratchCleanup("a301so_boot") {
             outcome =
                 LegacySymbolOracle.scanSymbols(
-                    SymbolInput.AndroidBoot(fileSource(Path.of(path!!))),
+                    TestSources.symbolAndroidBoot(fileSource(Path.of(path!!))),
                     SymbolSelection.ExactName("init_cred", SymbolFilter.any())) {
                         events += it
                     }
@@ -5691,7 +5848,7 @@ internal class SymbolProviderTest {
                 SymbolNeighborDirection.BEFORE,
                 SymbolFilter.any())
         val relativeEvents = ArrayList<KernelRecord>()
-        val relativeInput = SymbolInput.AndroidBoot(fileSource(Path.of(path)))
+        val relativeInput = TestSources.symbolAndroidBoot(fileSource(Path.of(path)))
         val relativeOutcome =
             LegacySymbolOracle.scanSymbols(relativeInput, relativeSelection) {
                 relativeEvents += it
@@ -5747,7 +5904,7 @@ internal class SymbolProviderTest {
             val result =
                 report(
                     request("init_task", "init_cred", space = AddressSpace.TEXT_RELATIVE),
-                    SymbolInput.Arm64Image(fileSource(Path.of(path!!))),
+                    TestSources.symbolArm64Image(fileSource(Path.of(path!!))),
                     real = true)
             assertEquals(SourceState.READY, result.sources().single().state())
             assertEquals(task, value(result, "init_task"))
@@ -5757,7 +5914,7 @@ internal class SymbolProviderTest {
             verifyScratchCleanup("sdk_${if (path.endsWith("raw")) "raw" else "gzip"}_$task") {
                 scanned =
                     LegacySymbolOracle.scanSymbols(
-                        SymbolInput.Arm64Image(fileSource(Path.of(path))),
+                        TestSources.symbolArm64Image(fileSource(Path.of(path))),
                         SymbolSelection.ExactName("init_task", SymbolFilter.any())) {
                             events += it
                         }
@@ -5790,7 +5947,7 @@ internal class SymbolProviderTest {
             verifyScratchCleanup(if (path == lz4) "sdk_reencoded_legacy_lz4" else "sdk_raw") {
                 outcome =
                     LegacySymbolOracle.scanSymbols(
-                        SymbolInput.Arm64Image(fileSource(Path.of(path))),
+                        TestSources.symbolArm64Image(fileSource(Path.of(path))),
                         SymbolSelection.ExactName("init_cred", SymbolFilter.any())) { event ->
                             if (event is KernelRecord.SymbolMatch) found = event.record()
                             if (event is KernelRecord.SourceEnd) terminal = event
@@ -5815,7 +5972,7 @@ internal class SymbolProviderTest {
             val ready =
                 assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
-                    KernelResources.prepare(KernelSource.arm64Image(fileSource(Path.of(path)))))
+                    KernelResources.prepare(TestSources.arm64Image(fileSource(Path.of(path)))))
             ready.resources().use { owner ->
                 val image =
                     assertInstanceOf(
@@ -5847,7 +6004,7 @@ internal class SymbolProviderTest {
         val result =
             report(
                 request("init_task", "_text", space = AddressSpace.RUNTIME_VIRTUAL),
-                SymbolInput.ProcKallsyms(fileSource(Path.of(text!!))),
+                TestSources.symbolProcKallsyms(fileSource(Path.of(text!!))),
                 real = true)
         val source = result.sources().single()
         assertEquals(SourceKind.PROC_KALLSYMS, source.sourceKind())
@@ -5872,7 +6029,7 @@ internal class SymbolProviderTest {
             val result =
                 report(
                     request("_text", "init_task", "percpu"),
-                    SymbolInput.Arm64Image(TestFixtures.source(embedded(newLayout, mode, order))))
+                    TestSources.symbolArm64Image(TestFixtures.source(embedded(newLayout, mode, order))))
             assertEquals(SourceState.READY, result.sources().single().state(), "$newLayout $mode")
             assertEquals(0x1000L, value(result, "_text"))
             assertEquals(0x1800L, value(result, "init_task"))
@@ -5905,7 +6062,7 @@ internal class SymbolProviderTest {
             }
 
         val before = scratchCount()
-        SourceReader.use(TestFixtures.source(encoded), OperationCheckpoint()) { source ->
+        SourceReader.use(TestSources.borrow(TestFixtures.source(encoded)), OperationCheckpoint()) { source ->
             KernelImageAccess.use(source, SourceKind.ARM64_IMAGE, OperationCheckpoint()) { prepared
                 ->
                 assertInstanceOf(PreparedImageAccess.Ready::class.java, prepared)
@@ -5914,7 +6071,7 @@ internal class SymbolProviderTest {
         val events = ArrayList<KernelRecord>()
         val outcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.Arm64Image(TestFixtures.source(encoded)),
+                TestSources.symbolArm64Image(TestFixtures.source(encoded)),
                 SymbolSelection.ExactName("init_task", SymbolFilter.any())) {
                     events += it
                 }
@@ -5971,7 +6128,7 @@ internal class SymbolProviderTest {
         val records = ArrayList<KernelRecord>()
         val outcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.Arm64Image(TestFixtures.source(encoded)),
+                TestSources.symbolArm64Image(TestFixtures.source(encoded)),
                 SymbolSelection.ExactName("init_task", SymbolFilter.any())) {
                     records += it
                 }
@@ -6013,7 +6170,7 @@ internal class SymbolProviderTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     val result = ByteArray(length)
                     if (boot && offset < base)
                         header.copyInto(
@@ -6027,7 +6184,7 @@ internal class SymbolProviderTest {
                         val end = minOf(image.size.toLong(), at + length).toInt()
                         image.copyInto(result, (start - at).toInt(), start, end)
                     }
-                    return ByteChunk.copyOf(ByteBuffer.wrap(result).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(result).asReadOnlyBuffer())
                 }
 
                 /** Closes the fixture source. */
@@ -6087,11 +6244,11 @@ internal class SymbolProviderTest {
         verifyScratchCleanup("large_symbol_images") {
             val cases =
                 listOf(
-                    "raw" to SymbolInput.Arm64Image(virtualImage(false)),
-                    "boot_v3" to SymbolInput.AndroidBoot(virtualImage(true)),
-                    "boot_v4" to SymbolInput.AndroidBoot(virtualImage(true, 4)),
-                    "gzip" to SymbolInput.Arm64Image(TestFixtures.source(gzip)),
-                    "lz4" to SymbolInput.Arm64Image(TestFixtures.source(legacyLz4())))
+                    "raw" to TestSources.symbolArm64Image(virtualImage(false)),
+                    "boot_v3" to TestSources.symbolAndroidBoot(virtualImage(true)),
+                    "boot_v4" to TestSources.symbolAndroidBoot(virtualImage(true, 4)),
+                    "gzip" to TestSources.symbolArm64Image(TestFixtures.source(gzip)),
+                    "lz4" to TestSources.symbolArm64Image(TestFixtures.source(legacyLz4())))
             for ((label, input) in cases) {
                 val events = ArrayList<KernelRecord>()
                 val outcome =
@@ -6131,7 +6288,7 @@ internal class SymbolProviderTest {
                     events.map { it.javaClass },
                     label)
             }
-            val largeGzip = SymbolInput.Arm64Image(TestFixtures.source(gzip))
+            val largeGzip = TestSources.symbolArm64Image(TestFixtures.source(gzip))
             for (selection in
                 listOf<SymbolSelection>(
                     SymbolSelection.AllFragments(listOf("init", "task"), SymbolFilter.any()),
@@ -6156,7 +6313,7 @@ internal class SymbolProviderTest {
     /** Verifies that image text relative neighbor uses one search and preserves public records. */
     @Test
     fun imageTextRelativeNeighborUsesOneSearchAndPreservesPublicRecords() {
-        val input = SymbolInput.Arm64Image(TestFixtures.source(embedded(true, "relative")))
+        val input = TestSources.symbolArm64Image(TestFixtures.source(embedded(true, "relative")))
         val selection =
             SymbolSelection.Neighbor(
                 UInt64.fromBits(0x900),
@@ -6204,7 +6361,7 @@ internal class SymbolProviderTest {
         val failedEvents = ArrayList<KernelRecord>()
         val failed =
             SymbolScanCoordinator.scan(
-                SymbolInput.Arm64Image(TestFixtures.source(ambiguous)),
+                TestSources.symbolArm64Image(TestFixtures.source(ambiguous)),
                 selection,
                 KernelRecordSink { failedEvents += it })
         assertInstanceOf(ExtractionOutcome.Completed::class.java, failed)
@@ -6248,7 +6405,7 @@ internal class SymbolProviderTest {
                      * Returns the requested fixture byte range or reports the configured source
                      * fault.
                      */
-                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
                         val result = ByteArray(length)
                         val base = if (boot) 4096L else 0L
                         if (boot && offset < base)
@@ -6261,7 +6418,7 @@ internal class SymbolProviderTest {
                                 (imageFrom - offset).toInt(),
                                 (imageFrom - base).toInt(),
                                 (imageTo - base).toInt())
-                        return ByteChunk.copyOf(ByteBuffer.wrap(result).asReadOnlyBuffer())
+                        return ModelSupport.copyBytes(ByteBuffer.wrap(result).asReadOnlyBuffer())
                     }
 
                     /** Closes the fixture source. */
@@ -6269,7 +6426,7 @@ internal class SymbolProviderTest {
                 }
             }
         for (boot in listOf(false, true)) {
-            SourceReader.use(source(boot, Int.MAX_VALUE.toLong()), OperationCheckpoint()) { reader
+            SourceReader.use(TestSources.borrow(source(boot, Int.MAX_VALUE.toLong())), OperationCheckpoint()) { reader
                 ->
                 KernelImageAccess.useStreaming(
                     reader,
@@ -6280,7 +6437,7 @@ internal class SymbolProviderTest {
                             assertInstanceOf(PreparedImageAccess.Ready::class.java, prepared).size)
                     }
             }
-            SourceReader.use(source(boot), OperationCheckpoint()) { reader ->
+            SourceReader.use(TestSources.borrow(source(boot)), OperationCheckpoint()) { reader ->
                 KernelImageAccess.useStreaming(
                     reader,
                     if (boot) SourceKind.ANDROID_BOOT else SourceKind.ARM64_IMAGE,
@@ -6359,7 +6516,7 @@ internal class SymbolProviderTest {
             val events = ArrayList<KernelRecord>()
             val outcome =
                 SymbolScanCoordinator.scan(
-                    SymbolInput.Arm64Image(source),
+                    TestSources.symbolArm64Image(source),
                     SymbolSelection.ExactName("init_task", SymbolFilter.any()),
                     KernelRecordSink(events::add),
                     faults)
@@ -6401,7 +6558,7 @@ internal class SymbolProviderTest {
         val sinkEvents = ArrayList<KernelRecord>()
         val sink =
             SymbolScanCoordinator.scan(
-                SymbolInput.Arm64Image(TestFixtures.source(encoded)),
+                TestSources.symbolArm64Image(TestFixtures.source(encoded)),
                 SymbolSelection.ExactName("init_task", SymbolFilter.any()),
                 KernelRecordSink { event ->
                     sinkEvents += event
@@ -6428,7 +6585,7 @@ internal class SymbolProviderTest {
         try {
             val interrupted =
                 SymbolScanCoordinator.scan(
-                    SymbolInput.Arm64Image(TestFixtures.source(encoded)),
+                    TestSources.symbolArm64Image(TestFixtures.source(encoded)),
                     SymbolSelection.ExactName("init_task", SymbolFilter.any()),
                     KernelRecordSink(interruptedEvents::add),
                     interruptFault)
@@ -6472,7 +6629,7 @@ internal class SymbolProviderTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (failRead && ++reads == 2) throw IOException("read injected")
                     return lease.readFully(offset, length)
                 }
@@ -6491,7 +6648,7 @@ internal class SymbolProviderTest {
         val readEvents = ArrayList<KernelRecord>()
         val read =
             SymbolScanCoordinator.scan(
-                SymbolInput.Arm64Image(source(true, false, readCloses)),
+                TestSources.symbolArm64Image(source(true, false, readCloses)),
                 selection,
                 KernelRecordSink(readEvents::add))
         assertInstanceOf(ExtractionOutcome.Completed::class.java, read)
@@ -6515,7 +6672,7 @@ internal class SymbolProviderTest {
         val readAndCloseEvents = ArrayList<KernelRecord>()
         val readAndClose =
             SymbolScanCoordinator.scan(
-                SymbolInput.Arm64Image(source(true, true, readAndCloseCloses)),
+                TestSources.symbolArm64Image(source(true, true, readAndCloseCloses)),
                 selection,
                 KernelRecordSink(readAndCloseEvents::add))
         assertEquals(
@@ -6537,7 +6694,7 @@ internal class SymbolProviderTest {
         val doubleCloses = java.util.concurrent.atomic.AtomicInteger()
         val double =
             SymbolScanCoordinator.scan(
-                SymbolInput.Arm64Image(source(true, false, doubleCloses)),
+                TestSources.symbolArm64Image(source(true, false, doubleCloses)),
                 selection,
                 KernelRecordSink {},
                 cleanupFault)
@@ -6550,7 +6707,7 @@ internal class SymbolProviderTest {
         val closeEvents = ArrayList<KernelRecord>()
         val close =
             SymbolScanCoordinator.scan(
-                SymbolInput.Arm64Image(source(false, true, closeCloses)),
+                TestSources.symbolArm64Image(source(false, true, closeCloses)),
                 selection,
                 KernelRecordSink(closeEvents::add))
         assertEquals(
@@ -6566,7 +6723,7 @@ internal class SymbolProviderTest {
     fun embeddedStructuralBoundariesRejectCorruptionAndMultipleTables() {
         /** Checks the extraction state produced from the supplied symbol bytes. */
         fun state(bytes: ByteArray) =
-            report(request("init_task"), SymbolInput.Arm64Image(TestFixtures.source(bytes)))
+            report(request("init_task"), TestSources.symbolArm64Image(TestFixtures.source(bytes)))
                 .sources()
                 .single()
                 .state()
@@ -6608,7 +6765,7 @@ internal class SymbolProviderTest {
         assertEquals(SourceState.FORMAT_UNSUPPORTED, state(noSize))
         val truncatedGzip = byteArrayOf(0x1f, 0x8b.toByte(), 8, 0, 0, 0)
         val compressed =
-            report(request("init_task"), SymbolInput.Arm64Image(TestFixtures.source(truncatedGzip)))
+            report(request("init_task"), TestSources.symbolArm64Image(TestFixtures.source(truncatedGzip)))
         assertEquals(SourceState.SOURCE_CORRUPT, compressed.sources().single().state())
     }
 
@@ -6617,7 +6774,7 @@ internal class SymbolProviderTest {
     fun elfSymtabSupportsBothEndiannessesAndRejectsBrokenSectionContracts() {
         for (order in listOf(ByteOrder.LITTLE_ENDIAN, ByteOrder.BIG_ENDIAN)) {
             val report =
-                report(request("init_task"), SymbolInput.Vmlinux(TestFixtures.source(elf(order))))
+                report(request("init_task"), TestSources.symbolVmlinux(TestFixtures.source(elf(order))))
             assertEquals(0x1234L, value(report, "init_task"))
             assertEquals(DetectedFormat.ELF, report.sources().single().detectedFormat())
         }
@@ -6633,7 +6790,7 @@ internal class SymbolProviderTest {
                         .putShort(350, 0xffff.toShort())
                 } to SourceState.SOURCE_CORRUPT)) {
             val result =
-                report(request("init_task"), SymbolInput.Vmlinux(TestFixtures.source(bytes)))
+                report(request("init_task"), TestSources.symbolVmlinux(TestFixtures.source(bytes)))
             assertEquals(state, result.sources().single().state())
             assertEquals(
                 if (state == SourceState.SOURCE_CORRUPT) FactState.FAILED
@@ -6661,9 +6818,9 @@ internal class SymbolProviderTest {
                 /**
                  * Returns the requested fixture byte range or reports the configured source fault.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (track.get()) trace += offset to length
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
                 }
 
@@ -6671,7 +6828,7 @@ internal class SymbolProviderTest {
                 override fun close() {}
             }
         }
-        val prepared = KernelResources.prepare(KernelSource.elfVmlinux(source))
+        val prepared = KernelResources.prepare(TestSources.elfVmlinux(source))
         val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, prepared)
         ready.resources().use { owner ->
             val table = owner.resources().single() as ElfSymbolTable
@@ -6727,16 +6884,16 @@ internal class SymbolProviderTest {
                      * Returns the requested fixture byte range or reports the configured source
                      * fault.
                      */
-                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
                         if (fail.get())
                             when (fault) {
                                 PreparedElfReadFault.READ -> throw IOException("prepared ELF read")
                                 PreparedElfReadFault.DENIED ->
                                     throw AccessDeniedException("prepared ELF denied")
                                 PreparedElfReadFault.SHORT ->
-                                    return ByteChunk.copyOf(ByteBuffer.allocate(1))
+                                    return ModelSupport.copyBytes(ByteBuffer.allocate(1))
                             }
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                             ByteBuffer.wrap(bytes, offset.toInt(), length)
                                 .slice()
                                 .asReadOnlyBuffer())
@@ -6751,7 +6908,7 @@ internal class SymbolProviderTest {
             val ready =
                 assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
-                    KernelResources.prepare(KernelSource.elfVmlinux(source)))
+                    KernelResources.prepare(TestSources.elfVmlinux(source)))
             val owner = ready.resources()
             try {
                 val table = assertInstanceOf(ElfSymbolTable::class.java, owner.resources().single())
@@ -6806,7 +6963,7 @@ internal class SymbolProviderTest {
                      * Returns the requested fixture byte range or reports the configured source
                      * fault.
                      */
-                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
                         if (denied) throw AccessDeniedException("legacy denial")
                         throw IOException("legacy read failure")
                     }
@@ -6820,7 +6977,7 @@ internal class SymbolProviderTest {
             val events = ArrayList<KernelRecord>()
             val outcome =
                 SymbolScanCoordinator.scan(
-                    SymbolInput.SystemMap(source),
+                    TestSources.symbolSystemMap(source),
                     SymbolSelection.ExactName("init_task", SymbolFilter.any()),
                     KernelRecordSink { events += it })
             assertInstanceOf(ExtractionOutcome.Completed::class.java, outcome)
@@ -6853,7 +7010,7 @@ internal class SymbolProviderTest {
                      * Returns the requested fixture byte range or reports the configured source
                      * fault.
                      */
-                    override fun readFully(offset: Long, length: Int): ByteChunk? {
+                    override fun readFully(offset: Long, length: Int): ByteBuffer? {
                         if (fail.get())
                             when (fault) {
                                 PreparedSymbolScanReadFault.READ ->
@@ -6861,10 +7018,10 @@ internal class SymbolProviderTest {
                                 PreparedSymbolScanReadFault.DENIED ->
                                     throw AccessDeniedException("prepared symbol denied")
                                 PreparedSymbolScanReadFault.SHORT ->
-                                    return ByteChunk.copyOf(ByteBuffer.allocate(1))
+                                    return ModelSupport.copyBytes(ByteBuffer.allocate(1))
                                 PreparedSymbolScanReadFault.NULL -> return null
                             }
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                             ByteBuffer.wrap(bytes, offset.toInt(), length)
                                 .slice()
                                 .asReadOnlyBuffer())
@@ -6879,7 +7036,7 @@ internal class SymbolProviderTest {
             val ready =
                 assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
-                    KernelResources.prepare(KernelSource.systemMap(source)))
+                    KernelResources.prepare(TestSources.systemMap(source)))
             ready.resources().use { owner ->
                 val text = assertInstanceOf(SymbolText::class.java, owner.resources().single())
                 fail.set(true)
@@ -6937,9 +7094,9 @@ internal class SymbolProviderTest {
                 embedded(
                     true, "absolute", imageSize = declaredSize, absoluteSymbolOffset = symbolOffset)
             val request = request("init_task")
-            val legacy = report(request, SymbolInput.Arm64Image(TestFixtures.source(image)))
+            val legacy = report(request, TestSources.symbolArm64Image(TestFixtures.source(image)))
             val prepared =
-                KernelResources.prepare(KernelSource.arm64Image(TestFixtures.source(image)))
+                KernelResources.prepare(TestSources.arm64Image(TestFixtures.source(image)))
             val ready =
                 assertInstanceOf(
                     PreparationOutcome.Ready::class.java,
@@ -6998,7 +7155,7 @@ internal class SymbolProviderTest {
         val records = ArrayList<KernelRecord>()
         val outcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.Vmlinux(TestFixtures.source(elf())),
+                TestSources.symbolVmlinux(TestFixtures.source(elf())),
                 SymbolSelection.ExactName("init_task", SymbolFilter.any())) {
                     records += it
                 }
@@ -8208,7 +8365,7 @@ internal class SymbolProviderTest {
         val events = ArrayList<KernelRecord>()
         val outcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.Arm64Image(TestFixtures.source(image)),
+                TestSources.symbolArm64Image(TestFixtures.source(image)),
                 SymbolSelection.ExactName("_end", SymbolFilter.any())) {
                     events += it
                 }
@@ -8241,9 +8398,9 @@ internal class SymbolProviderTest {
                 .toByteArray()
         val variants =
             listOf(
-                SymbolInput.Arm64Image(TestFixtures.source(image)),
-                SymbolInput.AndroidBoot(TestFixtures.source(TestFixtures.boot(image))),
-                SymbolInput.Arm64Image(TestFixtures.source(gzip)))
+                TestSources.symbolArm64Image(TestFixtures.source(image)),
+                TestSources.symbolAndroidBoot(TestFixtures.source(TestFixtures.boot(image))),
+                TestSources.symbolArm64Image(TestFixtures.source(gzip)))
         for (variant in variants) {
             val variantEvents = ArrayList<KernelRecord>()
             val variantOutcome =
@@ -8271,7 +8428,7 @@ internal class SymbolProviderTest {
         val neighborEvents = ArrayList<KernelRecord>()
         val neighborOutcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.Arm64Image(TestFixtures.source(image)),
+                TestSources.symbolArm64Image(TestFixtures.source(image)),
                 SymbolSelection.Neighbor(
                     UInt64.fromBits(0x800),
                     AddressSpace.TEXT_RELATIVE,
@@ -8457,9 +8614,9 @@ internal class SymbolProviderTest {
 
         val variants =
             listOf(
-                SymbolInput.Arm64Image(TestFixtures.source(image)),
-                SymbolInput.AndroidBoot(TestFixtures.source(TestFixtures.boot(image))),
-                SymbolInput.Arm64Image(
+                TestSources.symbolArm64Image(TestFixtures.source(image)),
+                TestSources.symbolAndroidBoot(TestFixtures.source(TestFixtures.boot(image))),
+                TestSources.symbolArm64Image(
                     TestFixtures.source(
                         java.io
                             .ByteArrayOutputStream()
@@ -8505,7 +8662,7 @@ internal class SymbolProviderTest {
         val neighborEvents = ArrayList<KernelRecord>()
         val neighborOutcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.Arm64Image(TestFixtures.source(image)),
+                TestSources.symbolArm64Image(TestFixtures.source(image)),
                 SymbolSelection.Neighbor(
                     UInt64.fromBits(0x800),
                     AddressSpace.TEXT_RELATIVE,

@@ -380,7 +380,7 @@ public final class Schemas {
                     Arrays.stream(c.getEnumConstants())
                             .map(v -> ModelNodes.word((Enum<?>) v))
                             .collect(collectingAndThen(toList(), Collections::unmodifiableList)));
-        if (c == ArtifactSource.class) return SOURCE;
+        if (c == KernelSource.class) return SOURCE;
         if (graph)
             return c == CodeRoot.class
                     ? Map.of("oneOf", List.of(REF, Map.of("const", "sp_el0")))

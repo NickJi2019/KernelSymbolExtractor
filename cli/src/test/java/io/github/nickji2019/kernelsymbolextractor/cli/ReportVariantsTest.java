@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Tests concrete report variants through the CLI report writer. */
 class ReportVariantsTest {
+    @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory;
     static final StableCode NONE = new StableCode("none");
     static final ExtractorBuildIdentity PRODUCER =
             new ExtractorBuildIdentity(
@@ -99,9 +100,9 @@ class ReportVariantsTest {
                 document.bind(
                         Map.of(
                                 "image",
-                                CodecTest.bytes(image.array()),
+                                CodecTest.bytes(directory,image.array()),
                                 "symbols",
-                                CodecTest.bytes(symbols)));
+                                CodecTest.bytes(directory,symbols)));
         var report =
                 KernelExtractors.withCodeRules(bound.rules())
                         .extract(
@@ -139,15 +140,15 @@ class ReportVariantsTest {
         for (var node : observations) {
             assertEquals(
                     List.of(
+                            "complete",
+                            "dependencies",
                             "id",
+                            "instructions",
+                            "mapping",
                             "node",
                             "rule",
-                            "terminal",
-                            "complete",
-                            "instructions",
-                            "dependencies",
-                            "mapping",
-                            "semanticProof"),
+                            "semanticProof",
+                            "terminal"),
                     List.copyOf(node.keySet()));
         }
         assertTrue(nodes.stream().anyMatch(n -> "code_witness_selection".equals(n.get("node"))));
@@ -169,11 +170,11 @@ class ReportVariantsTest {
                 document.bind(
                         Map.of(
                                 "a",
-                                CodecTest.bytes(
+                                CodecTest.bytes(directory,
                                         "ffff000000000000 T _text\n"
                                                 .getBytes(StandardCharsets.US_ASCII)),
                                 "b",
-                                CodecTest.bytes(
+                                CodecTest.bytes(directory,
                                         "ffff000000000010 T _text\n"
                                                 .getBytes(StandardCharsets.US_ASCII))));
         var report =

@@ -18,26 +18,7 @@ import java.util.List;
 /** Independent public Maven consumer of the existing PRIO and PID/TGID vectors. */
 public final class CodeBackendSmokeTest {
     /** Creates an in-memory artifact source for the supplied bytes. */
-    private static ArtifactSource bytes(byte[] data) {
-        return () ->
-                new ArtifactSource.ReadLease() {
-                    /** Returns the source byte-array length. */
-                    public long size() {
-                        return data.length;
-                    }
-
-                    /** Returns a chunk covering the requested byte-array range. */
-                    public ByteChunk readFully(long at, int count) {
-                        return ByteChunk.copyOf(
-                                ByteBuffer.wrap(data, Math.toIntExact(at), count)
-                                        .slice()
-                                        .asReadOnlyBuffer());
-                    }
-
-                    /** No cleanup is required for this in-memory fixture. */
-                    public void close() {}
-                };
-    }
+    private static ByteBuffer bytes(byte[] data) { return ByteBuffer.wrap(data); }
 
     /** Runs the code-backend smoke verification. */
     @org.junit.Test

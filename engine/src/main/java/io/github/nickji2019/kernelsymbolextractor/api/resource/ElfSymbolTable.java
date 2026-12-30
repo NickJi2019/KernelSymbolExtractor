@@ -4,6 +4,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
+import java.nio.ByteBuffer;
+
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
@@ -121,7 +123,7 @@ public final class ElfSymbolTable implements KernelResource {
      * @return requested bytes from the symbol table
      * @throws IOException I/O failure while reading the symbol table
      */
-    public ByteChunk readFully(long offset, int length) throws IOException {
+    public ByteBuffer readFully(long offset, int length) throws IOException {
         return owner.readResource(sourceOffset, size, offset, length);
     }
 }

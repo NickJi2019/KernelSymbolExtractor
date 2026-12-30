@@ -4,7 +4,7 @@
 
 [文档首页](../README_ZH.md) · [安装 KSE](../guides/installation_ZH.md) · [API 入口](../reference/api_ZH.md)
 
-在仓库根目录使用 JDK 21 运行此命令。它使用 Maven Central 上的 `1.0.0` 版本和[随附的合成文件](../../samples/first-symbol/shared)。这些文件很小，可以读入内存。无需设备。
+在仓库根目录使用 JDK 21 运行此命令。它使用 Maven Central 上的 `1.1.0` 版本和[随附的合成文件](../../samples/first-symbol/shared)。这些文件很小，可以读入内存。无需设备。
 
 ```sh
 ./gradlew -q -p samples/first-symbol/java run --args=all
@@ -40,11 +40,10 @@
 
 ## 在项目中使用这些示例
 
-在使用[核心库依赖](../guides/installation_ZH.md#jvm)的 Java 17 项目中，将以下三个示例类复制到 `src/main/java/example/`。它们属于应用代码，与已发布的库分开。
+在使用[核心库依赖](../guides/installation_ZH.md#jvm)的 Java 17 项目中，将以下两个示例类复制到 `src/main/java/example/`。它们属于应用代码，与已发布的库分开。
 
-- [FirstSymbol.java](../../samples/first-symbol/common/example/FirstSymbol.java) 适配小型字节数组，并格式化缺失结果。
+- [FirstSymbol.java](../../samples/first-symbol/common/example/FirstSymbol.java) 为小型字节数组创建快照，并格式化缺失结果。
 - [Examples.java](../../samples/first-symbol/common/example/Examples.java) 包含两个平台共用的查询和结果处理逻辑。
-- [FileSource.java](../../samples/first-symbol/java/src/main/java/example/FileSource.java) 按范围读取稳定文件。每个租约都会打开自己的通道。
 
 将[共享目录](../../samples/first-symbol/shared)复制到 `build.gradle.kts` 所在目录。在 `src/main/java/example/TryExamples.java` 保存下面的启动类。以项目根目录为工作目录运行 `example.TryExamples.main`。此启动类中的所有路径都从 `shared/` 开始。KSE 读取文件期间，请勿修改底层文件。
 
@@ -55,14 +54,15 @@ import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.nio.ByteBuffer;
 
 public class TryExamples {
     public static void main(String[] args) throws IOException {
-        var map = FileSource.file(Path.of("shared/System.map"));
-        var types = FileSource.file(Path.of("shared/types.btf"));
-        var boot = FileSource.file(Path.of("shared/boot.img"));
-        var objects = FileSource.file(Path.of("shared/objects.map"));
-        var board = FileSource.file(Path.of("shared/board.dtb"));
+        var map = ByteBuffer.wrap(java.nio.file.Files.readAllBytes(Path.of("shared/System.map")));
+        var types = ByteBuffer.wrap(java.nio.file.Files.readAllBytes(Path.of("shared/types.btf")));
+        var boot = ByteBuffer.wrap(java.nio.file.Files.readAllBytes(Path.of("shared/boot.img")));
+        var objects = ByteBuffer.wrap(java.nio.file.Files.readAllBytes(Path.of("shared/objects.map")));
+        var board = ByteBuffer.wrap(java.nio.file.Files.readAllBytes(Path.of("shared/board.dtb")));
         Examples.symbols(map, "example_start", UInt64.fromBits(0x1010));
         Examples.types(types, BtfTarget.AARCH64_LE, "sample", "counter", "Mode", "ACTIVE");
         Examples.code();
@@ -77,7 +77,7 @@ public class TryExamples {
 }
 ```
 
-只保留需要的调用。在 [Android](android_ZH.md#复用其他查询) 上，用应用持有的 `ArtifactSource` 替代 `FileSource.file(...)`。
+只保留需要的调用。在 [Android](android_ZH.md#复用其他查询) 上，用应用持有的 `ByteBuffer` 替代 桌面示例中的文件读取调用。
 
 ### 如何读取每个结果
 
@@ -127,7 +127,7 @@ public static String explain(FactResult<?> result) {
 `Examples.symbols(map, "example_start", UInt64.fromBits(0x1010))` 会读取[两行符号表](../../samples/first-symbol/shared/System.map)。第三个参数是查询相邻符号时使用的起始地址。改写此方法时，可以提供自己的地址，也可以省略该查询。
 
 ```java
-public static void symbols(ArtifactSource input, String name, UInt64 after) {
+public static void symbols(ByteBuffer input, String name, UInt64 after) {
     var source = KernelSource.systemMap(input);
     var address = FactQuery.symbol(name, AddressSpace.STATIC_VIRTUAL);
     var relative = FactQuery.symbol(name, AddressSpace.TEXT_RELATIVE);
@@ -159,7 +159,7 @@ after 0x1010 = example_start
 `Examples.types(types, BtfTarget.AARCH64_LE, "sample", "counter", "Mode", "ACTIVE")` 会读取[小端 BTF 表](../../samples/first-symbol/shared/types.btf)。依次传入生成该表的目标平台、结构体名、成员名、枚举类型和枚举常量。这里的大小和偏移量均以字节为单位。
 
 ```java
-public static void types(ArtifactSource input, BtfTarget target, String type, String member,
+public static void types(ByteBuffer input, BtfTarget target, String type, String member,
                          String enumType, String constant) {
     var source = KernelSource.rawBtf(input, target);
     var size = FactQuery.typeSize(type);
@@ -208,8 +208,8 @@ public static void code() {
     image.putInt(260, 0xd65f03c0); // ret
     var symbols = "0000000000001000 T _text\n0000000000001100 T sample_answer\n";
     var sources = List.of(
-            KernelSource.arm64Image(FirstSymbol.snapshot(image.array())),
-            KernelSource.systemMap(FirstSymbol.snapshot(symbols.getBytes(StandardCharsets.US_ASCII))));
+            KernelSource.arm64Image(ByteBuffer.wrap(image.array())),
+            KernelSource.systemMap(ByteBuffer.wrap(symbols.getBytes(StandardCharsets.US_ASCII))));
 
     var query = FactQuery.codePredicate("sample_answer.returns_42");
     var rule = CodeRules.codePredicate(query.key(), CodePatterns.returnsAll(
@@ -230,7 +230,7 @@ public static void code() {
 `Examples.boot(boot, "sample_default", "sample")` 会在一次阻塞调用中查询符号和类型。[启动容器](../../samples/first-symbol/shared/boot.img)包含一个 ARM64 Image，其中有前述 BTF 表，但没有嵌入符号表。
 
 ```java
-public static void boot(ArtifactSource input, String name, String type) {
+public static void boot(ByteBuffer input, String name, String type) {
     var source = KernelSource.androidBoot(input);
     var symbol = FactQuery.symbol(name, AddressSpace.STATIC_VIRTUAL);
     var size = FactQuery.typeSize(type);
@@ -254,10 +254,12 @@ sizeof(sample) = 8
 
 ## 初始化数据
 
+从这里开始，示例需要显式指定镜像偏移、绑定树子项或取得流式扫描视图，因此保留自 1.1.0 起弃用的 [`KernelResources.prepare`](../guides/prepared-resources_ZH.md)。每个 try-with-resources 块都在最后一次读取后关闭资源。普通事实查询请沿用前面的直接调用示例。
+
 `Examples.initialized(boot, objects, "sample_default", "sample", UInt64.fromBits(0))` 使用[配套的符号表](../../samples/first-symbol/shared/objects.map)，提供上一次查询缺少的位置。布局由 BTF 提供。最后一个参数是调用方已知的 `_text` 在已解码 Image 中的位置。整个请求期间都要保持两个资源持有者处于打开状态。
 
 ```java
-public static void initialized(ArtifactSource boot, ArtifactSource map, String name,
+public static void initialized(ByteBuffer boot, ByteBuffer map, String name,
                                String type, UInt64 textImageOffset) throws IOException {
     try (var kernel = prepare(KernelSource.androidBoot(boot));
          var symbols = prepare(KernelSource.systemMap(map))) {
@@ -300,10 +302,11 @@ sample_default.counter = 90
 `Examples.tree(board, "/memory@1000", "model")` 会选择一个节点，并选择根节点上的一个独立属性。[设备树源文件](../../samples/first-symbol/shared/board.dts)定义了一棵树。使用同一个来源对象进行选择和准备，将子项 0 绑定到其已准备的 FDT 数据块。
 
 ```java
-public static void tree(ArtifactSource source, String path, String property) throws IOException {
-    var child = DeviceTreeChild.index(KernelInput.rawFdt(source), 0);
+public static void tree(ByteBuffer source, String path, String property) throws IOException {
+    var selected = KernelSource.rawFdt(source);
+    var child = DeviceTreeChild.index(KernelInput.rawFdt(selected), 0);
     var view = DeviceTreeView.base(child);
-    try (var owner = prepare(KernelSource.rawFdt(source))) {
+    try (var owner = prepare(selected)) {
         var blob = only(owner, FdtBlob.class);
         var node = FactQuery.deviceTreeNode(view, path);
         var rootProperty = FactQuery.deviceTreeProperty(view, "/", property);
@@ -356,10 +359,11 @@ reserved = 0x1000 size 0x200
 `Examples.physical(board, "DemoPool")` 会按标签选择 `/sw/uefi/uefiplat` 下 `payload` 属性中的固件 `[MemoryMap]` 行。它的基址与上面的 reserved-memory 节点不同。
 
 ```java
-public static void physical(ArtifactSource source, String label) throws IOException {
-    var child = DeviceTreeChild.index(KernelInput.rawFdt(source), 0);
+public static void physical(ByteBuffer source, String label) throws IOException {
+    var selected = KernelSource.rawFdt(source);
+    var child = DeviceTreeChild.index(KernelInput.rawFdt(selected), 0);
     var view = DeviceTreeView.base(child);
-    try (var owner = prepare(KernelSource.rawFdt(source))) {
+    try (var owner = prepare(selected)) {
         var blob = only(owner, FdtBlob.class);
         var region = FactQuery.physicalRegion(view, label);
         var load = FactQuery.kernelPhysicalLoad(view);
@@ -397,7 +401,7 @@ physical offset = NO_CANDIDATE (complete=true)
 示例会在输出最终计数前检查提供者终态、来源计数和部分事实事件。计数描述的是事件。应使用类型化结果的 `usable()` 来判断是否采用某个值。有效的 `1000 T sample` 行后面若跟着格式错误的 `BAD` 行，仍可能在出现 `symbol.text_malformed` 之前发出匹配项。示例会将该计数标记为不完整。
 
 ```java
-public static void scanSymbols(ArtifactSource input, String fragment) throws IOException {
+public static void scanSymbols(ByteBuffer input, String fragment) throws IOException {
     try (var owner = prepare(KernelSource.systemMap(input))) {
         var text = only(owner, SymbolText.class);
         var selection = new SymbolSelection.AllFragments(List.of(fragment), SymbolFilter.any());
@@ -412,7 +416,7 @@ public static void scanSymbols(ArtifactSource input, String fragment) throws IOE
 ```
 
 ```java
-public static void scanTypes(ArtifactSource input, BtfTarget target, String type) throws IOException {
+public static void scanTypes(ByteBuffer input, BtfTarget target, String type) throws IOException {
     try (var owner = prepare(KernelSource.rawBtf(input, target))) {
         var table = only(owner, BtfTable.class);
         var request = AnalysisRequest.of(FactQuery.typeSize(type));
@@ -428,7 +432,7 @@ public static void scanTypes(ArtifactSource input, BtfTarget target, String type
 ```
 
 ```java
-public static void scanTree(ArtifactSource input) throws IOException {
+public static void scanTree(ByteBuffer input) throws IOException {
     try (var owner = prepare(KernelSource.rawFdt(input))) {
         var blob = only(owner, FdtBlob.class);
         var count = new ScanCount();

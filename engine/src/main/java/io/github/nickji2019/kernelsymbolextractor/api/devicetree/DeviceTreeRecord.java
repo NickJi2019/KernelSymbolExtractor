@@ -4,11 +4,13 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api.devicetree;
 
+import java.nio.ByteBuffer;
+
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.id.StableCode;
 import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
+
 
 /** One immutable node, property, or raw reg-tuple event in a tentative scan. */
 public sealed interface DeviceTreeRecord
@@ -54,21 +56,38 @@ public sealed interface DeviceTreeRecord
 
     /**
      * Carries a bounded chunk of bytes from a property value.
-     *
-     * @param path device-tree node path
-     * @param name identifier
-     * @param propertyOffset property byte offset
-     * @param bytes byte chunk to deliver
      */
-    record PropertyChunk(String path, String name, UInt64 propertyOffset, ByteChunk bytes)
-            implements DeviceTreeRecord {
-        /** Requires a valid property path, name, offset, and byte chunk. */
-        public PropertyChunk {
-            ModelSupport.require(path, "path");
-            ModelSupport.require(name, "name");
-            ModelSupport.require(propertyOffset, "propertyOffset");
-            ModelSupport.require(bytes, "bytes");
+    final class PropertyChunk implements DeviceTreeRecord {
+        private final String path;
+        private final String name;
+        private final UInt64 propertyOffset;
+        private final ByteBuffer bytes;
+
+        /**
+         * Copies the remaining bytes; later changes to the input cannot change this event.
+         * @param path device-tree node path
+         * @param name property name
+         * @param propertyOffset byte offset within the property
+         * @param bytes payload window to snapshot
+         */
+        public PropertyChunk(String path, String name, UInt64 propertyOffset, ByteBuffer bytes) { this(path, name, propertyOffset, bytes, false); }
+        PropertyChunk(String path, String name, UInt64 propertyOffset, ByteBuffer bytes, boolean owned) {
+            this.path = ModelSupport.require(path, "path");
+            this.name = ModelSupport.require(name, "name");
+            this.propertyOffset = ModelSupport.require(propertyOffset, "propertyOffset");
+            this.bytes = owned ? ModelSupport.readOnlyBytes(bytes, io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource.MAX_READ_BYTES) : ModelSupport.copyBytes(bytes);
         }
+        /** {@return device-tree node path} */
+        public String path() { return path; }
+        /** {@return property name} */
+        public String name() { return name; }
+        /** {@return byte offset within the property} */
+        public UInt64 propertyOffset() { return propertyOffset; }
+        /** {@return fresh read-only cursor over the independent payload bytes} */
+        public ByteBuffer bytes() { return bytes.asReadOnlyBuffer(); }
+        @Override public boolean equals(Object other) { return this == other || other instanceof PropertyChunk that && path.equals(that.path) && name.equals(that.name) && propertyOffset.equals(that.propertyOffset) && bytes.equals(that.bytes); }
+        @Override public int hashCode() { return java.util.Objects.hash(path, name, propertyOffset, bytes); }
+        @Override public String toString() { return "PropertyChunk[byteCount=" + bytes.remaining() + "]"; }
     }
 
     /**
@@ -129,20 +148,37 @@ public sealed interface DeviceTreeRecord
 
     /**
      * Carries a bounded chunk of one register tuple's bytes.
-     *
-     * @param path device-tree node path
-     * @param tupleIndex tuple index
-     * @param tupleOffset tuple byte offset
-     * @param bytes byte chunk to deliver
      */
-    record RegTupleChunk(String path, UInt64 tupleIndex, UInt64 tupleOffset, ByteChunk bytes)
-            implements DeviceTreeRecord {
-        /** Requires valid tuple coordinates and byte data. */
-        public RegTupleChunk {
-            ModelSupport.require(path, "path");
-            ModelSupport.require(tupleIndex, "tupleIndex");
-            ModelSupport.require(tupleOffset, "tupleOffset");
-            ModelSupport.require(bytes, "bytes");
+    final class RegTupleChunk implements DeviceTreeRecord {
+        private final String path;
+        private final UInt64 tupleIndex;
+        private final UInt64 tupleOffset;
+        private final ByteBuffer bytes;
+
+        /**
+         * Copies the remaining bytes; later changes to the input cannot change this event.
+         * @param path device-tree node path
+         * @param tupleIndex register tuple index
+         * @param tupleOffset byte offset within the tuple
+         * @param bytes payload window to snapshot
+         */
+        public RegTupleChunk(String path, UInt64 tupleIndex, UInt64 tupleOffset, ByteBuffer bytes) { this(path, tupleIndex, tupleOffset, bytes, false); }
+        RegTupleChunk(String path, UInt64 tupleIndex, UInt64 tupleOffset, ByteBuffer bytes, boolean owned) {
+            this.path = ModelSupport.require(path, "path");
+            this.tupleIndex = ModelSupport.require(tupleIndex, "tupleIndex");
+            this.tupleOffset = ModelSupport.require(tupleOffset, "tupleOffset");
+            this.bytes = owned ? ModelSupport.readOnlyBytes(bytes, io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource.MAX_READ_BYTES) : ModelSupport.copyBytes(bytes);
         }
+        /** {@return device-tree node path} */
+        public String path() { return path; }
+        /** {@return register tuple index} */
+        public UInt64 tupleIndex() { return tupleIndex; }
+        /** {@return byte offset within the tuple} */
+        public UInt64 tupleOffset() { return tupleOffset; }
+        /** {@return fresh read-only cursor over the independent payload bytes} */
+        public ByteBuffer bytes() { return bytes.asReadOnlyBuffer(); }
+        @Override public boolean equals(Object other) { return this == other || other instanceof RegTupleChunk that && path.equals(that.path) && tupleIndex.equals(that.tupleIndex) && tupleOffset.equals(that.tupleOffset) && bytes.equals(that.bytes); }
+        @Override public int hashCode() { return java.util.Objects.hash(path, tupleIndex, tupleOffset, bytes); }
+        @Override public String toString() { return "RegTupleChunk[byteCount=" + bytes.remaining() + "]"; }
     }
 }

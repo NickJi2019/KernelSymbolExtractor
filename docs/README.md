@@ -10,11 +10,12 @@
 
 **Java and Kotlin**
 
-1. [Install the JVM or Android dependency](../README.md#install).
-2. [Run a Java lookup](tutorials/first-symbol.md) or [display the same result in Android](tutorials/android.md).
-3. [Run examples for all six providers](tutorials/extraction.md).
-4. [Interpret candidates, failures and conflicts](guides/reading-results.md).
-5. [Run your first Code rule on a synthetic image](tutorials/first-code-rule.md).
+1. [Install the JVM or Android dependency](guides/installation.md).
+2. [Call a symbol lookup directly](tutorials/first-symbol.md) or [display a result in Android](tutorials/android.md).
+3. [Check whether the result is usable before reading a candidate](guides/reading-results.md).
+4. [Check when your calling style releases the input](reference/inputs.md#when-can-i-change-or-release-inputs).
+
+After the first integration, explore [all six providers](tutorials/extraction.md) or [your first Code rule](tutorials/first-code-rule.md).
 
 Since 1.1.0, you can also [extract in the background and show progress](guides/async-extraction.md).
 See the [1.1.0 release notes](release-notes/1.1.0.md).

@@ -4,7 +4,6 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.input.fdt
 
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import java.nio.ByteBuffer
@@ -136,7 +135,7 @@ internal object FdtStructureValidator {
                 path: String,
                 name: String,
                 propertyOffset: Long,
-                bytes: ByteChunk
+                bytes: ByteBuffer
             ) = Unit
 
             /**
@@ -157,7 +156,7 @@ internal object FdtStructureValidator {
                 path: String,
                 tupleIndex: Long,
                 tupleOffset: Long,
-                bytes: ByteChunk
+                bytes: ByteBuffer
             ) = Unit
 
             /**

@@ -8,8 +8,6 @@ import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactResult;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
 
 import java.io.IOException;
@@ -18,36 +16,19 @@ import java.nio.ByteBuffer;
 /** Provides the first-symbol example's source snapshot and lookup entry points. */
 public class FirstSymbol {
     /** Creates a read-only artifact source over the supplied byte snapshot. */
-    public static ArtifactSource snapshot(byte[] input) {
-        byte[] bytes = input.clone();
-        return () ->
-                new ArtifactSource.ReadLease() {
-                    /** Returns the snapshot length. */
-                    public long size() {
-                        return bytes.length;
-                    }
-
-                    /** Reads the requested snapshot range into a byte chunk. */
-                    public ByteChunk readFully(long offset, int length) throws IOException {
-                        if (offset < 0
-                                || length < 1
-                                || length > ByteChunk.MAX_BYTES
-                                || offset > bytes.length - length) {
-                            throw new IOException("Invalid read range");
-                        }
-                        var window = ByteBuffer.wrap(bytes, (int) offset, length);
-                        return ByteChunk.copyOf(window.asReadOnlyBuffer());
-                    }
-
-                    /** Implements the close contract without releasing any resources. */
-                    public void close() {}
-                };
+    public static ByteBuffer snapshot(byte[] input) {
+        return ByteBuffer.wrap(input.clone()).asReadOnlyBuffer();
     }
 
     /** Looks up a symbol by name and returns a display string for its address or failure. */
-    public static String lookup(ArtifactSource source, String name) {
+    public static String lookup(ByteBuffer source, String name) {
+        return lookup(KernelSource.systemMap(source), name);
+    }
+
+    /** Uses the same result formatting for a caller-selected memory or file source. */
+    public static String lookup(KernelSource source, String name) {
         var query = FactQuery.symbol(name, AddressSpace.STATIC_VIRTUAL);
-        var report = KernelExtractors.extract(KernelSource.systemMap(source), query);
+        var report = KernelExtractors.extract(source, query);
         var result = report.result(query);
         if (!result.usable()) {
             var message = new StringBuilder(explain(result));

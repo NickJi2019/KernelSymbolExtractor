@@ -4,6 +4,9 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.decoder.sleigh;
 
+import java.nio.ByteBuffer;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+
 import example.TaskRules;
 
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
@@ -72,8 +75,8 @@ class PackagedSleighTest {
                                                         CodeRoot.SystemRegister.SP_EL0))))
                         .extract(
                                 List.of(
-                                        KernelSource.arm64Image(bytes(image.array())),
-                                        KernelSource.systemMap(bytes(symbols))),
+                                        TestSources.arm64Image(bytes(image.array())),
+                                        TestSources.systemMap(bytes(symbols))),
                                 queries.get(0),
                                 queries.get(1),
                                 queries.get(2),

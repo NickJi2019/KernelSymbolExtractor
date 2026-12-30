@@ -1,13 +1,13 @@
 # KSE command line
 
-**English** · [简体中文](cli_ZH.md) · [Documentation](../README.md) · [v1.0.0](https://github.com/NickJi2019/KernelSymbolExtractor/releases/tag/v1.0.0)
+**English** · [简体中文](cli_ZH.md) · [Documentation](../README.md) · [v1.1.0](https://github.com/NickJi2019/KernelSymbolExtractor/releases/tag/v1.1.0)
 
 Download one ZIP. Both launchers accept the same request and produce the same JSON report. Keep the extracted directory intact.
 
 | Run on | Download | Requirements |
 |---|---|---|
-| macOS · Linux · Windows | [kse-1.0.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.0.0/kse-1.0.0.zip) | Java 17+ |
-| Android shell | [kse-android-1.0.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.0.0/kse-android-1.0.0.zip) | Android 12+ (API 31+) · ADB |
+| macOS · Linux · Windows | [kse-1.1.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.1.0/kse-1.1.0.zip) | Java 17+ |
+| Android shell | [kse-android-1.1.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.1.0/kse-android-1.1.0.zip) | Android 12+ (API 31+) · ADB |
 
 [Example](#first-query) · [JVM](#jvm) · [Android](#android) · [Results](#read-the-report) · [Exit codes](#files-failures-and-limits)
 
@@ -42,16 +42,16 @@ Put the downloaded ZIP beside these files and follow **one** platform section. U
 **macOS · Linux**
 
 ```sh
-unzip kse-1.0.0.zip
-./kse-1.0.0/bin/kse extract --request request.json \
+unzip kse-1.1.0.zip
+./kse-1.1.0/bin/kse extract --request request.json \
   --input symbols=System.map --output report.json
 ```
 
 **Windows PowerShell**
 
 ```powershell
-Expand-Archive .\kse-1.0.0.zip -DestinationPath .
-.\kse-1.0.0\bin\kse.bat extract --request request.json --input symbols=System.map --output report.json
+Expand-Archive .\kse-1.1.0.zip -DestinationPath .
+.\kse-1.1.0\bin\kse.bat extract --request request.json --input symbols=System.map --output report.json
 ```
 
 ## Android
@@ -61,11 +61,11 @@ Run these commands from a POSIX shell on the computer with ADB connected. The la
 If `adb devices` lists multiple targets, select one with `export ANDROID_SERIAL=emulator-5554`, substituting its serial number.
 
 ```sh
-unzip kse-android-1.0.0.zip
+unzip kse-android-1.1.0.zip
 dir=$(adb shell mktemp -d /data/local/tmp/kse.XXXXXX) || exit 1
-adb push kse-android-1.0.0 request.json System.map "$dir/"
-adb shell chmod 755 "$dir/kse-android-1.0.0/bin/kse"
-adb shell "$dir/kse-android-1.0.0/bin/kse" extract \
+adb push kse-android-1.1.0 request.json System.map "$dir/"
+adb shell chmod 755 "$dir/kse-android-1.1.0/bin/kse"
+adb shell "$dir/kse-android-1.1.0/bin/kse" extract \
   --request "$dir/request.json" --input symbols="$dir/System.map" \
   --output "$dir/report.json"
 adb pull "$dir/report.json" android-report.json
@@ -110,7 +110,7 @@ Queries default to kernel-image scope, all applicable providers and one independ
 | Raw or sysfs BTF | Set `target` to `aarch64_le` or `aarch64_be`. |
 | Saved kallsyms | Specify `addressSpace`. |
 | Initialized objects in an Image or boot image | Set `textImageOffset` as a decimal string. |
-| Code | Supply `codeRules.rules`. The 1.0.0 built-in catalog is empty even with `includeBuiltins` enabled. |
+| Code | Supply `codeRules.rules`. The 1.1.0 built-in catalog is empty even with `includeBuiltins` enabled. |
 
 See [input limits](../reference/inputs.md) and [sample rules](../../samples/code-rules/README.md). The examples target Android 5.10 ARM64 only and have not been widely validated.
 
@@ -159,7 +159,11 @@ A missing symbol does not establish that inlining or optimization caused it. Sin
 
 ## Files, failures and limits
 
-Inputs are caller-supplied regular files copied into private stable snapshots, limited to 512 MiB per source and 1 GiB per invocation. Existing parser/decompression limits still apply. Requests are limited to 8 MiB UTF-8, depth 64, 64 KiB per string, 64 sources and 1024 queries. Unknown fields/revisions, duplicate keys and invalid references are rejected.
+The CLI locates embedded kallsyms during analysis only when a query or dependency requires symbols. Input preparation failures take precedence. A read failure during discovery has phase `analysis`.
+
+Bind every declared ID, including unused ones. The CLI selects inputs from the queries and their dependencies before opening any input files. An unused path may be missing. A missing selected file still fails the call. The normalized request keeps all IDs, while `preparation` lists only actual attempts. With no selected inputs, the CLI creates no snapshot directory.
+
+Each selected ID requires a regular file and gets its own private snapshot through EOF, even when two IDs refer to the same path. Snapshot capture has no per-source or per-invocation byte quota; disk and I/O failures remain explicit, and cancellation and cleanup semantics are unchanged. Requests are limited to 8 MiB UTF-8, depth 64, 64 KiB per string, 64 sources and 1024 queries. Unknown fields/revisions, duplicate keys and invalid references are rejected.
 
 The output target is opened directly with `CREATE_NEW`: existing files, symbolic links and concurrently created targets are never overwritten. Report writing starts after execution and input cleanup complete. No temporary report or hard link is created. The target is visible while writing; failure, cancellation or process termination may leave a partial file, which CLI does not delete automatically. `--output -` writes directly to caller-owned stdout, flushes it and leaves it open; diagnostics go to stderr. Output errors do not reopen the target, overwrite written bytes or append a second failure JSON document.
 
@@ -175,7 +179,7 @@ When writable, hard failures use `terminal: "failed"` with named phase/reason/de
 
 ## Code node extensions since 1.1.0
 
-The downloads above target 1.0.0. Capture, explicit-address, atomic and memory-domain nodes require CLI 1.1.0 or later; build that version from source when using these nodes. Consult [Code node tags and fields](../reference/code-rules.md#wire) when writing requests. Model construction constraints and serialized-field checks are separate validation layers.
+The 1.1.0 downloads above include capture, explicit-address, atomic and memory-domain nodes. Consult [Code node tags and fields](../reference/code-rules.md#wire) when writing requests. Model construction constraints and serialized-field checks are separate validation layers.
 
 Run the local CLI using [your first rule](../tutorials/first-code-rule.md). For each request below, supply an image and symbol map containing the relevant functions.
 

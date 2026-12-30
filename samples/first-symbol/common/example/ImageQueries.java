@@ -13,7 +13,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.CombinedFactReport;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.Arm64Image;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
+import java.nio.ByteBuffer;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.PreparationOutcome;
 
@@ -25,8 +25,11 @@ public final class ImageQueries {
     /** Prevents instantiation of the image-query utility. */
     private ImageQueries() {}
 
-    /** Inspects and prints the requested type information from the artifact. */
-    public static void inspectType(ArtifactSource source) throws IOException {
+    /**
+     * Uses the deprecated preparation entry point to select one Image and reuse it across
+     * two requests. For a known batch of facts, pass all queries to KernelExtractors.extract.
+     */
+    public static void inspectType(ByteBuffer source) throws IOException {
         var preparation = KernelResources.prepare(KernelSource.androidBoot(source));
         if (!(preparation instanceof PreparationOutcome.Ready ready)) {
             System.err.println(preparation);

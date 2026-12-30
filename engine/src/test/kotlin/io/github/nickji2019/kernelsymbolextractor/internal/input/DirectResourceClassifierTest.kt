@@ -4,6 +4,10 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.input
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.TestSources
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
 import io.github.nickji2019.kernelsymbolextractor.api.CancellationReason
 import io.github.nickji2019.kernelsymbolextractor.api.Endianness
@@ -159,10 +163,10 @@ class DirectResourceClassifierTest {
                 override fun size() = exactLimit + 1L
 
                 /** Reads a range from the virtual source. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     reads.incrementAndGet()
                     if (offset != 0L) throw IOException("next window")
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(ByteArray(length) { 32 }).asReadOnlyBuffer())
                 }
 
@@ -219,7 +223,7 @@ class DirectResourceClassifierTest {
                 override fun size() = totalSize
 
                 /** Reads a bounded window from the test source. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     readCalls.incrementAndGet()
                     largestRead = maxOf(largestRead, length)
                     val bytes = ByteArray(length)
@@ -235,7 +239,7 @@ class DirectResourceClassifierTest {
                                 else -> 10
                             }
                     }
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                 }
 
                 /** Closes the test source. */
@@ -268,10 +272,10 @@ class DirectResourceClassifierTest {
                 override fun size() = size
 
                 /** Reads from the instrumented source, applying configured read behavior. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     reads.incrementAndGet()
                     if (offset > 0) throw IOException("later read")
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.allocate(length)
                             .put(ByteArray(length) { 32 })
                             .flip()
@@ -286,7 +290,7 @@ class DirectResourceClassifierTest {
         }
         val failed =
             EngineBridge.prepareResources(
-                KernelSource.systemMap(failingSource),
+                TestSources.systemMap(failingSource),
                 ScratchImageFaults.NONE,
                 DirectResourceFaults.NONE) as PreparationOutcome.Failed
         assertEquals(FailureStage.RESOURCE, failed.stage())
@@ -302,11 +306,11 @@ class DirectResourceClassifierTest {
                 override fun size() = size
 
                 /** Reads the requested source range for a preparation failure fixture. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     successReads.incrementAndGet()
                     val bytes = ByteArray(length) { 32 }
                     if (offset == 0L) "0 T symbol\n".toByteArray().copyInto(bytes)
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                 }
 
                 /** Closes the preparation failure source. */
@@ -317,7 +321,7 @@ class DirectResourceClassifierTest {
         }
         val ready =
             EngineBridge.prepareResources(
-                KernelSource.systemMap(successSource),
+                TestSources.systemMap(successSource),
                 ScratchImageFaults.NONE,
                 DirectResourceFaults.NONE) as PreparationOutcome.Ready
         assertEquals(1, successReads.get())
@@ -364,7 +368,7 @@ class DirectResourceClassifierTest {
 
                     /** Reads a range from the allocation-fault source. */
                     override fun readFully(offset: Long, length: Int) =
-                        ByteChunk.copyOf(
+                        ModelSupport.copyBytes(
                             ByteBuffer.wrap(input, offset.toInt(), length)
                                 .slice()
                                 .asReadOnlyBuffer())
@@ -377,7 +381,7 @@ class DirectResourceClassifierTest {
             }
             val outcome =
                 EngineBridge.prepareResources(
-                    KernelSource.systemMap(source), ScratchImageFaults.NONE, fault)
+                    TestSources.systemMap(source), ScratchImageFaults.NONE, fault)
             val failed = assertInstanceOf(PreparationOutcome.Failed::class.java, outcome)
             assertEquals(FailureStage.RESOURCE, failed.stage())
             assertEquals("resource.allocation_failed", failed.failure().code().value())
@@ -401,7 +405,7 @@ class DirectResourceClassifierTest {
 
                     /** Reads from the interruption test source. */
                     override fun readFully(offset: Long, length: Int) =
-                        ByteChunk.copyOf(
+                        ModelSupport.copyBytes(
                             ByteBuffer.wrap("0 T name\n".toByteArray(), offset.toInt(), length)
                                 .slice()
                                 .asReadOnlyBuffer())
@@ -424,7 +428,7 @@ class DirectResourceClassifierTest {
             try {
                 val outcome =
                     EngineBridge.prepareResources(
-                        KernelSource.systemMap(source),
+                        TestSources.systemMap(source),
                         ScratchImageFaults.NONE,
                         interruptingAllocation)
                 if (cleanupFails) {
@@ -455,9 +459,9 @@ class DirectResourceClassifierTest {
                 override fun size() = threshold + 1L
 
                 /** Reads a range from the threshold-ordering source. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (offset != 0L) throw IOException("next-window failure")
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(ByteArray(length) { 32 }).asReadOnlyBuffer())
                 }
 
@@ -469,7 +473,7 @@ class DirectResourceClassifierTest {
         }
         val outcome =
             EngineBridge.prepareResources(
-                KernelSource.systemMap(source), ScratchImageFaults.NONE, DirectResourceFaults.NONE)
+                TestSources.systemMap(source), ScratchImageFaults.NONE, DirectResourceFaults.NONE)
         val failed = assertInstanceOf(PreparationOutcome.Failed::class.java, outcome)
         assertEquals(FailureStage.RESOURCE, failed.stage())
         assertEquals("resource.read_failed", failed.failure().code().value())
@@ -490,7 +494,7 @@ class DirectResourceClassifierTest {
 
                 /** Reads the requested virtual source range. */
                 override fun readFully(offset: Long, length: Int) =
-                    ByteChunk.copyOf(
+                    ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, offset.toInt(), length).slice().asReadOnlyBuffer())
 
                 /** Closes the virtual source. */

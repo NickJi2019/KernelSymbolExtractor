@@ -5,6 +5,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.cli;
 
+import java.nio.file.Path;
+
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.code.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
@@ -70,23 +72,21 @@ final class RequestCodec {
             }
             sources.add(new RequestDocument.Source(id, kind, target, space, offset));
         }
-        RequestDocument document = new RequestDocument(root, sources);
         try {
-            document.validate();
+            return new RequestDocument(root, sources);
         } catch (ModelConstructionException failure) {
             throw bad("request.model_invalid", "$");
         }
-        return document;
     }
 
     /** Binds declared source identifiers to artifact sources and resolves the request graph. */
     static RequestDocument.Bound bind(
-            RequestDocument document, Map<String, ArtifactSource> artifacts) {
+            RequestDocument document, Map<String, Path> paths, RequestDocument.Bound validated) {
         Map<String, KernelSource> sources = new LinkedHashMap<>();
         Map<String, RequestDocument.Source> declarations = new LinkedHashMap<>();
         for (var source : document.sources()) {
             sources.put(
-                    source.id(), source.route(Objects.requireNonNull(artifacts.get(source.id()))));
+                    source.id(), source.route(Objects.requireNonNull(paths.get(source.id()))));
             declarations.put(source.id(), source);
         }
         Map<String, KernelInput> treeInputs = new LinkedHashMap<>();
@@ -104,7 +104,7 @@ final class RequestCodec {
                             view.get("baseChild"),
                             at + ".baseChild",
                             declarations,
-                            artifacts,
+                            sources,
                             treeInputs);
             DeviceTreeView value;
             if (kind.equals("base")) {
@@ -120,37 +120,27 @@ final class RequestCodec {
                                     list.get(j),
                                     at + ".overlays[" + j + "]",
                                     declarations,
-                                    artifacts,
+                                    sources,
                                     treeInputs));
                 value = DeviceTreeView.overlay(base, children);
             } else throw bad("request.view_kind", at);
             if (views.put(id, value) != null) throw bad("request.duplicate_id", at);
         }
-        List<CodeRule> rules = new ArrayList<>();
-        if (document.syntax().containsKey("codeRules")) {
-            var code = object(document.syntax().get("codeRules"), "$.codeRules");
-            fields(code, "$.codeRules", "includeBuiltins", "rules");
-            boolean includeBuiltins = (boolean) ModelNodes.decode(
-                    code.getOrDefault("includeBuiltins", false), boolean.class,
-                    "$.codeRules.includeBuiltins");
-            if (includeBuiltins) rules.addAll(CodeRules.builtin().rules());
-            List<?> list = array(code.getOrDefault("rules", List.of()), "$.codeRules.rules");
-            if (list.size() > 256) throw bad("request.rule_limit", "$.codeRules.rules");
-            for (int i = 0; i < list.size(); i++)
-                rules.add(
-                        (CodeRule)
-                                ModelNodes.decode(
-                                        list.get(i),
-                                        CodeRule.class,
-                                        "$.codeRules.rules[" + i + "]"));
-        }
+        CodeRuleSet rules = validated == null ? decodeRules(document) : validated.rules();
         List<?> queryNodes = array(document.syntax().get("queries"), "$.queries");
         if (queryNodes.size() > 1024) throw bad("request.query_limit", "$.queries");
         List<String> ids = new ArrayList<>();
         List<FactQuery<?>> queries = new ArrayList<>();
         for (int i = 0; i < queryNodes.size(); i++) {
             String at = "$.queries[" + i + "]";
-            var fields = new LinkedHashMap<>(object(queryNodes.get(i), at));
+            var node = object(queryNodes.get(i), at);
+            // Only device-tree queries capture source identity and need to be rebound.
+            if (validated != null && !node.containsKey("view")) {
+                ids.add(validated.queryIds().get(i));
+                queries.add(validated.request().queries().get(i));
+                continue;
+            }
+            var fields = new LinkedHashMap<>(node);
             if (fields.containsKey("node")) throw bad("request.unknown_field", at);
             String id = id(fields.remove("id"), at + ".id");
             if (ids.contains(id)) throw bad("request.duplicate_id", at + ".id");
@@ -174,13 +164,35 @@ final class RequestCodec {
         var result =
                 new RequestDocument.Bound(
                         new AnalysisRequest(queries),
-                        new CodeRuleSet(rules),
+                        rules,
                         ids,
                         sources,
-                        artifacts,
                         views);
         result.sourceIds();
         return result;
+    }
+
+    /** Decodes source-independent code rules once during document validation. */
+    private static CodeRuleSet decodeRules(RequestDocument document) {
+        List<CodeRule> rules = new ArrayList<>();
+        if (document.syntax().containsKey("codeRules")) {
+            var code = object(document.syntax().get("codeRules"), "$.codeRules");
+            fields(code, "$.codeRules", "includeBuiltins", "rules");
+            boolean includeBuiltins = (boolean) ModelNodes.decode(
+                    code.getOrDefault("includeBuiltins", false), boolean.class,
+                    "$.codeRules.includeBuiltins");
+            if (includeBuiltins) rules.addAll(CodeRules.builtin().rules());
+            List<?> list = array(code.getOrDefault("rules", List.of()), "$.codeRules.rules");
+            if (list.size() > 256) throw bad("request.rule_limit", "$.codeRules.rules");
+            for (int i = 0; i < list.size(); i++)
+                rules.add(
+                        (CodeRule)
+                                ModelNodes.decode(
+                                        list.get(i),
+                                        CodeRule.class,
+                                        "$.codeRules.rules[" + i + "]"));
+        }
+        return new CodeRuleSet(rules);
     }
 
     /** Decodes a tagged value using the given prefix and error location. */
@@ -196,7 +208,7 @@ final class RequestCodec {
             Object node,
             String at,
             Map<String, RequestDocument.Source> declarations,
-            Map<String, ArtifactSource> artifacts,
+            Map<String, KernelSource> artifacts,
             Map<String, KernelInput> inputs) {
         var fields = object(node, at);
         String id = string(fields.get("source"), at + ".source");

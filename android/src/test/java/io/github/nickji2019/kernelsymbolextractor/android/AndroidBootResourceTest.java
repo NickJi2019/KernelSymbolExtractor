@@ -4,17 +4,21 @@
 
 package io.github.nickji2019.kernelsymbolextractor.android;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
+import java.nio.ByteBuffer;
+
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.FailureStage;
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import org.junit.Test;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -70,14 +74,14 @@ public final class AndroidBootResourceTest {
     /** Creates a kernel source from the ordered input alternatives. */
     private static KernelSource versions(Input... inputs) {
         var next = new AtomicInteger();
-        return KernelSource.androidBoot(() -> inputs[next.getAndIncrement()].openRead());
+        return KernelSourceAccess.create(SourceKind.ANDROID_BOOT, () -> inputs[next.getAndIncrement()].openRead(), null, null);
     }
 
     /** Returns the image view for the matching source from prepared resources. */
     private static Arm64Image view(PreparedResources owner, KernelSource source) {
         assertEquals(1, owner.resources().size());
         var image = (Arm64Image) owner.resources().get(0);
-        assertSame(source.source(), image.origin().root());
+        assertSame(source, image.origin().root());
         return image;
     }
 
@@ -101,7 +105,7 @@ public final class AndroidBootResourceTest {
         var newer =
                 new Input(boot(4, newerFormat == DetectedFormat.GZIP ? gzip(updated) : updated));
         var source = versions(older, newer);
-        ByteChunk retained;
+        ByteBuffer retained;
         try (var first = prepare(source)) {
             var a = view(first, source);
             assertContents(a, original);
@@ -164,7 +168,8 @@ public final class AndroidBootResourceTest {
         var request = AnalysisRequest.of(query);
         Arm64Image image;
         CombinedFactReport report;
-        try (var owner = prepare(KernelSource.androidBoot(input))) {
+        var source = KernelSourceAccess.create(SourceKind.ANDROID_BOOT, input, null, null);
+        try (var owner = prepare(source)) {
             assertEquals(1, owner.resources().size());
             image = (Arm64Image) owner.resources().get(0);
             assertEquals(expected.length, image.size());
@@ -172,7 +177,7 @@ public final class AndroidBootResourceTest {
             image.readFully(0, actual.length).asReadOnlyBuffer().get(actual);
             assertArrayEquals(expected, actual);
             var origin = image.origin();
-            assertSame(input, origin.root());
+            assertSame(source, origin.root());
             assertEquals(DetectedFormat.ANDROID_BOOT, origin.format());
             assertEquals(PAGE, origin.sourceOffset().toBits());
             assertEquals(payload.length, origin.sourceLength().toBits());
@@ -218,11 +223,12 @@ public final class AndroidBootResourceTest {
     private static void verifyUnavailable(byte[] bytes, SourceState state, String code)
             throws IOException {
         var input = new Input(bytes);
-        try (var owner = prepare(KernelSource.androidBoot(input))) {
+        var source = KernelSourceAccess.create(SourceKind.ANDROID_BOOT, input, null, null);
+        try (var owner = prepare(source)) {
             assertTrue(owner.resources().isEmpty());
             assertEquals(1, owner.attempts().size());
             var attempt = owner.attempts().get(0);
-            assertSame(input, attempt.root());
+            assertSame(source, attempt.root());
             assertEquals(state, attempt.state());
             assertEquals(code, attempt.code().value());
         }
@@ -375,10 +381,10 @@ public final class AndroidBootResourceTest {
 
                 /** Reads a range unless the configured fault requires the read to fail. */
                 @Override
-                public ByteChunk readFully(long offset, int length) throws IOException {
+                public ByteBuffer readFully(long offset, int length) throws IOException {
                     assertEquals("read after release", 0, closes.get());
                     if (fault == Fault.READ) throw new IOException("fixture read");
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                             ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                     .slice()
                                     .asReadOnlyBuffer());

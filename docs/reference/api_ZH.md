@@ -10,14 +10,14 @@
 |---|---|---|
 | 由库管理准备过程并提取事实 | `KernelExtractors` | [首次查询](../tutorials/first-symbol_ZH.md) |
 | 异步提取、读取进度和取消（自 1.1.0 起） | `KernelExtractors.extractAsync`, `KernelExtractor.extractAsync`, `ExtractionTask`, `ExtractionProgress` | [显示进度](../guides/async-extraction_ZH.md) |
-| 声明输入类型并提供不可变字节 | `KernelSource`, `ArtifactSource` | [输入](inputs_ZH.md) |
+| 声明输入类型并提供稳定字节 | `KernelSource`, JDK `Path` / `ByteBuffer` | [输入](inputs_ZH.md) |
 | 为提取器配置规则集 | `KernelExtractors.withCodeRules`, `KernelExtractor` | [使用 Code](../guides/code-provider_ZH.md) |
 | 声明规则并匹配目标 | `CodeRules`, `CodeTarget`, `FactQuery.matchesCodeTarget` | [Java 工厂与 Kotlin DSL](../guides/code-rules_ZH.md) |
 | 规则值、条件、捕获和内存前提 | `CodeExpression`, `CodeCondition`, `CodeCapture`, `CodeMemorySpan`, `CodeMemoryAccess`, `CodePrivateRegion` | [规则合同（1.1.0）](code-rules_ZH.md) |
 | 发起带类型的查询并检查候选值 | `FactQuery`, `FactReport` | [读取结果](../guides/reading-results_ZH.md) |
 | 追溯规则执行过程和候选证据 | `CodeRuleObservation`, `CodeSemanticProof`, `CodeWitnessSelection` | [读取报告](../guides/code-provider_ZH.md#read) |
 | 查看原始结果或按需选择输出 | `FactReport.result`, `FactReport.output`, `FactOutput` | [输出选择与 CLI](../guides/cli_ZH.md) |
-| 准备资源并显式管理其生命周期 | `KernelResources` | [准备](../guides/prepared-resources_ZH.md) |
+| 枚举资源或复用选定视图 | `KernelResources.prepare`（自 1.1.0 起弃用，仍受支持） | [准备](../guides/prepared-resources_ZH.md) |
 | 扫描符号、BTF 观测结果或选定的树 | `KernelExtractors.scanSymbols`, `scan`, `scanDeviceTree` | [流式处理示例](../tutorials/extraction_ZH.md#流式扫描) |
 | 在 Android 上分析已准备的输入或扫描树 | `AndroidKernelExtractors.analyzer`, `scanDeviceTree` | [Android 教程](../tutorials/android_ZH.md#应该调用哪个-api) |
 | 实现提供者 | `KernelEvidenceProvider` | [模块职责](../development/module-boundaries_ZH.md) |

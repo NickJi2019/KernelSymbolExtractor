@@ -5,11 +5,14 @@
 
 package io.github.nickji2019.kernelsymbolextractor.cli;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.bridge.EngineBridge;
 import io.github.nickji2019.kernelsymbolextractor.*;
 import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.*;
+
+import io.github.nickji2019.kernelsymbolextractor.internal.bridge.PreparedSelection;
 
 import java.io.*;
 import java.nio.file.Path;
@@ -43,18 +46,37 @@ final class CliExecution {
      * preparation attempts.
      */
     static Completed execute(RequestDocument document, Map<String, Path> paths) throws IOException {
-        try (SnapshotSources snapshots = SnapshotSources.capture(paths);
+        SnapshotSources.checkpoint();
+        var validated = document.validate();
+        if (!paths.keySet().equals(validated.sources().keySet()))
+            throw JsonDocument.bad("request.source_bindings", "$.sources");
+        var mapped = Collections.newSetFromMap(new IdentityHashMap<KernelSource, Boolean>());
+        for (var source : document.sources())
+            if (source.textImageOffset() != null) mapped.add(validated.sources().get(source.id()));
+        var template = PreparedSelection.describe(List.copyOf(validated.sources().values()),
+                validated.request(), validated.rules(), mapped);
+        var selected = template.selectedOrdinals();
+        Set<String> ids = new HashSet<>();
+        for (int index : selected) ids.add(document.sources().get(index).id());
+        Map<String, Path> capture = new LinkedHashMap<>();
+        paths.forEach((id, path) -> { if (ids.contains(id)) capture.put(id, path); });
+        SnapshotSources.checkpoint();
+        try (SnapshotSources snapshots = capture.isEmpty() ? null : SnapshotSources.capture(capture);
                 Prepared owners = new Prepared()) {
-            var bound = document.bind(snapshots.sources());
+            var actual = new LinkedHashMap<>(paths);
+            if (snapshots != null) actual.putAll(snapshots.sources());
+            var bound = document.bind(actual);
+            var selection = template.bind(bound.request(), document.rebindings(bound));
             List<KernelResource> resources = new ArrayList<>();
             List<ResourceAttempt> preparation = new ArrayList<>();
-            for (KernelSource source : bound.sources().values()) {
+            for (int index : selected) {
                 SnapshotSources.checkpoint();
-                PreparationOutcome outcome = KernelResources.prepare(source);
+                var source = bound.sources().get(document.sources().get(index).id());
+                PreparationOutcome outcome = EngineBridge.prepareSelected(selection, index, source);
                 if (outcome instanceof PreparationOutcome.Ready ready) {
                     owners.items.add(ready.resources());
                     resources.addAll(ready.resources().resources());
-                    preparation.addAll(ready.resources().attempts());
+                    preparation.addAll(selection.collectPreparation(index, ready.resources()));
                 } else if (outcome instanceof PreparationOutcome.Cancelled)
                     throw new Terminal("preparation", "call.cancelled", "none", 130);
                 else if (outcome instanceof PreparationOutcome.Rejected rejected)
@@ -77,19 +99,19 @@ final class CliExecution {
                 if (declaration.textImageOffset() != null)
                     for (KernelResource resource : resources)
                         if (resource instanceof Arm64Image image
-                                && image.origin().root() == bound.artifacts().get(declaration.id()))
+                                && image.origin().root() == bound.sources().get(declaration.id()))
                             offsets.put(image, declaration.textImageOffset());
             Map<DeviceTreeChild, FdtBlob> trees = new LinkedHashMap<>();
+            var requestedViews = selection.requestedViews();
             for (DeviceTreeView view : bound.views().values()) {
+                if (!requestedViews.contains(view)) continue;
                 bindTree(view.baseChild(), resources, trees);
                 if (view instanceof DeviceTreeView.Overlay overlay)
                     for (DeviceTreeChild child : overlay.overlays())
                         bindTree(child, resources, trees);
             }
-            var outcome =
-                    KernelExtractors.withCodeRules(bound.rules())
-                            .analyzer()
-                            .analyzePrepared(bound.request(), resources, offsets, trees, List.of());
+            var outcome = PreparedAnalysisAccess.analyze(
+                    selection, bound.rules(), resources, offsets, trees);
             if (outcome instanceof ExtractionOutcome.Completed<CombinedFactReport> completed)
                 return new Completed(bound, completed.report(), List.copyOf(preparation));
             if (outcome instanceof ExtractionOutcome.Cancelled<?>)

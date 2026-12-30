@@ -22,6 +22,46 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Tests the request codec using valid and malformed JSON documents. */
 class CodecTest {
+    @Test
+    void bindingReusesValidatedValuesButRebuildsEverySourceDependentView() throws Exception {
+        String json = """
+                {"format":"kse.request","revision":1,
+                 "sources":[{"id":"tree","kind":"raw_fdt"}],
+                 "views":[{"id":"active","kind":"base","baseChild":{"source":"tree","childIndex":0}}],
+                 "queries":[{"id":"symbol","kind":"symbol_lookup","symbolName":"_text","addressSpace":"static_virtual"},
+                            {"id":"property","kind":"device_tree_property","view":"active","path":"/","propertyName":"model"}]}
+                """;
+        var document = read(json);
+        var validated = document.validate();
+        var first = document.bind(Map.of("tree", Path.of("first")));
+        var second = document.bind(Map.of("tree", Path.of("second")));
+        assertSame(validated, document.validate());
+        assertSame(validated.rules(), first.rules());
+        assertSame(first.rules(), second.rules());
+        assertSame(validated.request().queries().get(0), first.request().queries().get(0));
+        assertSame(first.request().queries().get(0), second.request().queries().get(0));
+        var firstTree = (FactQuery.DeviceTreeProperty) first.request().queries().get(1);
+        var secondTree = (FactQuery.DeviceTreeProperty) second.request().queries().get(1);
+        assertSame(first.views().get("active"), firstTree.view());
+        assertSame(second.views().get("active"), secondTree.view());
+        assertSame(first.sources().get("tree"), firstTree.view().baseChild().input().source());
+        assertSame(second.sources().get("tree"), secondTree.view().baseChild().input().source());
+        assertNotSame(validated.sources().get("tree"), first.sources().get("tree"));
+        assertNotSame(first.sources().get("tree"), second.sources().get("tree"));
+        assertThrows(DocumentException.class, () -> document.bind(Map.of()));
+        assertThrows(DocumentException.class, () -> document.bind(Map.of("wrong", Path.of("file"))));
+
+        var syntax = new LinkedHashMap<>(document.syntax());
+        syntax.put("codeRules", Map.of("includeBuiltins", false,
+                "rules", TaskRules.create().rules().stream().map(rule -> ModelNodes.tree(rule, Map.of())).toList()));
+        var output = new ByteArrayOutputStream();
+        JsonDocument.write(output, syntax);
+        var withRules = RequestCodec.read(new ByteArrayInputStream(output.toByteArray()));
+        assertEquals(TaskRules.create(), withRules.validate().rules());
+        assertSame(withRules.validate().rules(), withRules.bind(Map.of("tree", Path.of("input"))).rules());
+    }
+
+    @org.junit.jupiter.api.io.TempDir Path directory;
     /** Reads a request document from a JSON string. */
     static RequestDocument read(String json) throws IOException {
         return RequestCodec.read(new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)));
@@ -508,11 +548,11 @@ class CodecTest {
                 doc.bind(
                         Map.of(
                                 "a",
-                                bytes(
+                                bytes(directory,
                                         "ffffffffffffffff T _text\n"
                                                 .getBytes(StandardCharsets.US_ASCII)),
                                 "b",
-                                bytes(
+                                bytes(directory,
                                         "ffffffffffffffff T _text\n"
                                                 .getBytes(StandardCharsets.US_ASCII))));
         var report =
@@ -595,29 +635,7 @@ class CodecTest {
     }
 
     /** Creates a byte-array artifact source for codec binding tests. */
-    static ArtifactSource bytes(byte[] supplied) {
-        byte[] data = supplied.clone();
-        return new ArtifactSource() {
-            /** Opens a read lease over the supplied bytes. */
-            public ReadLease openRead() {
-                return new ReadLease() {
-                    /** Returns the supplied byte-array length. */
-                    public long size() {
-                        return data.length;
-                    }
-
-                    /** Returns the requested byte-array range as a byte chunk. */
-                    public ByteChunk readFully(long offset, int length) {
-                        return ByteChunk.copyOf(
-                                ByteBuffer.wrap(data, Math.toIntExact(offset), length)
-                                        .slice()
-                                        .asReadOnlyBuffer());
-                    }
-
-                    /** No cleanup is required for this in-memory fixture. */
-                    public void close() {}
-                };
-            }
-        };
+    static Path bytes(Path directory, byte[] supplied) throws IOException {
+        return Files.write(Files.createTempFile(directory, "source-", ".bin"), supplied);
     }
 }

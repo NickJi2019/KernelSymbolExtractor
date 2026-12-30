@@ -14,11 +14,18 @@ public final class KernelResources {
     private KernelResources() {}
 
     /**
-     * Prepares the resources represented by the supplied kernel source.
+     * Enumerates the resources of one source synchronously. The caller must close the
+     * resources returned by a {@link PreparationOutcome.Ready} after all borrowers finish.
      *
      * @param source source input
      * @return preparation outcome for the kernel source
+     * @deprecated Since 1.1.0, use
+     *     {@link KernelExtractors#extract(KernelSource, io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery...) KernelExtractors.extract}
+     *     for supported fact queries so that only the required resources are prepared.
+     *     Keep using this method for explicit enumeration, view selection or reuse across calls.
+     *     No removal is planned.
      */
+    @Deprecated(since = "1.1.0")
     public static PreparationOutcome prepare(KernelSource source) {
         return EngineBridge.prepareResources(source);
     }

@@ -4,8 +4,10 @@
 
 package io.github.nickji2019.kernelsymbolextractor.testing;
 
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+
 import java.nio.ByteBuffer;
 
 /** Holds factories for simple artifact sources. */
@@ -23,8 +25,8 @@ public final class CodeSources {
                     }
 
                     /** Reads the requested range as a byte chunk. */
-                    public ByteChunk readFully(long at, int length) {
-                        return ByteChunk.copyOf(
+                    public ByteBuffer readFully(long at, int length) {
+                        return ModelSupport.copyBytes(
                                 ByteBuffer.wrap(data, Math.toIntExact(at), length)
                                         .slice()
                                         .asReadOnlyBuffer());

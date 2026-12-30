@@ -5,7 +5,7 @@
 [Documentation home](../README.md) · [Install KSE](../guides/installation.md) · [API entry points](../reference/api.md)
 
 Run this command from the repository root with JDK 21. It uses Maven
-Central's `1.0.0` release and the [bundled synthetic files](../../samples/first-symbol/shared).
+Central's `1.1.0` release and the [bundled synthetic files](../../samples/first-symbol/shared).
 The files are small enough to read in memory. No device is required.
 
 ```sh
@@ -47,12 +47,11 @@ check the reason next to the result.
 ## Use the examples in your project
 
 In a Java 17 project with the [engine dependency](../guides/installation.md#jvm),
-copy these three sample classes to `src/main/java/example/`. They are application
+copy these two sample classes to `src/main/java/example/`. They are application
 code, separate from the published library.
 
-- [FirstSymbol.java](../../samples/first-symbol/common/example/FirstSymbol.java) adapts small byte arrays and formats missing answers.
+- [FirstSymbol.java](../../samples/first-symbol/common/example/FirstSymbol.java) snapshots small byte arrays and formats missing answers.
 - [Examples.java](../../samples/first-symbol/common/example/Examples.java) contains the queries and result handling used on both platforms.
-- [FileSource.java](../../samples/first-symbol/java/src/main/java/example/FileSource.java) reads a stable file by range. Each lease opens its own channel.
 
 Copy the [shared directory](../../samples/first-symbol/shared) beside your
 `build.gradle.kts`. Save this launcher as `src/main/java/example/TryExamples.java`.
@@ -67,14 +66,15 @@ import io.github.nickji2019.kernelsymbolextractor.api.UInt64;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.nio.ByteBuffer;
 
 public class TryExamples {
     public static void main(String[] args) throws IOException {
-        var map = FileSource.file(Path.of("shared/System.map"));
-        var types = FileSource.file(Path.of("shared/types.btf"));
-        var boot = FileSource.file(Path.of("shared/boot.img"));
-        var objects = FileSource.file(Path.of("shared/objects.map"));
-        var board = FileSource.file(Path.of("shared/board.dtb"));
+        var map = ByteBuffer.wrap(java.nio.file.Files.readAllBytes(Path.of("shared/System.map")));
+        var types = ByteBuffer.wrap(java.nio.file.Files.readAllBytes(Path.of("shared/types.btf")));
+        var boot = ByteBuffer.wrap(java.nio.file.Files.readAllBytes(Path.of("shared/boot.img")));
+        var objects = ByteBuffer.wrap(java.nio.file.Files.readAllBytes(Path.of("shared/objects.map")));
+        var board = ByteBuffer.wrap(java.nio.file.Files.readAllBytes(Path.of("shared/board.dtb")));
         Examples.symbols(map, "example_start", UInt64.fromBits(0x1010));
         Examples.types(types, BtfTarget.AARCH64_LE, "sample", "counter", "Mode", "ACTIVE");
         Examples.code();
@@ -90,7 +90,7 @@ public class TryExamples {
 ```
 
 Keep just the calls you need. On [Android](android.md#reuse-the-other-queries),
-supply an app-owned `ArtifactSource` in place of `FileSource.file(...)`.
+supply an app-owned `ByteBuffer` in place of the desktop file-loading calls.
 
 ### How each result is read
 
@@ -146,7 +146,7 @@ is the starting address for a separate neighbor lookup. Supply your own
 address or omit that query when adapting the method.
 
 ```java
-public static void symbols(ArtifactSource input, String name, UInt64 after) {
+public static void symbols(ByteBuffer input, String name, UInt64 after) {
     var source = KernelSource.systemMap(input);
     var address = FactQuery.symbol(name, AddressSpace.STATIC_VIRTUAL);
     var relative = FactQuery.symbol(name, AddressSpace.TEXT_RELATIVE);
@@ -181,7 +181,7 @@ Supply the producing target, structure name, member, enum and constant.
 Sizes and offsets here are in bytes.
 
 ```java
-public static void types(ArtifactSource input, BtfTarget target, String type, String member,
+public static void types(ByteBuffer input, BtfTarget target, String type, String member,
                          String enumType, String constant) {
     var source = KernelSource.rawBtf(input, target);
     var size = FactQuery.typeSize(type);
@@ -232,8 +232,8 @@ public static void code() {
     image.putInt(260, 0xd65f03c0); // ret
     var symbols = "0000000000001000 T _text\n0000000000001100 T sample_answer\n";
     var sources = List.of(
-            KernelSource.arm64Image(FirstSymbol.snapshot(image.array())),
-            KernelSource.systemMap(FirstSymbol.snapshot(symbols.getBytes(StandardCharsets.US_ASCII))));
+            KernelSource.arm64Image(ByteBuffer.wrap(image.array())),
+            KernelSource.systemMap(ByteBuffer.wrap(symbols.getBytes(StandardCharsets.US_ASCII))));
 
     var query = FactQuery.codePredicate("sample_answer.returns_42");
     var rule = CodeRules.codePredicate(query.key(), CodePatterns.returnsAll(
@@ -256,7 +256,7 @@ type in one blocking call. The [boot container](../../samples/first-symbol/share
 holds an ARM64 Image with the previous BTF table and no embedded symbol table.
 
 ```java
-public static void boot(ArtifactSource input, String name, String type) {
+public static void boot(ByteBuffer input, String name, String type) {
     var source = KernelSource.androidBoot(input);
     var symbol = FactQuery.symbol(name, AddressSpace.STATIC_VIRTUAL);
     var size = FactQuery.typeSize(type);
@@ -282,6 +282,8 @@ Use `KernelSource.arm64Image(input)` for a decoded Image or a
 
 ## Initialized data
 
+The following examples need an explicit image offset, a bound tree child or a streaming view. They retain [`KernelResources.prepare`](../guides/prepared-resources.md), deprecated in 1.1.0. Each try-with-resources block keeps its views open through the last read. For ordinary fact queries, follow the direct examples above.
+
 `Examples.initialized(boot, objects, "sample_default", "sample", UInt64.fromBits(0))`
 uses a [matching map](../../samples/first-symbol/shared/objects.map) to supply the
 position missing from the previous lookup. BTF supplies the layout. The
@@ -289,7 +291,7 @@ last argument is the caller's known position of `_text` in the decoded Image.
 Keep both owners open throughout the request.
 
 ```java
-public static void initialized(ArtifactSource boot, ArtifactSource map, String name,
+public static void initialized(ByteBuffer boot, ByteBuffer map, String name,
                                String type, UInt64 textImageOffset) throws IOException {
     try (var kernel = prepare(KernelSource.androidBoot(boot));
          var symbols = prepare(KernelSource.systemMap(map))) {
@@ -337,10 +339,11 @@ defines a single tree. Bind child zero to its prepared blob using the
 same source object for selection and preparation.
 
 ```java
-public static void tree(ArtifactSource source, String path, String property) throws IOException {
-    var child = DeviceTreeChild.index(KernelInput.rawFdt(source), 0);
+public static void tree(ByteBuffer source, String path, String property) throws IOException {
+    var selected = KernelSource.rawFdt(source);
+    var child = DeviceTreeChild.index(KernelInput.rawFdt(selected), 0);
     var view = DeviceTreeView.base(child);
-    try (var owner = prepare(KernelSource.rawFdt(source))) {
+    try (var owner = prepare(selected)) {
         var blob = only(owner, FdtBlob.class);
         var node = FactQuery.deviceTreeNode(view, path);
         var rootProperty = FactQuery.deviceTreeProperty(view, "/", property);
@@ -396,10 +399,11 @@ by label in the `payload` property at `/sw/uefi/uefiplat`. Its base is
 different from the reserved-memory node above.
 
 ```java
-public static void physical(ArtifactSource source, String label) throws IOException {
-    var child = DeviceTreeChild.index(KernelInput.rawFdt(source), 0);
+public static void physical(ByteBuffer source, String label) throws IOException {
+    var selected = KernelSource.rawFdt(source);
+    var child = DeviceTreeChild.index(KernelInput.rawFdt(selected), 0);
     var view = DeviceTreeView.base(child);
-    try (var owner = prepare(KernelSource.rawFdt(source))) {
+    try (var owner = prepare(selected)) {
         var blob = only(owner, FdtBlob.class);
         var region = FactQuery.physicalRegion(view, label);
         var load = FactQuery.kernelPhysicalLoad(view);
@@ -445,7 +449,7 @@ typed result's `usable()` to decide whether to take a value. A valid
 before `symbol.text_malformed`. The example marks that count incomplete.
 
 ```java
-public static void scanSymbols(ArtifactSource input, String fragment) throws IOException {
+public static void scanSymbols(ByteBuffer input, String fragment) throws IOException {
     try (var owner = prepare(KernelSource.systemMap(input))) {
         var text = only(owner, SymbolText.class);
         var selection = new SymbolSelection.AllFragments(List.of(fragment), SymbolFilter.any());
@@ -460,7 +464,7 @@ public static void scanSymbols(ArtifactSource input, String fragment) throws IOE
 ```
 
 ```java
-public static void scanTypes(ArtifactSource input, BtfTarget target, String type) throws IOException {
+public static void scanTypes(ByteBuffer input, BtfTarget target, String type) throws IOException {
     try (var owner = prepare(KernelSource.rawBtf(input, target))) {
         var table = only(owner, BtfTable.class);
         var request = AnalysisRequest.of(FactQuery.typeSize(type));
@@ -476,7 +480,7 @@ public static void scanTypes(ArtifactSource input, BtfTarget target, String type
 ```
 
 ```java
-public static void scanTree(ArtifactSource input) throws IOException {
+public static void scanTree(ByteBuffer input) throws IOException {
     try (var owner = prepare(KernelSource.rawFdt(input))) {
         var blob = only(owner, FdtBlob.class);
         var count = new ScanCount();

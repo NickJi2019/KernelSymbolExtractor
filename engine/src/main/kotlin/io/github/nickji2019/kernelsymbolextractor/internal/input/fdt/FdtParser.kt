@@ -5,7 +5,9 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.input.fdt
 
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
 import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import java.nio.ByteBuffer
@@ -73,7 +75,7 @@ internal class FdtParser(
         fun propertyBegin(path: String, name: String, byteLength: Long, valueOffset: Long)
 
         /** Receives one property-value chunk at its property-relative offset. */
-        fun propertyChunk(path: String, name: String, propertyOffset: Long, bytes: ByteChunk)
+        fun propertyChunk(path: String, name: String, propertyOffset: Long, bytes: ByteBuffer)
 
         /** Receives register-tuple metadata before tuple bytes are scanned. */
         fun regTupleBegin(
@@ -86,7 +88,7 @@ internal class FdtParser(
         )
 
         /** Receives one register-tuple byte chunk at its tuple-relative offset. */
-        fun regTupleChunk(path: String, tupleIndex: Long, tupleOffset: Long, bytes: ByteChunk)
+        fun regTupleChunk(path: String, tupleIndex: Long, tupleOffset: Long, bytes: ByteBuffer)
 
         /** Reports why a register tuple is unavailable and identifies its property-value range. */
         fun regTupleUnavailable(path: String, reason: String, valueOffset: Long, byteLength: Long)
@@ -213,15 +215,15 @@ internal class FdtParser(
                             (name == "#address-cells" || name == "#size-cells")
                     while (filled < byteLength) {
                         checkpoint.check()
-                        val count = minOf(ByteChunk.MAX_BYTES.toLong(), byteLength - filled).toInt()
+                        val count = minOf(KernelResource.MAX_READ_BYTES.toLong(), byteLength - filled).toInt()
                         if (streamValue || cellRelevant && filled == 0L) {
-                            val window = source.readFully(pos + filled, count)
+                            val window = source.snapshot(pos + filled, count)
                             if (streamValue)
                                 visitor.propertyChunk(
                                     current.path,
                                     name,
                                     filled,
-                                    ByteChunk.copyOf(window.asReadOnlyBuffer()))
+                                    window)
                             if (cellRelevant && filled == 0L) {
                                 val view = window.asReadOnlyBuffer()
                                 val wanted = minOf(4, view.remaining())
@@ -290,14 +292,11 @@ internal class FdtParser(
                                         checkpoint.check()
                                         val count =
                                             minOf(
-                                                    ByteChunk.MAX_BYTES.toLong(),
+                                                    KernelResource.MAX_READ_BYTES.toLong(),
                                                     stride - tupleFilled)
                                                 .toInt()
                                         val window =
-                                            ByteChunk.copyOf(
-                                                source
-                                                    .readFully(tupleStart + tupleFilled, count)
-                                                    .asReadOnlyBuffer())
+                                            source.snapshot(tupleStart + tupleFilled, count)
                                         visitor.regTupleChunk(
                                             current.path, tupleIndex, tupleFilled, window)
                                         tupleFilled += count
@@ -353,7 +352,7 @@ internal class FdtParser(
     private fun read(offset: Long, length: Int): ByteArray {
         checkpoint.check()
         if (length < 1 ||
-            length > ByteChunk.MAX_BYTES ||
+            length > KernelResource.MAX_READ_BYTES ||
             offset < 0 ||
             offset > source.size ||
             length.toLong() > source.size - offset)
@@ -465,7 +464,7 @@ internal class FdtParser(
                         path: String,
                         name: String,
                         propertyOffset: Long,
-                        bytes: ByteChunk
+                        bytes: ByteBuffer
                     ) {
                         val data = activeBytes ?: return
                         val view = bytes.asReadOnlyBuffer()
@@ -487,7 +486,7 @@ internal class FdtParser(
                         path: String,
                         tupleIndex: Long,
                         tupleOffset: Long,
-                        bytes: ByteChunk
+                        bytes: ByteBuffer
                     ) = Unit
 
                     /**

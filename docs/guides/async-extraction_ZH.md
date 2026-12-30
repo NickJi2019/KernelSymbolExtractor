@@ -8,7 +8,7 @@
 
 ## 将同步调用改为异步调用
 
-沿用[首次查询](../tutorials/first-symbol_ZH.md)中的查询。这里的 `source` 是用 `KernelSource.systemMap(map)` 创建的 `KernelSource`，其中 `map` 是输入快照。将
+沿用[首次查询](../tutorials/first-symbol_ZH.md)中的查询。这里的 `source` 是用文件路径或缓冲区创建的 `KernelSource`，输入保持稳定到任务结束。将
 `var report = KernelExtractors.extract(source, query);` 换成下面这行。
 
 ```java
@@ -52,6 +52,8 @@ static String status(ExtractionProgress p) {
     };
 }
 ```
+
+普通提取在分析阶段按需定位 Image 内的 kallsyms。输入准备失败优先返回，定位读取失败归入分析阶段。每个 Image 的符号分析计一步，其中的多张表仍各自提供证据。显式 `prepare` 仍在准备时发现符号表。
 
 - **准备输入时**，总步数未知，显示不确定进度条和当前阶段。计划确定后，总步数固定，包含准备、分析、归并和清理。每步耗时不同，百分比不能预测剩余时间。
 - **查看各来源时**，遍历 `progress.sources()`。用 `inputIndex()` 找到该来源在提交列表中首次出现的位置（从 0 开始）。界面可显示你为它保存的名称和当前 `state()`。`completedSteps()` 和 `totalSteps()` 只计该来源的分析步骤，不能相加得到整体进度。
@@ -110,13 +112,13 @@ var report = task.await();
 | 在原调用线程上依次处理 | `KernelExtractors.extract(sources, new ExtractionOptions(1), query)` |
 | 在后台依次处理 | `KernelExtractors.extractAsync(sources, new ExtractionOptions(1), query)` |
 
-同一个 `KernelSource` 对象只准备一次。同一任务中，多个来源共用一个 `ArtifactSource` 时，库会串行访问它。
-若不同对象共用非线程安全的状态，请隔离这些状态或将并行度设为 1。跨任务共享输入时，请自行协调访问。
+同一个 `KernelSource` 对象最多准备一次。查询及其依赖用不到的来源不会打开，进度中仍保留首次输入序号，直接进入 `FINISHED`，分析步骤为零。每个 reader 使用独立游标，路径或字节相同的不同声明仍分别处理。
+共享的输入内容必须稳定，跨任务共享输入时请自行协调访问。
 
 ## 何时释放输入资源
 
-任务自动清理自己取得的资源。请保留自己持有的文件描述符，直到**整个任务结束**。
-单个来源进入 `FINISHED` 后，其他步骤仍可能使用它。后台调用 `openRead()` 时才固定读取的字节。若需要提交时的内容，请先创建快照。
+按[输入生命周期表](../reference/inputs_ZH.md#何时可以修改或释放输入)，等待整个任务完成清理并进入终态后才能修改或释放输入。
+单个来源的 `FINISHED` 不代表其他步骤已停止使用它。`cancel()` 只请求取消，不是输入释放信号。
 
 如果必须提前退出并确认清理结束，可在后台调用 `task.close()`。它会请求取消仍在运行的任务，并等待清理。
 在 `try (task)` 中注册界面回调后就返回，会立即触发关闭。请勿在界面线程或来源回调中调用 `await()` 或 `close()`。

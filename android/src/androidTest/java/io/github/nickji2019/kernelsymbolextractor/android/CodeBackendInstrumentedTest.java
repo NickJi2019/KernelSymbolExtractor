@@ -5,13 +5,18 @@
 
 package io.github.nickji2019.kernelsymbolextractor.android;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
+import java.nio.ByteBuffer;
+
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.code.CodeRules;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -50,8 +55,8 @@ public final class CodeBackendInstrumentedTest {
                 }
 
                 /** Returns the requested fixture range as a byte chunk. */
-                public ByteChunk readFully(long at, int length) {
-                    return ByteChunk.copyOf(
+                public ByteBuffer readFully(long at, int length) {
+                    return ModelSupport.copyBytes(
                             ByteBuffer.wrap(bytes, Math.toIntExact(at), length)
                                     .slice()
                                     .asReadOnlyBuffer());
@@ -111,8 +116,8 @@ public final class CodeBackendInstrumentedTest {
                 KernelExtractors.withCodeRules(CodeRules.builtin())
                         .extract(
                                 List.of(
-                                        KernelSource.arm64Image(image),
-                                        KernelSource.systemMap(symbols)),
+                                        KernelSourceAccess.create(SourceKind.ARM64_IMAGE, image, null, null),
+                                        KernelSourceAccess.create(SourceKind.SYSTEM_MAP, symbols, null, AddressSpace.STATIC_VIRTUAL)),
                                 queries);
         long[] offsets = {132, 0x618, 0x61c};
         for (int i = 0; i < queries.length; i++) {
@@ -161,7 +166,7 @@ public final class CodeBackendInstrumentedTest {
     public void defaultConfigurationDoesNotRunCode() {
         var query = queries()[0];
         var result =
-                KernelExtractors.extract(KernelSource.arm64Image(image()), query).result(query);
+                KernelExtractors.extract(KernelSourceAccess.create(SourceKind.ARM64_IMAGE, image(), null, null), query).result(query);
         assertEquals(FactState.UNSUPPORTED, result.state());
     }
 
@@ -169,7 +174,7 @@ public final class CodeBackendInstrumentedTest {
     @Test
     public void preCancellationRetainsBorrowAndCanBeReused() throws Exception {
         var image = image();
-        var prepared = KernelResources.prepare(KernelSource.arm64Image(image));
+        var prepared = KernelResources.prepare(KernelSourceAccess.create(SourceKind.ARM64_IMAGE, image, null, null));
         assertTrue(prepared.toString(), prepared instanceof PreparationOutcome.Ready);
         try (var owner = ((PreparationOutcome.Ready) prepared).resources()) {
             var analyzer = KernelExtractors.withCodeRules(CodeRules.builtin()).analyzer();

@@ -15,7 +15,6 @@ import io.github.nickji2019.kernelsymbolextractor.api.execution.ExtractionProgre
 import io.github.nickji2019.kernelsymbolextractor.api.execution.ExtractionState;
 import io.github.nickji2019.kernelsymbolextractor.api.execution.ExtractionTask;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
@@ -46,11 +45,11 @@ public final class LookupUi {
         stop();
     }
 
-    /** Use an independent snapshot for each lookup. */
-    public void start(ArtifactSource map) {
+    /** Supply a symbol source that stays stable until its task ends, including after stop(). */
+    public void start(KernelSource map) {
         stop();
         try {
-            current = KernelExtractors.extractAsync(KernelSource.systemMap(map), QUERY);
+            current = KernelExtractors.extractAsync(map, QUERY);
         } catch (ModelConstructionException | KernelExtractionException
                 | KernelExtractionCancelledException startup) {
             label.setText("Could not start lookup");

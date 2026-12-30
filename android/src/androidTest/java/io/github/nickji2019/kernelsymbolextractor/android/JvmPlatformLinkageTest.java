@@ -4,12 +4,16 @@
 
 package io.github.nickji2019.kernelsymbolextractor.android;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
+import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
+import java.nio.ByteBuffer;
+
 import androidx.test.ext.junit.runners.AndroidJUnit4;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-import java.nio.ByteBuffer;
 
 import static org.junit.Assert.*;
 
@@ -26,11 +30,11 @@ public final class JvmPlatformLinkageTest {
         assertEquals(4, buffer.limit());
 
         ByteBuffer window = buffer.asReadOnlyBuffer();
-        ByteChunk copy = ByteChunk.copyOf(window);
+        ByteBuffer copy = ModelSupport.copyBytes(window);
         buffer.putInt(0, 0);
         assertEquals(0, window.position());
         assertEquals(4, window.limit());
-        assertEquals(4, copy.size());
+        assertEquals(4, copy.remaining());
         assertEquals(0x12345678, copy.asReadOnlyBuffer().getInt());
     }
 

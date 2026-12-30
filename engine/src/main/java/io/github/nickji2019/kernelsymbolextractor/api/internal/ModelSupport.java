@@ -6,6 +6,7 @@ package io.github.nickji2019.kernelsymbolextractor.api.internal;
 
 import io.github.nickji2019.kernelsymbolextractor.api.ModelConstructionException;
 
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,6 +19,36 @@ import java.util.List;
 public final class ModelSupport {
     /** Prevents construction of the static model utility. */
     private ModelSupport() {}
+
+    /** Creates a canonical view without changing the supplied cursor. Internal ownership only. */
+    public static ByteBuffer readOnlyBytes(ByteBuffer bytes, int maxBytes) {
+        ByteBuffer view = require(bytes, "bytes").slice().asReadOnlyBuffer();
+        if (view.remaining() < 1 || view.remaining() > maxBytes)
+            throw new ModelConstructionException(
+                    ModelConstructionException.Reason.INVALID_VALUE, "bytes");
+        return view;
+    }
+
+    /** Copies a public chunk input into storage independent of every caller alias. */
+    public static ByteBuffer copyBytes(ByteBuffer bytes) {
+        return copyBytes(bytes, io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource.MAX_READ_BYTES);
+    }
+
+    /** Copies a public byte value; the caller's cursor and byte order remain unchanged. */
+    public static ByteBuffer copyBytes(ByteBuffer bytes, int maxBytes) {
+        ByteBuffer input = readOnlyBytes(bytes, maxBytes);
+        ByteBuffer result = ByteBuffer.allocate(input.remaining());
+        result.put(input).flip();
+        return result.asReadOnlyBuffer();
+    }
+
+    /** Ensures a specialized domain declaration cannot override its source's selected parser. */
+    public static void requireSourceKind(
+            io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource source,
+            io.github.nickji2019.kernelsymbolextractor.api.resource.SourceKind kind) {
+        if (require(source, "source").kind() != kind)
+            throw new ModelConstructionException(ModelConstructionException.Reason.INVALID_VALUE, "source.kind");
+    }
 
     /** Requires a non-null value and returns it unchanged. */
     public static <T> T require(T value, String fieldName) {

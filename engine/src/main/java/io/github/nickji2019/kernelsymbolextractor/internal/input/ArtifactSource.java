@@ -2,14 +2,19 @@
  * Defines an input artifact source and its bounded byte-reading contract.
  */
 
-package io.github.nickji2019.kernelsymbolextractor.api.resource;
+package io.github.nickji2019.kernelsymbolextractor.internal.input;
+
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
+
+import java.nio.ByteBuffer;
 
 import java.io.IOException;
 
 /** Opens read access to data prepared by the caller.
  * High-level extraction may call source methods on library threads. Keep supporting resources
  * available until the synchronous call returns or the asynchronous task becomes terminal.
- * Submission does not snapshot bytes: a lease pins them when openRead runs.
+ * Neither submission nor opening a lease snapshots the bytes. The input owner must keep contents
+ * stable while readers use them; a file lease captures only its handle and length.
  * Distinct source objects sharing unsafe external state must be isolated by the caller, or used
  * with concurrency one. The same source object is serialized within a high-level task;
  * separate tasks require caller coordination.
@@ -26,13 +31,10 @@ public interface ArtifactSource {
     ReadLease openRead() throws IOException;
 
     /**
-     * A fixed-length view of one fixed logical byte sequence for the entire lease lifetime.
-     * Re-reading any range must return the same bytes, and overlapping reads must agree byte for
-     * byte with that sequence. A source backed by mutable data must pin a version or otherwise
-     * prevent changes from becoming visible through this lease; if it cannot, {@link
-     * ArtifactSource#openRead()} must fail rather than return an unstable view. Each fresh lease is
-     * stable independently; separate leases need not expose the same version. Every operation must
-     * preserve the calling thread's interrupt flag.
+     * A fixed-length borrowed view. Memory and file contents must remain unchanged while a
+     * consumer uses the lease. A file lease captures the open handle and length, not a snapshot.
+     * Internal read results may alias this storage and must not escape its lifetime. Every
+     * operation preserves the calling thread's interrupt flag.
      */
     interface ReadLease extends AutoCloseable {
         /**
@@ -44,14 +46,25 @@ public interface ArtifactSource {
 
         /**
          * Reads exactly length bytes at the requested position. Offsets and lengths must stay
-         * inside the lease and length must be in 1..ByteChunk.MAX_BYTES.
+         * inside the lease and length must be in 1..KernelResource.MAX_READ_BYTES.
          *
          * @param offset the nonnegative offset within this lease
          * @param length the number of bytes requested
-         * @return an owned block with exactly length bytes
+         * @return a read-only borrowed window with exactly length bytes
          * @throws IOException if the full range cannot be read
          */
-        ByteChunk readFully(long offset, int length) throws IOException;
+        ByteBuffer readFully(long offset, int length) throws IOException;
+
+        /** Fills exactly the destination window. */
+        default void readInto(long offset, ByteBuffer destination) throws IOException {
+            while (destination.hasRemaining()) {
+                int count = Math.min(destination.remaining(), KernelResource.MAX_READ_BYTES);
+                ByteBuffer block = readFully(offset, count);
+                if (block == null || block.remaining() != count) throw new IllegalStateException("input.source_contract");
+                destination.put(block.duplicate());
+                offset = Math.addExact(offset, count);
+            }
+        }
 
         /**
          * Releases this lease.

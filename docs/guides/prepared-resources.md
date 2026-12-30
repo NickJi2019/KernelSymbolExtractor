@@ -7,8 +7,9 @@
 For one request over symbols or BTF, use
 [direct extraction](../tutorials/extraction.md#boot-image). It closes its own views.
 
-Prepare explicitly when you need to select a child, inspect bytes or reuse
-a decoded image across calls.
+In 1.1.0, only `KernelResources.prepare(KernelSource)` is deprecated. For supported fact queries, pass the source and queries to `KernelExtractors.extract`. Keep any configured rules and options.
+
+Use `prepare` when you need the full inventory, a specific child, a bounded read or a view shared across calls. These uses remain supported. No removal is planned. Close the owner returned by `Ready` after the last borrower finishes.
 
 | What do you need?                                    | Guide                                            |
 |------------------------------------------------------|--------------------------------------------------|
@@ -22,7 +23,7 @@ With [asynchronous extraction](async-extraction.md#when-to-release-inputs) (sinc
 
 ## Who closes what?
 
-1. Supply an [immutable source](../tutorials/first-symbol.md#read-a-large-file-without-copying-it)
+1. Supply a [stable input](../reference/inputs.md#when-can-i-change-or-release-inputs)
    to `KernelResources.prepare`. Preparation blocks the calling thread.
 2. Handle `Rejected`, `Failed` or `Cancelled` before accessing resources.
    Only `Ready` provides an owner. Open it in try-with-resources.

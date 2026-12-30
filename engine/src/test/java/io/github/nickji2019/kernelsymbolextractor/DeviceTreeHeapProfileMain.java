@@ -4,12 +4,16 @@
 
 package io.github.nickji2019.kernelsymbolextractor;
 
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeChild;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeRecord;
 import io.github.nickji2019.kernelsymbolextractor.api.devicetree.DeviceTreeView;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource;
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput;
 
 import java.io.BufferedOutputStream;
@@ -204,8 +208,8 @@ public final class DeviceTreeHeapProfileMain {
         long targetNodes = Math.max(1, (long) Math.floor(totalNodes * ratio));
         KernelInput input =
                 kind.equals("raw")
-                        ? KernelInput.rawFdt(fileSource(inputPath))
-                        : KernelInput.vendorBoot(fileSource(inputPath));
+                        ? TestSources.inputRawFdt(fileSource(inputPath))
+                        : TestSources.inputVendorBoot(fileSource(inputPath));
         DeviceTreeChild child = DeviceTreeChild.index(input, 0);
         AtomicLong nodes = new AtomicLong();
         AtomicLong events = new AtomicLong();
@@ -305,10 +309,10 @@ public final class DeviceTreeHeapProfileMain {
 
                 /** Reads a bounded byte range from the file source at the requested offset. */
                 @Override
-                public ByteChunk readFully(long offset, int length) throws IOException {
+                public ByteBuffer readFully(long offset, int length) throws IOException {
                     if (offset < 0
                             || length < 1
-                            || length > ByteChunk.MAX_BYTES
+                            || length > KernelResource.MAX_READ_BYTES
                             || offset > size
                             || length > size - offset)
                         throw new IOException("read outside file-backed lease");
@@ -318,7 +322,7 @@ public final class DeviceTreeHeapProfileMain {
                         if (count < 0) throw new IOException("unexpected EOF");
                     }
                     buffer.flip();
-                    return ByteChunk.copyOf(buffer.asReadOnlyBuffer());
+                    return ModelSupport.copyBytes(buffer.asReadOnlyBuffer());
                 }
 
                 /** Closes the file channel owned by this source. */

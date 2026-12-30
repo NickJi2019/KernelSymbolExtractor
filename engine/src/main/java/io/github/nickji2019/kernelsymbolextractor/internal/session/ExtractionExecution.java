@@ -255,6 +255,27 @@ public final class ExtractionExecution {
         }
     }
 
+    /** Resolve original slots once and publish one snapshot for all roots skipped without I/O. */
+    public List<Integer> selectedRoots(List<SourceSelection.Root> plan) {
+        synchronized (lock) {
+            check();
+            List<Integer> selected = new ArrayList<>();
+            for (var root : plan) {
+                if (root.getNeeds().isEmpty()) {
+                    sourceStates[root.getOrdinal()] = SourceExecutionState.FINISHED;
+                    units++;
+                } else {
+                    selected.add(root.getOrdinal());
+                }
+            }
+            if (selected.size() != roots.size()) {
+                stage = ExtractionStage.PREPARING;
+                publish(ExtractionState.RUNNING);
+            }
+            return selected;
+        }
+    }
+
     public void preparing(int index) {
         synchronized (lock) {
             stage = ExtractionStage.PREPARING;

@@ -5,6 +5,12 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal.provider.symbol
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.SymbolInput
+
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.TestSources
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.KernelResources
 import io.github.nickji2019.kernelsymbolextractor.LegacySymbolOracle
 import io.github.nickji2019.kernelsymbolextractor.PreparedAnalyzerTestSupport
@@ -43,14 +49,14 @@ internal class SymbolRecordQueryTest {
      */
     private fun SymbolInput.asKernelInput(): KernelInput =
         when (this) {
-            is SymbolInput.SystemMap -> KernelInput.systemMap(source())
-            is SymbolInput.KallsymsText -> KernelInput.kallsymsText(source(), declaredSpace())
-            is SymbolInput.ProcKallsyms -> KernelInput.procKallsyms(source())
+            is SymbolInput.SystemMap -> TestSources.inputSystemMap(source())
+            is SymbolInput.KallsymsText -> TestSources.inputKallsymsText(source(), declaredSpace())
+            is SymbolInput.ProcKallsyms -> TestSources.inputProcKallsyms(source())
             is SymbolInput.AndroidBoot ->
-                KernelInput.androidBoot(source(), BtfTarget.AARCH64_LE, UInt64.fromBits(0))
+                TestSources.inputAndroidBoot(source(), BtfTarget.AARCH64_LE, UInt64.fromBits(0))
 
-            is SymbolInput.Arm64Image -> KernelInput.arm64Image(source(), BtfTarget.AARCH64_LE)
-            is SymbolInput.Vmlinux -> KernelInput.vmlinux(source(), BtfTarget.AARCH64_LE)
+            is SymbolInput.Arm64Image -> TestSources.inputArm64Image(source(), BtfTarget.AARCH64_LE)
+            is SymbolInput.Vmlinux -> TestSources.inputVmlinux(source(), BtfTarget.AARCH64_LE)
         }
 
     /**
@@ -78,11 +84,11 @@ internal class SymbolRecordQueryTest {
             override fun size() = size
 
             /** Reads the requested byte range from the file and returns it as a read-only chunk. */
-            override fun readFully(offset: Long, length: Int): ByteChunk {
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
                 val bytes = ByteArray(length)
                 file.seek(offset)
                 file.readFully(bytes)
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
             }
 
             /** Closes the random-access file backing this lease. */
@@ -122,7 +128,7 @@ internal class SymbolRecordQueryTest {
     @Test
     fun exactFilterAndNeighborPreserveDistinctProbeIdentity() {
         val rows = "1000 T _text\n1200 T foo\n1200 D bar\n1300 D target\n".toByteArray()
-        val input = SymbolInput.SystemMap(TestFixtures.source(rows))
+        val input = TestSources.symbolSystemMap(TestFixtures.source(rows))
         val function =
             FactQuery.symbol(
                 "foo",
@@ -162,7 +168,7 @@ internal class SymbolRecordQueryTest {
     @Test
     fun textScanEmitsMatchesAndFinalReadyState() {
         val rows = "1000 T _text\n1200 T ZeroCopy_Receive\n1300 D zerocopy_stats\n".toByteArray()
-        val input = SymbolInput.SystemMap(TestFixtures.source(rows))
+        val input = TestSources.symbolSystemMap(TestFixtures.source(rows))
         val selection = SymbolSelection.AllFragments(listOf("zero", "COPY"), SymbolFilter.any())
         val records = ArrayList<KernelRecord>()
         val outcome = LegacySymbolOracle.scanSymbols(input, selection) { records += it }
@@ -196,7 +202,7 @@ internal class SymbolRecordQueryTest {
                  * Generates the requested slice of a repeated synthetic text source and tracks the
                  * largest read.
                  */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     largestRead.updateAndGet { maxOf(it, length) }
                     val bytes = ByteArray(length)
                     for (i in bytes.indices) {
@@ -205,7 +211,7 @@ internal class SymbolRecordQueryTest {
                             if (at < first.size) first[at.toInt()]
                             else row[((at - first.size) % row.size).toInt()]
                     }
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                 }
 
                 /** Records closure of the synthetic text source. */
@@ -219,7 +225,7 @@ internal class SymbolRecordQueryTest {
         val result =
             measured("text_over_old_limits") {
                 LegacySymbolOracle.scanSymbols(
-                    SymbolInput.SystemMap(source),
+                    TestSources.symbolSystemMap(source),
                     SymbolSelection.ExactName("target", SymbolFilter.any())) { event ->
                         if (event is KernelRecord.SymbolMatch) matches++
                         if (event is KernelRecord.SourceEnd) terminal = event
@@ -248,7 +254,7 @@ internal class SymbolRecordQueryTest {
         val matches = ArrayList<KernelRecord.SymbolMatch>()
         val result =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.SystemMap(TestFixtures.source(rows.toByteArray())),
+                TestSources.symbolSystemMap(TestFixtures.source(rows.toByteArray())),
                 SymbolSelection.Neighbor(
                     UInt64.fromBits(0x250),
                     AddressSpace.TEXT_RELATIVE,
@@ -304,7 +310,7 @@ internal class SymbolRecordQueryTest {
                 override fun size() = stringOffset + stringSize
 
                 /** Returns the requested bytes from the generated large ELF image. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     val bytes = ByteArray(length)
                     for ((start, segment) in segments) {
                         val from = maxOf(start, offset)
@@ -317,7 +323,7 @@ internal class SymbolRecordQueryTest {
                                 (from - offset).toInt(),
                                 (until - from).toInt())
                     }
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                 }
 
                 /** Closes the synthetic ELF lease. */
@@ -329,7 +335,7 @@ internal class SymbolRecordQueryTest {
         val result =
             measured("elf_over_old_limits") {
                 LegacySymbolOracle.scanSymbols(
-                    SymbolInput.Vmlinux(source),
+                    TestSources.symbolVmlinux(source),
                     SymbolSelection.ExactName(name, SymbolFilter.any())) { event ->
                         if (event is KernelRecord.SymbolMatch) found = event.record()
                         if (event is KernelRecord.SourceEnd) end = event
@@ -380,7 +386,7 @@ internal class SymbolRecordQueryTest {
         var found: SymbolRecord? = null
         val result =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.Vmlinux(TestFixtures.source(bytes)),
+                TestSources.symbolVmlinux(TestFixtures.source(bytes)),
                 SymbolSelection.ExactName("target", SymbolFilter.any())) { event ->
                     if (event is KernelRecord.SymbolMatch) found = event.record()
                 }
@@ -419,12 +425,12 @@ internal class SymbolRecordQueryTest {
                      * Returns bytes for the requested range while applying the configured read or
                      * allocation fault.
                      */
-                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
                         if (offset > 0) {
                             if (allocation) throw OutOfMemoryError("synthetic allocation")
                             throw IOException("synthetic late read")
                         }
-                        return ByteChunk.copyOf(ByteBuffer.wrap(firstBlock).asReadOnlyBuffer())
+                        return ModelSupport.copyBytes(ByteBuffer.wrap(firstBlock).asReadOnlyBuffer())
                     }
 
                     /** Applies the configured close behavior to the test source. */
@@ -434,7 +440,7 @@ internal class SymbolRecordQueryTest {
                 }
             }
             return LegacySymbolOracle.scanSymbols(
-                SymbolInput.SystemMap(source),
+                TestSources.symbolSystemMap(source),
                 SymbolSelection.ExactName("target", SymbolFilter.any())) {
                     events += it
                 } to events
@@ -471,8 +477,8 @@ internal class SymbolRecordQueryTest {
                 override fun size() = bytes.size.toLong()
 
                 /** Returns a read-only chunk over the requested source range. */
-                override fun readFully(offset: Long, length: Int): ByteChunk =
-                    ByteChunk.copyOf(
+                override fun readFully(offset: Long, length: Int): ByteBuffer =
+                    ModelSupport.copyBytes(
                         ByteBuffer.wrap(bytes, offset.toInt(), length).asReadOnlyBuffer())
 
                 /** Closes the in-memory source lease. */
@@ -482,7 +488,7 @@ internal class SymbolRecordQueryTest {
 
         val selected = SymbolSelection.ExactName("target", SymbolFilter.any())
         val sinkFailure =
-            LegacySymbolOracle.scanSymbols(SymbolInput.SystemMap(source()), selected) { event ->
+            LegacySymbolOracle.scanSymbols(TestSources.symbolSystemMap(source()), selected) { event ->
                 if (event is KernelRecord.SymbolMatch) throw IllegalStateException("synthetic sink")
             }
         assertEquals(
@@ -490,7 +496,7 @@ internal class SymbolRecordQueryTest {
             assertInstanceOf(ExtractionOutcome.Failed::class.java, sinkFailure).stage())
         val interruption =
             try {
-                LegacySymbolOracle.scanSymbols(SymbolInput.SystemMap(source()), selected) { event ->
+                LegacySymbolOracle.scanSymbols(TestSources.symbolSystemMap(source()), selected) { event ->
                     if (event is KernelRecord.SymbolMatch) Thread.currentThread().interrupt()
                 }
             } finally {
@@ -518,7 +524,7 @@ internal class SymbolRecordQueryTest {
                 override fun size() = repetitions * row.size + finalRow.size
 
                 /** Provides the requested range of generated text-anchor records. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     val result = ByteArray(length)
                     for (i in result.indices) {
                         val at = offset + i
@@ -535,7 +541,7 @@ internal class SymbolRecordQueryTest {
                                 } else row[column]
                         }
                     }
-                    return ByteChunk.copyOf(ByteBuffer.wrap(result).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(result).asReadOnlyBuffer())
                 }
 
                 /** Closes the anchor test source. */
@@ -547,7 +553,7 @@ internal class SymbolRecordQueryTest {
             var end: KernelRecord.SourceEnd? = null
             val outcome =
                 LegacySymbolOracle.scanSymbols(
-                    SymbolInput.SystemMap(source(distinct)),
+                    TestSources.symbolSystemMap(source(distinct)),
                     SymbolSelection.Neighbor(
                         UInt64.fromBits(0x300),
                         AddressSpace.TEXT_RELATIVE,
@@ -575,7 +581,7 @@ internal class SymbolRecordQueryTest {
         val records = ArrayList<KernelRecord>()
         val outcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.SystemMap(TestFixtures.source(rows)),
+                TestSources.symbolSystemMap(TestFixtures.source(rows)),
                 SymbolSelection.Neighbor(
                     UInt64.fromBits(0x300),
                     AddressSpace.TEXT_RELATIVE,
@@ -594,7 +600,7 @@ internal class SymbolRecordQueryTest {
     @Test
     fun neighborUsesUnsignedStrictOrderAndCategoryBeforeSelection() {
         val rows = "1 T low\n7fffffffffffffff T middle\nfffffffffffffffe D near\n".toByteArray()
-        val input = SymbolInput.SystemMap(TestFixtures.source(rows))
+        val input = TestSources.symbolSystemMap(TestFixtures.source(rows))
         val records = ArrayList<KernelRecord.SymbolMatch>()
         val outcome =
             LegacySymbolOracle.scanSymbols(
@@ -646,7 +652,7 @@ internal class SymbolRecordQueryTest {
                     LegacySymbolOracle.symbols()
                         .extract(
                             AnalysisRequest(listOf(before, after, filtered)),
-                            SymbolInput.SystemMap(TestFixtures.source(rows))))
+                            TestSources.symbolSystemMap(TestFixtures.source(rows))))
                 .report() as ProviderFactReport
         val previous = report.result(before).candidates().single().value()
         assertEquals(0x200L, previous.address().toBits())
@@ -662,7 +668,7 @@ internal class SymbolRecordQueryTest {
         val records = ArrayList<KernelRecord>()
         val outcome =
             LegacySymbolOracle.scanSymbols(
-                SymbolInput.SystemMap(TestFixtures.source(rows)),
+                TestSources.symbolSystemMap(TestFixtures.source(rows)),
                 SymbolSelection.Neighbor(
                     UInt64.fromBits(0x300),
                     AddressSpace.TEXT_RELATIVE,
@@ -681,7 +687,7 @@ internal class SymbolRecordQueryTest {
     @Test
     fun malformedLaterRecordInvalidatesEarlierMatch() {
         val input =
-            SymbolInput.SystemMap(
+            TestSources.symbolSystemMap(
                 TestFixtures.source("1000 T _text\n1200 T target\nnot a symbol\n".toByteArray()))
         val records = ArrayList<KernelRecord>()
         val outcome =
@@ -704,7 +710,7 @@ internal class SymbolRecordQueryTest {
     fun sinkFailureHasNoSummaryAndClosesSource() {
         val closes = AtomicInteger()
         val input =
-            SymbolInput.SystemMap(
+            TestSources.symbolSystemMap(
                 TestFixtures.source("1000 T _text\n1200 T target\n".toByteArray(), closes = closes))
         val outcome =
             LegacySymbolOracle.scanSymbols(
@@ -906,7 +912,7 @@ internal class SymbolRecordQueryTest {
     fun preparedElfFreezesButDoesNotExposeExtendedIndexSectionBytes() {
         val prepared =
             KernelResources.prepare(
-                KernelSource.elfVmlinux(TestFixtures.source(elfWithExtendedSymbolIndex())))
+                TestSources.elfVmlinux(TestFixtures.source(elfWithExtendedSymbolIndex())))
         val ready = assertInstanceOf(PreparationOutcome.Ready::class.java, prepared)
         ready.resources().use { owner ->
             val table = assertInstanceOf(ElfSymbolTable::class.java, owner.resources().single())
@@ -933,10 +939,10 @@ internal class SymbolRecordQueryTest {
         val cases =
             listOf<Pair<String, SymbolInput>>(
                 "text" to
-                    SymbolInput.SystemMap(
+                    TestSources.symbolSystemMap(
                         TestFixtures.source("1000 T _text\n1200 T target\n".toByteArray())),
                 "elf" to
-                    SymbolInput.Vmlinux(
+                    TestSources.symbolVmlinux(
                         TestFixtures.source(
                             elfSymbols(listOf("_text" to 0x1000L, "target" to 0x1200L)))),
             )
@@ -967,15 +973,15 @@ internal class SymbolRecordQueryTest {
         val request = AnalysisRequest(listOf(query))
         val textInputs =
             listOf<SymbolInput>(
-                SymbolInput.SystemMap(TestFixtures.source("1200 T target\n".toByteArray())),
-                SymbolInput.SystemMap(
+                TestSources.symbolSystemMap(TestFixtures.source("1200 T target\n".toByteArray())),
+                TestSources.symbolSystemMap(
                     TestFixtures.source(
                         "1000 T _text\n1100 T _text\n1200 T target\n".toByteArray())),
             )
         val elfInputs =
             listOf<SymbolInput>(
-                SymbolInput.Vmlinux(TestFixtures.source(elfSymbols(listOf("target" to 0x1200L)))),
-                SymbolInput.Vmlinux(
+                TestSources.symbolVmlinux(TestFixtures.source(elfSymbols(listOf("target" to 0x1200L)))),
+                TestSources.symbolVmlinux(
                     TestFixtures.source(
                         elfSymbols(
                             listOf("_text" to 0x1000L, "_text" to 0x1100L, "target" to 0x1200L)))),
@@ -1024,7 +1030,7 @@ internal class SymbolRecordQueryTest {
             FactQuery.symbol("target", AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
         val (direct, analyzed) =
             directAndAnalyzer(
-                AnalysisRequest(listOf(query)), SymbolInput.Vmlinux(TestFixtures.source(bytes)))
+                AnalysisRequest(listOf(query)), TestSources.symbolVmlinux(TestFixtures.source(bytes)))
         val provider = direct.attempts().single()
         val source = direct.sources().single()
         assertEquals(SourceState.FORMAT_UNSUPPORTED, source.state())
@@ -1056,7 +1062,7 @@ internal class SymbolRecordQueryTest {
                     override fun size() = totalSize
 
                     /** Returns the requested text range from the generated source. */
-                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
                         val bytes = ByteArray(length)
                         for (index in bytes.indices) {
                             val at = offset + index
@@ -1065,7 +1071,7 @@ internal class SymbolRecordQueryTest {
                                     filler[(at % filler.length).toInt()].code.toByte()
                                 } else target[(at - fillerBytes).toInt()]
                         }
-                        return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                        return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                     }
 
                     /** Closes the generated source lease. */
@@ -1077,7 +1083,7 @@ internal class SymbolRecordQueryTest {
             val query =
                 FactQuery.symbol(longName, AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
             val request = AnalysisRequest(listOf(query))
-            val (direct, analyzed) = directAndAnalyzer(request, SymbolInput.SystemMap(source))
+            val (direct, analyzed) = directAndAnalyzer(request, TestSources.symbolSystemMap(source))
             val result = direct.result(query)
             assertTrue(result.usable(), "records=$recordCount")
             assertEquals(
@@ -1122,7 +1128,7 @@ internal class SymbolRecordQueryTest {
                     override fun size() = totalSize
 
                     /** Reads the requested bytes from the oversized source. */
-                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
                         val bytes = ByteArray(length)
                         for (index in bytes.indices) {
                             val at = offset + index
@@ -1133,7 +1139,7 @@ internal class SymbolRecordQueryTest {
                                     row[(at % rowSize).toInt()]
                                 } else '\n'.code.toByte()
                         }
-                        return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                        return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                     }
 
                     /** Closes the oversized source lease. */
@@ -1144,7 +1150,7 @@ internal class SymbolRecordQueryTest {
                 FactQuery.symbol(
                     targetName, AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
             val request = AnalysisRequest(listOf(query))
-            val (direct, analyzed) = directAndAnalyzer(request, SymbolInput.SystemMap(source))
+            val (direct, analyzed) = directAndAnalyzer(request, TestSources.symbolSystemMap(source))
             assertTrue(direct.result(query).usable(), "sourceBytes=$totalSize")
             assertEquals(
                 FactValue.AddressValue(UInt64.fromBits(0x2000), AddressSpace.STATIC_VIRTUAL),
@@ -1183,7 +1189,7 @@ internal class SymbolRecordQueryTest {
                     override fun size() = totalSize
 
                     /** Returns the requested generated text range. */
-                    override fun readFully(offset: Long, length: Int): ByteChunk {
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
                         val bytes = ByteArray(length)
                         for (index in bytes.indices) {
                             val at = offset + index
@@ -1194,7 +1200,7 @@ internal class SymbolRecordQueryTest {
                                     row[(at % rowSize).toInt()]
                                 } else '\n'.code.toByte()
                         }
-                        return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                        return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                     }
 
                     /** Closes the text-boundary source. */
@@ -1205,7 +1211,7 @@ internal class SymbolRecordQueryTest {
                 FactQuery.symbol(
                     targetName, AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
             val request = AnalysisRequest(listOf(query))
-            val (direct, analyzed) = directAndAnalyzer(request, SymbolInput.SystemMap(source))
+            val (direct, analyzed) = directAndAnalyzer(request, TestSources.symbolSystemMap(source))
             assertTrue(direct.result(query).usable(), "sourceBytes=$totalSize")
             assertEquals(
                 FactValue.AddressValue(UInt64.fromBits(0x2000), AddressSpace.STATIC_VIRTUAL),
@@ -1362,8 +1368,8 @@ internal class SymbolRecordQueryTest {
                     override fun size() = sourceSize
 
                     /** Returns the requested generated ELF bytes as a read-only chunk. */
-                    override fun readFully(offset: Long, length: Int): ByteChunk =
-                        ByteChunk.copyOf(
+                    override fun readFully(offset: Long, length: Int): ByteBuffer =
+                        ModelSupport.copyBytes(
                             ByteBuffer.wrap(rawBytes(offset, length)).asReadOnlyBuffer())
 
                     /** Closes the generated ELF source. */
@@ -1373,7 +1379,7 @@ internal class SymbolRecordQueryTest {
             val query =
                 FactQuery.symbol(longName, AddressSpace.STATIC_VIRTUAL, SymbolFilter.any(), policy)
             val request = AnalysisRequest(listOf(query))
-            val (direct, analyzed) = directAndAnalyzer(request, SymbolInput.Vmlinux(source))
+            val (direct, analyzed) = directAndAnalyzer(request, TestSources.symbolVmlinux(source))
             val result = direct.result(query)
             assertTrue(result.usable(), geometry.toString())
             assertEquals(
@@ -1409,8 +1415,8 @@ internal class SymbolRecordQueryTest {
                 if (inputKind == "text") "1000 T target\n".toByteArray()
                 else elfSymbols(listOf("target" to 0x1000L))
             val inputFactory: (ArtifactSource) -> SymbolInput =
-                if (inputKind == "text") ({ SymbolInput.SystemMap(it) })
-                else ({ SymbolInput.Vmlinux(it) })
+                if (inputKind == "text") ({ TestSources.symbolSystemMap(it) })
+                else ({ TestSources.symbolVmlinux(it) })
             for (fault in faults) {
                 val label = "$inputKind/$fault"
                 val opens = AtomicInteger()
@@ -1426,7 +1432,7 @@ internal class SymbolRecordQueryTest {
                          * Reads the requested fixture range, allowing the configured caller fault
                          * to be observed.
                          */
-                        override fun readFully(offset: Long, length: Int): ByteChunk {
+                        override fun readFully(offset: Long, length: Int): ByteBuffer {
                             when (fault) {
                                 "read" -> throw IOException("synthetic read failure")
                                 "oom",
@@ -1436,7 +1442,7 @@ internal class SymbolRecordQueryTest {
                             val bytes =
                                 if (fault == "contract") content.copyOf(length - 1)
                                 else content.copyOfRange(offset.toInt(), offset.toInt() + length)
-                            return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                            return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                         }
 
                         /**
@@ -1533,11 +1539,11 @@ internal class SymbolRecordQueryTest {
                 override fun size() = textSize
 
                 /** Returns the requested range or triggers the configured late read error. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (offset > 0) throw IOException("late text read")
                     val bytes = ByteArray(length) { '\n'.code.toByte() }
                     textPrefix.copyInto(bytes)
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                 }
 
                 /** Closes the late-failure source. */
@@ -1594,9 +1600,9 @@ internal class SymbolRecordQueryTest {
                 override fun size() = elfBytes.size.toLong()
 
                 /** Returns the requested range from the companion source. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     if (offset >= lateElfReadAt) throw IOException("late ELF symbol block")
-                    return ByteChunk.copyOf(
+                    return ModelSupport.copyBytes(
                         ByteBuffer.wrap(
                                 elfBytes.copyOfRange(offset.toInt(), offset.toInt() + length))
                             .asReadOnlyBuffer())
@@ -1622,14 +1628,14 @@ internal class SymbolRecordQueryTest {
             listOf(
                 InputCase(
                     "text",
-                    SymbolInput.SystemMap(textSource),
-                    KernelInput.systemMap(textSource),
+                    TestSources.symbolSystemMap(textSource),
+                    TestSources.inputSystemMap(textSource),
                     textOpens,
                     textCloses),
                 InputCase(
                     "elf",
-                    SymbolInput.Vmlinux(elfSource),
-                    KernelInput.vmlinux(elfSource, BtfTarget.AARCH64_LE),
+                    TestSources.symbolVmlinux(elfSource),
+                    TestSources.inputVmlinux(elfSource, BtfTarget.AARCH64_LE),
                     elfOpens,
                     elfCloses))
         for ((name, input, kernelInput, opens, closes) in inputs) {
@@ -1686,7 +1692,7 @@ internal class SymbolRecordQueryTest {
                     .toByteArray()
             val request = AnalysisRequest(queries)
             val (direct, analyzed) =
-                directAndAnalyzer(request, SymbolInput.SystemMap(TestFixtures.source(rawRows)))
+                directAndAnalyzer(request, TestSources.symbolSystemMap(TestFixtures.source(rawRows)))
             assertEquals(factCount, queries.sumOf { direct.result(it).candidates().size })
             for (query in queries) {
                 assertTrue(direct.result(query).usable(), query.symbolName())
@@ -1709,7 +1715,7 @@ internal class SymbolRecordQueryTest {
                     .joinToString("") { address -> "%08x T duplicate\n".format(address) }
                     .toByteArray()
             val (direct, analyzed) =
-                directAndAnalyzer(request, SymbolInput.SystemMap(TestFixtures.source(rawRows)))
+                directAndAnalyzer(request, TestSources.symbolSystemMap(TestFixtures.source(rawRows)))
             val candidates = direct.result(query).candidates()
             assertEquals(
                 expected,
@@ -1736,7 +1742,7 @@ internal class SymbolRecordQueryTest {
                 override fun size() = totalSize
 
                 /** Returns requested bytes from the anchor-state source. */
-                override fun readFully(offset: Long, length: Int): ByteChunk {
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
                     val bytes = ByteArray(length)
                     for (index in bytes.indices) {
                         val at = offset + index
@@ -1754,7 +1760,7 @@ internal class SymbolRecordQueryTest {
                             }
                         }
                     }
-                    return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
                 }
 
                 /** Closes the anchor-state source. */
@@ -1767,7 +1773,7 @@ internal class SymbolRecordQueryTest {
         val query =
             FactQuery.symbol("target", AddressSpace.TEXT_RELATIVE, SymbolFilter.any(), policy)
         val (direct, analyzed) =
-            directAndAnalyzer(AnalysisRequest(listOf(query)), SymbolInput.SystemMap(source))
+            directAndAnalyzer(AnalysisRequest(listOf(query)), TestSources.symbolSystemMap(source))
         val result = direct.result(query)
         assertEquals(FactState.NO_CANDIDATE, result.state())
         assertTrue(result.candidates().isEmpty())
@@ -1796,7 +1802,7 @@ internal class SymbolRecordQueryTest {
                 cursor += row.size
             }
             val (direct, analyzed) =
-                directAndAnalyzer(request, SymbolInput.SystemMap(TestFixtures.source(rawRows)))
+                directAndAnalyzer(request, TestSources.symbolSystemMap(TestFixtures.source(rawRows)))
             assertEquals(observationCount, direct.result(query).candidates().size)
             assertSemanticParity(query, direct, analyzed)
         }
@@ -1871,7 +1877,7 @@ internal class SymbolRecordQueryTest {
             "aosp_gki_system_map",
             System.getenv("KSE_TEST_GKI_SYSTEM_MAP"),
             AddressSpace.STATIC_VIRTUAL,
-            { SymbolInput.SystemMap(it) })
+            { TestSources.symbolSystemMap(it) })
 
     /** Compares real GKI ELF results across direct extraction, analysis, and the nm oracle. */
     @Test
@@ -1880,7 +1886,7 @@ internal class SymbolRecordQueryTest {
             "aosp_gki_elf",
             System.getenv("KSE_TEST_ELF_VMLINUX"),
             AddressSpace.STATIC_VIRTUAL,
-            { SymbolInput.Vmlinux(it) },
+            { TestSources.symbolVmlinux(it) },
             mapOf(
                 "_text" to 0xffffffc080000000uL.toLong(),
                 "init_task" to 0xffffffc08202cac0uL.toLong(),
@@ -1896,7 +1902,7 @@ internal class SymbolRecordQueryTest {
             "issue301_saved_kallsyms",
             System.getenv("KSE_TEST_510_KALLSYMS"),
             AddressSpace.RUNTIME_VIRTUAL,
-            { SymbolInput.KallsymsText(it, AddressSpace.RUNTIME_VIRTUAL) })
+            { TestSources.symbolKallsymsText(it, AddressSpace.RUNTIME_VIRTUAL) })
 
     /** Compares the Pixel 5 proc kallsyms input with direct extraction, analysis, and raw lines. */
     @Test
@@ -1905,7 +1911,7 @@ internal class SymbolRecordQueryTest {
             "pixel5_proc",
             System.getenv("KSE_TEST_PROC_KALLSYMS"),
             AddressSpace.RUNTIME_VIRTUAL,
-            { SymbolInput.ProcKallsyms(it) })
+            { TestSources.symbolProcKallsyms(it) })
 
     /**
      * Compares the Mondrian proc kallsyms input with direct extraction, analysis, and raw lines.
@@ -1916,5 +1922,5 @@ internal class SymbolRecordQueryTest {
             "mondrian_proc",
             System.getenv("KSE_TEST_MONDRIAN_KALLSYMS"),
             AddressSpace.RUNTIME_VIRTUAL,
-            { SymbolInput.ProcKallsyms(it) })
+            { TestSources.symbolProcKallsyms(it) })
 }

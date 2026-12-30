@@ -4,6 +4,8 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api.resource;
 
+import java.nio.ByteBuffer;
+
 import java.io.IOException;
 
 /**
@@ -19,6 +21,9 @@ public sealed interface KernelResource
                 FdtBlob,
                 IomemText,
                 EmbeddedKallsymsTable {
+    /** Maximum bytes returned by one public range read. */
+    int MAX_READ_BYTES = 1_048_576;
+
     /**
      * Describes where the prepared view came from.
      *
@@ -37,10 +42,11 @@ public sealed interface KernelResource
      * Reads one bounded range from this view.
      *
      * @param offset byte offset from the start of this view
-     * @param length number of bytes to read, from 1 through {@link ByteChunk#MAX_BYTES}
-     * @return the requested bytes
+     * @param length number of bytes to read, from 1 through {@link KernelResource#MAX_READ_BYTES}
+     * @return an independent read-only snapshot with position zero and the requested remaining
+     *     length; it remains usable after the prepared owner closes
      * @throws IOException if the backing source or preparation resource cannot be read
      * @throws IllegalArgumentException if the range is outside this view
      */
-    ByteChunk readFully(long offset, int length) throws IOException;
+    ByteBuffer readFully(long offset, int length) throws IOException;
 }

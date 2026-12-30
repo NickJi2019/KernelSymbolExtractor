@@ -1,6 +1,6 @@
 # Kernel Symbol Extractor
 
-[English](README.md) · **简体中文** · [v1.0.0](https://github.com/NickJi2019/KernelSymbolExtractor/releases/tag/v1.0.0)
+[English](README.md) · **简体中文** · [v1.1.0](https://github.com/NickJi2019/KernelSymbolExtractor/releases/tag/v1.1.0)
 
 用命令行、Java、Kotlin 或 Android 应用离线查询 Linux 内核文件。KSE 返回查询结果和每个候选值的来源依据。
 
@@ -10,8 +10,8 @@
 
 | 运行平台 | 下载 | 环境要求 |
 |---|---|---|
-| macOS · Linux · Windows | [kse-1.0.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.0.0/kse-1.0.0.zip) | Java 17+ |
-| Android shell | [kse-android-1.0.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.0.0/kse-android-1.0.0.zip) | Android 12+ (API 31+) · ADB |
+| macOS · Linux · Windows | [kse-1.1.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.1.0/kse-1.1.0.zip) | Java 17+ |
+| Android shell | [kse-android-1.1.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.1.0/kse-android-1.1.0.zip) | Android 12+ (API 31+) · ADB |
 
 [用一行符号表完成第一次查询](docs/guides/cli_ZH.md)。两个 ZIP 均包含启动脚本和依赖，解压即可使用，无需 Gradle。
 
@@ -46,33 +46,37 @@ Android 制品会自动引入同版本的核心库。JVM 与 Android 共用 Java
 
 下面的 Java 示例从一行符号表读取地址，运行后输出 `0x1020`。
 
-把 [FirstSymbol.java](samples/first-symbol/common/example/FirstSymbol.java) 复制到
-`src/main/java/example/`。这个示例辅助类负责适配输入字节和解释不可用的结果，Maven 依赖中不包含它。
-将以下代码保存为 `src/main/java/QuickStart.java`，运行 `QuickStart.main`。
+添加上面的依赖后，将以下代码保存为 `src/main/java/QuickStart.java`，运行 `QuickStart.main`。
+无需复制示例辅助类。
 
 ```java
-import example.FirstSymbol;
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
 public class QuickStart {
     public static void main(String[] args) {
         var bytes = "0000000000001020 T example_start\n".getBytes(StandardCharsets.US_ASCII);
-        var source = KernelSource.systemMap(FirstSymbol.snapshot(bytes));
+        var source = KernelSource.systemMap(ByteBuffer.wrap(bytes));
         var query = FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
         var result = KernelExtractors.extract(source, query).result(query);
         if (result.usable()) {
             var address = result.candidates().get(0).value().value();
             System.out.println("0x" + Long.toUnsignedString(address.toBits(), 16));
         } else {
-            System.out.println(FirstSymbol.explain(result));
+            System.out.println(result.state() + " complete=" + result.complete());
+            result.attempts().forEach(attempt ->
+                    System.out.println(attempt.state() + " " + attempt.reason().value()));
         }
     }
 }
 ```
+
+先检查 `usable()` 再读取候选值；没有可用值时保留状态和尝试原因。此处数组由本方法创建且不会修改，
+`ByteBuffer.wrap` 可直接借用它。输入只需保持稳定到同步调用返回，详见[输入释放时机](docs/reference/inputs_ZH.md#何时可以修改或释放输入)。
 
 [完整 Java 程序](docs/tutorials/first-symbol_ZH.md) ·
 [Android 应用](docs/tutorials/android_ZH.md) ·
@@ -89,8 +93,8 @@ public class QuickStart {
 | DeviceTree | DTB | [读取节点、属性和内存范围](docs/tutorials/extraction_ZH.md#设备树) |
 | PhysicalLayout | 含固件内存映射表的 DTB | [按名称读取物理内存区域](docs/tutorials/extraction_ZH.md#物理布局) |
 
-库会阻塞调用线程。使用候选值前，请[逐项检查查询结果](docs/guides/reading-results_ZH.md)。
-线程调度、文件访问和输出格式由应用负责。
+同步 `extract` 等待结果；[异步 `extractAsync`](docs/guides/async-extraction_ZH.md) 返回任务。两者都可由库并行处理独立来源。
+使用 `Path` 时，库打开和关闭读取通道；应用负责选择输入、保持内容稳定，以及处理结果和输出格式。
 
 ## 更多示例
 

@@ -52,6 +52,9 @@ internal data class FdtResourceClassification(
     val resources: List<FdtResourceSpec>
 )
 
+/** Selectors within one declared root. ELF children have no stable public ordinal. */
+internal class FdtSelection(val indices: Set<Int>, val elfSpans: Set<Pair<Long, Long>>)
+
 /** Routes only explicitly declared FDT source families. */
 internal object FdtResourceClassifier {
     /**
@@ -61,7 +64,8 @@ internal object FdtResourceClassifier {
     fun classify(
         root: BoundedReader,
         kind: SourceKind,
-        checkpoint: OperationCheckpoint
+        checkpoint: OperationCheckpoint,
+        selected: FdtSelection? = null
     ): FdtResourceClassification {
         if (kind !in FDT_SOURCE_KINDS) throw IllegalArgumentException("not an FDT source kind")
         if (root.size == 0L) return terminal(SourceState.EMPTY, "input.empty", 0)
@@ -69,9 +73,9 @@ internal object FdtResourceClassifier {
             return terminal(SourceState.FORMAT_UNSUPPORTED, "input.format_unsupported", root.size)
         return when (kind) {
             SourceKind.RAW_FDT -> raw(root)
-            SourceKind.VENDOR_BOOT -> vendorBoot(root, checkpoint)
-            SourceKind.DTBO -> dtbo(root, checkpoint)
-            SourceKind.ELF_DEVICE_TREES -> elf(root, checkpoint)
+            SourceKind.VENDOR_BOOT -> vendorBoot(root, checkpoint, selected)
+            SourceKind.DTBO -> dtbo(root, checkpoint, selected)
+            SourceKind.ELF_DEVICE_TREES -> elf(root, checkpoint, selected)
             else -> error("validated FDT source kind")
         }
     }
@@ -96,7 +100,8 @@ internal object FdtResourceClassifier {
      */
     private fun vendorBoot(
         root: BoundedReader,
-        checkpoint: OperationCheckpoint
+        checkpoint: OperationCheckpoint,
+        selected: FdtSelection?
     ): FdtResourceClassification {
         val image =
             try {
@@ -111,6 +116,7 @@ internal object FdtResourceClassifier {
         val resources = ArrayList<FdtResourceSpec>()
         for (span in image.children) {
             checkpoint.check()
+            if (selected != null && span.ordinal !in selected.indices) continue
             val (envelope, failure) = envelope(span.reader(root))
             if (envelope == null) {
                 val (state, code) = contentTerminal(failure!!)
@@ -138,7 +144,8 @@ internal object FdtResourceClassifier {
      */
     private fun dtbo(
         root: BoundedReader,
-        checkpoint: OperationCheckpoint
+        checkpoint: OperationCheckpoint,
+        selected: FdtSelection?
     ): FdtResourceClassification {
         val image =
             try {
@@ -154,6 +161,7 @@ internal object FdtResourceClassifier {
         val resources = ArrayList<FdtResourceSpec>()
         for (entry in image.entries) {
             checkpoint.check()
+            if (selected != null && entry.ordinal !in selected.indices) continue
             val (header, failure) = envelope(entry.reader(root))
             if (header == null) {
                 val (state, code) = contentTerminal(failure!!)
@@ -183,7 +191,8 @@ internal object FdtResourceClassifier {
     /** Locates FDT payloads in ELF load segments and returns them as slice resources. */
     private fun elf(
         root: BoundedReader,
-        checkpoint: OperationCheckpoint
+        checkpoint: OperationCheckpoint,
+        selected: FdtSelection?
     ): FdtResourceClassification {
         val image =
             try {
@@ -205,8 +214,11 @@ internal object FdtResourceClassifier {
         val attempts = ArrayList<FdtAttemptSpec>()
         attempts += FdtAttemptSpec(SourceState.READY, "resource.ready", 0, root.size)
         val resources =
-            image.children.map { span ->
+            image.children.mapNotNull { span ->
                 checkpoint.check()
+                // Candidate validity and overlap are shared, so filter only after location.
+                if (selected != null && (span.offset to span.size) !in selected.elfSpans)
+                    return@mapNotNull null
                 attempts +=
                     FdtAttemptSpec(SourceState.READY, "resource.ready", span.offset, span.size)
                 FdtResourceSpec(

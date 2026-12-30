@@ -4,14 +4,16 @@
 
 package io.github.nickji2019.kernelsymbolextractor.internal
 
+import io.github.nickji2019.kernelsymbolextractor.TestSources
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport
+
 import io.github.nickji2019.kernelsymbolextractor.PreparedAnalyzerTestSupport
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace
 import io.github.nickji2019.kernelsymbolextractor.api.ExtractionOutcome
 import io.github.nickji2019.kernelsymbolextractor.api.UInt64
 import io.github.nickji2019.kernelsymbolextractor.api.fact.*
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ArtifactSource
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource
 import io.github.nickji2019.kernelsymbolextractor.api.resource.BtfTarget
-import io.github.nickji2019.kernelsymbolextractor.api.resource.ByteChunk
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelInput
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -33,11 +35,11 @@ internal class A301SoFullGhostLockParityTest {
             override fun size() = file.length()
 
             /** Reads a byte range from the file source. */
-            override fun readFully(offset: Long, length: Int): ByteChunk {
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
                 val bytes = ByteArray(length)
                 file.seek(offset)
                 file.readFully(bytes)
-                return ByteChunk.copyOf(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+                return ModelSupport.copyBytes(ByteBuffer.wrap(bytes).asReadOnlyBuffer())
             }
 
             /** Closes the file source. */
@@ -171,7 +173,7 @@ internal class A301SoFullGhostLockParityTest {
         val outcome =
             PreparedAnalyzerTestSupport.analyze(
                 request,
-                listOf(KernelInput.androidBoot(boot, BtfTarget.AARCH64_LE, UInt64.fromBits(0))),
+                listOf(TestSources.inputAndroidBoot(boot, BtfTarget.AARCH64_LE, UInt64.fromBits(0))),
                 emptyList())
         val report = (outcome as ExtractionOutcome.Completed).report()
         val computed = linkedMapOf<String, String>()

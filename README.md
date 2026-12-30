@@ -1,6 +1,6 @@
 # Kernel Symbol Extractor
 
-**English** · [简体中文](README_ZH.md) · [v1.0.0](https://github.com/NickJi2019/KernelSymbolExtractor/releases/tag/v1.0.0)
+**English** · [简体中文](README_ZH.md) · [v1.1.0](https://github.com/NickJi2019/KernelSymbolExtractor/releases/tag/v1.1.0)
 
 Query Linux kernel files from a terminal or a Java, Kotlin or Android application. KSE reads local files offline and returns values with their supporting evidence.
 
@@ -10,8 +10,8 @@ Query Linux kernel files from a terminal or a Java, Kotlin or Android applicatio
 
 | Run on | Download | Requirements |
 |---|---|---|
-| macOS · Linux · Windows | [kse-1.0.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.0.0/kse-1.0.0.zip) | Java 17+ |
-| Android shell | [kse-android-1.0.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.0.0/kse-android-1.0.0.zip) | Android 12+ (API 31+) · ADB |
+| macOS · Linux · Windows | [kse-1.1.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.1.0/kse-1.1.0.zip) | Java 17+ |
+| Android shell | [kse-android-1.1.0.zip](https://github.com/NickJi2019/KernelSymbolExtractor/releases/download/v1.1.0/kse-android-1.1.0.zip) | Android 12+ (API 31+) · ADB |
 
 [Run your first query](docs/guides/cli.md) with a one-line symbol map. Both ZIPs include a launcher and dependencies. No Gradle build is required.
 
@@ -46,34 +46,38 @@ See the [installation guide](docs/guides/installation.md) for repository setting
 
 This Java example reads an address from a one-line symbol map and prints `0x1020`.
 
-Copy [FirstSymbol.java](samples/first-symbol/common/example/FirstSymbol.java)
-to `src/main/java/example/`. This sample helper supplies the byte adapter
-and formats missing results. It is separate from the Maven dependency.
-Save the following as `src/main/java/QuickStart.java` and run `QuickStart.main`.
+After adding the dependency above, save this as `src/main/java/QuickStart.java`
+and run `QuickStart.main`. No sample helper class is required.
 
 ```java
-import example.FirstSymbol;
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.AddressSpace;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelSource;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
 public class QuickStart {
     public static void main(String[] args) {
         var bytes = "0000000000001020 T example_start\n".getBytes(StandardCharsets.US_ASCII);
-        var source = KernelSource.systemMap(FirstSymbol.snapshot(bytes));
+        var source = KernelSource.systemMap(ByteBuffer.wrap(bytes));
         var query = FactQuery.symbol("example_start", AddressSpace.STATIC_VIRTUAL);
         var result = KernelExtractors.extract(source, query).result(query);
         if (result.usable()) {
             var address = result.candidates().get(0).value().value();
             System.out.println("0x" + Long.toUnsignedString(address.toBits(), 16));
         } else {
-            System.out.println(FirstSymbol.explain(result));
+            System.out.println(result.state() + " complete=" + result.complete());
+            result.attempts().forEach(attempt ->
+                    System.out.println(attempt.state() + " " + attempt.reason().value()));
         }
     }
 }
 ```
+
+Check `usable()` before reading a candidate; otherwise retain the state and attempt reasons.
+This method creates the array and never modifies it, so `ByteBuffer.wrap` can borrow it directly.
+Keep it stable until the synchronous call returns; see [input release timing](docs/reference/inputs.md#when-can-i-change-or-release-inputs).
 
 [Complete Java program](docs/tutorials/first-symbol.md) ·
 [Android app](docs/tutorials/android.md) ·
@@ -90,8 +94,8 @@ public class QuickStart {
 | DeviceTree | DTB | [Read a node, properties and memory ranges](docs/tutorials/extraction.md#device-tree) |
 | PhysicalLayout | DTB with a firmware memory map | [Read a named physical region](docs/tutorials/extraction.md#physical-layout) |
 
-Calls block the calling thread. [Check each result](docs/guides/reading-results.md)
-before using a candidate. Applications own scheduling, file access and output formatting.
+Synchronous `extract` waits for the result; [asynchronous `extractAsync`](docs/guides/async-extraction.md) returns a task. Both can process independent sources concurrently.
+For `Path` inputs, the library opens and closes read channels. Applications select inputs, keep their contents stable, and handle results and output formatting.
 
 ## More examples
 

@@ -5,6 +5,11 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api;
 
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+import io.github.nickji2019.kernelsymbolextractor.api.resource.KernelResource;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
+import io.github.nickji2019.kernelsymbolextractor.api.internal.ModelSupport;
+
 import io.github.nickji2019.kernelsymbolextractor.KernelResources;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import org.junit.jupiter.api.Test;
@@ -80,13 +85,13 @@ final class KernelResourcesFdtTest {
 
                     /** Returns the requested fixture range or applies the configured read fault. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) throws IOException {
+                    public ByteBuffer readFully(long offset, int length) throws IOException {
                         if (interruptRead) Thread.currentThread().interrupt();
                         if (failRead) throw new IOException("FDT source read");
                         if (shortRead)
-                            return ByteChunk.copyOf(
+                            return ModelSupport.copyBytes(
                                     ByteBuffer.wrap(new byte[length - 1]).asReadOnlyBuffer());
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                                 ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                         .slice()
                                         .asReadOnlyBuffer());
@@ -124,11 +129,11 @@ final class KernelResourcesFdtTest {
 
                     /** Records the requested span and returns those fixture bytes. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) throws IOException {
+                    public ByteBuffer readFully(long offset, int length) throws IOException {
                         trace.add(new Span(offset, length));
                         if (offset < 0 || length < 1 || offset > bytes.length - length)
                             throw new IOException("range");
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                                 ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                         .slice()
                                         .asReadOnlyBuffer());
@@ -146,7 +151,7 @@ final class KernelResourcesFdtTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.elfWithDeviceTrees(source(bytes))));
+                        KernelResources.prepare(TestSources.elfWithDeviceTrees(source(bytes))));
         assertTrue(ready.resources().resources().isEmpty());
         assertEquals(state, ready.resources().attempts().get(0).state());
         assertEquals(code, ready.resources().attempts().get(0).code().value());
@@ -175,14 +180,14 @@ final class KernelResourcesFdtTest {
                      * bytes.
                      */
                     @Override
-                    public ByteChunk readFully(long at, int length) throws IOException {
+                    public ByteBuffer readFully(long at, int length) throws IOException {
                         if (at < 0 || length < 1 || at > size - length)
                             throw new IOException("range");
                         byte[] out = new byte[length];
                         copySparse(header, 0, out, at);
                         copySparse(program, 64, out, at);
                         copySparse(tree, offset, out, at);
-                        return ByteChunk.copyOf(ByteBuffer.wrap(out).asReadOnlyBuffer());
+                        return ModelSupport.copyBytes(ByteBuffer.wrap(out).asReadOnlyBuffer());
                     }
 
                     /** Increments the sparse fixture close counter. */
@@ -235,17 +240,14 @@ final class KernelResourcesFdtTest {
                         + actualDigest;
         assertEquals(expectedRootSize, actualRootSize, identity);
         assertEquals(expectedDigest, actualDigest, identity);
-        ArtifactSource root = fileSource(path);
-        PreparationOutcome.Ready ready =
-                assertInstanceOf(
-                        PreparationOutcome.Ready.class,
-                        KernelResources.prepare(
-                                switch (kind) {
-                                    case VENDOR_BOOT -> KernelSource.vendorBoot(root);
-                                    case DTBO -> KernelSource.dtbo(root);
-                                    case ELF_DEVICE_TREES -> KernelSource.elfWithDeviceTrees(root);
-                                    default -> throw new IllegalArgumentException("kind");
-                                }));
+        KernelSource root = switch (kind) {
+            case VENDOR_BOOT -> KernelSource.vendorBoot(path);
+            case DTBO -> KernelSource.dtbo(path);
+            case ELF_DEVICE_TREES -> KernelSource.elfWithDeviceTrees(path);
+            default -> throw new IllegalArgumentException("kind");
+        };
+        PreparationOutcome.Ready ready = assertInstanceOf(
+                PreparationOutcome.Ready.class, KernelResources.prepare(root));
         try (PreparedResources owner = ready.resources()) {
             ResourceAttempt rootAttempt = owner.attempts().get(0);
             assertSame(root, rootAttempt.root(), "root attempt identity for " + path);
@@ -369,7 +371,7 @@ final class KernelResourcesFdtTest {
 
                 /** Reads the requested file window into an owned chunk. */
                 @Override
-                public ByteChunk readFully(long offset, int length) throws IOException {
+                public ByteBuffer readFully(long offset, int length) throws IOException {
                     if (offset < 0 || length < 1 || offset > size - length)
                         throw new IOException("range");
                     ByteBuffer buffer = ByteBuffer.allocate(length);
@@ -377,7 +379,7 @@ final class KernelResourcesFdtTest {
                         int read = channel.read(buffer, offset + buffer.position());
                         if (read < 0) throw new IOException("unexpected fixture EOF");
                     }
-                    return ByteChunk.copyOf(ByteBuffer.wrap(buffer.array()).asReadOnlyBuffer());
+                    return ModelSupport.copyBytes(ByteBuffer.wrap(buffer.array()).asReadOnlyBuffer());
                 }
 
                 /** Closes the backing file channel. */
@@ -390,7 +392,7 @@ final class KernelResourcesFdtTest {
     }
 
     /** Copies the readable bytes of a chunk into an array. */
-    private static byte[] chunkBytes(ByteChunk chunk) {
+    private static byte[] chunkBytes(ByteBuffer chunk) {
         ByteBuffer buffer = chunk.asReadOnlyBuffer();
         byte[] result = new byte[buffer.remaining()];
         buffer.get(result);
@@ -402,7 +404,7 @@ final class KernelResourcesFdtTest {
         byte[] out = new byte[Math.toIntExact(blob.size())];
         int offset = 0;
         while (offset < out.length) {
-            int length = Math.min(ByteChunk.MAX_BYTES, out.length - offset);
+            int length = Math.min(KernelResource.MAX_READ_BYTES, out.length - offset);
             ByteBuffer buffer = blob.readFully(offset, length).asReadOnlyBuffer();
             buffer.get(out, offset, length);
             offset += length;
@@ -577,10 +579,10 @@ final class KernelResourcesFdtTest {
 
                     /** Copies the requested fixture range into a byte chunk. */
                     @Override
-                    public ByteChunk readFully(long offset, int length) throws IOException {
+                    public ByteBuffer readFully(long offset, int length) throws IOException {
                         if (offset < 0 || length < 1 || offset > bytes.length - length)
                             throw new IOException("range");
-                        return ByteChunk.copyOf(
+                        return ModelSupport.copyBytes(
                                 ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                         .slice()
                                         .asReadOnlyBuffer());
@@ -600,7 +602,7 @@ final class KernelResourcesFdtTest {
     void rawFactoryReturnsLibraryOwnedHeaderBoundedFdtView() throws Exception {
         byte[] fdt = fdt();
         Counts counts = new Counts(fdt);
-        KernelSource source = KernelSource.rawFdt(counts.source);
+        KernelSource source = TestSources.rawFdt(counts.source);
         assertEquals(SourceKind.RAW_FDT, source.kind());
         assertTrue(source.btfTarget().isEmpty());
         assertTrue(source.addressSpace().isEmpty());
@@ -611,7 +613,7 @@ final class KernelResourcesFdtTest {
         assertArrayEquals(fdt, read(view));
         assertEquals(OptionalInt.of(0), view.childIndex());
         assertTrue(view.dtboEntry().isEmpty());
-        assertSame(counts.source, view.origin().root());
+        assertSame(source, view.origin().root());
         assertEquals(DetectedFormat.FDT, view.origin().format());
         assertEquals(fdt.length, view.size());
         assertEquals(1, counts.opens.get());
@@ -642,19 +644,19 @@ final class KernelResourcesFdtTest {
             throws Exception {
         for (KernelSource emptySource :
                 List.of(
-                        KernelSource.rawFdt(source(new byte[0])),
-                        KernelSource.vendorBoot(source(new byte[0])),
-                        KernelSource.dtbo(source(new byte[0])),
-                        KernelSource.elfWithDeviceTrees(source(new byte[0])))) {
+                        TestSources.rawFdt(source(new byte[0])),
+                        TestSources.vendorBoot(source(new byte[0])),
+                        TestSources.dtbo(source(new byte[0])),
+                        TestSources.elfWithDeviceTrees(source(new byte[0])))) {
             assertRootTerminal(emptySource, SourceState.EMPTY, "input.empty", 0);
         }
         byte[] unknown = new byte[64];
         for (KernelSource unknownSource :
                 List.of(
-                        KernelSource.rawFdt(source(unknown)),
-                        KernelSource.vendorBoot(source(unknown)),
-                        KernelSource.dtbo(source(unknown)),
-                        KernelSource.elfWithDeviceTrees(source(unknown)))) {
+                        TestSources.rawFdt(source(unknown)),
+                        TestSources.vendorBoot(source(unknown)),
+                        TestSources.dtbo(source(unknown)),
+                        TestSources.elfWithDeviceTrees(source(unknown)))) {
             assertRootTerminal(
                     unknownSource,
                     SourceState.FORMAT_UNSUPPORTED,
@@ -667,7 +669,7 @@ final class KernelResourcesFdtTest {
         PreparationOutcome.Ready raw =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.rawFdt(source(padded))));
+                        KernelResources.prepare(TestSources.rawFdt(source(padded))));
         assertEquals(tree.length, raw.resources().attempts().get(0).sourceLength().toBits());
         assertEquals(tree.length, raw.resources().resources().get(0).size());
         raw.resources().close();
@@ -682,7 +684,7 @@ final class KernelResourcesFdtTest {
         byte[] malformedHeader = fdt();
         ByteBuffer.wrap(malformedHeader).order(ByteOrder.BIG_ENDIAN).putInt(4, 2);
         PreparationOutcome outcome =
-                KernelResources.prepare(KernelSource.rawFdt(source(malformedHeader)));
+                KernelResources.prepare(TestSources.rawFdt(source(malformedHeader)));
         PreparationOutcome.Ready bad =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
@@ -704,7 +706,7 @@ final class KernelResourcesFdtTest {
         PreparationOutcome.Ready token =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.rawFdt(source(malformedToken))));
+                        KernelResources.prepare(TestSources.rawFdt(source(malformedToken))));
         assertEquals(1, token.resources().resources().size());
         token.resources().close();
     }
@@ -719,7 +721,7 @@ final class KernelResourcesFdtTest {
         PreparationOutcome.Failed open =
                 assertInstanceOf(
                         PreparationOutcome.Failed.class,
-                        KernelResources.prepare(KernelSource.rawFdt(openFailure)));
+                        KernelResources.prepare(TestSources.rawFdt(openFailure)));
         assertEquals(FailureStage.RESOURCE, open.stage());
         assertEquals("resource.open_failed", open.failure().code().value());
 
@@ -736,9 +738,9 @@ final class KernelResourcesFdtTest {
 
                             /** Reads the requested byte range from this test fixture. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) throws IOException {
+                            public ByteBuffer readFully(long offset, int length) throws IOException {
                                 if (offset >= 40) throw new IOException("post-ready read fault");
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(tree, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());
@@ -756,7 +758,7 @@ final class KernelResourcesFdtTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.rawFdt(postReadyReadFailure)));
+                        KernelResources.prepare(TestSources.rawFdt(postReadyReadFailure)));
         FdtBlob blob = assertInstanceOf(FdtBlob.class, ready.resources().resources().get(0));
         IOException read = assertThrows(IOException.class, () -> blob.readFully(56, 4));
         assertEquals("resource.read_failed", read.getMessage());
@@ -774,7 +776,7 @@ final class KernelResourcesFdtTest {
                 assertInstanceOf(
                         PreparationOutcome.Failed.class,
                         KernelResources.prepare(
-                                KernelSource.rawFdt(
+                                TestSources.rawFdt(
                                         faultSource(fdt(), true, false, false, readClose))));
         assertEquals(FailureStage.RESOURCE, read.stage());
         assertEquals("resource.read_failed", read.failure().code().value());
@@ -785,7 +787,7 @@ final class KernelResourcesFdtTest {
                 assertInstanceOf(
                         PreparationOutcome.Failed.class,
                         KernelResources.prepare(
-                                KernelSource.rawFdt(
+                                TestSources.rawFdt(
                                         faultSource(fdt(), false, true, false, shortClose))));
         assertEquals(FailureStage.COORDINATION, shortRead.stage());
         assertEquals("input.source_contract", shortRead.failure().code().value());
@@ -798,7 +800,7 @@ final class KernelResourcesFdtTest {
                     assertInstanceOf(
                             PreparationOutcome.Cancelled.class,
                             KernelResources.prepare(
-                                    KernelSource.rawFdt(
+                                    TestSources.rawFdt(
                                             faultSource(
                                                     fdt(), false, false, true, cancelledClose))));
             assertEquals(CancellationReason.CALLER_REQUEST, cancelled.reason());
@@ -813,7 +815,7 @@ final class KernelResourcesFdtTest {
                 assertInstanceOf(
                         PreparationOutcome.Failed.class,
                         KernelResources.prepare(
-                                KernelSource.rawFdt(
+                                TestSources.rawFdt(
                                         faultSource(
                                                 fdt(), true, false, false, cleanupClose, true))));
         assertEquals(FailureStage.CLEANUP, cleanup.stage());
@@ -831,7 +833,7 @@ final class KernelResourcesFdtTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.vendorBoot(source(vendor))));
+                        KernelResources.prepare(TestSources.vendorBoot(source(vendor))));
         assertEquals(3, ready.resources().attempts().size());
         assertEquals(1, ready.resources().resources().size());
         assertEquals(
@@ -849,7 +851,7 @@ final class KernelResourcesFdtTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
                         KernelResources.prepare(
-                                KernelSource.vendorBoot(source(vendorBoot(new byte[0])))));
+                                TestSources.vendorBoot(source(vendorBoot(new byte[0])))));
         assertEquals(SourceState.EMPTY, empty.resources().attempts().get(0).state());
         assertEquals("vendor_boot.no_dtb", empty.resources().attempts().get(0).code().value());
         empty.resources().close();
@@ -870,7 +872,7 @@ final class KernelResourcesFdtTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
                         KernelResources.prepare(
-                                KernelSource.vendorBoot(tracedSource(vendor, vendorReads))));
+                                TestSources.vendorBoot(tracedSource(vendor, vendorReads))));
         assertEquals(2, vendorReady.resources().attempts().size());
         assertEquals(SourceState.READY, vendorReady.resources().attempts().get(0).state());
         assertEquals(SourceState.READY, vendorReady.resources().attempts().get(1).state());
@@ -887,7 +889,7 @@ final class KernelResourcesFdtTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
                         KernelResources.prepare(
-                                KernelSource.dtbo(tracedSource(reverse, dtboReads))));
+                                TestSources.dtbo(tracedSource(reverse, dtboReads))));
         assertEquals(
                 List.of(0, 1),
                 dtboReady.resources().resources().stream()
@@ -912,7 +914,7 @@ final class KernelResourcesFdtTest {
         PreparationOutcome.Ready empty =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.dtbo(source(emptyDtbo()))));
+                        KernelResources.prepare(TestSources.dtbo(source(emptyDtbo()))));
         assertTrue(empty.resources().resources().isEmpty());
         assertEquals(SourceState.EMPTY, empty.resources().attempts().get(0).state());
         assertEquals("dtbo.no_entries", empty.resources().attempts().get(0).code().value());
@@ -927,7 +929,7 @@ final class KernelResourcesFdtTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.dtbo(source(dtbo))));
+                        KernelResources.prepare(TestSources.dtbo(source(dtbo))));
         FdtBlob blob = assertInstanceOf(FdtBlob.class, ready.resources().resources().get(0));
         assertEquals(OptionalInt.of(0), blob.childIndex());
         FdtBlob.DtboEntry metadata = blob.dtboEntry().orElseThrow();
@@ -992,7 +994,7 @@ final class KernelResourcesFdtTest {
         PreparationOutcome.Ready empty =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.elfWithDeviceTrees(source(empty32))));
+                        KernelResources.prepare(TestSources.elfWithDeviceTrees(source(empty32))));
         assertEquals(SourceState.EMPTY, empty.resources().attempts().get(0).state());
         assertEquals("elf_fdt.no_blob", empty.resources().attempts().get(0).code().value());
         empty.resources().close();
@@ -1002,7 +1004,7 @@ final class KernelResourcesFdtTest {
         PreparationOutcome.Ready ready =
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
-                        KernelResources.prepare(KernelSource.elfWithDeviceTrees(source(elf))));
+                        KernelResources.prepare(TestSources.elfWithDeviceTrees(source(elf))));
         assertEquals(
                 SourceKind.ELF_DEVICE_TREES,
                 ready.resources().resources().get(0).origin().sourceKind());
@@ -1025,7 +1027,7 @@ final class KernelResourcesFdtTest {
                 assertInstanceOf(
                         PreparationOutcome.Ready.class,
                         KernelResources.prepare(
-                                KernelSource.elfWithDeviceTrees(
+                                TestSources.elfWithDeviceTrees(
                                         sparseElfSource(tree, rootOffset, closes))));
         try (PreparedResources owner = ready.resources()) {
             FdtBlob blob = assertInstanceOf(FdtBlob.class, owner.resources().get(0));
@@ -1118,10 +1120,10 @@ final class KernelResourcesFdtTest {
 
                             /** Counts the read and returns the requested byte range. */
                             @Override
-                            public ByteChunk readFully(long offset, int length) throws IOException {
+                            public ByteBuffer readFully(long offset, int length) throws IOException {
                                 if (offset < 0 || length < 1 || offset > bytes.length - length)
                                     throw new IOException("range");
-                                return ByteChunk.copyOf(
+                                return ModelSupport.copyBytes(
                                         ByteBuffer.wrap(bytes, Math.toIntExact(offset), length)
                                                 .slice()
                                                 .asReadOnlyBuffer());

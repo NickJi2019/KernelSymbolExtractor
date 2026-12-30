@@ -53,6 +53,8 @@ offset candidate must make that decision and retain the report evidence.
 
 ## Select the matching tree
 
+This example retains [`KernelResources.prepare`](../guides/prepared-resources.md), deprecated in 1.1.0. Keep the selected ELF child bound to its blob until analysis finishes, then close the owner.
+
 Supply the file offset and total size as `UInt64` values from your selected
 ELF tree. Use the same source object throughout. If you do not know the
 coordinates yet, inspect each prepared blob's origin and size before

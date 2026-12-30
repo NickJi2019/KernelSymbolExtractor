@@ -4,6 +4,9 @@
 
 package io.github.nickji2019.kernelsymbolextractor.api;
 
+import java.nio.ByteBuffer;
+import io.github.nickji2019.kernelsymbolextractor.internal.input.ArtifactSource;
+
 import io.github.nickji2019.kernelsymbolextractor.KernelAnalyzer;
 import io.github.nickji2019.kernelsymbolextractor.KernelExtractors;
 import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest;
@@ -146,7 +149,7 @@ final class PublicApiReflectionAbiTest {
         assertTrue(
                 java.lang.reflect.Modifier.isPublic(
                         KernelSource.class
-                                .getMethod("elfVmlinux", ArtifactSource.class)
+                                .getMethod("elfVmlinux", java.nio.file.Path.class)
                                 .getModifiers()));
         assertEquals(OptionalInt.class, BtfTable.class.getMethod("sectionIndex").getReturnType());
         assertEquals(
@@ -159,7 +162,7 @@ final class PublicApiReflectionAbiTest {
             assertEquals(0, resource.getConstructors().length);
             assertEquals(ResourceOrigin.class, resource.getMethod("origin").getReturnType());
             assertEquals(
-                    ByteChunk.class,
+                    ByteBuffer.class,
                     resource.getMethod("readFully", long.class, int.class).getReturnType());
         }
     }

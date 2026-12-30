@@ -4,6 +4,7 @@ import io.github.nickji2019.kernelsymbolextractor.api.*;
 import io.github.nickji2019.kernelsymbolextractor.api.execution.*;
 import io.github.nickji2019.kernelsymbolextractor.api.resource.*;
 import java.util.*;
+import io.github.nickji2019.kernelsymbolextractor.TestSources;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import org.junit.jupiter.api.Test;
@@ -14,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Timeout(15)
 final class ExtractionExecutionTest {
     private static KernelSource root() {
-        return KernelSource.systemMap(() -> { throw new AssertionError("unexpected input access"); });
+        return TestSources.systemMap(() -> { throw new AssertionError("unexpected input access"); });
     }
 
     @Test void coordinatorStartFailureIsSynchronousWithoutCallingBody() {

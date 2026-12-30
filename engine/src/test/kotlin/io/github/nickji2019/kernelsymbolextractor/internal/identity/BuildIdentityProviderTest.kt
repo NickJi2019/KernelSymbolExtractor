@@ -6,6 +6,9 @@ package io.github.nickji2019.kernelsymbolextractor.internal.identity
 
 import io.github.nickji2019.kernelsymbolextractor.api.DistributionKind
 import io.github.nickji2019.kernelsymbolextractor.api.SourceTreeState
+import io.github.nickji2019.kernelsymbolextractor.api.fact.AnalysisRequest
+import io.github.nickji2019.kernelsymbolextractor.api.fact.FactQuery
+import io.github.nickji2019.kernelsymbolextractor.internal.session.FactDependencyGraph
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 import org.junit.jupiter.api.Assertions.*
@@ -18,6 +21,19 @@ class BuildIdentityProviderTest {
             "META-INF/kernel-symbol-extractor/kernel-symbol-extractor/build-identity.json"
         const val OLD_ENGINE_IDENTITY =
             "META-INF/kernel-symbol-extractor/kernel-symbol-extractor-engine/build-identity.json"
+    }
+
+    @Test
+    fun emptyProjectionsReadOnlyTheEntryPointIdentity() {
+        val request = AnalysisRequest.of(FactQuery.typeSize("cred"))
+        val graph = FactDependencyGraph(request, request, request.queries(), emptyList(), emptyList())
+        val loader = resourceClassLoader(MAIN_IDENTITY, identityJson())
+        val expected = BuildIdentityProvider.current(loader)
+        assertEquals(expected, graph.merge(loader).producer())
+        assertEquals(expected, graph.mergePlanned(loader).producer())
+        val missing = resourceClassLoader(OLD_ENGINE_IDENTITY, identityJson())
+        assertThrows(IllegalStateException::class.java) { graph.merge(missing) }
+        assertThrows(IllegalStateException::class.java) { graph.mergePlanned(missing) }
     }
 
     /** Verifies embedded build metadata is the only production identity source. */

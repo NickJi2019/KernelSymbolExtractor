@@ -9,7 +9,7 @@ These APIs are available since [1.1.0](../release-notes/1.1.0.md).
 ## Switch from a blocking call
 
 Keep the query from the [first lookup](../tutorials/first-symbol.md). Here `source` is the
-`KernelSource` created by calling `KernelSource.systemMap(map)` on the input snapshot.
+`KernelSource` created with the file path or buffer; keep that input stable until the task ends.
 Replace `var report = KernelExtractors.extract(source, query);` with this line.
 
 ```java
@@ -55,6 +55,8 @@ static String status(ExtractionProgress p) {
     };
 }
 ```
+
+Ordinary extraction locates embedded kallsyms during analysis only when needed. Input preparation failures take precedence. Read failures during discovery belong to analysis. Symbol analysis counts as one step per Image, with independent evidence from each table. Explicit `prepare` still discovers tables during preparation.
 
 - **During preparation**, show the stage and an indeterminate bar. Once known, the fixed total
   includes preparation, analysis, reconciliation and cleanup. Steps vary in duration, so the
@@ -123,16 +125,15 @@ pass `api.execution.ExtractionOptions` with a limit from 1 to 32. Each task has 
 | Process inputs sequentially on the calling thread | `KernelExtractors.extract(sources, new ExtractionOptions(1), query)` |
 | Process inputs sequentially in the background | `KernelExtractors.extractAsync(sources, new ExtractionOptions(1), query)` |
 
-The library prepares each distinct `KernelSource` object once and serializes access to a shared
-`ArtifactSource` within a task. If different objects share state that is unsafe to access concurrently,
-isolate that state or set the limit to one. Coordinate access yourself when sharing inputs across tasks.
+The library prepares each distinct `KernelSource` object at most once. A source unused by the queries and their dependencies stays unopened. Its progress entry retains its first input index and goes directly to `FINISHED` with zero analysis steps. Each reader has its own cursor.
+Source declarations are not merged by equal paths or equal bytes. Keep shared contents stable
+and coordinate access yourself when sharing inputs across tasks.
 
 ## When to release inputs
 
-The task automatically releases the resources it acquires. Keep your own file descriptors open
-until **the whole task ends**. Other steps may still use a source marked `FINISHED`.
-Each background read pins the bytes at `openRead()`. Take a snapshot first if you need
-the contents at submission time.
+Follow the [input lifetime table](../reference/inputs.md#when-can-i-change-or-release-inputs): wait until the whole task
+finishes cleanup and becomes terminal before changing or releasing input. A source marked `FINISHED` may still be used
+by another step. `cancel()` requests cancellation; it is not a release signal.
 
 If you need to stop early and wait for cleanup, call `task.close()` in the background.
 It requests cancellation if still active and waits for cleanup. Returning from `try (task)`

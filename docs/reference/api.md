@@ -11,14 +11,14 @@ index to find the class responsible for each step.
 |---|---|---|
 | Extract facts with preparation managed by the library | `KernelExtractors` | [First lookup](../tutorials/first-symbol.md) |
 | Start, track and cancel extraction (since 1.1.0) | `KernelExtractors.extractAsync`, `KernelExtractor.extractAsync`, `ExtractionTask`, `ExtractionProgress` | [Show progress](../guides/async-extraction.md) |
-| Declare input kind and supply immutable bytes | `KernelSource`, `ArtifactSource` | [Inputs](inputs.md) |
+| Declare input kind and supply stable bytes | `KernelSource`, JDK `Path` / `ByteBuffer` | [Inputs](inputs.md) |
 | Configure an extractor with a rule set | `KernelExtractors.withCodeRules`, `KernelExtractor` | [Use Code](../guides/code-provider.md) |
 | Declare rules and match targets | `CodeRules`, `CodeTarget`, `FactQuery.matchesCodeTarget` | [Java factories and Kotlin DSL](../guides/code-rules.md) |
 | Rule values, conditions, captures and memory premises | `CodeExpression`, `CodeCondition`, `CodeCapture`, `CodeMemorySpan`, `CodeMemoryAccess`, `CodePrivateRegion` | [Rule contract (1.1.0)](code-rules.md) |
 | Ask typed questions and inspect candidates | `FactQuery`, `FactReport` | [Reading results](../guides/reading-results.md) |
 | Trace rule attempts and candidate evidence | `CodeRuleObservation`, `CodeSemanticProof`, `CodeWitnessSelection` | [Read the report](../guides/code-provider.md#read) |
 | Inspect results or opt into output selection | `FactReport.result`, `FactReport.output`, `FactOutput` | [Output selection and CLI](../guides/cli.md) |
-| Prepare resources and own their lifetime explicitly | `KernelResources` | [Preparation](../guides/prepared-resources.md) |
+| Enumerate resources or reuse a selected view | `KernelResources.prepare` (deprecated since 1.1.0, still supported) | [Preparation](../guides/prepared-resources.md) |
 | Scan symbols, BTF observations or a selected tree | `KernelExtractors.scanSymbols`, `scan`, `scanDeviceTree` | [Streaming examples](../tutorials/extraction.md#streaming-scans) |
 | Analyze prepared inputs or scan trees on Android | `AndroidKernelExtractors.analyzer`, `scanDeviceTree` | [Android tutorial](../tutorials/android.md#which-api-should-i-call) |
 | Implement a provider | `KernelEvidenceProvider` | [Module responsibilities](../development/module-boundaries.md) |
