@@ -219,6 +219,13 @@ internal object SymbolScanCoordinator {
                 }
             }
 
+            // Embedded walks already apply name and category selection. Neighbor ties
+            // still have to compete across independently located tables.
+            fun acceptEmbedded(entry: SymbolEntry) {
+                if (selection is SymbolSelection.Neighbor) accept(entry)
+                else emit(symbolMatch(entry))
+            }
+
             val data =
                 try {
                     /**
@@ -348,7 +355,7 @@ internal object SymbolScanCoordinator {
                                                 walkLocated(::accept) { anchor ->
                                                     textAnchor = anchor
                                                 }
-                                            else walkWithAnchor { visitor -> walkLocated(visitor) }
+                                            else walkLocated(::acceptEmbedded)
                                         }
                                     }
 
@@ -418,15 +425,9 @@ internal object SymbolScanCoordinator {
                                                             })
                                                         .copy(sourceSize = source.size)
                                                 } else
-                                                    walkWithAnchor { visitor ->
-                                                        EmbeddedKallsymsParser.walkTokenStreaming(
-                                                                image,
-                                                                kind,
-                                                                checkpoint,
-                                                                visitor,
-                                                                selection)
-                                                            .copy(sourceSize = source.size)
-                                                    }
+                                                    EmbeddedKallsymsParser.walkTokenStreaming(
+                                                            image, kind, checkpoint, ::acceptEmbedded, selection)
+                                                        .copy(sourceSize = source.size)
                                             }
                                         }
                                     }

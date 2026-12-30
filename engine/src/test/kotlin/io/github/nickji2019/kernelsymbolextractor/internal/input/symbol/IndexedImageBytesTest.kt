@@ -1,12 +1,65 @@
 package io.github.nickji2019.kernelsymbolextractor.internal.input.symbol
 
 import io.github.nickji2019.kernelsymbolextractor.internal.session.BoundedReader
+import io.github.nickji2019.kernelsymbolextractor.internal.session.OperationCheckpoint
 import java.io.IOException
 import java.nio.ByteBuffer
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class IndexedImageBytesTest {
+    @Test
+    fun probeLeavesCrossPageIndexAndPreservesSparseAndDenseBoundaryTails() {
+        val page = ByteArray(65536) { 1 }
+        page.fill(0, 0, 4092)
+        page[8191] = 0
+        page[8192] = 0
+        page[8193] = 0
+        page[65535] = 0
+        val reader = object : BoundedReader {
+            override val size = 131072L
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
+                assertEquals(0L, offset)
+                return ByteBuffer.wrap(page)
+            }
+        }
+        val bytes = IndexedImageBytes(reader, reader.size)
+        val checkpoint = OperationCheckpoint()
+        assertEquals(8192L, bytes.nextProbeEnd(0, false, checkpoint))
+        assertEquals(4092L - 257, bytes.boundaryTail(0, 8184, 257))
+        assertEquals(8192L, bytes.boundaryTail(8192, 65528, 257))
+        assertEquals(65536L, bytes.nextProbeEnd(8192, false, checkpoint))
+        assertEquals(4096L, bytes.nextProbeEnd(0, true, checkpoint))
+    }
+
+    @Test
+    fun zeroSearchStopsBeforeNextPageAndRetriesFailedTailFill() {
+        val base = 1L shl 32
+        val tail = base + 65_536
+        val reads = ArrayList<Long>()
+        val source = object : BoundedReader {
+            override val size = tail + 3
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
+                reads += offset
+                if (offset == tail && reads.size == 2) throw IOException("tail")
+                return ByteBuffer.wrap(ByteArray(length) { 1 }.also {
+                    if (offset == base) it[0] = 0 else it[1] = 0
+                })
+            }
+        }
+        val bytes = IndexedImageBytes(source, source.size)
+        assertEquals(base, bytes.findZeroInPage(base))
+        assertEquals(tail, bytes.findZeroInPage(base + 1))
+        assertFalse(bytes.isOnCurrentPage(tail))
+        assertEquals(listOf(base), reads)
+        assertThrows(IOException::class.java) { bytes.findZeroInPage(tail) }
+        assertTrue(bytes.isOnCurrentPage(base))
+        assertEquals(tail + 1, bytes.findZeroInPage(tail))
+        assertEquals(source.size, bytes.findZeroInPage(tail + 2))
+        assertFalse(bytes.isOnCurrentPage(source.size))
+        assertEquals(listOf(base, tail, tail), reads)
+    }
+
     @Test
     fun evictedArraysAreReusedWithoutPublishingPartialOrOversizedTailPages() {
         val arrays = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<ByteArray, Boolean>())

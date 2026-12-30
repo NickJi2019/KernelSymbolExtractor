@@ -82,8 +82,6 @@ internal object TextSymbolParser {
             /** Validates and processes the buffered line ending at the supplied source offset. */
             fun acceptLine(end: Long) {
                 checkpoint.check()
-                if (!streaming && lineLength > EAGER_MAX_LINE)
-                    throw SymbolProblem(SourceState.LIMIT_EXCEEDED, "symbol.line_limit")
                 val parsed =
                     when (val result = SymbolTextRecordSyntax.parse(bytes, lineLength, kind)) {
                         SymbolTextRecordSyntax.ParsedLine.Empty -> null

@@ -446,8 +446,6 @@ internal object ElfSymbolParser {
         var cursor = offset
         while (cursor < size) {
             checkpoint.check()
-            if (!streaming && bytes.size() > EAGER_MAX_NAME)
-                throw SymbolProblem(SourceState.LIMIT_EXCEEDED, "symbol.elf_name_limit")
             val length = minOf(256L, size - cursor).toInt()
             val block = source.readFully(base + cursor, length).asReadOnlyBuffer()
             for (index in 0 until length) {

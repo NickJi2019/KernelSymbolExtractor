@@ -276,6 +276,125 @@ internal class SymbolProviderTest {
     }
 
     @Test
+    fun emptyDictionaryDoesNotRevisitEvictedMarkerPages() {
+        val data = ByteArray(12 * 65536) { 1 }
+        val index = data.size - 512
+        data.fill(0, index - 256, index)
+        val buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(256) { buffer.putShort(index + it * 2, it.toShort()) }
+        val pages = ArrayList<Long>()
+        val reader = object : BoundedReader {
+            override val size = data.size.toLong()
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
+                pages += offset
+                return ByteBuffer.wrap(data, offset.toInt(), length).slice()
+            }
+        }
+        val image = EmbeddedImage(reader, reader.size, reader.size, Endianness.LITTLE,
+            DetectedFormat.ARM64_IMAGE, emptyList())
+        val result = EmbeddedKallsymsParser.locate(image, SourceKind.ARM64_IMAGE, OperationCheckpoint())
+        assertTrue(result.locations.isEmpty())
+        assertEquals(List(12) { it * 65536L }, pages)
+    }
+
+    @Test
+    fun shortAndLongMarkerRunsKeepTheirFullReachWithoutRereadingTheExcludedPrefix() {
+        for (rows in listOf(256, 512, 768, 769)) {
+            val table = embeddedSequenceRows(rows)
+            val prefix = 80 * 65536
+            val data = ByteArray(prefix + table.size) { 1 }
+            table.copyInto(data, prefix)
+            var firstPageReads = 0
+            val reader = object : BoundedReader {
+                override val size = data.size.toLong()
+                override fun readFully(offset: Long, length: Int): ByteBuffer {
+                    if (offset == 0L) firstPageReads++
+                    return ByteBuffer.wrap(data, offset.toInt(), length).slice()
+                }
+            }
+            val image = EmbeddedImage(reader, reader.size, 0x1000, Endianness.LITTLE,
+                DetectedFormat.ARM64_IMAGE, emptyList())
+            val result = EmbeddedKallsymsParser.locate(image, SourceKind.ARM64_IMAGE, OperationCheckpoint())
+            assertEquals(1, result.locations.size, "rows=$rows")
+            assertEquals(1, firstPageReads, "rows=$rows")
+        }
+    }
+
+    @Test
+    fun fourMarkersSplitAcrossPagesRemainEligibleBeyondShortReach() {
+        val rows = 1024
+        val table = embeddedSequenceRows(rows)
+        // The fixture ends in four markers, BE24 entries, token bytes and u16 indices.
+        val markerAt = table.size - 16 - rows * 3 - 512 - 512
+        val prefix = 65536 - 8 - markerAt
+        val data = ByteArray(prefix + table.size) { 1 }
+        table.copyInto(data, prefix)
+        val image = EmbeddedImage(ByteArrayReader(data), data.size.toLong(), 0x1000,
+            Endianness.LITTLE, DetectedFormat.ARM64_IMAGE, emptyList())
+        val result = EmbeddedKallsymsParser.locate(image, SourceKind.ARM64_IMAGE, OperationCheckpoint())
+        assertEquals(1, result.locations.size)
+    }
+
+    @Test
+    fun denseRejectedTokensObserveInterruptBeforeLeavingPage() {
+        var failure: Throwable? = null
+        val worker = object : Thread() {
+            var checksAfterRead = 0
+            var loaded = false
+            override fun isInterrupted(): Boolean {
+                if (loaded && ++checksAfterRead == 2) interrupt()
+                return super.isInterrupted()
+            }
+            override fun run() {
+                val reader = object : BoundedReader {
+                    override val size = 65536L
+                    override fun readFully(offset: Long, length: Int): ByteBuffer {
+                        loaded = true
+                        return ByteBuffer.allocate(length)
+                    }
+                }
+                val image = EmbeddedImage(reader, reader.size, reader.size, Endianness.LITTLE,
+                    DetectedFormat.ARM64_IMAGE, emptyList())
+                failure = runCatching {
+                    EmbeddedKallsymsParser.locate(image, SourceKind.ARM64_IMAGE, OperationCheckpoint())
+                }.exceptionOrNull()
+            }
+        }
+        worker.start()
+        worker.join()
+        assertTrue(failure is io.github.nickji2019.kernelsymbolextractor.internal.session.OperationStop)
+    }
+
+    @Test
+    fun emptyDictionaryDoesNotSuppressLaterReadFailureOrCancellation() {
+        val first = ByteArray(65536) { 1 }
+        first.fill(0, 1024, 1280)
+        val buffer = ByteBuffer.wrap(first).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(256) { buffer.putShort(1280 + it * 2, it.toShort()) }
+        var interrupt = false
+        val reader = object : BoundedReader {
+            override val size = first.size + 1L
+            override fun readFully(offset: Long, length: Int): ByteBuffer {
+                if (offset != 0L) throw IOException("later page")
+                if (interrupt) Thread.currentThread().interrupt()
+                return ByteBuffer.wrap(first)
+            }
+        }
+        val image = EmbeddedImage(reader, reader.size, reader.size, Endianness.LITTLE,
+            DetectedFormat.ARM64_IMAGE, emptyList())
+        fun locate() = EmbeddedKallsymsParser.locate(image, SourceKind.ARM64_IMAGE, OperationCheckpoint())
+        assertThrows(IOException::class.java) { locate() }
+        try {
+            interrupt = true
+            assertThrows(io.github.nickji2019.kernelsymbolextractor.internal.session.OperationStop::class.java) {
+                locate()
+            }
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
     fun emptyLastTokenStillMatchesAfterAnEarlierNulAtTheSameIndex() {
         // The penultimate and empty final token end in the same aligned block.
         val image = embeddedTokenDiscoveryFixture(false, true, finalTokenLength = 0)
@@ -2378,6 +2497,14 @@ internal class SymbolProviderTest {
         assertEquals(listOf("dup", "dup"), exact.map { it.name() })
         val fragments = scan(SymbolSelection.AllFragments(listOf("D", "up"), SymbolFilter.any()))
         assertEquals(listOf("dup", "dup", "duplicate"), fragments.map { it.name() })
+        val dataFilter = SymbolFilter(
+            java.util.Optional.of(SymbolCategory.DATA), java.util.Optional.empty())
+        assertTrue(scan(SymbolSelection.ExactName("du", SymbolFilter.any())).isEmpty())
+        assertTrue(scan(SymbolSelection.ExactName("dupx", SymbolFilter.any())).isEmpty())
+        assertTrue(scan(SymbolSelection.ExactName("duplicate", dataFilter)).isEmpty())
+        assertTrue(scan(SymbolSelection.AllFragments(listOf("dup", "missing"), dataFilter)).isEmpty())
+        assertEquals(listOf("dup", "dup"),
+            scan(SymbolSelection.AllFragments(listOf("UP", "d"), dataFilter)).map { it.name() })
         val neighbor =
             scan(
                 SymbolSelection.Neighbor(

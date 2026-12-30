@@ -13,7 +13,8 @@ import io.github.nickji2019.kernelsymbolextractor.internal.session.SourceReader
 internal fun discoverImageSymbols(
     owner: PreparedResources,
     image: Arm64Image,
-    checkpoint: OperationCheckpoint
+    checkpoint: OperationCheckpoint,
+    exactNames: Set<String>? = null
 ) {
     PreparedResourcesAccess.borrow(listOf(image)).use { borrow ->
         val origin = image.origin()
@@ -25,7 +26,7 @@ internal fun discoverImageSymbols(
             origin.format(),
             origin.steps())
         val index = try {
-            EmbeddedKallsymsParser.locate(embedded, origin.sourceKind(), checkpoint)
+            EmbeddedKallsymsParser.locate(embedded, origin.sourceKind(), checkpoint, exactNames)
         } catch (_: SymbolAllocationFailure) {
             throw InputFailed(StableCode("resource.allocation_failed"))
         }
