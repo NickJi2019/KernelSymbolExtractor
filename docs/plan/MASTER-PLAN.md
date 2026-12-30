@@ -1,5 +1,11 @@
 # KSE 当前计划
 
+## Sony 5.10 规则样例回归（M）
+
+纠正落点：将研究树 19 条显式规则接入当前树的 CLI 样例和测试，取代只在研究目录验证的做法。沿用 samples/code-rules/requests、RequestCodec 和 CliTest 的真实 CLI 路径，Boot 由调用者提供。Linux kallsyms 只供定位，独立 BTF 查询供 5.15 对照，不替 Code 补票。无需另建解析器、生产内置规则或运行时依赖。保留原三规则样例，检查无镜像解码、5.10 全部字段、5.15 双来源不足反例以及完整输出。
+
+验证：2c1fe64 产物、Java 17，SonyBootRulesTest 3 项通过，无失败、错误或跳过。SO-54C 5.10 字段 15/15 可用，合计 23/25，两张布局无表。A301SO 5.15 字段 14/15 可用，合计 24/25。另跑纯 BTF，15 个偏移与纯 Code 候选均一致。pi_blocked_on=2224 仅一条规则提供两份证据，仍不满足双规则要求。外置证据 sony510-research-2c1fe64/sony515，按镜像与策略区分，不推及其他设备。
+
 ## 1.1.0 集成回归 · API 31 兼容（M）
 
 43264a5 共享输入定向 14 项全过，五门补测后 1291 通过、28 条件跳过。Java 及 Android 宿主 17 项和 D8、R8 冻结调用通过。追加 release APK 实测中异步通过，Code 抛出 NoSuchMethodError。R8 映射指向 SemanticPatternRuntime，main 同样含三处 Stream.toList。沿用本类已有 JDK Collectors.toList 收集顺序，不增加兼容层或改变消费者构建。Witness 仍由已有构造器冻结列表，Frame 用 List.copyOf 保留快照。仅修平台链接，不改推导或公共合同。先复核 API 31 两项，再核对最终回归、消费及真实报告。

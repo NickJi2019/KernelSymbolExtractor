@@ -1,0 +1,2788 @@
+{
+  "format": "kse.request",
+  "revision": 1,
+  "sources": [
+    {
+      "id": "kernel",
+      "kind": "android_boot"
+    }
+  ],
+  "codeRules": {
+    "rules": [
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "prio"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.returns",
+          "scope": {
+            "node": "code_scope",
+            "function": "task_prio",
+            "callees": []
+          },
+          "root": {
+            "node": "root.argument",
+            "index": 0
+          },
+          "cases": [
+            {
+              "node": "pattern.return_case",
+              "guard": "always",
+              "expression": {
+                "node": "expression.subtract",
+                "left": {
+                  "node": "expression.load",
+                  "width": "u32",
+                  "offset": "prio"
+                },
+                "right": {
+                  "node": "expression.constant",
+                  "width": "u32",
+                  "bits": "100"
+                }
+              }
+            }
+          ]
+        },
+        "label": null,
+        "output": "prio"
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "pid"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.all",
+          "children": [
+            {
+              "node": "pattern.returns",
+              "scope": {
+                "node": "code_scope",
+                "function": "bpf_get_current_pid_tgid",
+                "callees": []
+              },
+              "root": "sp_el0",
+              "cases": [
+                {
+                  "node": "pattern.return_case",
+                  "guard": "root_zero",
+                  "expression": {
+                    "node": "expression.constant",
+                    "width": "u64",
+                    "bits": "-22"
+                  }
+                },
+                {
+                  "node": "pattern.return_case",
+                  "guard": "root_nonzero",
+                  "expression": {
+                    "node": "expression.bit_or",
+                    "left": {
+                      "node": "expression.sign_extend",
+                      "input": {
+                        "node": "expression.load",
+                        "width": "u32",
+                        "offset": "pid"
+                      },
+                      "width": "u64"
+                    },
+                    "right": {
+                      "node": "expression.shift_left",
+                      "input": {
+                        "node": "expression.zero_extend",
+                        "input": {
+                          "node": "expression.load",
+                          "width": "u32",
+                          "offset": "tgid"
+                        },
+                        "width": "u64"
+                      },
+                      "amount": 32
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "node": "pattern.different_offsets",
+              "left": "pid",
+              "right": "tgid"
+            }
+          ]
+        },
+        "label": null,
+        "output": "pid"
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "tgid"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.all",
+          "children": [
+            {
+              "node": "pattern.returns",
+              "scope": {
+                "node": "code_scope",
+                "function": "bpf_get_current_pid_tgid",
+                "callees": []
+              },
+              "root": "sp_el0",
+              "cases": [
+                {
+                  "node": "pattern.return_case",
+                  "guard": "root_zero",
+                  "expression": {
+                    "node": "expression.constant",
+                    "width": "u64",
+                    "bits": "-22"
+                  }
+                },
+                {
+                  "node": "pattern.return_case",
+                  "guard": "root_nonzero",
+                  "expression": {
+                    "node": "expression.bit_or",
+                    "left": {
+                      "node": "expression.sign_extend",
+                      "input": {
+                        "node": "expression.load",
+                        "width": "u32",
+                        "offset": "pid"
+                      },
+                      "width": "u64"
+                    },
+                    "right": {
+                      "node": "expression.shift_left",
+                      "input": {
+                        "node": "expression.zero_extend",
+                        "input": {
+                          "node": "expression.load",
+                          "width": "u32",
+                          "offset": "tgid"
+                        },
+                        "width": "u64"
+                      },
+                      "amount": 32
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "node": "pattern.different_offsets",
+              "left": "pid",
+              "right": "tgid"
+            }
+          ]
+        },
+        "label": null,
+        "output": "tgid"
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "seccomp",
+            "mode"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.returns",
+          "scope": {
+            "node": "code_scope",
+            "function": "prctl_get_seccomp",
+            "callees": []
+          },
+          "root": "sp_el0",
+          "cases": [
+            {
+              "node": "pattern.return_case",
+              "guard": "always",
+              "expression": {
+                "node": "expression.sign_extend",
+                "input": {
+                  "node": "expression.load",
+                  "width": "u32",
+                  "offset": "seccomp_mode"
+                },
+                "width": "u64"
+              }
+            }
+          ]
+        },
+        "label": null,
+        "output": "seccomp_mode"
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "comm"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.guarded",
+          "root": "sp_el0",
+          "guard": "root_nonzero",
+          "child": {
+            "node": "pattern.call_arguments",
+            "scope": {
+              "node": "code_scope",
+              "function": "bpf_get_current_comm",
+              "callees": []
+            },
+            "callee": "strncpy",
+            "inputs": [
+              {
+                "node": "pattern.call_input",
+                "index": 0,
+                "expression": {
+                  "node": "expression.root_value",
+                  "root": {
+                    "node": "root.argument",
+                    "index": 0
+                  }
+                }
+              },
+              {
+                "node": "pattern.call_input",
+                "index": 1,
+                "expression": {
+                  "node": "expression.add",
+                  "left": {
+                    "node": "expression.root_value",
+                    "root": "sp_el0"
+                  },
+                  "right": {
+                    "node": "expression.offset_value",
+                    "offset": "comm"
+                  }
+                }
+              },
+              {
+                "node": "pattern.call_input",
+                "index": 2,
+                "expression": {
+                  "node": "expression.bit_and",
+                  "left": {
+                    "node": "expression.root_value",
+                    "root": {
+                      "node": "root.argument",
+                      "index": 1
+                    }
+                  },
+                  "right": {
+                    "node": "expression.constant",
+                    "width": "u64",
+                    "bits": "4294967295"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "output": "comm",
+        "label": null
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "normal_prio"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.store",
+          "scope": {
+            "node": "code_scope",
+            "function": "queue_me",
+            "callees": []
+          },
+          "address": {
+            "node": "expression.root_value",
+            "root": {
+              "node": "root.argument",
+              "index": 0
+            }
+          },
+          "value": {
+            "node": "expression.select",
+            "condition": {
+              "node": "code_condition",
+              "operator": "signed_less",
+              "left": {
+                "node": "expression.read",
+                "width": "u32",
+                "address": {
+                  "node": "expression.add",
+                  "left": {
+                    "node": "expression.root_value",
+                    "root": "sp_el0"
+                  },
+                  "right": {
+                    "node": "expression.offset_value",
+                    "offset": "normal_prio"
+                  }
+                }
+              },
+              "right": {
+                "node": "expression.constant",
+                "width": "u32",
+                "bits": "100"
+              }
+            },
+            "whenTrue": {
+              "node": "expression.read",
+              "width": "u32",
+              "address": {
+                "node": "expression.add",
+                "left": {
+                  "node": "expression.root_value",
+                  "root": "sp_el0"
+                },
+                "right": {
+                  "node": "expression.offset_value",
+                  "offset": "normal_prio"
+                }
+              }
+            },
+            "whenFalse": {
+              "node": "expression.constant",
+              "width": "u32",
+              "bits": "100"
+            }
+          }
+        },
+        "output": "normal_prio",
+        "label": null
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "tasks"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.compare_at",
+          "scope": {
+            "node": "code_scope",
+            "function": "show_state_filter",
+            "callees": []
+          },
+          "condition": {
+            "node": "code_condition",
+            "operator": "equal",
+            "left": {
+              "node": "expression.subtract",
+              "left": {
+                "node": "expression.read",
+                "width": "u64",
+                "address": {
+                  "node": "expression.add",
+                  "left": {
+                    "node": "expression.root_value",
+                    "root": {
+                      "node": "root.global_address",
+                      "symbol": "init_task"
+                    }
+                  },
+                  "right": {
+                    "node": "expression.offset_value",
+                    "offset": "tasks"
+                  }
+                }
+              },
+              "right": {
+                "node": "expression.offset_value",
+                "offset": "tasks"
+              }
+            },
+            "right": {
+              "node": "expression.root_value",
+              "root": {
+                "node": "root.global_address",
+                "symbol": "init_task"
+              }
+            }
+          }
+        },
+        "output": "tasks",
+        "label": null
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "cred"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.store",
+          "scope": {
+            "node": "code_scope",
+            "function": "revert_creds",
+            "callees": []
+          },
+          "address": {
+            "node": "expression.add",
+            "left": {
+              "node": "expression.root_value",
+              "root": "sp_el0"
+            },
+            "right": {
+              "node": "expression.offset_value",
+              "offset": "cred"
+            }
+          },
+          "value": {
+            "node": "expression.root_value",
+            "root": {
+              "node": "root.argument",
+              "index": 0
+            }
+          }
+        },
+        "output": "cred",
+        "label": null
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "real_cred"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.compare_at",
+          "scope": {
+            "node": "code_scope",
+            "function": "get_task_cred",
+            "callees": []
+          },
+          "condition": {
+            "node": "code_condition",
+            "operator": "equal",
+            "left": {
+              "node": "expression.read",
+              "address": {
+                "node": "expression.add",
+                "left": {
+                  "node": "expression.root_value",
+                  "root": {
+                    "node": "root.argument",
+                    "index": 0
+                  }
+                },
+                "right": {
+                  "node": "expression.offset_value",
+                  "offset": "real_cred"
+                }
+              },
+              "width": "u64"
+            },
+            "right": {
+              "node": "expression.constant",
+              "width": "u64",
+              "bits": "0"
+            }
+          }
+        },
+        "output": "real_cred",
+        "label": null
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "atomic_flags"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.any",
+          "children": [
+            {
+              "node": "pattern.atomic_access",
+              "scope": {
+                "node": "code_scope",
+                "function": "cpuset_update_task_spread_flag",
+                "callees": []
+              },
+              "kind": "exclusive_store",
+              "address": {
+                "node": "expression.add",
+                "left": {
+                  "node": "expression.root_value",
+                  "root": {
+                    "node": "root.argument",
+                    "index": 1
+                  }
+                },
+                "right": {
+                  "node": "expression.offset_value",
+                  "offset": "atomic_flags"
+                }
+              },
+              "operands": [
+                {
+                  "node": "expression.bit_or",
+                  "left": {
+                    "node": "expression.read",
+                    "width": "u64",
+                    "address": {
+                      "node": "expression.add",
+                      "left": {
+                        "node": "expression.root_value",
+                        "root": {
+                          "node": "root.argument",
+                          "index": 1
+                        }
+                      },
+                      "right": {
+                        "node": "expression.offset_value",
+                        "offset": "atomic_flags"
+                      }
+                    }
+                  },
+                  "right": {
+                    "node": "expression.constant",
+                    "width": "u64",
+                    "bits": "2"
+                  }
+                }
+              ]
+            },
+            {
+              "node": "pattern.atomic_access",
+              "scope": {
+                "node": "code_scope",
+                "function": "cpuset_update_task_spread_flag",
+                "callees": []
+              },
+              "kind": "exclusive_store",
+              "address": {
+                "node": "expression.add",
+                "left": {
+                  "node": "expression.root_value",
+                  "root": {
+                    "node": "root.argument",
+                    "index": 1
+                  }
+                },
+                "right": {
+                  "node": "expression.offset_value",
+                  "offset": "atomic_flags"
+                }
+              },
+              "operands": [
+                {
+                  "node": "expression.bit_and",
+                  "left": {
+                    "node": "expression.read",
+                    "width": "u64",
+                    "address": {
+                      "node": "expression.add",
+                      "left": {
+                        "node": "expression.root_value",
+                        "root": {
+                          "node": "root.argument",
+                          "index": 1
+                        }
+                      },
+                      "right": {
+                        "node": "expression.offset_value",
+                        "offset": "atomic_flags"
+                      }
+                    }
+                  },
+                  "right": {
+                    "node": "expression.constant",
+                    "width": "u64",
+                    "bits": "-3"
+                  }
+                }
+              ]
+            },
+            {
+              "node": "pattern.atomic_access",
+              "scope": {
+                "node": "code_scope",
+                "function": "cpuset_update_task_spread_flag",
+                "callees": []
+              },
+              "kind": "set",
+              "address": {
+                "node": "expression.add",
+                "left": {
+                  "node": "expression.root_value",
+                  "root": {
+                    "node": "root.argument",
+                    "index": 1
+                  }
+                },
+                "right": {
+                  "node": "expression.offset_value",
+                  "offset": "atomic_flags"
+                }
+              },
+              "operands": [
+                {
+                  "node": "expression.constant",
+                  "width": "u64",
+                  "bits": "2"
+                }
+              ]
+            },
+            {
+              "node": "pattern.atomic_access",
+              "scope": {
+                "node": "code_scope",
+                "function": "cpuset_update_task_spread_flag",
+                "callees": []
+              },
+              "kind": "clear",
+              "address": {
+                "node": "expression.add",
+                "left": {
+                  "node": "expression.root_value",
+                  "root": {
+                    "node": "root.argument",
+                    "index": 1
+                  }
+                },
+                "right": {
+                  "node": "expression.offset_value",
+                  "offset": "atomic_flags"
+                }
+              },
+              "operands": [
+                {
+                  "node": "expression.constant",
+                  "width": "u64",
+                  "bits": "2"
+                }
+              ]
+            }
+          ]
+        },
+        "output": "atomic_flags",
+        "label": null
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "pi_lock"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.any",
+          "children": [
+            {
+              "node": "pattern.on_first_atomic",
+              "event": "exclusive_load",
+              "child": {
+                "node": "pattern.value_at",
+                "scope": {
+                  "node": "code_scope",
+                  "function": "rt_mutex_adjust_pi",
+                  "callees": []
+                },
+                "root": {
+                  "node": "root.argument",
+                  "index": 0
+                },
+                "kind": "exclusive_load_result",
+                "expression": {
+                  "node": "expression.read",
+                  "width": "u32",
+                  "address": {
+                    "node": "expression.add",
+                    "left": {
+                      "node": "expression.root_value",
+                      "root": {
+                        "node": "root.argument",
+                        "index": 0
+                      }
+                    },
+                    "right": {
+                      "node": "expression.offset_value",
+                      "offset": "pi_lock"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "node": "pattern.on_first_atomic",
+              "event": "compare_exchange",
+              "child": {
+                "node": "pattern.atomic_access",
+                "scope": {
+                  "node": "code_scope",
+                  "function": "rt_mutex_adjust_pi",
+                  "callees": []
+                },
+                "kind": "compare_exchange",
+                "address": {
+                  "node": "expression.add",
+                  "left": {
+                    "node": "expression.root_value",
+                    "root": {
+                      "node": "root.argument",
+                      "index": 0
+                    }
+                  },
+                  "right": {
+                    "node": "expression.offset_value",
+                    "offset": "pi_lock"
+                  }
+                },
+                "operands": [
+                  {
+                    "node": "expression.constant",
+                    "width": "u32",
+                    "bits": "0"
+                  },
+                  {
+                    "node": "expression.constant",
+                    "width": "u32",
+                    "bits": "1"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "output": "pi_lock",
+        "label": null
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "pi_top_task"
+          ]
+        },
+        "output": "pi_top_task",
+        "label": null,
+        "pattern": {
+          "node": "pattern.compare_at",
+          "scope": {
+            "node": "code_scope",
+            "function": "rt_mutex_setprio",
+            "callees": []
+          },
+          "condition": {
+            "node": "code_condition",
+            "operator": "equal",
+            "left": {
+              "node": "expression.read",
+              "width": "u64",
+              "address": {
+                "node": "expression.add",
+                "left": {
+                  "node": "expression.root_value",
+                  "root": {
+                    "node": "root.argument",
+                    "index": 0
+                  }
+                },
+                "right": {
+                  "node": "expression.offset_value",
+                  "offset": "pi_top_task"
+                }
+              }
+            },
+            "right": {
+              "node": "expression.root_value",
+              "root": {
+                "node": "root.argument",
+                "index": 1
+              }
+            }
+          }
+        }
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "sched_task_group"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.guarded",
+          "root": {
+            "node": "root.argument",
+            "index": 1
+          },
+          "guard": "root_zero",
+          "child": {
+            "node": "pattern.value_at",
+            "scope": {
+              "node": "code_scope",
+              "function": "task_change_group_fair",
+              "callees": []
+            },
+            "root": {
+              "node": "root.argument",
+              "index": 0
+            },
+            "kind": "load_result",
+            "expression": {
+              "node": "expression.read",
+              "width": "u64",
+              "address": {
+                "node": "expression.add",
+                "left": {
+                  "node": "expression.read",
+                  "width": "u64",
+                  "address": {
+                    "node": "expression.add",
+                    "left": {
+                      "node": "expression.read",
+                      "width": "u64",
+                      "address": {
+                        "node": "expression.add",
+                        "left": {
+                          "node": "expression.root_value",
+                          "root": {
+                            "node": "root.argument",
+                            "index": 0
+                          }
+                        },
+                        "right": {
+                          "node": "expression.offset_value",
+                          "offset": "sched_task_group"
+                        }
+                      }
+                    },
+                    "right": {
+                      "node": "expression.offset_value",
+                      "offset": "group_cfs_rq"
+                    }
+                  }
+                },
+                "right": {
+                  "node": "expression.shift_left",
+                  "input": {
+                    "node": "expression.zero_extend",
+                    "input": {
+                      "node": "expression.read",
+                      "width": "u32",
+                      "address": {
+                        "node": "expression.add",
+                        "left": {
+                          "node": "expression.root_value",
+                          "root": {
+                            "node": "root.argument",
+                            "index": 0
+                          }
+                        },
+                        "right": {
+                          "node": "expression.offset_value",
+                          "offset": "task_cpu"
+                        }
+                      }
+                    },
+                    "width": "u64"
+                  },
+                  "amount": 3
+                }
+              }
+            }
+          }
+        },
+        "output": "sched_task_group",
+        "label": "TASK_SET_GROUP first per-CPU cfs_rq array read"
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "pi_blocked_on"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.capture_value",
+          "scope": {
+            "node": "code_scope",
+            "function": "schedule.cfi_jt",
+            "callees": []
+          },
+          "capture": {
+            "node": "code_capture",
+            "name": "state",
+            "width": "u64"
+          },
+          "kind": "load_result",
+          "expected": {
+            "node": "expression.read",
+            "width": "u64",
+            "address": {
+              "node": "expression.add",
+              "left": {
+                "node": "expression.root_value",
+                "root": "sp_el0"
+              },
+              "right": {
+                "node": "expression.offset_value",
+                "offset": "task_state"
+              }
+            }
+          },
+          "condition": {
+            "node": "code_condition",
+            "operator": "not_equal",
+            "left": {
+              "node": "expression.captured_value",
+              "capture": {
+                "node": "code_capture",
+                "name": "state",
+                "width": "u64"
+              }
+            },
+            "right": {
+              "node": "expression.constant",
+              "width": "u64",
+              "bits": "0"
+            }
+          },
+          "child": {
+            "node": "pattern.capture_value",
+            "scope": {
+              "node": "code_scope",
+              "function": "schedule.cfi_jt",
+              "callees": []
+            },
+            "capture": {
+              "node": "code_capture",
+              "name": "flags",
+              "width": "u32"
+            },
+            "kind": "load_result",
+            "expected": {
+              "node": "expression.read",
+              "width": "u32",
+              "address": {
+                "node": "expression.add",
+                "left": {
+                  "node": "expression.root_value",
+                  "root": "sp_el0"
+                },
+                "right": {
+                  "node": "expression.offset_value",
+                  "offset": "task_flags"
+                }
+              }
+            },
+            "condition": {
+              "node": "code_condition",
+              "operator": "equal",
+              "left": {
+                "node": "expression.bit_and",
+                "left": {
+                  "node": "expression.captured_value",
+                  "capture": {
+                    "node": "code_capture",
+                    "name": "flags",
+                    "width": "u32"
+                  }
+                },
+                "right": {
+                  "node": "expression.constant",
+                  "width": "u32",
+                  "bits": "48"
+                }
+              },
+              "right": {
+                "node": "expression.constant",
+                "width": "u32",
+                "bits": "0"
+              }
+            },
+            "child": {
+              "node": "pattern.compare_at",
+              "scope": {
+                "node": "code_scope",
+                "function": "schedule.cfi_jt",
+                "callees": []
+              },
+              "condition": {
+                "node": "code_condition",
+                "operator": "equal",
+                "left": {
+                  "node": "expression.read",
+                  "width": "u64",
+                  "address": {
+                    "node": "expression.add",
+                    "left": {
+                      "node": "expression.root_value",
+                      "root": "sp_el0"
+                    },
+                    "right": {
+                      "node": "expression.offset_value",
+                      "offset": "pi_blocked_on"
+                    }
+                  }
+                },
+                "right": {
+                  "node": "expression.constant",
+                  "width": "u64",
+                  "bits": "0"
+                }
+              }
+            }
+          }
+        },
+        "output": "pi_blocked_on",
+        "label": "schedule inline PI check: state nonzero, neither worker flag set; original static view"
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "pi_waiters"
+          ]
+        },
+        "output": "pi_waiters",
+        "label": "first PI tree-root check: positive depth limit, nonzero original waiter, selected first atomic variant, captured lock result zero, blocked waiter present, original lock owned and waiter lock unchanged",
+        "pattern": {
+          "node": "pattern.guarded",
+          "root": {
+            "node": "root.argument",
+            "index": 4
+          },
+          "guard": "root_nonzero",
+          "child": {
+            "node": "pattern.capture_value",
+            "scope": {
+              "node": "code_scope",
+              "function": "rt_mutex_adjust_prio_chain",
+              "callees": [
+                "queued_spin_lock_slowpath"
+              ]
+            },
+            "capture": {
+              "node": "code_capture",
+              "name": "max_depth",
+              "width": "u32"
+            },
+            "kind": "load_result",
+            "expected": {
+              "node": "expression.read",
+              "width": "u32",
+              "address": {
+                "node": "expression.root_value",
+                "root": {
+                  "node": "root.global_address",
+                  "symbol": "max_lock_depth"
+                }
+              }
+            },
+            "condition": {
+              "node": "code_condition",
+              "operator": "signed_less",
+              "left": {
+                "node": "expression.constant",
+                "width": "u32",
+                "bits": "0"
+              },
+              "right": {
+                "node": "expression.captured_value",
+                "capture": {
+                  "node": "code_capture",
+                  "name": "max_depth",
+                  "width": "u32"
+                }
+              }
+            },
+            "child": {
+              "node": "pattern.on_first_atomic",
+              "event": "exclusive_load",
+              "child": {
+                "node": "pattern.capture_value",
+                "scope": {
+                  "node": "code_scope",
+                  "function": "rt_mutex_adjust_prio_chain",
+                  "callees": [
+                    "queued_spin_lock_slowpath"
+                  ]
+                },
+                "capture": {
+                  "node": "code_capture",
+                  "name": "initial_lock_word",
+                  "width": "u32"
+                },
+                "kind": "exclusive_load_result",
+                "expected": {
+                  "node": "expression.read",
+                  "width": "u32",
+                  "address": {
+                    "node": "expression.add",
+                    "left": {
+                      "node": "expression.root_value",
+                      "root": {
+                        "node": "root.argument",
+                        "index": 0
+                      }
+                    },
+                    "right": {
+                      "node": "expression.offset_value",
+                      "offset": "pi_lock"
+                    }
+                  }
+                },
+                "condition": {
+                  "node": "code_condition",
+                  "operator": "equal",
+                  "left": {
+                    "node": "expression.captured_value",
+                    "capture": {
+                      "node": "code_capture",
+                      "name": "initial_lock_word",
+                      "width": "u32"
+                    }
+                  },
+                  "right": {
+                    "node": "expression.constant",
+                    "width": "u32",
+                    "bits": "0"
+                  }
+                },
+                "child": {
+                  "node": "pattern.capture_atomic_result",
+                  "capture": {
+                    "node": "code_capture",
+                    "name": "lock_status",
+                    "width": "u32"
+                  },
+                  "access": {
+                    "node": "pattern.atomic_access",
+                    "scope": {
+                      "node": "code_scope",
+                      "function": "rt_mutex_adjust_prio_chain",
+                      "callees": [
+                        "queued_spin_lock_slowpath"
+                      ]
+                    },
+                    "kind": "exclusive_store",
+                    "address": {
+                      "node": "expression.add",
+                      "left": {
+                        "node": "expression.root_value",
+                        "root": {
+                          "node": "root.argument",
+                          "index": 0
+                        }
+                      },
+                      "right": {
+                        "node": "expression.offset_value",
+                        "offset": "pi_lock"
+                      }
+                    },
+                    "operands": [
+                      {
+                        "node": "expression.constant",
+                        "width": "u32",
+                        "bits": "1"
+                      }
+                    ]
+                  },
+                  "condition": {
+                    "node": "code_condition",
+                    "operator": "equal",
+                    "left": {
+                      "node": "expression.captured_value",
+                      "capture": {
+                        "node": "code_capture",
+                        "name": "lock_status",
+                        "width": "u32"
+                      }
+                    },
+                    "right": {
+                      "node": "expression.constant",
+                      "width": "u32",
+                      "bits": "0"
+                    }
+                  },
+                  "child": {
+                    "node": "pattern.capture_value",
+                    "scope": {
+                      "node": "code_scope",
+                      "function": "rt_mutex_adjust_prio_chain",
+                      "callees": [
+                        "queued_spin_lock_slowpath"
+                      ]
+                    },
+                    "capture": {
+                      "node": "code_capture",
+                      "name": "blocked_waiter",
+                      "width": "u64"
+                    },
+                    "kind": "load_result",
+                    "expected": {
+                      "node": "expression.read",
+                      "width": "u64",
+                      "address": {
+                        "node": "expression.add",
+                        "left": {
+                          "node": "expression.root_value",
+                          "root": {
+                            "node": "root.argument",
+                            "index": 0
+                          }
+                        },
+                        "right": {
+                          "node": "expression.offset_value",
+                          "offset": "pi_blocked_on"
+                        }
+                      }
+                    },
+                    "condition": {
+                      "node": "code_condition",
+                      "operator": "not_equal",
+                      "left": {
+                        "node": "expression.captured_value",
+                        "capture": {
+                          "node": "code_capture",
+                          "name": "blocked_waiter",
+                          "width": "u64"
+                        }
+                      },
+                      "right": {
+                        "node": "expression.constant",
+                        "width": "u64",
+                        "bits": "0"
+                      }
+                    },
+                    "child": {
+                      "node": "pattern.capture_value",
+                      "scope": {
+                        "node": "code_scope",
+                        "function": "rt_mutex_adjust_prio_chain",
+                        "callees": [
+                          "queued_spin_lock_slowpath"
+                        ]
+                      },
+                      "capture": {
+                        "node": "code_capture",
+                        "name": "original_owner",
+                        "width": "u64"
+                      },
+                      "kind": "load_result",
+                      "expected": {
+                        "node": "expression.read",
+                        "width": "u64",
+                        "address": {
+                          "node": "expression.add",
+                          "left": {
+                            "node": "expression.root_value",
+                            "root": {
+                              "node": "root.argument",
+                              "index": 2
+                            }
+                          },
+                          "right": {
+                            "node": "expression.offset_value",
+                            "offset": "owner"
+                          }
+                        }
+                      },
+                      "condition": {
+                        "node": "code_condition",
+                        "operator": "unsigned_less",
+                        "left": {
+                          "node": "expression.constant",
+                          "width": "u64",
+                          "bits": "1"
+                        },
+                        "right": {
+                          "node": "expression.captured_value",
+                          "capture": {
+                            "node": "code_capture",
+                            "name": "original_owner",
+                            "width": "u64"
+                          }
+                        }
+                      },
+                      "child": {
+                        "node": "pattern.capture_value",
+                        "scope": {
+                          "node": "code_scope",
+                          "function": "rt_mutex_adjust_prio_chain",
+                          "callees": [
+                            "queued_spin_lock_slowpath"
+                          ]
+                        },
+                        "capture": {
+                          "node": "code_capture",
+                          "name": "waiter_lock",
+                          "width": "u64"
+                        },
+                        "kind": "load_result",
+                        "expected": {
+                          "node": "expression.read",
+                          "width": "u64",
+                          "address": {
+                            "node": "expression.add",
+                            "left": {
+                              "node": "expression.captured_value",
+                              "capture": {
+                                "node": "code_capture",
+                                "name": "blocked_waiter",
+                                "width": "u64"
+                              }
+                            },
+                            "right": {
+                              "node": "expression.offset_value",
+                              "offset": "waiter_lock"
+                            }
+                          }
+                        },
+                        "condition": {
+                          "node": "code_condition",
+                          "operator": "equal",
+                          "left": {
+                            "node": "expression.captured_value",
+                            "capture": {
+                              "node": "code_capture",
+                              "name": "waiter_lock",
+                              "width": "u64"
+                            }
+                          },
+                          "right": {
+                            "node": "expression.root_value",
+                            "root": {
+                              "node": "root.argument",
+                              "index": 3
+                            }
+                          }
+                        },
+                        "child": {
+                          "node": "pattern.compare_at",
+                          "scope": {
+                            "node": "code_scope",
+                            "function": "rt_mutex_adjust_prio_chain",
+                            "callees": [
+                              "queued_spin_lock_slowpath"
+                            ]
+                          },
+                          "condition": {
+                            "node": "code_condition",
+                            "operator": "equal",
+                            "left": {
+                              "node": "expression.read",
+                              "width": "u64",
+                              "address": {
+                                "node": "expression.add",
+                                "left": {
+                                  "node": "expression.root_value",
+                                  "root": {
+                                    "node": "root.argument",
+                                    "index": 0
+                                  }
+                                },
+                                "right": {
+                                  "node": "expression.offset_value",
+                                  "offset": "pi_waiters"
+                                }
+                              }
+                            },
+                            "right": {
+                              "node": "expression.constant",
+                              "width": "u64",
+                              "bits": "0"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "pi_blocked_on"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.on_first_atomic",
+          "event": "exclusive_load",
+          "child": {
+            "node": "pattern.capture_value",
+            "scope": {
+              "node": "code_scope",
+              "function": "rt_mutex_adjust_pi",
+              "callees": [
+                "queued_spin_lock_slowpath"
+              ]
+            },
+            "capture": {
+              "node": "code_capture",
+              "name": "initial_lock_word",
+              "width": "u32"
+            },
+            "kind": "exclusive_load_result",
+            "expected": {
+              "node": "expression.read",
+              "width": "u32",
+              "address": {
+                "node": "expression.add",
+                "left": {
+                  "node": "expression.root_value",
+                  "root": {
+                    "node": "root.argument",
+                    "index": 0
+                  }
+                },
+                "right": {
+                  "node": "expression.offset_value",
+                  "offset": "pi_lock"
+                }
+              }
+            },
+            "condition": {
+              "node": "code_condition",
+              "operator": "equal",
+              "left": {
+                "node": "expression.captured_value",
+                "capture": {
+                  "node": "code_capture",
+                  "name": "initial_lock_word",
+                  "width": "u32"
+                }
+              },
+              "right": {
+                "node": "expression.constant",
+                "width": "u32",
+                "bits": "0"
+              }
+            },
+            "child": {
+              "node": "pattern.capture_atomic_result",
+              "capture": {
+                "node": "code_capture",
+                "name": "lock_status",
+                "width": "u32"
+              },
+              "access": {
+                "node": "pattern.atomic_access",
+                "scope": {
+                  "node": "code_scope",
+                  "function": "rt_mutex_adjust_pi",
+                  "callees": [
+                    "queued_spin_lock_slowpath"
+                  ]
+                },
+                "kind": "exclusive_store",
+                "address": {
+                  "node": "expression.add",
+                  "left": {
+                    "node": "expression.root_value",
+                    "root": {
+                      "node": "root.argument",
+                      "index": 0
+                    }
+                  },
+                  "right": {
+                    "node": "expression.offset_value",
+                    "offset": "pi_lock"
+                  }
+                },
+                "operands": [
+                  {
+                    "node": "expression.constant",
+                    "width": "u32",
+                    "bits": "1"
+                  }
+                ]
+              },
+              "condition": {
+                "node": "code_condition",
+                "operator": "equal",
+                "left": {
+                  "node": "expression.captured_value",
+                  "capture": {
+                    "node": "code_capture",
+                    "name": "lock_status",
+                    "width": "u32"
+                  }
+                },
+                "right": {
+                  "node": "expression.constant",
+                  "width": "u32",
+                  "bits": "0"
+                }
+              },
+              "child": {
+                "node": "pattern.capture_value",
+                "scope": {
+                  "node": "code_scope",
+                  "function": "rt_mutex_adjust_pi",
+                  "callees": [
+                    "queued_spin_lock_slowpath"
+                  ]
+                },
+                "capture": {
+                  "node": "code_capture",
+                  "name": "blocked_waiter",
+                  "width": "u64"
+                },
+                "kind": "load_result",
+                "expected": {
+                  "node": "expression.read",
+                  "address": {
+                    "node": "expression.add",
+                    "left": {
+                      "node": "expression.root_value",
+                      "root": {
+                        "node": "root.argument",
+                        "index": 0
+                      }
+                    },
+                    "right": {
+                      "node": "expression.offset_value",
+                      "offset": "pi_blocked_on"
+                    }
+                  },
+                  "width": "u64"
+                },
+                "condition": {
+                  "node": "code_condition",
+                  "operator": "not_equal",
+                  "left": {
+                    "node": "expression.captured_value",
+                    "capture": {
+                      "node": "code_capture",
+                      "name": "blocked_waiter",
+                      "width": "u64"
+                    }
+                  },
+                  "right": {
+                    "node": "expression.constant",
+                    "width": "u64",
+                    "bits": "0"
+                  }
+                },
+                "child": {
+                  "node": "pattern.capture_value",
+                  "scope": {
+                    "node": "code_scope",
+                    "function": "rt_mutex_adjust_pi",
+                    "callees": [
+                      "queued_spin_lock_slowpath"
+                    ]
+                  },
+                  "capture": {
+                    "node": "code_capture",
+                    "name": "task_priority",
+                    "width": "u32"
+                  },
+                  "kind": "load_result",
+                  "expected": {
+                    "node": "expression.read",
+                    "width": "u32",
+                    "address": {
+                      "node": "expression.add",
+                      "left": {
+                        "node": "expression.root_value",
+                        "root": {
+                          "node": "root.argument",
+                          "index": 0
+                        }
+                      },
+                      "right": {
+                        "node": "expression.offset_value",
+                        "offset": "task_prio"
+                      }
+                    }
+                  },
+                  "condition": {
+                    "node": "code_condition",
+                    "operator": "equal",
+                    "left": {
+                      "node": "expression.captured_value",
+                      "capture": {
+                        "node": "code_capture",
+                        "name": "task_priority",
+                        "width": "u32"
+                      }
+                    },
+                    "right": {
+                      "node": "expression.captured_value",
+                      "capture": {
+                        "node": "code_capture",
+                        "name": "task_priority",
+                        "width": "u32"
+                      }
+                    }
+                  },
+                  "child": {
+                    "node": "pattern.capture_value",
+                    "scope": {
+                      "node": "code_scope",
+                      "function": "rt_mutex_adjust_pi",
+                      "callees": [
+                        "queued_spin_lock_slowpath"
+                      ]
+                    },
+                    "capture": {
+                      "node": "code_capture",
+                      "name": "waiter_priority",
+                      "width": "u32"
+                    },
+                    "kind": "load_result",
+                    "expected": {
+                      "node": "expression.read",
+                      "width": "u32",
+                      "address": {
+                        "node": "expression.add",
+                        "left": {
+                          "node": "expression.captured_value",
+                          "capture": {
+                            "node": "code_capture",
+                            "name": "blocked_waiter",
+                            "width": "u64"
+                          }
+                        },
+                        "right": {
+                          "node": "expression.offset_value",
+                          "offset": "waiter_prio"
+                        }
+                      }
+                    },
+                    "condition": {
+                      "node": "code_condition",
+                      "operator": "not_equal",
+                      "left": {
+                        "node": "expression.captured_value",
+                        "capture": {
+                          "node": "code_capture",
+                          "name": "waiter_priority",
+                          "width": "u32"
+                        }
+                      },
+                      "right": {
+                        "node": "expression.captured_value",
+                        "capture": {
+                          "node": "code_capture",
+                          "name": "task_priority",
+                          "width": "u32"
+                        }
+                      }
+                    },
+                    "child": {
+                      "node": "pattern.value_at",
+                      "scope": {
+                        "node": "code_scope",
+                        "function": "rt_mutex_adjust_pi",
+                        "callees": [
+                          "queued_spin_lock_slowpath"
+                        ]
+                      },
+                      "root": {
+                        "node": "root.argument",
+                        "index": 0
+                      },
+                      "kind": "load_result",
+                      "expression": {
+                        "node": "expression.read",
+                        "width": "u64",
+                        "address": {
+                          "node": "expression.add",
+                          "left": {
+                            "node": "expression.captured_value",
+                            "capture": {
+                              "node": "code_capture",
+                              "name": "blocked_waiter",
+                              "width": "u64"
+                            }
+                          },
+                          "right": {
+                            "node": "expression.offset_value",
+                            "offset": "waiter_lock"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "output": "pi_blocked_on",
+        "label": "selected first atomic variant; captured lock result zero; blocked waiter nonnull and priority differs; waiter lock read only"
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "pi_blocked_on"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.on_first_atomic",
+          "event": "compare_exchange",
+          "child": {
+            "node": "pattern.capture_atomic_result",
+            "capture": {
+              "node": "code_capture",
+              "name": "lock_old_value",
+              "width": "u32"
+            },
+            "access": {
+              "node": "pattern.atomic_access",
+              "scope": {
+                "node": "code_scope",
+                "function": "rt_mutex_adjust_pi",
+                "callees": [
+                  "queued_spin_lock_slowpath"
+                ]
+              },
+              "kind": "compare_exchange",
+              "address": {
+                "node": "expression.add",
+                "left": {
+                  "node": "expression.root_value",
+                  "root": {
+                    "node": "root.argument",
+                    "index": 0
+                  }
+                },
+                "right": {
+                  "node": "expression.offset_value",
+                  "offset": "pi_lock"
+                }
+              },
+              "operands": [
+                {
+                  "node": "expression.constant",
+                  "width": "u32",
+                  "bits": "0"
+                },
+                {
+                  "node": "expression.constant",
+                  "width": "u32",
+                  "bits": "1"
+                }
+              ]
+            },
+            "condition": {
+              "node": "code_condition",
+              "operator": "equal",
+              "left": {
+                "node": "expression.captured_value",
+                "capture": {
+                  "node": "code_capture",
+                  "name": "lock_old_value",
+                  "width": "u32"
+                }
+              },
+              "right": {
+                "node": "expression.constant",
+                "width": "u32",
+                "bits": "0"
+              }
+            },
+            "child": {
+              "node": "pattern.capture_value",
+              "scope": {
+                "node": "code_scope",
+                "function": "rt_mutex_adjust_pi",
+                "callees": [
+                  "queued_spin_lock_slowpath"
+                ]
+              },
+              "capture": {
+                "node": "code_capture",
+                "name": "blocked_waiter",
+                "width": "u64"
+              },
+              "kind": "load_result",
+              "expected": {
+                "node": "expression.read",
+                "address": {
+                  "node": "expression.add",
+                  "left": {
+                    "node": "expression.root_value",
+                    "root": {
+                      "node": "root.argument",
+                      "index": 0
+                    }
+                  },
+                  "right": {
+                    "node": "expression.offset_value",
+                    "offset": "pi_blocked_on"
+                  }
+                },
+                "width": "u64"
+              },
+              "condition": {
+                "node": "code_condition",
+                "operator": "not_equal",
+                "left": {
+                  "node": "expression.captured_value",
+                  "capture": {
+                    "node": "code_capture",
+                    "name": "blocked_waiter",
+                    "width": "u64"
+                  }
+                },
+                "right": {
+                  "node": "expression.constant",
+                  "width": "u64",
+                  "bits": "0"
+                }
+              },
+              "child": {
+                "node": "pattern.capture_value",
+                "scope": {
+                  "node": "code_scope",
+                  "function": "rt_mutex_adjust_pi",
+                  "callees": [
+                    "queued_spin_lock_slowpath"
+                  ]
+                },
+                "capture": {
+                  "node": "code_capture",
+                  "name": "task_priority",
+                  "width": "u32"
+                },
+                "kind": "load_result",
+                "expected": {
+                  "node": "expression.read",
+                  "width": "u32",
+                  "address": {
+                    "node": "expression.add",
+                    "left": {
+                      "node": "expression.root_value",
+                      "root": {
+                        "node": "root.argument",
+                        "index": 0
+                      }
+                    },
+                    "right": {
+                      "node": "expression.offset_value",
+                      "offset": "task_prio"
+                    }
+                  }
+                },
+                "condition": {
+                  "node": "code_condition",
+                  "operator": "equal",
+                  "left": {
+                    "node": "expression.captured_value",
+                    "capture": {
+                      "node": "code_capture",
+                      "name": "task_priority",
+                      "width": "u32"
+                    }
+                  },
+                  "right": {
+                    "node": "expression.captured_value",
+                    "capture": {
+                      "node": "code_capture",
+                      "name": "task_priority",
+                      "width": "u32"
+                    }
+                  }
+                },
+                "child": {
+                  "node": "pattern.capture_value",
+                  "scope": {
+                    "node": "code_scope",
+                    "function": "rt_mutex_adjust_pi",
+                    "callees": [
+                      "queued_spin_lock_slowpath"
+                    ]
+                  },
+                  "capture": {
+                    "node": "code_capture",
+                    "name": "waiter_priority",
+                    "width": "u32"
+                  },
+                  "kind": "load_result",
+                  "expected": {
+                    "node": "expression.read",
+                    "width": "u32",
+                    "address": {
+                      "node": "expression.add",
+                      "left": {
+                        "node": "expression.captured_value",
+                        "capture": {
+                          "node": "code_capture",
+                          "name": "blocked_waiter",
+                          "width": "u64"
+                        }
+                      },
+                      "right": {
+                        "node": "expression.offset_value",
+                        "offset": "waiter_prio"
+                      }
+                    }
+                  },
+                  "condition": {
+                    "node": "code_condition",
+                    "operator": "not_equal",
+                    "left": {
+                      "node": "expression.captured_value",
+                      "capture": {
+                        "node": "code_capture",
+                        "name": "waiter_priority",
+                        "width": "u32"
+                      }
+                    },
+                    "right": {
+                      "node": "expression.captured_value",
+                      "capture": {
+                        "node": "code_capture",
+                        "name": "task_priority",
+                        "width": "u32"
+                      }
+                    }
+                  },
+                  "child": {
+                    "node": "pattern.value_at",
+                    "scope": {
+                      "node": "code_scope",
+                      "function": "rt_mutex_adjust_pi",
+                      "callees": [
+                        "queued_spin_lock_slowpath"
+                      ]
+                    },
+                    "root": {
+                      "node": "root.argument",
+                      "index": 0
+                    },
+                    "kind": "load_result",
+                    "expression": {
+                      "node": "expression.read",
+                      "width": "u64",
+                      "address": {
+                        "node": "expression.add",
+                        "left": {
+                          "node": "expression.captured_value",
+                          "capture": {
+                            "node": "code_capture",
+                            "name": "blocked_waiter",
+                            "width": "u64"
+                          }
+                        },
+                        "right": {
+                          "node": "expression.offset_value",
+                          "offset": "waiter_lock"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "output": "pi_blocked_on",
+        "label": "selected first atomic variant; captured lock result zero; blocked waiter nonnull and priority differs; waiter lock read only"
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "pi_waiters"
+          ]
+        },
+        "output": "pi_waiters",
+        "label": "first PI tree-root check: positive depth limit, nonzero original waiter, selected first atomic variant, captured lock result zero, blocked waiter present, original lock owned and waiter lock unchanged",
+        "pattern": {
+          "node": "pattern.guarded",
+          "root": {
+            "node": "root.argument",
+            "index": 4
+          },
+          "guard": "root_nonzero",
+          "child": {
+            "node": "pattern.capture_value",
+            "scope": {
+              "node": "code_scope",
+              "function": "rt_mutex_adjust_prio_chain",
+              "callees": [
+                "queued_spin_lock_slowpath"
+              ]
+            },
+            "capture": {
+              "node": "code_capture",
+              "name": "max_depth",
+              "width": "u32"
+            },
+            "kind": "load_result",
+            "expected": {
+              "node": "expression.read",
+              "width": "u32",
+              "address": {
+                "node": "expression.root_value",
+                "root": {
+                  "node": "root.global_address",
+                  "symbol": "max_lock_depth"
+                }
+              }
+            },
+            "condition": {
+              "node": "code_condition",
+              "operator": "signed_less",
+              "left": {
+                "node": "expression.constant",
+                "width": "u32",
+                "bits": "0"
+              },
+              "right": {
+                "node": "expression.captured_value",
+                "capture": {
+                  "node": "code_capture",
+                  "name": "max_depth",
+                  "width": "u32"
+                }
+              }
+            },
+            "child": {
+              "node": "pattern.on_first_atomic",
+              "event": "compare_exchange",
+              "child": {
+                "node": "pattern.capture_atomic_result",
+                "capture": {
+                  "node": "code_capture",
+                  "name": "lock_old_value",
+                  "width": "u32"
+                },
+                "access": {
+                  "node": "pattern.atomic_access",
+                  "scope": {
+                    "node": "code_scope",
+                    "function": "rt_mutex_adjust_prio_chain",
+                    "callees": [
+                      "queued_spin_lock_slowpath"
+                    ]
+                  },
+                  "kind": "compare_exchange",
+                  "address": {
+                    "node": "expression.add",
+                    "left": {
+                      "node": "expression.root_value",
+                      "root": {
+                        "node": "root.argument",
+                        "index": 0
+                      }
+                    },
+                    "right": {
+                      "node": "expression.offset_value",
+                      "offset": "pi_lock"
+                    }
+                  },
+                  "operands": [
+                    {
+                      "node": "expression.constant",
+                      "width": "u32",
+                      "bits": "0"
+                    },
+                    {
+                      "node": "expression.constant",
+                      "width": "u32",
+                      "bits": "1"
+                    }
+                  ]
+                },
+                "condition": {
+                  "node": "code_condition",
+                  "operator": "equal",
+                  "left": {
+                    "node": "expression.captured_value",
+                    "capture": {
+                      "node": "code_capture",
+                      "name": "lock_old_value",
+                      "width": "u32"
+                    }
+                  },
+                  "right": {
+                    "node": "expression.constant",
+                    "width": "u32",
+                    "bits": "0"
+                  }
+                },
+                "child": {
+                  "node": "pattern.capture_value",
+                  "scope": {
+                    "node": "code_scope",
+                    "function": "rt_mutex_adjust_prio_chain",
+                    "callees": [
+                      "queued_spin_lock_slowpath"
+                    ]
+                  },
+                  "capture": {
+                    "node": "code_capture",
+                    "name": "blocked_waiter",
+                    "width": "u64"
+                  },
+                  "kind": "load_result",
+                  "expected": {
+                    "node": "expression.read",
+                    "width": "u64",
+                    "address": {
+                      "node": "expression.add",
+                      "left": {
+                        "node": "expression.root_value",
+                        "root": {
+                          "node": "root.argument",
+                          "index": 0
+                        }
+                      },
+                      "right": {
+                        "node": "expression.offset_value",
+                        "offset": "pi_blocked_on"
+                      }
+                    }
+                  },
+                  "condition": {
+                    "node": "code_condition",
+                    "operator": "not_equal",
+                    "left": {
+                      "node": "expression.captured_value",
+                      "capture": {
+                        "node": "code_capture",
+                        "name": "blocked_waiter",
+                        "width": "u64"
+                      }
+                    },
+                    "right": {
+                      "node": "expression.constant",
+                      "width": "u64",
+                      "bits": "0"
+                    }
+                  },
+                  "child": {
+                    "node": "pattern.capture_value",
+                    "scope": {
+                      "node": "code_scope",
+                      "function": "rt_mutex_adjust_prio_chain",
+                      "callees": [
+                        "queued_spin_lock_slowpath"
+                      ]
+                    },
+                    "capture": {
+                      "node": "code_capture",
+                      "name": "original_owner",
+                      "width": "u64"
+                    },
+                    "kind": "load_result",
+                    "expected": {
+                      "node": "expression.read",
+                      "width": "u64",
+                      "address": {
+                        "node": "expression.add",
+                        "left": {
+                          "node": "expression.root_value",
+                          "root": {
+                            "node": "root.argument",
+                            "index": 2
+                          }
+                        },
+                        "right": {
+                          "node": "expression.offset_value",
+                          "offset": "owner"
+                        }
+                      }
+                    },
+                    "condition": {
+                      "node": "code_condition",
+                      "operator": "unsigned_less",
+                      "left": {
+                        "node": "expression.constant",
+                        "width": "u64",
+                        "bits": "1"
+                      },
+                      "right": {
+                        "node": "expression.captured_value",
+                        "capture": {
+                          "node": "code_capture",
+                          "name": "original_owner",
+                          "width": "u64"
+                        }
+                      }
+                    },
+                    "child": {
+                      "node": "pattern.capture_value",
+                      "scope": {
+                        "node": "code_scope",
+                        "function": "rt_mutex_adjust_prio_chain",
+                        "callees": [
+                          "queued_spin_lock_slowpath"
+                        ]
+                      },
+                      "capture": {
+                        "node": "code_capture",
+                        "name": "waiter_lock",
+                        "width": "u64"
+                      },
+                      "kind": "load_result",
+                      "expected": {
+                        "node": "expression.read",
+                        "width": "u64",
+                        "address": {
+                          "node": "expression.add",
+                          "left": {
+                            "node": "expression.captured_value",
+                            "capture": {
+                              "node": "code_capture",
+                              "name": "blocked_waiter",
+                              "width": "u64"
+                            }
+                          },
+                          "right": {
+                            "node": "expression.offset_value",
+                            "offset": "waiter_lock"
+                          }
+                        }
+                      },
+                      "condition": {
+                        "node": "code_condition",
+                        "operator": "equal",
+                        "left": {
+                          "node": "expression.captured_value",
+                          "capture": {
+                            "node": "code_capture",
+                            "name": "waiter_lock",
+                            "width": "u64"
+                          }
+                        },
+                        "right": {
+                          "node": "expression.root_value",
+                          "root": {
+                            "node": "root.argument",
+                            "index": 3
+                          }
+                        }
+                      },
+                      "child": {
+                        "node": "pattern.compare_at",
+                        "scope": {
+                          "node": "code_scope",
+                          "function": "rt_mutex_adjust_prio_chain",
+                          "callees": [
+                            "queued_spin_lock_slowpath"
+                          ]
+                        },
+                        "condition": {
+                          "node": "code_condition",
+                          "operator": "equal",
+                          "left": {
+                            "node": "expression.read",
+                            "width": "u64",
+                            "address": {
+                              "node": "expression.add",
+                              "left": {
+                                "node": "expression.root_value",
+                                "root": {
+                                  "node": "root.argument",
+                                  "index": 0
+                                }
+                              },
+                              "right": {
+                                "node": "expression.offset_value",
+                                "offset": "pi_waiters"
+                              }
+                            }
+                          },
+                          "right": {
+                            "node": "expression.constant",
+                            "width": "u64",
+                            "bits": "0"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "node": "member_offset_rule",
+        "target": {
+          "node": "member_target",
+          "typeName": "task_struct",
+          "memberPath": [
+            "real_cred"
+          ]
+        },
+        "pattern": {
+          "node": "pattern.capture_value",
+          "scope": {
+            "node": "code_scope",
+            "function": "exit_creds",
+            "callees": []
+          },
+          "capture": {
+            "node": "code_capture",
+            "name": "credential",
+            "width": "u64"
+          },
+          "kind": "load_result",
+          "expected": {
+            "node": "expression.read",
+            "address": {
+              "node": "expression.add",
+              "left": {
+                "node": "expression.root_value",
+                "root": {
+                  "node": "root.argument",
+                  "index": 0
+                }
+              },
+              "right": {
+                "node": "expression.offset_value",
+                "offset": "real_cred"
+              }
+            },
+            "width": "u64"
+          },
+          "condition": {
+            "node": "code_condition",
+            "operator": "equal",
+            "left": {
+              "node": "expression.captured_value",
+              "capture": {
+                "node": "code_capture",
+                "name": "credential",
+                "width": "u64"
+              }
+            },
+            "right": {
+              "node": "expression.captured_value",
+              "capture": {
+                "node": "code_capture",
+                "name": "credential",
+                "width": "u64"
+              }
+            }
+          },
+          "child": {
+            "node": "pattern.store",
+            "scope": {
+              "node": "code_scope",
+              "function": "exit_creds",
+              "callees": []
+            },
+            "address": {
+              "node": "expression.add",
+              "left": {
+                "node": "expression.root_value",
+                "root": {
+                  "node": "root.argument",
+                  "index": 0
+                }
+              },
+              "right": {
+                "node": "expression.offset_value",
+                "offset": "real_cred"
+              }
+            },
+            "value": {
+              "node": "expression.constant",
+              "width": "u64",
+              "bits": "0"
+            }
+          }
+        },
+        "output": "real_cred",
+        "label": "exit_creds objective credential slot: capture pointer then clear same task slot before refcount work; no nonnull restriction"
+      }
+    ]
+  },
+  "queries": [
+    {
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "prio"
+      ],
+      "verification": {
+        "minimum": 1,
+        "kind": "require_independent_families"
+      },
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "id": "prio",
+      "kind": "member_offset"
+    },
+    {
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "pid"
+      ],
+      "verification": {
+        "minimum": 1,
+        "kind": "require_independent_families"
+      },
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "id": "pid",
+      "kind": "member_offset"
+    },
+    {
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "tgid"
+      ],
+      "verification": {
+        "minimum": 1,
+        "kind": "require_independent_families"
+      },
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "id": "tgid",
+      "kind": "member_offset"
+    },
+    {
+      "id": "atomic_flags",
+      "kind": "member_offset",
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "atomic_flags"
+      ],
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "verification": {
+        "kind": "require_independent_families",
+        "minimum": 1
+      }
+    },
+    {
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "comm"
+      ],
+      "verification": {
+        "minimum": 1,
+        "kind": "require_independent_families"
+      },
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "id": "comm",
+      "kind": "member_offset"
+    },
+    {
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "cred"
+      ],
+      "verification": {
+        "minimum": 1,
+        "kind": "require_independent_families"
+      },
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "id": "cred",
+      "kind": "member_offset"
+    },
+    {
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "normal_prio"
+      ],
+      "verification": {
+        "minimum": 1,
+        "kind": "require_independent_families"
+      },
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "id": "normal_prio",
+      "kind": "member_offset"
+    },
+    {
+      "id": "pi_blocked_on",
+      "kind": "member_offset",
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "pi_blocked_on"
+      ],
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "verification": {
+        "kind": "allow_independent_recipes",
+        "family": "code_analysis",
+        "minimum": 2
+      }
+    },
+    {
+      "id": "pi_lock",
+      "kind": "member_offset",
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "pi_lock"
+      ],
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "verification": {
+        "kind": "require_independent_families",
+        "minimum": 1
+      }
+    },
+    {
+      "id": "pi_top_task",
+      "kind": "member_offset",
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "pi_top_task"
+      ],
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "verification": {
+        "kind": "require_independent_families",
+        "minimum": 1
+      }
+    },
+    {
+      "id": "pi_waiters",
+      "kind": "member_offset",
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "pi_waiters"
+      ],
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "verification": {
+        "kind": "require_independent_families",
+        "minimum": 1
+      }
+    },
+    {
+      "id": "real_cred",
+      "kind": "member_offset",
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "real_cred"
+      ],
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "verification": {
+        "kind": "allow_independent_recipes",
+        "family": "code_analysis",
+        "minimum": 2
+      }
+    },
+    {
+      "id": "sched_task_group",
+      "kind": "member_offset",
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "sched_task_group"
+      ],
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "verification": {
+        "kind": "require_independent_families",
+        "minimum": 1
+      }
+    },
+    {
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "seccomp",
+        "mode"
+      ],
+      "verification": {
+        "minimum": 1,
+        "kind": "require_independent_families"
+      },
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "id": "seccomp_mode",
+      "kind": "member_offset"
+    },
+    {
+      "scope": {
+        "kind": "kernel_image"
+      },
+      "typeName": "task_struct",
+      "memberPath": [
+        "tasks"
+      ],
+      "verification": {
+        "minimum": 1,
+        "kind": "require_independent_families"
+      },
+      "providers": [
+        "arm64_disassembly"
+      ],
+      "id": "tasks",
+      "kind": "member_offset"
+    },
+    {
+      "id": "symbol-_text",
+      "kind": "symbol_lookup",
+      "symbolName": "_text",
+      "addressSpace": "text_relative"
+    },
+    {
+      "id": "symbol-_stext",
+      "kind": "symbol_lookup",
+      "symbolName": "_stext",
+      "addressSpace": "text_relative"
+    },
+    {
+      "id": "symbol-init_task",
+      "kind": "symbol_lookup",
+      "symbolName": "init_task",
+      "addressSpace": "text_relative"
+    },
+    {
+      "id": "symbol-init_cred",
+      "kind": "symbol_lookup",
+      "symbolName": "init_cred",
+      "addressSpace": "text_relative"
+    },
+    {
+      "id": "symbol-task_prio",
+      "kind": "symbol_lookup",
+      "symbolName": "task_prio",
+      "addressSpace": "text_relative"
+    },
+    {
+      "id": "symbol-bpf_get_current_pid_tgid",
+      "kind": "symbol_lookup",
+      "symbolName": "bpf_get_current_pid_tgid",
+      "addressSpace": "text_relative"
+    },
+    {
+      "id": "symbol-linux_banner",
+      "kind": "symbol_lookup",
+      "symbolName": "linux_banner",
+      "addressSpace": "text_relative"
+    },
+    {
+      "id": "symbol-swapper_pg_dir",
+      "kind": "symbol_lookup",
+      "symbolName": "swapper_pg_dir",
+      "addressSpace": "text_relative"
+    },
+    {
+      "id": "layout-task_struct",
+      "kind": "struct_layout",
+      "typeName": "task_struct"
+    },
+    {
+      "id": "layout-cred",
+      "kind": "struct_layout",
+      "typeName": "cred"
+    }
+  ]
+}
