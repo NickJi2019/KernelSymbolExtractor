@@ -61,6 +61,23 @@ class BtfDiscoveryBufferTest {
     }
 
     @Test
+    fun bigEndianMagicAcrossWindowIsDetectedEvenForLittleEndianTarget() {
+        val bytes = image()
+        TestFixtures.enum64Btf(-7, true, ByteOrder.BIG_ENDIAN).copyInto(bytes, 65535)
+        val records = ArrayList<KernelRecord>()
+        assertInstanceOf(ExtractionOutcome.Completed::class.java,
+            TestSources.scanImage(request, TrackingSource(bytes), BtfTarget.AARCH64_LE, records::add))
+        val end = records.filterIsInstance<KernelRecord.SourceEnd>().single()
+        assertEquals(SourceState.PARTIAL, end.state())
+        assertEquals("btf.target_mismatch", end.reason().value())
+        assertEquals(1, end.damageObservations().size)
+        assertTrue(records.none { it is KernelRecord.ScalarCandidate })
+        val converted = assertInstanceOf(BtfConversionOutcome.Completed::class.java,
+            TestSources.convertImage(TrackingSource(bytes), BtfTarget.AARCH64_LE))
+        assertEquals(SourceState.TARGET_MISMATCH, converted.material().state())
+    }
+
+    @Test
     fun partialFillFailureDoesNotScanStaleBytesOrChangeFailureClassification() {
         for (fault in listOf("io", "denied", "short", "interrupt")) {
             val source = TrackingSource(image(), fault)

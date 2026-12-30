@@ -7,6 +7,9 @@ import java.nio.ByteBuffer
 
 /** Checks one bounded BTF envelope. Discovery order and recovery belong to the caller. */
 internal object BtfEnvelope {
+    const val MAGIC_LOW = 0x9f
+    const val MAGIC_HIGH = 0xeb
+
     /** Represents a byte range in a source or converted image. */
     internal data class ByteSpan(val offset: Long, val length: Long)
 
@@ -75,7 +78,7 @@ internal object BtfEnvelope {
             source.readFully(Math.addExact(imageOffset, relativeOffset), 4).asReadOnlyBuffer()
         checked += ByteSpan(0, 4)
         if (!hasMagic(signature, 0)) return invalid()
-        val little = (signature.get(0).toInt() and 0xff) == 0x9f
+        val little = (signature.get(0).toInt() and 0xff) == MAGIC_LOW
         if ((signature.get(2).toInt() and 0xff) != 1 || (signature.get(3).toInt() and 0xff) != 0)
             return invalid("btf.kind_unsupported")
         /** Reads a 32-bit little-endian word from the current candidate buffer. */
@@ -150,6 +153,6 @@ internal object BtfEnvelope {
         if (offset + 1 >= bytes.remaining()) return false
         val first = bytes.get(offset).toInt() and 0xff
         val second = bytes.get(offset + 1).toInt() and 0xff
-        return (first == 0x9f && second == 0xeb) || (first == 0xeb && second == 0x9f)
+        return (first == MAGIC_LOW && second == MAGIC_HIGH) || (first == MAGIC_HIGH && second == MAGIC_LOW)
     }
 }

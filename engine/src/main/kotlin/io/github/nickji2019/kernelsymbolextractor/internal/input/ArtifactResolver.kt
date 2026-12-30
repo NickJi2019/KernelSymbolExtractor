@@ -605,6 +605,7 @@ internal object ArtifactResolver {
         val damages = ArrayList<DiscoveredDamage>()
         val tables = ArrayList<DiscoveredTable>()
         val bytes = ByteBuffer.allocate(minOf(imageSize, 65_539L).toInt())
+        val data = bytes.array()
         while (cursor < imageSize) {
             checkpoint.check()
             val length = minOf(imageSize - cursor, 65_539L).toInt()
@@ -612,11 +613,12 @@ internal object ArtifactResolver {
             source.readInto(Math.addExact(imageOffset, cursor), bytes)
             if (bytes.hasRemaining()) throw InputFailed(StableCode("input.source_contract"))
             bytes.flip()
-            val inspected = minOf(65_536, length - 1)
+            val inspected = minOf(65_536, length - 3)
             var skipTo: Long? = null
             for (index in 0 until inspected) {
-                if (index + 3 >= length ||
-                    !BtfEnvelope.hasMagic(bytes, index) ||
+                val first = data[index].toInt() and 0xff
+                if (first != BtfEnvelope.MAGIC_LOW && first != BtfEnvelope.MAGIC_HIGH) continue
+                if (!BtfEnvelope.hasMagic(bytes, index) ||
                     (bytes.get(index + 2).toInt() and 0xff) != 1 ||
                     (bytes.get(index + 3).toInt() and 0xff) != 0)
                     continue
@@ -1220,6 +1222,7 @@ internal object ArtifactResolver {
         var invalid: StableCode? = null
         var signatures = 0L
         val bytes = ByteBuffer.allocate(minOf(imageSize.coerceAtLeast(0), 65_539L).toInt())
+        val data = bytes.array()
         while (cursor < imageSize) {
             checkpoint?.check()
             val length = minOf(imageSize - cursor, 65_539L).toInt()
@@ -1227,11 +1230,12 @@ internal object ArtifactResolver {
             source.readInto(imageOffset + cursor, bytes)
             if (bytes.hasRemaining()) throw InputFailed(StableCode("input.source_contract"))
             bytes.flip()
-            val inspected = minOf(65_536, length - 1)
+            val inspected = minOf(65_536, length - 3)
             var skipTo: Long? = null
             for (index in 0 until inspected) {
-                if (index + 3 >= length ||
-                    !BtfEnvelope.hasMagic(bytes, index) ||
+                val first = data[index].toInt() and 0xff
+                if (first != BtfEnvelope.MAGIC_LOW && first != BtfEnvelope.MAGIC_HIGH) continue
+                if (!BtfEnvelope.hasMagic(bytes, index) ||
                     (bytes.get(index + 2).toInt() and 0xff) != 1 ||
                     (bytes.get(index + 3).toInt() and 0xff) != 0)
                     continue
