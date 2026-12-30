@@ -494,7 +494,7 @@ final class AnalysisCoordinator {
                     if (hasCode) stepSources.add(-1);
                     execution.plan(stepSources);
                     List<List<ObservationBatch>> batches = execution.map(steps,
-                            step -> step.resource.origin().root(), step -> {
+                            step -> KernelSourceAccess.identity(step.resource.origin().root()), step -> {
                                 int sourceIndex = execution.sourceIndex(step.resource);
                                 execution.stepStarted(sourceIndex);
                                 List<ObservationBatch> batch;

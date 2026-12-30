@@ -1,5 +1,11 @@
 # KSE 当前计划
 
+## 1.1.0 集成回归 · 共享输入调度修正（M）
+
+首轮候选 75bc4fe 触发 ExtractionTaskTest.sharedSourceDescriptorsDoNotOverlapAndCloseInReverseInputOrder 的并发读取断言。OwnedExtraction 准备时按底层输入分组，AnalysisCoordinator 分析时却按不同描述符分组。仅调整后者的 map 键，沿用 KernelSourceAccess.identity 和现有 ExtractionExecution.map。保留各根的来源、进度、投票、失败、取消及逆序释放。不同输入仍可并行。
+
+沿用下文 singleflight 对照的按键隔离思路。此处同键操作各自执行且串行，不能共享返回值或吞掉一次读取。已有 Java IdentityHashMap 与调度器足够，无需增加锁、依赖或跨调用状态。以原共享输入、独立输入并发及取消清理测试验证，再跑 Java 17 五门、可用条件项及 Java、Android 隔离消费。
+
 ## R-SYMBOL-ON-DEMAND · 普通提取的 kallsyms 定位与按需查找（P0，最高优先级，定位下移与按需执行已验证）
 
 用户将本项提到 C1 后的首位，先移交定位职责，再按实际需求查找。C2 继续暂停，SLEIGH 专项、跨 provider 合扫和 R-INDEX-01 预索引另行安排。
